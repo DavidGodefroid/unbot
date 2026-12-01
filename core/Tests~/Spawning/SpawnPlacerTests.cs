@@ -29,21 +29,60 @@ namespace Game.Core.Tests.Spawning
 
         private void Place(List<EncounterRobot> robots, uint seed = 1)
         {
-            SpawnPlacer.Place(Config, robots, Camera, _geometry, new TestRandom(seed), _placed, _unplaced);
+            SpawnPlacer.Place(Config, robots, new[] { Camera }, _geometry, new TestRandom(seed), _placed, _unplaced);
         }
 
         [Fact]
-        public void Query_uses_three_metres_and_half_a_metre_of_clearance_out_of_sight_first()
+        public void Queries_use_three_metres_half_a_metre_of_clearance_and_the_engage_distance()
         {
             Place(Group(RobotType.Soldier, RobotType.Soldier));
 
-            SpawnQuery query = Assert.Single(_geometry.Queries);
-            Assert.Equal(Camera, query.Around);
-            Assert.Equal(3f, query.MinDistance);
-            Assert.Equal(0.5f, query.ObstacleClearance);
-            Assert.True(query.PreferOutOfSight);
-            Assert.True(query.MaxDistance >= 1000f);
-            Assert.True(query.MaxResults >= 2);
+            // Aucun point : la seconde liste, à partir de 4 m, est demandée elle aussi.
+            Assert.Equal(2, _geometry.Queries.Count);
+            SpawnQuery hiddenFirst = _geometry.Queries[0];
+            Assert.Equal((Camera, 3f, 12f, 0.5f, true, 256), (hiddenFirst.Around, hiddenFirst.MinDistance, hiddenFirst.MaxDistance, hiddenFirst.ObstacleClearance, hiddenFirst.PreferOutOfSight, hiddenFirst.MaxResults));
+            SpawnQuery farEnough = _geometry.Queries[1];
+            Assert.Equal((Camera, 4f, 12f, 0.5f, false, 256), (farEnough.Around, farEnough.MinDistance, farEnough.MaxDistance, farEnough.ObstacleClearance, farEnough.PreferOutOfSight, farEnough.MaxResults));
+        }
+
+        [Fact]
+        public void The_search_stops_at_the_first_list_when_every_robot_is_placed()
+        {
+            _geometry.SpawnPoints.AddRange(new[] { At(5f), At(-5f) });
+
+            SpawnPlacer.Place(Config, Group(RobotType.Soldier, RobotType.Soldier), new[] { Camera }, _geometry, new TestRandom(1), _placed, _unplaced, maxCandidates: 7);
+
+            Assert.Equal(2, _placed.Count);
+            Assert.Equal(7, Assert.Single(_geometry.Queries).MaxResults);
+        }
+
+        [Theory]
+        [InlineData(1.3f, false)] // canon visible
+        [InlineData(1.7f, false)] // sommet du corps visible
+        [InlineData(0.5f, true)] // ni l'un ni l'autre
+        public void Out_of_sight_means_neither_muzzle_nor_body_top_is_visible(float visibleHeight, bool hidden)
+        {
+            // Soldat à 3,5 m : accepté seulement s'il est hors de vue.
+            _geometry.SpawnPoints.Add(At(3.5f));
+            _geometry.LineClear = (a, b) => a.Y == visibleHeight;
+
+            Place(Group(RobotType.Soldier));
+
+            Assert.Equal(hidden, _placed.Count == 1);
+        }
+
+        [Fact]
+        public void Every_standing_player_counts_for_distance_and_sight()
+        {
+            // Coéquipier en x = 8 : le point x = 5,5 est à 2,5 m de lui, x = 4,5 est visible à 3,5 m de lui.
+            var mate = new Vector3(8f, 1.4f, 0f);
+            _geometry.SpawnPoints.AddRange(new[] { At(5.5f), At(4.5f), At(0f, 6f) });
+            _geometry.LineClear = (a, b) => b == mate && a.X == 4.5f;
+
+            SpawnPlacer.Place(Config, Group(RobotType.Soldier, RobotType.Soldier), new[] { Camera, mate }, _geometry, new TestRandom(1), _placed, _unplaced);
+
+            Assert.Equal(At(0f, 6f), Assert.Single(_placed).Position);
+            Assert.Equal(2u, Assert.Single(_unplaced).RobotId);
         }
 
         [Fact]
@@ -168,12 +207,15 @@ namespace Game.Core.Tests.Spawning
         {
             List<EncounterRobot> robots = Group(RobotType.Soldier);
             var random = new TestRandom(1);
-            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(null!, robots, Camera, _geometry, random, _placed, _unplaced));
-            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, null!, Camera, _geometry, random, _placed, _unplaced));
-            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, robots, Camera, null!, random, _placed, _unplaced));
-            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, robots, Camera, _geometry, null!, _placed, _unplaced));
-            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, robots, Camera, _geometry, random, null!, _unplaced));
-            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, robots, Camera, _geometry, random, _placed, null!));
+            Vector3[] cameras = { Camera };
+            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(null!, robots, cameras, _geometry, random, _placed, _unplaced));
+            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, null!, cameras, _geometry, random, _placed, _unplaced));
+            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, robots, null!, _geometry, random, _placed, _unplaced));
+            Assert.Throws<ArgumentException>(() => SpawnPlacer.Place(Config, robots, Array.Empty<Vector3>(), _geometry, random, _placed, _unplaced));
+            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, robots, cameras, null!, random, _placed, _unplaced));
+            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, robots, cameras, _geometry, null!, _placed, _unplaced));
+            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, robots, cameras, _geometry, random, null!, _unplaced));
+            Assert.Throws<ArgumentNullException>(() => SpawnPlacer.Place(Config, robots, cameras, _geometry, random, _placed, null!));
         }
     }
 }

@@ -39,7 +39,7 @@ namespace Game.Core.Spawning
         /// <param name="config">Réglages.</param>
         /// <param name="tier">Palier de surface : minimum et plafond de robots.</param>
         /// <param name="budget">Budget de <see cref="SpawnBudget"/>.</param>
-        /// <param name="playerLevel">Niveau du joueur.</param>
+        /// <param name="playerLevel">Niveau du joueur (de l'hôte en escouade), 1 au moins.</param>
         /// <param name="threatLevel">Menace de la cellule.</param>
         /// <param name="guardWeaponCrate">Vrai si le groupe garde une caisse d'arme.</param>
         /// <param name="random">Hasard de la rencontre.</param>
@@ -60,6 +60,10 @@ namespace Game.Core.Spawning
             _ = tier ?? throw new ArgumentNullException(nameof(tier));
             _ = random ?? throw new ArgumentNullException(nameof(random));
             _ = results ?? throw new ArgumentNullException(nameof(results));
+            if (playerLevel < 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(playerLevel), playerLevel, "Le niveau d'un joueur commence à 1.");
+            }
 
             var state = new State(config, tier, budget, playerLevel, threatLevel, results);
             bool guarded = true;

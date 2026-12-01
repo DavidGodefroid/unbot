@@ -137,16 +137,11 @@ namespace Game.Core.Tests.Spawning
             _director.BeginGroup(new[] { new EncounterPickup { PickupId = 7, Type = PickupType.WeaponCrate, Weapon = weapon } });
 
             PickupEvent crate = Assert.Single(Run(Step));
-            Assert.Equal((PickupEventKind.Spawned, 7u, PickupType.WeaponCrate, Spot), (crate.Kind, crate.PickupId, crate.Type, crate.Position));
+            Assert.Equal((PickupEventKind.Spawned, 1u, 7u, PickupType.WeaponCrate, Spot), (crate.Kind, crate.PickupId, crate.EncounterPickupId, crate.Type, crate.Position));
 
             Player.Position = Spot;
             PickupEvent taken = Assert.Single(Run(Step));
-            Assert.Equal((PickupEventKind.PickedUp, 7u, 0, weapon, ammo), (taken.Kind, taken.PickupId, taken.PlayerIndex, taken.Weapon, taken.LoanAmmo));
-
-            // Les identifiants locaux suivent ceux de la rencontre.
-            Player.Position = Vector3.Zero;
-            Player.Health = 10;
-            Assert.Equal(8u, Assert.Single(Run(Step)).PickupId);
+            Assert.Equal((PickupEventKind.PickedUp, 1u, 7u, 0, weapon, ammo), (taken.Kind, taken.PickupId, taken.EncounterPickupId, taken.PlayerIndex, taken.Weapon, taken.LoanAmmo));
         }
 
         [Fact]
@@ -174,8 +169,148 @@ namespace Game.Core.Tests.Spawning
             PickupEvent medkit = Assert.Single(Run(Step));
 
             Assert.Equal(new Vector3(120f, 0f, 0f), medkit.Position);
-            SpawnQuery query = Assert.Single(_geometry.Queries);
-            Assert.Equal((_players[1].Position, 15f, 50f), (query.Around, query.MinDistance, query.MaxDistance));
+            Assert.All(_geometry.Queries, query => Assert.Equal((_players[1].Position, 50f), (query.Around, query.MaxDistance)));
+            Assert.InRange(_geometry.Queries[0].MinDistance, 15f, 50f);
+        }
+
+        private static EncounterPickup Crate(WeaponId weapon) => new EncounterPickup { PickupId = 1, Type = PickupType.WeaponCrate, Weapon = weapon };
+
+        [Fact]
+        public void Every_pickup_gets_a_unique_increasing_id_across_groups()
+        {
+            // Chaque rencontre numérote sa caisse 1 ; la première n'est pas ramassée quand la seconde arrive.
+            Player.Health = 40;
+            var ids = new List<uint>();
+            for (int group = 0; group < 3; group++)
+            {
+                _director.BeginGroup(new[] { Crate(group == 1 ? WeaponId.AssaultRifle : WeaponId.SniperRifle) });
+                List<PickupEvent> spawned = Run(30f, PickupEventKind.Spawned);
+                Assert.All(spawned.Where(e => e.Type == PickupType.WeaponCrate), e => Assert.Equal(1u, e.EncounterPickupId));
+                Assert.All(spawned.Where(e => e.Type != PickupType.WeaponCrate), e => Assert.Equal(0u, e.EncounterPickupId));
+                ids.AddRange(spawned.Select(e => e.PickupId));
+            }
+
+            // Une trousse et trois caisses, toutes présentes en même temps.
+            Assert.Equal(new uint[] { 1, 2, 3, 4 }, ids);
+            Assert.Equal(new uint[] { 1, 2, 3, 4 }, _director.Active.Select(p => p.PickupId).OrderBy(id => id));
+            Assert.Equal(3, _director.Active.Count(p => p.Type == PickupType.WeaponCrate));
+        }
+
+        [Fact]
+        public void When_two_players_reach_a_pickup_in_the_same_step_the_first_takes_it()
+        {
+            Player.Health = 40;
+            _players.Add(new PickupPlayerState { Health = 20, Position = new Vector3(0f, 1.4f, 9f) });
+            Run(Step);
+            Player.Position = Spot;
+            _players[1].Position = Spot;
+
+            // Les deux sont encore blessés : une nouvelle trousse ne peut pas apparaître avant 45 s.
+            PickupEvent taken = Assert.Single(Run(Step));
+            Assert.Equal((PickupEventKind.PickedUp, 0), (taken.Kind, taken.PlayerIndex));
+        }
+
+        [Fact]
+        public void A_medkit_is_left_for_a_player_who_needs_it()
+        {
+            Player.Health = 40;
+            _players.Add(new PickupPlayerState { Health = 100, Position = Spot });
+
+            // Le coéquipier, vie pleine, est sur la trousse : il ne la prend pas.
+            Assert.Equal(PickupEventKind.Spawned, Assert.Single(Run(Step)).Kind);
+            Assert.Empty(Run(5f));
+
+            _players[1].Health = 99;
+            Assert.Equal((PickupEventKind.PickedUp, 1), (Run(Step)[0].Kind, _events[0].PlayerIndex));
+        }
+
+        [Fact]
+        public void An_ammo_crate_is_left_for_a_player_whose_reserve_is_not_full()
+        {
+            Player.UnlockedWeapons = new[] { WeaponId.Pistol, WeaponId.AssaultRifle };
+            Player.SetReserve(WeaponId.AssaultRifle, 10);
+            var mate = new PickupPlayerState { Health = 100, Position = Spot, UnlockedWeapons = new[] { WeaponId.Pistol, WeaponId.AssaultRifle } };
+            mate.SetReserve(WeaponId.AssaultRifle, 180);
+            _players.Add(mate);
+
+            // Réserve pleine (180) ou pistolet seul : la caisse ne sert à rien, elle reste.
+            Assert.Equal(PickupType.AmmoCrate, Assert.Single(Run(Step)).Type);
+            Assert.Empty(Run(5f));
+
+            mate.SetReserve(WeaponId.AssaultRifle, 179);
+            PickupEvent taken = Run(Step, PickupEventKind.PickedUp).Single();
+            Assert.Equal((PickupType.AmmoCrate, 1), (taken.Type, taken.PlayerIndex));
+        }
+
+        [Fact]
+        public void Several_hurt_players_share_a_single_medkit_placed_near_the_first()
+        {
+            Player.Health = 30;
+            _players.Add(new PickupPlayerState { Health = 10, Position = new Vector3(0f, 1.4f, 2f) });
+            _players.Add(new PickupPlayerState { Health = 50, Position = new Vector3(0f, 1.4f, -2f) });
+
+            PickupEvent medkit = Assert.Single(Run(40f));
+
+            Assert.Equal(PickupType.Medkit, medkit.Type);
+            Assert.All(_geometry.Queries, query => Assert.Equal(Player.Position, query.Around));
+        }
+
+        [Fact]
+        public void A_dead_player_triggers_nothing()
+        {
+            Player.Health = 0;
+            Player.IsAlive = false;
+            Player.LoanedWeapon = WeaponId.SniperRifle;
+            _director.BeginGroup(new[] { Crate(WeaponId.AssaultRifle) });
+
+            Assert.Empty(Run(10f));
+            Assert.Empty(_geometry.Queries);
+
+            // Un coéquipier debout et en bonne santé : seule la caisse de la rencontre apparaît, près de lui.
+            _players.Add(new PickupPlayerState { Health = 100, Position = new Vector3(1f, 1.4f, 0f) });
+            Assert.Equal(PickupType.WeaponCrate, Assert.Single(Run(10f)).Type);
+            Assert.All(_geometry.Queries, query => Assert.Equal(_players[1].Position, query.Around));
+        }
+
+        [Fact]
+        public void Retry_timers_are_per_pickup_type()
+        {
+            var director = new PickupDirector(Config, placementRetrySeconds: 10f);
+            _geometry.SpawnPoints.Clear();
+            Player.Health = 40;
+            director.Tick(Step, _players, _geometry, _random, _events);
+
+            // La trousse attend 10 s ; la caisse de munitions, demandée ensuite, n'attend pas.
+            _geometry.SpawnPoints.Add(Spot);
+            Player.LoanedWeapon = WeaponId.SniperRifle;
+            director.Tick(Step, _players, _geometry, _random, _events);
+
+            Assert.Equal(PickupType.AmmoCrate, Assert.Single(_events).Type);
+        }
+
+        [Fact]
+        public void A_step_without_event_allocates_nothing()
+        {
+            // Un objet présent, un joueur blessé à qui il manque des munitions : tous les chemins tournent.
+            Player.Health = 40;
+            Player.LoanedWeapon = WeaponId.SniperRifle;
+            Run(5f);
+            _geometry.SpawnPoints.Clear();
+            Assert.Equal(2, _director.Active.Count);
+            _events.Clear();
+            for (int i = 0; i < 20; i++)
+            {
+                _director.Tick(Step, _players, _geometry, _random, _events);
+            }
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                _director.Tick(Step, _players, _geometry, _random, _events);
+            }
+
+            Assert.Equal(0L, GC.GetAllocatedBytesForCurrentThread() - before);
+            Assert.Empty(_events);
         }
 
         [Fact]
@@ -184,7 +319,10 @@ namespace Game.Core.Tests.Spawning
             Assert.Throws<ArgumentNullException>(() => new PickupDirector(null!));
             Assert.Throws<ArgumentNullException>(() => _director.BeginGroup(null!));
             Assert.Throws<ArgumentNullException>(() => _director.Tick(Step, null!, _geometry, _random, _events));
+            Assert.Throws<ArgumentNullException>(() => _director.Tick(Step, _players, null!, _random, _events));
+            Assert.Throws<ArgumentNullException>(() => _director.Tick(Step, _players, _geometry, null!, _events));
             Assert.Throws<ArgumentNullException>(() => _director.Tick(Step, _players, _geometry, _random, null!));
+            Assert.Throws<ArgumentException>(() => _director.BeginGroup(new EncounterPickup[] { null! }));
         }
     }
 }

@@ -20,7 +20,7 @@ namespace Game.Core.Spawning
 
         public RobotType Type { get; }
 
-        /// <summary>Point au sol, ou position en vol pour un robot volant.</summary>
+        /// <summary>Point au sol, ou centre du corps en vol pour un robot volant.</summary>
         public Vector3 Position { get; }
     }
 
@@ -29,105 +29,80 @@ namespace Game.Core.Spawning
     /// S'il manque des points valides, il place moins de robots plutôt que d'en placer un mal.
     /// </summary>
     /// <remarks>
-    /// Les candidats viennent de <see cref="IWorldGeometry.FindSpawnPoints"/> (distance minimale et
-    /// dégagement de la configuration, hors de vue d'abord), puis chacun est revérifié ici :
-    /// case praticable, distance horizontale minimale à la caméra, et, s'il est visible de la caméra
-    /// (ligne dégagée depuis la hauteur du canon, ou depuis la position de vol), distance strictement
-    /// supérieure à la distance minimale d'un point visible. Deux robots ne se chevauchent pas : leurs
-    /// points sont écartés d'au moins la somme de leurs rayons. Chaque robot, dans l'ordre du groupe,
-    /// prend le premier candidat caché valide, sinon le premier visible valide.
-    /// Un <see cref="IRandom.NextFloat"/> est tiré par robot volant, pour sa hauteur de vol.
-    /// La recherche n'a pas de distance maximale : la spec n'en donne pas. Tous les points de la
-    /// géométrie sont demandés : les plus proches sont souvent voisins (donc en chevauchement) ou
-    /// visibles de trop près, et une liste tronquée ferait manquer les points valides plus lointains.
+    /// Règles vérifiées ici pour chaque point, envers CHAQUE caméra de joueur debout :
+    /// <list type="bullet">
+    /// <item>case praticable, à la distance horizontale minimale (3 m) au moins ;</item>
+    /// <item>hors de vue, ou à strictement plus de 4 m. Un robot est hors de vue d'une caméra si ni son
+    /// canon ni le sommet de son corps n'ont de ligne dégagée vers elle ;</item>
+    /// <item>deux robots ne se chevauchent pas : écart d'au moins la somme de leurs rayons ;</item>
+    /// <item>robot volant : le corps (bas, centre, sommet) est libre et la colonne entre le sol et
+    /// lui est dégagée, échantillonnée tous les demi-côtés de case. La hauteur est tirée dans
+    /// l'intervalle de vol (un <see cref="IRandom.NextFloat"/> par robot volant) ; si elle ne convient
+    /// pas à un point, le bas de l'intervalle est essayé.</item>
+    /// </list>
+    /// Recherche : les points viennent de <see cref="IWorldGeometry.FindSpawnPoints"/> autour de la
+    /// première caméra (l'hôte), jusqu'à la distance d'engagement maximale des robots, en deux listes
+    /// bornées. La première demande les points hors de vue d'abord ; chaque robot, dans l'ordre du
+    /// groupe, y prend le premier point caché valide. La seconde, demandée seulement si un robot n'a
+    /// rien trouvé, part de la distance minimale d'un point visible : sans elle, en terrain dégagé,
+    /// une liste bornée ne contiendrait que des points visibles de trop près.
     /// </remarks>
     public static class SpawnPlacer
     {
+        /// <summary>Taille par défaut de chaque liste de candidats : borne technique du coût, pas un réglage de jeu.</summary>
+        public const int DefaultMaxCandidates = 256;
+
+        private const byte Unknown = 0;
+        private const byte Invalid = 1;
+        private const byte VisibleFarEnough = 2;
+        private const byte Hidden = 3;
 
         /// <summary>Remplit <paramref name="placed"/> et <paramref name="unplaced"/> ; tout robot du groupe finit dans l'une des deux listes.</summary>
+        /// <param name="config">Réglages.</param>
+        /// <param name="robots">Groupe à placer.</param>
+        /// <param name="cameraPositions">Caméras de tous les joueurs debout ; la première est celle de l'hôte.</param>
+        /// <param name="geometry">Géométrie du monde réel.</param>
+        /// <param name="random">Hasard de la rencontre.</param>
+        /// <param name="placed">Reçoit les robots placés.</param>
+        /// <param name="unplaced">Reçoit les robots sans point valide.</param>
+        /// <param name="maxCandidates">Points demandés par liste à la géométrie.</param>
         public static void Place(
             BalanceConfig config,
             IReadOnlyList<EncounterRobot> robots,
-            Vector3 cameraPosition,
+            IReadOnlyList<Vector3> cameraPositions,
             IWorldGeometry geometry,
             IRandom random,
             IList<RobotPlacement> placed,
-            IList<EncounterRobot> unplaced)
+            IList<EncounterRobot> unplaced,
+            int maxCandidates = DefaultMaxCandidates)
         {
             _ = config ?? throw new ArgumentNullException(nameof(config));
             _ = robots ?? throw new ArgumentNullException(nameof(robots));
+            _ = cameraPositions ?? throw new ArgumentNullException(nameof(cameraPositions));
             _ = geometry ?? throw new ArgumentNullException(nameof(geometry));
             _ = random ?? throw new ArgumentNullException(nameof(random));
             _ = placed ?? throw new ArgumentNullException(nameof(placed));
             _ = unplaced ?? throw new ArgumentNullException(nameof(unplaced));
+            if (cameraPositions.Count == 0)
+            {
+                throw new ArgumentException("Il faut au moins une caméra de joueur.", nameof(cameraPositions));
+            }
 
-            SpawnConfig spawn = config.Spawn;
-            var candidates = new List<Vector3>();
-            var query = new SpawnQuery(
-                cameraPosition,
-                spawn.SpawnMinDistanceMeters,
-                float.MaxValue,
-                spawn.SpawnObstacleClearanceMeters,
-                preferOutOfSight: true,
-                maxResults: int.MaxValue);
-            geometry.FindSpawnPoints(in query, candidates);
-
-            int firstPlaced = placed.Count;
+            var search = new Search(config, cameraPositions, geometry, placed, maxCandidates);
             for (int r = 0; r < robots.Count; r++)
             {
                 RobotConfig robot = config.Robots[robots[r].Type];
                 FloatRange? flight = robot.Flies ? robot.FlightHeightMeters : null;
                 float height = flight == null ? 0f : flight.Min + (random.NextFloat() * (flight.Max - flight.Min));
-                float probeHeight = flight == null ? robot.MuzzleHeightMeters : height;
-
-                int chosen = -1;
-                for (int c = 0; c < candidates.Count; c++)
+                if (search.TryPlace(robot, height, out Vector3 position))
                 {
-                    Vector3 point = candidates[c];
-                    float distance = HorizontalDistance(point, cameraPosition);
-                    if (distance < spawn.SpawnMinDistanceMeters
-                        || !geometry.IsWalkable(point)
-                        || (flight != null && geometry.IsOccupied(point + new Vector3(0f, height, 0f)))
-                        || Overlaps(config, robot, point, placed, firstPlaced))
-                    {
-                        continue;
-                    }
-
-                    if (!geometry.IsLineClear(point + new Vector3(0f, probeHeight, 0f), cameraPosition))
-                    {
-                        chosen = c;
-                        break;
-                    }
-
-                    if (chosen < 0 && distance > spawn.SpawnMinDistanceIfVisibleMeters)
-                    {
-                        chosen = c;
-                    }
+                    placed.Add(new RobotPlacement(robots[r].RobotId, robot.Type, position));
                 }
-
-                if (chosen < 0)
+                else
                 {
                     unplaced.Add(robots[r]);
-                    continue;
-                }
-
-                placed.Add(new RobotPlacement(robots[r].RobotId, robot.Type, candidates[chosen] + new Vector3(0f, height, 0f)));
-                candidates.RemoveAt(chosen);
-            }
-        }
-
-        private static bool Overlaps(BalanceConfig config, RobotConfig robot, Vector3 point, IList<RobotPlacement> placed, int from)
-        {
-            for (int i = from; i < placed.Count; i++)
-            {
-                float apart = robot.BodyRadiusMeters + config.Robots[placed[i].Type].BodyRadiusMeters;
-                if (HorizontalDistance(point, placed[i].Position) < apart)
-                {
-                    return true;
                 }
             }
-
-            return false;
         }
 
         private static float HorizontalDistance(Vector3 a, Vector3 b)
@@ -135,6 +110,209 @@ namespace Game.Core.Spawning
             float dx = a.X - b.X;
             float dz = a.Z - b.Z;
             return MathF.Sqrt((dx * dx) + (dz * dz));
+        }
+
+        /// <summary>État d'un appel à <see cref="Place"/> : listes de candidats et verdicts déjà calculés.</summary>
+        private sealed class Search
+        {
+            private readonly BalanceConfig _config;
+            private readonly IReadOnlyList<Vector3> _cameras;
+            private readonly IWorldGeometry _geometry;
+            private readonly IList<RobotPlacement> _placed;
+            private readonly int _firstPlaced;
+            private readonly int _maxCandidates;
+            private readonly int _typeCount;
+            private readonly List<Vector3> _hiddenFirst = new List<Vector3>();
+            private readonly List<Vector3> _farEnough = new List<Vector3>();
+            private readonly byte[] _hiddenFirstVerdicts;
+            private byte[]? _farEnoughVerdicts;
+
+            public Search(BalanceConfig config, IReadOnlyList<Vector3> cameras, IWorldGeometry geometry, IList<RobotPlacement> placed, int maxCandidates)
+            {
+                _config = config;
+                _cameras = cameras;
+                _geometry = geometry;
+                _placed = placed;
+                _firstPlaced = placed.Count;
+                _maxCandidates = maxCandidates;
+                _typeCount = config.Robots.All.Count;
+                Query(config.Spawn.SpawnMinDistanceMeters, preferOutOfSight: true, _hiddenFirst);
+                _hiddenFirstVerdicts = new byte[_hiddenFirst.Count * _typeCount];
+            }
+
+            public bool TryPlace(RobotConfig robot, float height, out Vector3 position)
+            {
+                // Première liste : un point caché de tous, sinon on retient le premier point visible d'assez loin.
+                if (Scan(_hiddenFirst, _hiddenFirstVerdicts, robot, height, Hidden, out position, out Vector3 fallback, out bool hasFallback))
+                {
+                    return true;
+                }
+
+                if (hasFallback)
+                {
+                    position = fallback;
+                    return true;
+                }
+
+                if (_farEnoughVerdicts == null)
+                {
+                    Query(_config.Spawn.SpawnMinDistanceIfVisibleMeters, preferOutOfSight: false, _farEnough);
+                    _farEnoughVerdicts = new byte[_farEnough.Count * _typeCount];
+                }
+
+                return Scan(_farEnough, _farEnoughVerdicts, robot, height, VisibleFarEnough, out position, out _, out _);
+            }
+
+            private void Query(float minDistance, bool preferOutOfSight, List<Vector3> results)
+            {
+                var query = new SpawnQuery(
+                    _cameras[0],
+                    minDistance,
+                    _config.Robots.MaxEngageDistanceMeters,
+                    _config.Spawn.SpawnObstacleClearanceMeters,
+                    preferOutOfSight,
+                    _maxCandidates);
+                _geometry.FindSpawnPoints(in query, results);
+            }
+
+            /// <summary>Rend le premier point dont le verdict atteint <paramref name="wanted"/> ; à défaut,
+            /// <paramref name="fallback"/> est le premier point valide rencontré.</summary>
+            private bool Scan(
+                List<Vector3> points, byte[] verdicts, RobotConfig robot, float height, byte wanted, out Vector3 position, out Vector3 fallback, out bool hasFallback)
+            {
+                fallback = default;
+                hasFallback = false;
+                for (int c = 0; c < points.Count; c++)
+                {
+                    if (Overlaps(robot, points[c]))
+                    {
+                        continue;
+                    }
+
+                    // Le verdict d'un robot au sol ne dépend que du point et du type : il est gardé.
+                    // Celui d'un robot volant dépend de sa hauteur tirée : il est recalculé.
+                    int slot = (c * _typeCount) + (int)robot.Type;
+                    byte verdict = robot.Flies ? Unknown : verdicts[slot];
+                    Vector3 candidate = points[c];
+                    if (verdict == Unknown)
+                    {
+                        verdict = Judge(robot, points[c], height, out candidate);
+                        verdicts[slot] = robot.Flies ? Unknown : verdict;
+                    }
+
+                    if (verdict >= wanted)
+                    {
+                        position = candidate;
+                        return true;
+                    }
+
+                    if (verdict == VisibleFarEnough && !hasFallback)
+                    {
+                        fallback = candidate;
+                        hasFallback = true;
+                    }
+                }
+
+                position = default;
+                return false;
+            }
+
+            private bool Overlaps(RobotConfig robot, Vector3 point)
+            {
+                for (int i = _firstPlaced; i < _placed.Count; i++)
+                {
+                    float apart = robot.BodyRadiusMeters + _config.Robots[_placed[i].Type].BodyRadiusMeters;
+                    if (HorizontalDistance(point, _placed[i].Position) < apart)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            private byte Judge(RobotConfig robot, Vector3 point, float height, out Vector3 position)
+            {
+                position = point;
+                SpawnConfig spawn = _config.Spawn;
+                for (int i = 0; i < _cameras.Count; i++)
+                {
+                    if (HorizontalDistance(point, _cameras[i]) < spawn.SpawnMinDistanceMeters)
+                    {
+                        return Invalid;
+                    }
+                }
+
+                if (!_geometry.IsWalkable(point))
+                {
+                    return Invalid;
+                }
+
+                Vector3 muzzle = point + new Vector3(0f, robot.MuzzleHeightMeters, 0f);
+                Vector3 top = point + new Vector3(0f, robot.BodyHeightMeters, 0f);
+                if (robot.Flies)
+                {
+                    // Corps centré sur la position de vol (ADR 0001) : hauteur tirée, sinon bas de l'intervalle.
+                    float half = robot.BodyHeightMeters / 2f;
+                    float low = robot.FlightHeightMeters!.Min;
+                    if (!IsFlightClear(point, height, half))
+                    {
+                        if (!IsFlightClear(point, low, half))
+                        {
+                            return Invalid;
+                        }
+
+                        height = low;
+                    }
+
+                    position = point + new Vector3(0f, height, 0f);
+                    muzzle = position;
+                    top = position + new Vector3(0f, half, 0f);
+                }
+
+                byte verdict = Hidden;
+                for (int i = 0; i < _cameras.Count; i++)
+                {
+                    if (!_geometry.IsLineClear(muzzle, _cameras[i]) && !_geometry.IsLineClear(top, _cameras[i]))
+                    {
+                        continue;
+                    }
+
+                    if (HorizontalDistance(point, _cameras[i]) <= spawn.SpawnMinDistanceIfVisibleMeters)
+                    {
+                        return Invalid;
+                    }
+
+                    verdict = VisibleFarEnough;
+                }
+
+                return verdict;
+            }
+
+            private bool IsFlightClear(Vector3 point, float height, float halfBody)
+            {
+                float bottom = height - halfBody;
+                float top = height + halfBody;
+                if (_geometry.IsOccupied(point + new Vector3(0f, bottom, 0f))
+                    || _geometry.IsOccupied(point + new Vector3(0f, height, 0f))
+                    || _geometry.IsOccupied(point + new Vector3(0f, top, 0f)))
+                {
+                    return false;
+                }
+
+                // Colonne du sol au sommet du corps. Le premier échantillon est un côté de case
+                // au-dessus du sol : le sol lui-même est une surface pleine dans la grille réelle.
+                float step = _geometry.NavCellSize / 2f;
+                for (float y = _geometry.NavCellSize; y < top; y += step)
+                {
+                    if (_geometry.IsOccupied(point + new Vector3(0f, y, 0f)))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
         }
     }
 }

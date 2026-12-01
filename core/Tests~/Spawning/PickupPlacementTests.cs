@@ -36,11 +36,11 @@ namespace Game.Core.Tests.Spawning
 
             Assert.False(TryFind(out _));
 
-            SpawnQuery query = Assert.Single(_geometry.Queries);
-            Assert.Equal(Player, query.Around);
-            Assert.Equal(min, query.MinDistance);
-            Assert.Equal(max, query.MaxDistance);
-            Assert.False(query.PreferOutOfSight);
+            // Première recherche à partir d'une distance tirée dans l'intervalle, puis repli sur le minimum.
+            Assert.Equal(2, _geometry.Queries.Count);
+            Assert.InRange(_geometry.Queries[0].MinDistance, min, max);
+            Assert.Equal(min, _geometry.Queries[1].MinDistance);
+            Assert.All(_geometry.Queries, query => Assert.Equal((Player, max, false, 8), (query.Around, query.MaxDistance, query.PreferOutOfSight, query.MaxResults)));
             Assert.Equal(area > 100f, PickupPlacement.IsOutdoor(Pickups, area));
         }
 
@@ -101,7 +101,6 @@ namespace Game.Core.Tests.Spawning
             state.SetReserve(WeaponId.AssaultRifle, 44);
 
             Assert.True(state.IsAlive);
-            Assert.Equal(1, state.Level);
             Assert.Equal(44, state.GetReserve(WeaponId.AssaultRifle));
             Assert.Equal(0, state.GetReserve(WeaponId.SniperRifle));
             Assert.True(state.Carries(WeaponId.AssaultRifle));

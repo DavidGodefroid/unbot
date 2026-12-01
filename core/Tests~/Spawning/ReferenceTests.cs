@@ -48,38 +48,133 @@ namespace Game.Core.Tests.Spawning
             Assert.Equal(crate, encounter.Pickups.Count == 0 ? "-" : BalanceNode.JsonName(encounter.Pickups[0].Weapon!.Value));
         }
 
+        private static List<EncounterRobot> ComposeFor(FakeWorldGeometry world, SeededRandom random)
+        {
+            var robots = new List<EncounterRobot>();
+            GroupComposer.Compose(Config, SpawnBudget.TierFor(Config.Spawn, world.PlayableArea), 12, 4, 3, false, random, robots);
+            return robots;
+        }
+
+        /// <summary>Vérifie chaque règle de placement envers chaque caméra, sans passer par le placeur.</summary>
+        private static void AssertRules(FakeWorldGeometry world, List<RobotPlacement> placed, Vector3[] cameras, ulong seed)
+        {
+            foreach (RobotPlacement robot in placed)
+            {
+                RobotConfig type = Config.Robots[robot.Type];
+                var ground = new Vector3(robot.Position.X, 0f, robot.Position.Z);
+                Vector3 muzzle = type.Flies ? robot.Position : ground + new Vector3(0f, type.MuzzleHeightMeters, 0f);
+                Vector3 top = type.Flies ? robot.Position + new Vector3(0f, type.BodyHeightMeters / 2f, 0f) : ground + new Vector3(0f, type.BodyHeightMeters, 0f);
+                Assert.True(world.IsWalkable(ground));
+                Assert.InRange(robot.Position.Y, type.Flies ? 1.5f : 0f, type.Flies ? 2.5f : 0f);
+                Assert.DoesNotContain(placed, other => other.RobotId != robot.RobotId && other.Position.X == robot.Position.X && other.Position.Z == robot.Position.Z);
+                foreach (Vector3 camera in cameras)
+                {
+                    float distance = Vector3.Distance(ground, new Vector3(camera.X, 0f, camera.Z));
+                    bool visible = world.IsLineClear(muzzle, camera) || world.IsLineClear(top, camera);
+                    Assert.True(distance >= 3f, $"graine {seed} : robot à {distance} m");
+                    Assert.True(distance > 4f || !visible, $"graine {seed} : robot visible à {distance} m");
+                }
+            }
+        }
+
         [Theory]
         [InlineData(false, 2)] // salon : un point caché derrière la bibliothèque, un visible à plus de 4 m
         [InlineData(true, 12)] // rue : tout le groupe trouve une place
         public void Robots_placed_in_a_fake_world_respect_every_rule(bool street, int minPlaced)
         {
             FakeWorldGeometry world = street ? FakeWorldGeometry.Street() : FakeWorldGeometry.LivingRoom();
-            Vector3 camera = world.PlayerPosition;
+            Vector3[] cameras = { world.PlayerPosition };
             for (ulong seed = 0; seed < 20; seed++)
             {
                 var random = new SeededRandom(seed);
-                var robots = new List<EncounterRobot>();
-                GroupComposer.Compose(Config, SpawnBudget.TierFor(Config.Spawn, world.PlayableArea), 12, 4, 3, false, random, robots);
+                List<EncounterRobot> robots = ComposeFor(world, random);
                 var placed = new List<RobotPlacement>();
                 var unplaced = new List<EncounterRobot>();
 
-                SpawnPlacer.Place(Config, robots, camera, world, random, placed, unplaced);
+                SpawnPlacer.Place(Config, robots, cameras, world, random, placed, unplaced);
 
                 Assert.Equal(robots.Count, placed.Count + unplaced.Count);
                 Assert.True(placed.Count >= Math.Min(minPlaced, robots.Count), $"graine {seed} : {placed.Count} placés sur {robots.Count}");
-                foreach (RobotPlacement robot in placed)
+                AssertRules(world, placed, cameras, seed);
+            }
+        }
+
+        [Fact]
+        public void In_the_street_a_teammate_counts_as_much_as_the_host()
+        {
+            FakeWorldGeometry street = FakeWorldGeometry.Street();
+            var mate = new Vector3(3f, 1.6f, -6f);
+            Vector3[] hostOnly = { street.PlayerPosition };
+            Vector3[] both = { street.PlayerPosition, mate };
+            int tooCloseWithoutMate = 0;
+            for (ulong seed = 0; seed < 20; seed++)
+            {
+                var alone = new List<RobotPlacement>();
+                var random = new SeededRandom(seed);
+                SpawnPlacer.Place(Config, ComposeFor(street, random), hostOnly, street, random, alone, new List<EncounterRobot>());
+                tooCloseWithoutMate += alone.Count(r => Vector3.Distance(new Vector3(r.Position.X, 0f, r.Position.Z), new Vector3(mate.X, 0f, mate.Z)) < 3f);
+
+                var placed = new List<RobotPlacement>();
+                random = new SeededRandom(seed);
+                SpawnPlacer.Place(Config, ComposeFor(street, random), both, street, random, placed, new List<EncounterRobot>());
+
+                Assert.NotEmpty(placed);
+                AssertRules(street, placed, both, seed);
+            }
+
+            // Sans le coéquipier dans la liste, des robots tombaient à moins de 3 m de lui : le test mord.
+            Assert.True(tooCloseWithoutMate > 0);
+        }
+
+        [Fact]
+        public void A_scout_never_spawns_above_or_inside_a_low_ceiling()
+        {
+            // Dalle entre 2,2 et 2,4 m sur tout le salon : l'intervalle de vol (1,5 à 2,5 m) la traverse.
+            FakeWorldGeometry room = FakeWorldGeometry.LivingRoom();
+            room.AddBox(new Vector3(-2.4f, 2.2f, -2.6f), new Vector3(2.4f, 2.4f, 2.6f));
+            Vector3[] cameras = { room.PlayerPosition };
+            int scouts = 0;
+            for (ulong seed = 0; seed < 200; seed++)
+            {
+                List<EncounterRobot> robots = Enumerable.Range(1, 3).Select(i => new EncounterRobot { RobotId = (uint)i, Type = RobotType.Scout }).ToList();
+                var placed = new List<RobotPlacement>();
+
+                SpawnPlacer.Place(Config, robots, cameras, room, new SeededRandom(seed), placed, new List<EncounterRobot>());
+
+                scouts += placed.Count;
+                AssertRules(room, placed, cameras, seed);
+                Assert.All(placed, scout => Assert.True(scout.Position.Y + 0.2f < 2.2f, $"graine {seed} : Éclaireur à {scout.Position.Y} m"));
+            }
+
+            Assert.True(scouts >= 200, $"{scouts} Éclaireurs placés");
+        }
+
+        [Fact]
+        public void Search_cost_is_bounded_and_the_living_room_places_as_many_robots_as_before()
+        {
+            // Mesuré sur 20 graines, appels du placeur à IsLineClear par groupe :
+            // rue 9 351 en moyenne avant la borne (tous les points, sans limite de distance), 1 546 après (1 887 au plus) ;
+            // salon 111 avant, 98 après, et 40 robots placés sur 106 dans les deux cas.
+            int placedInLivingRoom = 0;
+            for (ulong seed = 0; seed < 20; seed++)
+            {
+                foreach (bool isStreet in new[] { false, true })
                 {
-                    RobotConfig type = Config.Robots[robot.Type];
-                    var ground = new Vector3(robot.Position.X, 0f, robot.Position.Z);
-                    float distance = Vector3.Distance(ground, new Vector3(camera.X, 0f, camera.Z));
-                    float probe = type.Flies ? robot.Position.Y : type.MuzzleHeightMeters;
-                    Assert.True(world.IsWalkable(ground));
-                    Assert.True(distance >= 3f, $"graine {seed} : robot à {distance} m");
-                    Assert.True(distance > 4f || !world.IsLineClear(ground + new Vector3(0f, probe, 0f), camera), $"graine {seed} : robot visible à {distance} m");
-                    Assert.InRange(robot.Position.Y, type.Flies ? 1.5f : 0f, type.Flies ? 2.5f : 0f);
-                    Assert.DoesNotContain(placed, other => other.RobotId != robot.RobotId && other.Position.X == robot.Position.X && other.Position.Z == robot.Position.Z);
+                    FakeWorldGeometry world = isStreet ? FakeWorldGeometry.Street() : FakeWorldGeometry.LivingRoom();
+                    var counting = new CountingGeometry(world);
+                    var random = new SeededRandom(seed);
+                    var placed = new List<RobotPlacement>();
+
+                    SpawnPlacer.Place(Config, ComposeFor(world, random), new[] { world.PlayerPosition }, counting, random, placed, new List<EncounterRobot>());
+
+                    Assert.InRange(counting.Queries.Count, 1, 2);
+                    Assert.All(counting.Queries, query => Assert.Equal((12f, 256), (query.MaxDistance, query.MaxResults)));
+                    Assert.True(counting.LineClearCalls <= 2500, $"graine {seed} : {counting.LineClearCalls} appels");
+                    placedInLivingRoom += isStreet ? 0 : placed.Count;
                 }
             }
+
+            Assert.Equal(40, placedInLivingRoom);
         }
 
         [Fact]
@@ -87,13 +182,22 @@ namespace Game.Core.Tests.Spawning
         {
             FakeWorldGeometry room = FakeWorldGeometry.LivingRoom();
             var scratch = new List<Vector3>();
+            float nearest = float.MaxValue;
+            float farthest = 0f;
             for (ulong seed = 0; seed < 50; seed++)
             {
                 Assert.True(PickupPlacement.TryFindPoint(Config.Pickups, room.PlayerPosition, room, new SeededRandom(seed), scratch, out Vector3 point));
                 Assert.True(room.IsWalkable(point));
                 Assert.Equal(0f, point.Y);
-                Assert.InRange(Vector3.Distance(point, new Vector3(room.PlayerPosition.X, 0f, room.PlayerPosition.Z)), 3f, 8f);
+                float distance = Vector3.Distance(point, new Vector3(room.PlayerPosition.X, 0f, room.PlayerPosition.Z));
+                Assert.InRange(distance, 3f, 8f);
+                nearest = Math.Min(nearest, distance);
+                farthest = Math.Max(farthest, distance);
             }
+
+            // La distance de départ est tirée dans l'intervalle : la pièce sert jusqu'au fond (4,6 m au plus ici),
+            // pas seulement l'anneau des points les plus proches.
+            Assert.True(nearest < 3.3f && farthest > 4f, $"de {nearest} à {farthest} m");
         }
 
         [Fact]
@@ -132,7 +236,7 @@ namespace Game.Core.Tests.Spawning
             }
 
             Assert.Empty(events);
-            Assert.Single(geometry.Queries);
+            Assert.Equal(2, geometry.Queries.Count);
 
             director.Tick(0.5f, players, geometry, random, events);
             Assert.Equal(PickupType.Medkit, Assert.Single(events).Type);

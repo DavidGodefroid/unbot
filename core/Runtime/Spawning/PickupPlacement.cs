@@ -19,8 +19,6 @@ namespace Game.Core.Spawning
 
         public int Health { get; set; }
 
-        public int Level { get; set; } = 1;
-
         /// <summary>Position de la caméra ; seules X et Z comptent pour les distances.</summary>
         public Vector3 Position { get; set; }
 
@@ -59,10 +57,17 @@ namespace Game.Core.Spawning
     /// sol détecté, à 3–8 m du joueur en intérieur, 15–50 m en extérieur, jamais au-delà de 50 m.
     /// Les distances sont horizontales.
     /// </summary>
+    /// <remarks>
+    /// Pour que tout l'intervalle serve, une distance de départ est tirée uniformément dans
+    /// [min, max) par un <see cref="IRandom.NextFloat"/>, toujours tiré ; la géométrie rend les points
+    /// les plus proches à partir de cette distance. S'il n'y en a aucun de valide, la recherche
+    /// repart de la distance minimale. Les candidats sont revérifiés (case praticable, distance dans
+    /// l'intervalle) ; s'il en reste, un <see cref="IRandom.NextInt"/> choisit parmi eux.
+    /// </remarks>
     public static class PickupPlacement
     {
-        // Candidats demandés à la géométrie : marge technique, pas un réglage de jeu.
-        private const int MaxCandidates = 8;
+        /// <summary>Candidats demandés à la géométrie par recherche : borne technique, pas un réglage de jeu.</summary>
+        public const int DefaultMaxCandidates = 8;
 
         /// <summary>Extérieur : surface jouable strictement supérieure au seuil (ADR 0001, point 11).</summary>
         public static bool IsOutdoor(PickupsConfig pickups, float playableAreaSquareMeters)
@@ -71,19 +76,22 @@ namespace Game.Core.Spawning
             return playableAreaSquareMeters > pickups.OutdoorMinPlayableAreaSquareMeters;
         }
 
-        /// <summary>
-        /// Cherche un point autour de <paramref name="around"/>. Les candidats de la géométrie sont
-        /// revérifiés (case praticable, distance dans l'intervalle) ; s'il en reste, un
-        /// <see cref="IRandom.NextInt"/> choisit parmi eux, sinon rien n'est tiré et la méthode rend faux.
-        /// </summary>
+        /// <summary>Cherche un point autour de <paramref name="around"/> ; rend faux s'il n'y en a aucun de valide.</summary>
         /// <param name="pickups">Réglages des objets.</param>
         /// <param name="around">Position du joueur.</param>
         /// <param name="geometry">Géométrie du monde réel.</param>
         /// <param name="random">Hasard de la simulation.</param>
         /// <param name="scratch">Liste de travail réutilisée par l'appelant, vidée ici.</param>
         /// <param name="point">Point retenu, si la méthode rend vrai.</param>
+        /// <param name="maxCandidates">Points demandés à la géométrie par recherche.</param>
         public static bool TryFindPoint(
-            PickupsConfig pickups, Vector3 around, IWorldGeometry geometry, IRandom random, List<Vector3> scratch, out Vector3 point)
+            PickupsConfig pickups,
+            Vector3 around,
+            IWorldGeometry geometry,
+            IRandom random,
+            List<Vector3> scratch,
+            out Vector3 point,
+            int maxCandidates = DefaultMaxCandidates)
         {
             _ = pickups ?? throw new ArgumentNullException(nameof(pickups));
             _ = geometry ?? throw new ArgumentNullException(nameof(geometry));
@@ -92,23 +100,35 @@ namespace Game.Core.Spawning
 
             FloatRange range = IsOutdoor(pickups, geometry.PlayableArea) ? pickups.OutdoorDistanceMeters : pickups.IndoorDistanceMeters;
             float max = Math.Min(range.Max, pickups.MaxDistanceMeters);
-            scratch.Clear();
-            geometry.FindSpawnPoints(new SpawnQuery(around, range.Min, max, 0f, preferOutOfSight: false, MaxCandidates), scratch);
+            float from = range.Min + (random.NextFloat() * (max - range.Min));
+            int valid = Collect(around, from, range.Min, max, geometry, scratch, maxCandidates);
+            if (valid == 0 && from > range.Min)
+            {
+                valid = Collect(around, range.Min, range.Min, max, geometry, scratch, maxCandidates);
+            }
 
+            point = valid == 0 ? default : scratch[random.NextInt(0, valid)];
+            return valid > 0;
+        }
+
+        /// <summary>Met en tête de <paramref name="scratch"/> les points valides et rend leur nombre.</summary>
+        private static int Collect(Vector3 around, float from, float min, float max, IWorldGeometry geometry, List<Vector3> scratch, int maxCandidates)
+        {
+            scratch.Clear();
+            geometry.FindSpawnPoints(new SpawnQuery(around, from, max, 0f, preferOutOfSight: false, maxCandidates), scratch);
             int valid = 0;
             for (int i = 0; i < scratch.Count; i++)
             {
                 float dx = scratch[i].X - around.X;
                 float dz = scratch[i].Z - around.Z;
                 float distance = MathF.Sqrt((dx * dx) + (dz * dz));
-                if (distance >= range.Min && distance <= max && geometry.IsWalkable(scratch[i]))
+                if (distance >= min && distance <= max && geometry.IsWalkable(scratch[i]))
                 {
                     scratch[valid++] = scratch[i];
                 }
             }
 
-            point = valid == 0 ? default : scratch[random.NextInt(0, valid)];
-            return valid > 0;
+            return valid;
         }
     }
 }

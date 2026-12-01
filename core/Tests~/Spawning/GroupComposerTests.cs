@@ -107,6 +107,19 @@ namespace Game.Core.Tests.Spawning
             Assert.Equal(RobotType.Scout, Assert.Single(robots).Type);
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-3)]
+        public void A_level_below_one_is_rejected_instead_of_giving_an_empty_group(int level)
+        {
+            var robots = new List<EncounterRobot>();
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => GroupComposer.Compose(Config, Config.Spawn.AreaTiers[1], 6, level, 1, false, new TestRandom(1), robots));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => EncounterGenerator.Generate(Config, 1, 50f, 1, level, 0, 1, new[] { WeaponId.Pistol }, new TestRandom(1)));
+            Assert.Empty(robots);
+        }
+
         [Fact]
         public void Null_arguments_are_rejected()
         {
