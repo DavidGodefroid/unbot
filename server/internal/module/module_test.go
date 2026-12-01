@@ -115,7 +115,7 @@ func TestInitRegistersRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.reg.rpcs) != 3 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
+	if len(f.reg.rpcs) != 5 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
 		t.Errorf("%d RPC enregistrés, journal %q", len(f.reg.rpcs), f.logger.lines)
 	}
 
@@ -130,7 +130,8 @@ func TestInitRegistersRPCs(t *testing.T) {
 		t.Errorf("objet de profil %+v : attendu illisible et non modifiable par les clients", stored)
 	}
 
-	for id, payload := range map[string]string{"rpc_get_profile": `{}`, "rpc_enter_cell": `{"cell":"891f1d48a37ffff"}`, "rpc_request_encounter": `{"playable_area_m2":12,"device_tier":"A"}`} {
+	for id, payload := range map[string]string{"rpc_get_profile": `{}`, "rpc_enter_cell": `{"cell":"891f1d48a37ffff"}`, "rpc_request_encounter": `{"playable_area_m2":12,"device_tier":"A"}`,
+		"rpc_complete_encounter": `{"encounter_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","duration_ms":1,"shots_fired":1}`, "rpc_get_leaderboard": `{"kind":"WEEKLY"}`} {
 		if body, err := f.call(t, id, "", payload); err != nil || !strings.Contains(body, `"code":"UNAUTHENTICATED"`) {
 			t.Errorf("%s sans session : %s, %v", id, body, err)
 		}
@@ -148,6 +149,22 @@ func TestInitRegistersRPCs(t *testing.T) {
 	if body, err := f.call(t, "rpc_request_encounter", userID, `{"playable_area_m2":12,"device_tier":"A"}`); err == nil || body != "" ||
 		!f.logger.contains("ERROR rpc_request_encounter : panne interne : encounter: enregistrement") {
 		t.Errorf("rpc_request_encounter sans base : %s, %v, journal %q", body, err, f.logger.lines)
+	}
+	if body, err := f.call(t, "rpc_complete_encounter", userID, `{"encounter_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","duration_ms":1,"shots_fired":1}`); err == nil || body != "" ||
+		!f.logger.contains("ERROR rpc_complete_encounter : panne interne : encounter: lecture") {
+		t.Errorf("rpc_complete_encounter sans base : %s, %v", body, err)
+	}
+	// Les classements sont créés au chargement et lus par rpc_get_leaderboard.
+	if err := (boards{f.nk}).Submit(context.Background(), userID, 41, 51); err != nil {
+		t.Fatal(err)
+	}
+	want = `{"api_version":"1.0","kind":"BEST_STREAK","entries":[{"rank":1,"user_id":"` + userID + `","display_name":"joueur-` + userID + `","score":51}],` +
+		`"own":{"rank":1,"user_id":"` + userID + `","display_name":"joueur-` + userID + `","score":51},"next_cursor":""}`
+	if body, err := f.call(t, "rpc_get_leaderboard", userID, `{"kind":"BEST_STREAK"}`); err != nil || body != want {
+		t.Errorf("rpc_get_leaderboard : %s, %v\nattendu %s", body, err, want)
+	}
+	if body, err := f.call(t, "rpc_get_leaderboard", userID, `{"kind":"WEEKLY","cursor":"x"}`); err != nil || !strings.Contains(body, `"code":"INVALID_ARGUMENT"`) {
+		t.Errorf("rpc_get_leaderboard avec un curseur invalide : %s, %v", body, err)
 	}
 }
 
@@ -205,6 +222,11 @@ func TestInitFailures(t *testing.T) {
 	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, f.reg, getenv)
 	if err == nil || !strings.Contains(err.Error(), "protection du stockage") || len(f.reg.rpcs) != 0 {
 		t.Errorf("hooks refusés : %v, %d RPC enregistrés malgré tout", err, len(f.reg.rpcs))
+	}
+	f.reg = &fakeRegistrar{rpcs: map[string]RPCFunc{}}
+	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{failBoards: errors.New("refus")}, f.reg, getenv)
+	if err == nil || !strings.Contains(err.Error(), "classement weekly") || len(f.reg.rpcs) != 0 {
+		t.Errorf("classements refusés : %v, %d RPC enregistrés malgré tout", err, len(f.reg.rpcs))
 	}
 }
 

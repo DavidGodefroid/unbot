@@ -18,6 +18,11 @@ type Nakama interface {
 	AccountGetId(ctx context.Context, userID string) (*api.Account, error)
 	StorageRead(ctx context.Context, reads []*runtime.StorageRead) ([]*api.StorageObject, error)
 	StorageWrite(ctx context.Context, writes []*runtime.StorageWrite) ([]*api.StorageObjectAck, error)
+	UsersGetId(ctx context.Context, userIDs, facebookIDs []string) ([]*api.User, error)
+	LeaderboardCreate(ctx context.Context, id string, authoritative bool, sortOrder, operator, resetSchedule string, metadata map[string]any, enableRanks bool) error
+	LeaderboardRecordWrite(ctx context.Context, id, ownerID, username string, score, subscore int64, metadata map[string]any, overrideOperator *int) (*api.LeaderboardRecord, error)
+	LeaderboardRecordDelete(ctx context.Context, id, ownerID string) error
+	LeaderboardRecordsList(ctx context.Context, id string, ownerIDs []string, limit int, cursor string, expiry int64) (records, ownerRecords []*api.LeaderboardRecord, nextCursor, prevCursor string, err error)
 }
 
 // Emplacement du profil dans le stockage Nakama : un objet par joueur.

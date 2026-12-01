@@ -13,6 +13,7 @@ import (
 	"github.com/davidgodefroid/unbot/server/internal/balance"
 	"github.com/davidgodefroid/unbot/server/internal/cell"
 	"github.com/davidgodefroid/unbot/server/internal/encounter"
+	"github.com/davidgodefroid/unbot/server/internal/leaderboard"
 	"github.com/davidgodefroid/unbot/server/internal/profile"
 	"github.com/davidgodefroid/unbot/server/internal/progression"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
@@ -68,9 +69,14 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	if err := registerStorageGuards(reg); err != nil {
 		return fmt.Errorf("module: protection du stockage : %w", err)
 	}
+	// Avant les RPC : une rencontre validée écrit dans les classements.
+	if err := createLeaderboards(ctx, nk, cfg.Progression.Leaderboards.WeeklyResetCronUTC); err != nil {
+		return fmt.Errorf("module: %w", err)
+	}
 	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg)}
 	encounters := &encounter.Service{
-		Store: encounter.SQLStore{DB: db}, Profiles: profiles, Cells: cells,
+		Store: encounter.SQLStore{DB: db}, Profiles: profiles, Cells: cells, Boards: boards{nk},
+		Warn:    func(format string, args ...any) { logger.Warn(format, args...) },
 		Balance: cfg, Table: table, Rules: score.NewRules(cfg), Now: time.Now, Entropy: rand.Reader,
 	}
 	handlers := []struct {
@@ -80,6 +86,8 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		{"rpc_get_profile", profiles.HandleGetProfile},
 		{"rpc_enter_cell", cells.HandleEnterCell},
 		{"rpc_request_encounter", encounters.HandleRequestEncounter},
+		{"rpc_complete_encounter", encounters.HandleCompleteEncounter},
+		{"rpc_get_leaderboard", (&leaderboard.Service{Board: boards{nk}}).HandleGetLeaderboard},
 	}
 	for _, h := range handlers {
 		if err := reg.RegisterRpc(h.id, wrap(h.id, h.handler)); err != nil {
