@@ -196,7 +196,8 @@ check_client() {
       >"$TMP/unityeditor" || rc=$?
     [ "$rc" -le 1 ] || fail "grep a échoué (code $rc) en parcourant $game."
     while IFS= read -r -d '' file; do
-      case "$file" in */Editor/*) continue ;; esac
+      # Tests/EditMode/ : assemblies de tests limitées à l'éditeur par leur asmdef.
+      case "$file" in */Editor/* | */Tests/EditMode/*) continue ;; esac
       rc=0
       grep -qE '^[[:space:]]*#[[:space:]]*(if|elif)[[:space:]].*UNITY_EDITOR' "$file" || rc=$?
       [ "$rc" -le 1 ] || fail "grep a échoué (code $rc) sur $file."

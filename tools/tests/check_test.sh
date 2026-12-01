@@ -181,6 +181,8 @@ rm "$F/balance/extra.JSON"
 # --- client -----------------------------------------------------------------------------
 mkdir -p "$F/client/Assets/Game/AR/Editor"
 echo 'using UnityEditor;' >"$F/client/Assets/Game/AR/Editor/Menu.cs"
+mkdir -p "$F/client/Assets/Game/AR/Tests/EditMode"
+echo 'using UnityEditor;' >"$F/client/Assets/Game/AR/Tests/EditMode/GridTests.cs"
 printf '#if UNITY_EDITOR\nusing UnityEditor;\n#endif\n' >"$F/client/Assets/Game/AR/Guarded.cs"
 CASE="client valide" expect 0 'NON VÉRIFIÉ ICI' client
 echo 'using UnityEditor;' >"$F/client/Assets/Game/AR/Grid.cs"
