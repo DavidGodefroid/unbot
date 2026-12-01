@@ -1,0 +1,16 @@
+{
+  "xp_per_point": 1.0,
+  "xp_per_level_factor": 300,
+  "max_level": 30,
+  "leaderboards": {
+    "weekly_reset_cron_utc": "0 0 * * 1"
+  },
+  "plausibility": {
+    "encounter_ttl_minutes": 60,
+    "max_requests_per_hour": 30,
+    "failures_before_exclusion": 3,
+    "failure_window_hours": 24,
+    "cell_retention_hours": 24,
+    "cell_state_retention_days": 7
+  }
+}

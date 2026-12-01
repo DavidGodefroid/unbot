@@ -1,0 +1,803 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unbot.dev/balance/schema/robots.schema.json",
+  "title": "Robots et règles d'IA",
+  "description": "Contrat : docs/spec.md, section 2 et annexe A. On peut ajouter des champs, pas en retirer ni en renommer sans ADR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "attack_tokens",
+    "interrupt",
+    "max_engage_distance_m",
+    "arrival",
+    "cover",
+    "aim_line_lost_s",
+    "reposition",
+    "destroyed_duration_s",
+    "target_switch_min_s",
+    "robots"
+  ],
+  "properties": {
+    "attack_tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "default",
+        "high_threat",
+        "high_threat_min_level"
+      ],
+      "properties": {
+        "default": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "high_threat": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "high_threat_min_level": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "interrupt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "health_fraction",
+        "duration_s"
+      ],
+      "properties": {
+        "health_fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "duration_s": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "max_engage_distance_m": {
+      "type": "number",
+      "minimum": 0
+    },
+    "arrival": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "duration_s",
+        "invulnerable_s"
+      ],
+      "properties": {
+        "duration_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "invulnerable_s": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "cover": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "search_radius_m",
+        "sidestep_m",
+        "probe_height_m"
+      ],
+      "properties": {
+        "search_radius_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sidestep_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "probe_height_m": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "aim_line_lost_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "reposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_distance_m",
+        "flank_after_s"
+      ],
+      "properties": {
+        "min_distance_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "flank_after_s": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "destroyed_duration_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "target_switch_min_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "robots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "SCOUT",
+        "SOLDIER",
+        "BRUTE",
+        "MARKSMAN"
+      ],
+      "properties": {
+        "SCOUT": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "health",
+            "weapon",
+            "damage_per_shot",
+            "shots_per_burst",
+            "weapon_range_m",
+            "aim_time_s",
+            "points",
+            "speed_mps",
+            "flies",
+            "flight_height_m",
+            "combat_distance_m",
+            "prefers_farthest",
+            "shot_cooldown_s",
+            "spawn_cost",
+            "min_player_level",
+            "min_threat_override",
+            "uses_cover",
+            "interruptible",
+            "repositions",
+            "relocate_after_shots"
+          ],
+          "properties": {
+            "health": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "weapon": {
+              "enum": [
+                "PISTOL",
+                "ASSAULT_RIFLE",
+                "SHOTGUN",
+                "SNIPER_RIFLE"
+              ]
+            },
+            "damage_per_shot": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "shots_per_burst": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "weapon_range_m": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                }
+              ]
+            },
+            "aim_time_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "points": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "speed_mps": {
+              "type": "number",
+              "minimum": 0
+            },
+            "flies": {
+              "type": "boolean"
+            },
+            "flight_height_m": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "min",
+                    "max"
+                  ],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                }
+              ]
+            },
+            "combat_distance_m": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min",
+                "max"
+              ],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "prefers_farthest": {
+              "type": "boolean"
+            },
+            "shot_cooldown_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "spawn_cost": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_player_level": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_threat_override": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "uses_cover": {
+              "type": "boolean"
+            },
+            "interruptible": {
+              "type": "boolean"
+            },
+            "repositions": {
+              "type": "boolean"
+            },
+            "relocate_after_shots": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            }
+          }
+        },
+        "SOLDIER": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "health",
+            "weapon",
+            "damage_per_shot",
+            "shots_per_burst",
+            "weapon_range_m",
+            "aim_time_s",
+            "points",
+            "speed_mps",
+            "flies",
+            "flight_height_m",
+            "combat_distance_m",
+            "prefers_farthest",
+            "shot_cooldown_s",
+            "spawn_cost",
+            "min_player_level",
+            "min_threat_override",
+            "uses_cover",
+            "interruptible",
+            "repositions",
+            "relocate_after_shots"
+          ],
+          "properties": {
+            "health": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "weapon": {
+              "enum": [
+                "PISTOL",
+                "ASSAULT_RIFLE",
+                "SHOTGUN",
+                "SNIPER_RIFLE"
+              ]
+            },
+            "damage_per_shot": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "shots_per_burst": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "weapon_range_m": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                }
+              ]
+            },
+            "aim_time_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "points": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "speed_mps": {
+              "type": "number",
+              "minimum": 0
+            },
+            "flies": {
+              "type": "boolean"
+            },
+            "flight_height_m": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "min",
+                    "max"
+                  ],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                }
+              ]
+            },
+            "combat_distance_m": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min",
+                "max"
+              ],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "prefers_farthest": {
+              "type": "boolean"
+            },
+            "shot_cooldown_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "spawn_cost": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_player_level": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_threat_override": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "uses_cover": {
+              "type": "boolean"
+            },
+            "interruptible": {
+              "type": "boolean"
+            },
+            "repositions": {
+              "type": "boolean"
+            },
+            "relocate_after_shots": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            }
+          }
+        },
+        "BRUTE": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "health",
+            "weapon",
+            "damage_per_shot",
+            "shots_per_burst",
+            "weapon_range_m",
+            "aim_time_s",
+            "points",
+            "speed_mps",
+            "flies",
+            "flight_height_m",
+            "combat_distance_m",
+            "prefers_farthest",
+            "shot_cooldown_s",
+            "spawn_cost",
+            "min_player_level",
+            "min_threat_override",
+            "uses_cover",
+            "interruptible",
+            "repositions",
+            "relocate_after_shots"
+          ],
+          "properties": {
+            "health": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "weapon": {
+              "enum": [
+                "PISTOL",
+                "ASSAULT_RIFLE",
+                "SHOTGUN",
+                "SNIPER_RIFLE"
+              ]
+            },
+            "damage_per_shot": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "shots_per_burst": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "weapon_range_m": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                }
+              ]
+            },
+            "aim_time_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "points": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "speed_mps": {
+              "type": "number",
+              "minimum": 0
+            },
+            "flies": {
+              "type": "boolean"
+            },
+            "flight_height_m": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "min",
+                    "max"
+                  ],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                }
+              ]
+            },
+            "combat_distance_m": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min",
+                "max"
+              ],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "prefers_farthest": {
+              "type": "boolean"
+            },
+            "shot_cooldown_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "spawn_cost": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_player_level": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_threat_override": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "uses_cover": {
+              "type": "boolean"
+            },
+            "interruptible": {
+              "type": "boolean"
+            },
+            "repositions": {
+              "type": "boolean"
+            },
+            "relocate_after_shots": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            }
+          }
+        },
+        "MARKSMAN": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "health",
+            "weapon",
+            "damage_per_shot",
+            "shots_per_burst",
+            "weapon_range_m",
+            "aim_time_s",
+            "points",
+            "speed_mps",
+            "flies",
+            "flight_height_m",
+            "combat_distance_m",
+            "prefers_farthest",
+            "shot_cooldown_s",
+            "spawn_cost",
+            "min_player_level",
+            "min_threat_override",
+            "uses_cover",
+            "interruptible",
+            "repositions",
+            "relocate_after_shots"
+          ],
+          "properties": {
+            "health": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "weapon": {
+              "enum": [
+                "PISTOL",
+                "ASSAULT_RIFLE",
+                "SHOTGUN",
+                "SNIPER_RIFLE"
+              ]
+            },
+            "damage_per_shot": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "shots_per_burst": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "weapon_range_m": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                }
+              ]
+            },
+            "aim_time_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "points": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "speed_mps": {
+              "type": "number",
+              "minimum": 0
+            },
+            "flies": {
+              "type": "boolean"
+            },
+            "flight_height_m": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "min",
+                    "max"
+                  ],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                }
+              ]
+            },
+            "combat_distance_m": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min",
+                "max"
+              ],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "prefers_farthest": {
+              "type": "boolean"
+            },
+            "shot_cooldown_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "spawn_cost": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_player_level": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_threat_override": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "uses_cover": {
+              "type": "boolean"
+            },
+            "interruptible": {
+              "type": "boolean"
+            },
+            "repositions": {
+              "type": "boolean"
+            },
+            "relocate_after_shots": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

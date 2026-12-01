@@ -1,0 +1,24 @@
+{
+  "max_health": 100,
+  "regen": {
+    "delay_s": 4.0,
+    "rate_per_s": 5.0,
+    "cap": 50
+  },
+  "solo_recovery_s": 60.0,
+  "downed_duration_s": 45.0,
+  "revive": {
+    "hold_s": 3.0,
+    "radius_m": 2.0
+  },
+  "streak": {
+    "bonus_per_kill": 0.1,
+    "max_multiplier": 3.0
+  },
+  "assist_bonus": 0.3,
+  "squad": {
+    "min_players": 2,
+    "max_players": 4,
+    "radius_m": 15.0
+  }
+}

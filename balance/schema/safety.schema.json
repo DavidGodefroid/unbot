@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unbot.dev/balance/schema/safety.schema.json",
+  "title": "Garde-fous de sécurité",
+  "description": "Contrat : docs/spec.md, section 2 et annexe A. On peut ajouter des champs, pas en retirer ni en renommer sans ADR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "speed_pause",
+    "break_reminder_minutes",
+    "speaker_volume_factor",
+    "max_robots_on_screen"
+  ],
+  "properties": {
+    "speed_pause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "speed_kmh",
+        "duration_s"
+      ],
+      "properties": {
+        "speed_kmh": {
+          "type": "number",
+          "minimum": 0
+        },
+        "duration_s": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "break_reminder_minutes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "speaker_volume_factor": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "max_robots_on_screen": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

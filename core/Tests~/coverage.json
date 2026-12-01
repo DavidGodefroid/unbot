@@ -1,0 +1,283 @@
+{
+  "Game.Core.dll": {
+    "/home/user/unbot/core/Runtime/Contracts/Backend.cs": {
+      "Game.Core.Contracts.BackendResult`1": {
+        "System.Boolean Game.Core.Contracts.BackendResult`1::get_IsSuccess()": {
+          "Lines": {
+            "49": 2
+          },
+          "Branches": [
+            {
+              "Line": 49,
+              "Offset": 6,
+              "EndOffset": 8,
+              "Path": 0,
+              "Ordinal": 0,
+              "Hits": 1,
+              "IsReachable": true
+            },
+            {
+              "Line": 49,
+              "Offset": 6,
+              "EndOffset": 24,
+              "Path": 1,
+              "Ordinal": 1,
+              "Hits": 1,
+              "IsReachable": true
+            }
+          ]
+        },
+        "Game.Core.Contracts.BackendResult`1<T> Game.Core.Contracts.BackendResult`1::Success(T)": {
+          "Lines": {
+            "53": 2,
+            "54": 2,
+            "55": 1
+          },
+          "Branches": [
+            {
+              "Line": 54,
+              "Offset": 8,
+              "EndOffset": 10,
+              "Path": 0,
+              "Ordinal": 0,
+              "Hits": 1,
+              "IsReachable": true
+            },
+            {
+              "Line": 54,
+              "Offset": 8,
+              "EndOffset": 22,
+              "Path": 1,
+              "Ordinal": 1,
+              "Hits": 1,
+              "IsReachable": true
+            }
+          ]
+        },
+        "Game.Core.Contracts.BackendResult`1<T> Game.Core.Contracts.BackendResult`1::Failure(Game.Core.Contracts.BackendErrorCode,System.String)": {
+          "Lines": {
+            "58": 2,
+            "59": 2,
+            "60": 1,
+            "61": 1,
+            "64": 1,
+            "65": 1
+          },
+          "Branches": [
+            {
+              "Line": 59,
+              "Offset": 7,
+              "EndOffset": 9,
+              "Path": 0,
+              "Ordinal": 0,
+              "Hits": 1,
+              "IsReachable": true
+            },
+            {
+              "Line": 59,
+              "Offset": 7,
+              "EndOffset": 26,
+              "Path": 1,
+              "Ordinal": 1,
+              "Hits": 1,
+              "IsReachable": true
+            }
+          ]
+        },
+        "System.Void Game.Core.Contracts.BackendResult`1::.ctor(T,Game.Core.Contracts.BackendErrorCode,System.String)": {
+          "Lines": {
+            "37": 2,
+            "38": 2,
+            "39": 2,
+            "40": 2,
+            "41": 2
+          },
+          "Branches": []
+        }
+      }
+    },
+    "/home/user/unbot/core/Runtime/Contracts/Geometry.cs": {
+      "Game.Core.Contracts.Pose": {
+        "System.Numerics.Vector3 Game.Core.Contracts.Pose::get_Forward()": {
+          "Lines": {
+            "20": 1
+          },
+          "Branches": []
+        },
+        "System.Void Game.Core.Contracts.Pose::.ctor(System.Numerics.Vector3,System.Numerics.Quaternion)": {
+          "Lines": {
+            "10": 1,
+            "13": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.GeometryHit": {
+        "System.Void Game.Core.Contracts.GeometryHit::.ctor(System.Numerics.Vector3,System.Single)": {
+          "Lines": {
+            "27": 1,
+            "30": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.SpawnQuery": {
+        "System.Void Game.Core.Contracts.SpawnQuery::.ctor(System.Numerics.Vector3,System.Single,System.Single,System.Single,System.Boolean,System.Int32)": {
+          "Lines": {
+            "49": 1,
+            "56": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.CoverQuery": {
+        "System.Void Game.Core.Contracts.CoverQuery::.ctor(System.Numerics.Vector3,System.Single,System.Numerics.Vector3,System.Int32)": {
+          "Lines": {
+            "80": 1,
+            "85": 1
+          },
+          "Branches": []
+        }
+      }
+    },
+    "/home/user/unbot/core/Runtime/Contracts/Match.cs": {
+      "Game.Core.Contracts.PlayerStateMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.PlayerStateMessage::get_OpCode()": {
+          "Lines": {
+            "43": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.RobotSnapshotMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.RobotSnapshotMessage::get_OpCode()": {
+          "Lines": {
+            "75": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.RobotFireIntentMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.RobotFireIntentMessage::get_OpCode()": {
+          "Lines": {
+            "84": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.DamageReportMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.DamageReportMessage::get_OpCode()": {
+          "Lines": {
+            "97": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.ShotClaimMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.ShotClaimMessage::get_OpCode()": {
+          "Lines": {
+            "108": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.RobotDamagedMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.RobotDamagedMessage::get_OpCode()": {
+          "Lines": {
+            "127": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.KillConfirmedMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.KillConfirmedMessage::get_OpCode()": {
+          "Lines": {
+            "138": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.ScoreUpdateMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.ScoreUpdateMessage::get_OpCode()": {
+          "Lines": {
+            "151": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.WaveStateMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.WaveStateMessage::get_OpCode()": {
+          "Lines": {
+            "182": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.PlacementReportMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.PlacementReportMessage::get_OpCode()": {
+          "Lines": {
+            "206": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.PickupClaimMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.PickupClaimMessage::get_OpCode()": {
+          "Lines": {
+            "217": 2
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.PickupGrantedMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.PickupGrantedMessage::get_OpCode()": {
+          "Lines": {
+            "224": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.DownedStateMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.DownedStateMessage::get_OpCode()": {
+          "Lines": {
+            "233": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.HostMigrationMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.HostMigrationMessage::get_OpCode()": {
+          "Lines": {
+            "246": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.ColocSampleMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.ColocSampleMessage::get_OpCode()": {
+          "Lines": {
+            "255": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.MatchErrorMessage": {
+        "Game.Core.Contracts.MatchOpCode Game.Core.Contracts.MatchErrorMessage::get_OpCode()": {
+          "Lines": {
+            "270": 1
+          },
+          "Branches": []
+        }
+      },
+      "Game.Core.Contracts.ReceivedMatchMessage": {
+        "System.Void Game.Core.Contracts.ReceivedMatchMessage::.ctor(System.String,Game.Core.Contracts.IMatchMessage)": {
+          "Lines": {
+            "281": 1,
+            "284": 1
+          },
+          "Branches": []
+        }
+      }
+    }
+  }
+}

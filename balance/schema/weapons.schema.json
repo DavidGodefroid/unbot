@@ -1,0 +1,363 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unbot.dev/balance/schema/weapons.schema.json",
+  "title": "Armes du joueur",
+  "description": "Contrat : docs/spec.md, section 2 et annexe A. On peut ajouter des champs, pas en retirer ni en renommer sans ADR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "falloff",
+    "weak_point_multiplier",
+    "switch_time_s",
+    "weapons"
+  ],
+  "properties": {
+    "falloff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "end_range_factor",
+        "min_damage_factor"
+      ],
+      "properties": {
+        "end_range_factor": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_damage_factor": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "weak_point_multiplier": {
+      "type": "number",
+      "minimum": 0
+    },
+    "switch_time_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "weapons": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "PISTOL",
+        "ASSAULT_RIFLE",
+        "SNIPER_RIFLE"
+      ],
+      "properties": {
+        "PISTOL": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "damage",
+            "fire_rate_per_s",
+            "fire_mode",
+            "magazine",
+            "effective_range_m",
+            "reload_s",
+            "spread_deg",
+            "zoom_factor",
+            "reserve_max",
+            "ammo_crate_refill",
+            "unlock_level"
+          ],
+          "properties": {
+            "damage": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fire_rate_per_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "fire_mode": {
+              "enum": [
+                "SEMI",
+                "AUTO"
+              ]
+            },
+            "magazine": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "effective_range_m": {
+              "type": "number",
+              "minimum": 0
+            },
+            "reload_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "spread_deg": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "base",
+                "per_shot",
+                "max",
+                "zoomed"
+              ],
+              "properties": {
+                "base": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "per_shot": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "zoomed": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  ]
+                }
+              }
+            },
+            "zoom_factor": {
+              "type": "number",
+              "minimum": 0
+            },
+            "reserve_max": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "ammo_crate_refill": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unlock_level": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "ASSAULT_RIFLE": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "damage",
+            "fire_rate_per_s",
+            "fire_mode",
+            "magazine",
+            "effective_range_m",
+            "reload_s",
+            "spread_deg",
+            "zoom_factor",
+            "reserve_max",
+            "ammo_crate_refill",
+            "unlock_level"
+          ],
+          "properties": {
+            "damage": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fire_rate_per_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "fire_mode": {
+              "enum": [
+                "SEMI",
+                "AUTO"
+              ]
+            },
+            "magazine": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "effective_range_m": {
+              "type": "number",
+              "minimum": 0
+            },
+            "reload_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "spread_deg": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "base",
+                "per_shot",
+                "max",
+                "zoomed"
+              ],
+              "properties": {
+                "base": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "per_shot": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "zoomed": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  ]
+                }
+              }
+            },
+            "zoom_factor": {
+              "type": "number",
+              "minimum": 0
+            },
+            "reserve_max": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "ammo_crate_refill": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unlock_level": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "SNIPER_RIFLE": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "damage",
+            "fire_rate_per_s",
+            "fire_mode",
+            "magazine",
+            "effective_range_m",
+            "reload_s",
+            "spread_deg",
+            "zoom_factor",
+            "reserve_max",
+            "ammo_crate_refill",
+            "unlock_level"
+          ],
+          "properties": {
+            "damage": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fire_rate_per_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "fire_mode": {
+              "enum": [
+                "SEMI",
+                "AUTO"
+              ]
+            },
+            "magazine": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "effective_range_m": {
+              "type": "number",
+              "minimum": 0
+            },
+            "reload_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "spread_deg": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "base",
+                "per_shot",
+                "max",
+                "zoomed"
+              ],
+              "properties": {
+                "base": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "per_shot": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "zoomed": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  ]
+                }
+              }
+            },
+            "zoom_factor": {
+              "type": "number",
+              "minimum": 0
+            },
+            "reserve_max": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "ammo_crate_refill": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unlock_level": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

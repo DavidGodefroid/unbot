@@ -1,0 +1,9 @@
+{
+  "speed_pause": {
+    "speed_kmh": 15.0,
+    "duration_s": 3.0
+  },
+  "break_reminder_minutes": 30,
+  "speaker_volume_factor": 0.5,
+  "max_robots_on_screen": 12
+}

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unbot.dev/balance/schema/progression.schema.json",
+  "title": "Expérience, classements et vraisemblance",
+  "description": "Contrat : docs/spec.md, section 2 et annexe A. On peut ajouter des champs, pas en retirer ni en renommer sans ADR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "xp_per_point",
+    "xp_per_level_factor",
+    "max_level",
+    "leaderboards",
+    "plausibility"
+  ],
+  "properties": {
+    "xp_per_point": {
+      "type": "number",
+      "minimum": 0
+    },
+    "xp_per_level_factor": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_level": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "leaderboards": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "weekly_reset_cron_utc"
+      ],
+      "properties": {
+        "weekly_reset_cron_utc": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "plausibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "encounter_ttl_minutes",
+        "max_requests_per_hour",
+        "failures_before_exclusion",
+        "failure_window_hours",
+        "cell_retention_hours",
+        "cell_state_retention_days"
+      ],
+      "properties": {
+        "encounter_ttl_minutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_requests_per_hour": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failures_before_exclusion": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failure_window_hours": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cell_retention_hours": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cell_state_retention_days": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}
