@@ -27,8 +27,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0 # buf breaking compare à origin/main
       - uses: ./.github/actions/setup-tools
-      # Sur une PR, HEAD est un commit de fusion détaché : origin/main doit exister.
-      - run: git fetch --no-tags origin main:refs/remotes/origin/main
+      # Le clone complet crée refs/remotes/origin/main ; aucun fetch ensuite, le jeton
+      # n'étant pas conservé.
+      - run: git rev-parse --verify --quiet "origin/main^{commit}"
       - run: tools/check.sh proto

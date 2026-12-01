@@ -45,6 +45,9 @@ namespace Game.AR.Tests
             Assert.AreEqual("MainCamera", go.tag);
             Assert.IsNotNull(go.GetComponent<ARCameraManager>());
             Assert.IsNotNull(go.GetComponent<ARCameraBackground>());
+            Assert.AreSame(go.GetComponent<ARCameraManager>(), _rig.CameraManager);
+            Assert.IsNotNull(_rig.Occlusion);
+            Assert.AreSame(go.GetComponent<AROcclusionManager>(), _rig.Occlusion);
             var driver = go.GetComponent<TrackedPoseDriver>();
             Assert.IsNotNull(driver);
             Assert.AreEqual(1, driver.positionInput.action.bindings.Count);

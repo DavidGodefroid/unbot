@@ -16,6 +16,8 @@ namespace Game.AR
             Session = session;
             Origin = origin;
             Camera = camera;
+            CameraManager = camera.GetComponent<ARCameraManager>();
+            Occlusion = camera.GetComponent<AROcclusionManager>();
         }
 
         public ARSession Session { get; }
@@ -23,6 +25,12 @@ namespace Game.AR
         public XROrigin Origin { get; }
 
         public Camera Camera { get; }
+
+        /// <summary>Paramètres et images de la caméra de l'appareil.</summary>
+        public ARCameraManager CameraManager { get; }
+
+        /// <summary>Profondeur d'environnement : occlusion au rendu et grille d'occupation.</summary>
+        public AROcclusionManager Occlusion { get; }
 
         /// <summary>
         /// Crée la hiérarchie décrite par la documentation d'AR Foundation (scene-setup.md) :
@@ -74,6 +82,10 @@ namespace Game.AR
             // les dessine derrière la scène (il exige un ARCameraManager sur le même objet).
             cameraGo.AddComponent<ARCameraManager>();
             cameraGo.AddComponent<ARCameraBackground>();
+
+            // AROcclusionManager demande la profondeur d'environnement (mode « Fastest » par
+            // défaut dans les sources 6.3.5). Sans prise en charge par l'appareil, il ne fait rien.
+            cameraGo.AddComponent<AROcclusionManager>();
 
             // La pose vient du périphérique HandheldARInputDevice d'AR Foundation, seul périphérique
             // de pose d'un téléphone. Les actions définies ici, sans asset, sont activées et

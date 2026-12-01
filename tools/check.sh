@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Vérification locale unique d'Unbot, lancée par les agents et par la CI.
 #
-# Usage :  tools/check.sh <core|server|proto|balance|client|repo|all>
+# Usage :  tools/check.sh <core|server|proto|balance|client|ar|repo|all>
 #
 # Variables d'environnement :
 #   UNBOT_ROOT         racine à vérifier (défaut : racine du dépôt Git du script)
 #   UNBOT_INTEGRATION  1 = lance aussi les tests Go marqués `integration` (Docker requis)
 #   UNBOT_BASE_REF     référence Git de comparaison pour buf breaking (défaut : origin/main)
 #
-# Codes de sortie : 0 tout passe, 64 usage, 66 zone absente (dossier inexistant, ou
-# server/ sans go.mod), 127 outil manquant, autre valeur non nulle = vérification en échec.
+# Codes de sortie : 0 tout passe, 64 usage, 66 zone absente (dossier inexistant,
+# server/ sans go.mod, ou ar sans client/Assets/Game/AR/Occupancy), 127 outil manquant, autre valeur non nulle = vérification en échec.
 #
 # Aucun autre réglage ne vient de l'environnement : dotnet et gitleaks tournent dans un
 # environnement réduit à une liste blanche (voir clean_env), car MSBuild lit toute variable
@@ -21,7 +21,8 @@
 
 set -euo pipefail
 
-ZONES=(core server proto balance client repo)
+ZONES=(core server proto balance client ar repo)
+AR_DIR=client/Assets/Game/AR
 CORE_MIN_COVERAGE=80
 SERVER_MIN_COVERAGE=70
 ASSET_EXTENSIONS='png|jpg|jpeg|tga|psd|tif|tiff|exr|hdr|gif|bmp|webp|svg|fbx|glb|gltf|obj|dae|blend|wav|ogg|mp3|aif|aiff|flac|ttf|otf|mp4|mov|webm'
@@ -74,7 +75,14 @@ need() {
   done
 }
 
-zone_dir() { [ "$1" = repo ] && echo "$ROOT" || echo "$ROOT/$1"; }
+zone_dir() {
+  case "$1" in
+    repo) echo "$ROOT" ;;
+    # Le cœur pur de Game.AR : la zone n'existe qu'avec la grille d'occupation.
+    ar) echo "$ROOT/$AR_DIR/Occupancy" ;;
+    *) echo "$ROOT/$1" ;;
+  esac
+}
 
 # Une zone est absente sans son dossier ; server/ l'est aussi tant qu'il n'a que des
 # migrations, sans module Go.
@@ -98,6 +106,9 @@ check_core() {
   local sln="$ROOT/core/Game.Core.sln"
   [ -f "$sln" ] || fail "solution absente : $sln"
 
+  # core/ est aussi un paquet Unity local : sans .meta, l'éditeur en invente à chaque import.
+  step "core : un .meta par fichier et par dossier du paquet Unity"
+  UNBOT_ROOT="$ROOT" bash "$TOOLS_DIR/gen-meta.sh" --check core
   step "core : restauration"
   clean_env dotnet restore "$sln" --nologo -v quiet
   step "core : dotnet format --verify-no-changes"
@@ -139,7 +150,9 @@ check_server() {
   else
     step "server : go test -race (seuil $SERVER_MIN_COVERAGE %)"
   fi
-  go test -race "${tags[@]}" -coverprofile="$TMP/cover.out" ./...
+  # -count=1 : le cache de « go test » ne suit pas les fichiers lus hors du module
+  # (../balance), un réglage modifié resterait vert.
+  go test -count=1 -race "${tags[@]}" -coverprofile="$TMP/cover.out" ./...
   local total
   total="$(go tool cover -func="$TMP/cover.out" | awk '$1 == "total:" { sub("%", "", $NF); print $NF }')"
   [ -n "$total" ] || fail "couverture totale illisible."
@@ -211,6 +224,24 @@ check_client() {
   fi
   note "NON VÉRIFIÉ ICI : compilation, tests EditMode/PlayMode et builds Unity."
   note "Ils ne passent que par la CI (.github/workflows/client.yml) ; dis-le dans ton compte rendu."
+}
+
+# Cœur pur de Game.AR (grille d'occupation, niveaux d'appareil) : compilé et testé hors
+# Unity par les projets de tools/ar-pure-tests/, qui lient les sources de client/.
+check_ar() {
+  need_dir ar
+  need dotnet
+  local project="$TOOLS_DIR/ar-pure-tests/Tests/Game.AR.Pure.Tests.csproj" tests
+  [ -f "$ROOT/core/Game.Core.csproj" ] || fail "projet absent : $ROOT/core/Game.Core.csproj"
+  # Sans fichier de test, « dotnet test » réussirait sans rien vérifier.
+  # L'un des deux dossiers peut manquer : find échoue alors, sans que ce soit une erreur.
+  tests="$({ find "$ROOT/$AR_DIR/Tests/EditMode/Occupancy" "$ROOT/$AR_DIR/Tests/EditMode/Tiers" \
+    -name '*.cs' 2>/dev/null || true; } | wc -l)"
+  [ "$tests" -gt 0 ] || fail "aucun fichier de test dans $AR_DIR/Tests/EditMode/{Occupancy,Tiers}."
+
+  step "ar : build sans avertissement et tests NUnit hors Unity ($tests fichier(s) de test)"
+  clean_env dotnet test "$project" --nologo "-p:UnbotRoot=$ROOT" "-p:UnbotArOut=$TMP/ar/"
+  note "NON VÉRIFIÉ ICI : compilation par Unity et adaptateurs AR Foundation (CI client.yml)."
 }
 
 # Vrai si docs/assets-licenses.md cite le chemin exact de l'asset, ou un dossier qui le
@@ -298,7 +329,7 @@ check_all() {
 
 [ "$#" -eq 1 ] || usage
 case "$1" in
-  core | server | proto | balance | client | repo | all) "check_$1" ;;
+  core | server | proto | balance | client | ar | repo | all) "check_$1" ;;
   *) usage ;;
 esac
 printf '\nOK : %s\n' "$1"

@@ -22,7 +22,7 @@ Projet Unity 6000.3.29f1 du jeu : AR Foundation 6.3.5 (ARKit et ARCore), URP, IL
 |---|---|
 | `Packages/manifest.json` | Paquets. `dev.unbot.core` pointe sur `../../core` : `Game.Core` est le même code que celui testé par `dotnet test`. |
 | `ProjectSettings/` | Seuls les fichiers indispensables sont écrits ; Unity crée les autres avec leurs valeurs par défaut. |
-| `Assets/Game/AR/` | `Game.AR` : adaptateurs AR Foundation. `ArRig.Create()` construit la session, l'origine XR et la caméra. |
+| `Assets/Game/AR/` | `Game.AR` : adaptateurs AR Foundation. `ArRig.Create()` construit la session, l'origine XR et la caméra (avec `AROcclusionManager`). Grille d'occupation dans `Occupancy/`, niveau d'appareil dans `Tiers/` : voir [Grille d'occupation](#grille-doccupation). |
 | `Assets/Game/Net/` | `Game.Net` : client Nakama (vide, le SDK arrive avec le lot `net-client`). |
 | `Assets/Game/Presentation/` | `Game.Presentation` : robots, effets, HUD (vide). |
 | `Assets/Game/App/` | `Game.App` : scène `Main`, `AppBootstrap`, et `Editor/ProjectSetup.cs`. |
@@ -33,6 +33,38 @@ Dépendances entre assemblies (spec, section 4) : `Game.AR`, `Game.Net` et `Game
 ### La scène Main
 
 La scène ne contient qu'un objet `App` portant `AppBootstrap`. Les objets AR (`AR Session`, `XR Origin` > `Camera Offset` > `Main Camera`) sont créés par code dans `ArRig.Create()`, selon la hiérarchie décrite par la documentation d'AR Foundation 6.3.5. Raison : une scène YAML écrite à la main devrait reproduire les champs sérialisés de six composants de paquets sans pouvoir les valider ; le code passe par leur API publique, relue dans les sources au tag. La caméra n'a pas d'`AudioListener` : il viendra avec le son, dans `Game.Presentation`.
+
+### Grille d'occupation
+
+La caméra créée par `ArRig.Create()` porte un `AROcclusionManager` : il demande la profondeur d'environnement, qui sert à l'occlusion au rendu et à la grille d'occupation (spec, section 4 et annexe E). Sur un appareil sans profondeur, il ne fait rien.
+
+| Chemin | Rôle | État |
+|---|---|---|
+| `Assets/Game/AR/Occupancy/` | `OccupancyGrid` (écriture), `OccupancySnapshot` (lecture : `Raycast`, `IsLineClear`, `IsOccupied`, voxels pleins d'une tranche de hauteur), `DepthFrame` (image de profondeur neutre), `OccupancySettings`, `DepthSourceSettings`, `DepthFrameGate` | C# pur, sans `UnityEngine` ni AR Foundation. Compilé et testé hors Unity, pas encore par Unity. |
+| `Assets/Game/AR/Tiers/` | `DeviceTierRules` : niveau A, B ou C d'après les capacités rapportées | Idem. |
+| `Assets/Game/AR/DepthFrameSource.cs` | Lit la profondeur brute et sa confiance, les réduit à 80 × 60 | Écrit sans éditeur, non compilé. |
+| `Assets/Game/AR/OccupancyGridRunner.cs` | `Tick()` par image : lecture sur le thread principal, intégration dans un `Task`, publication de l'instantané | Écrit sans éditeur, non compilé. Pas encore branché dans `Game.App` (lot de `IWorldGeometry`). |
+| `Assets/Game/AR/DeviceTierDetector.cs` | Interroge les sous-systèmes pour `DeviceTierRules` | Écrit sans éditeur, non compilé. |
+
+Les tests de `Assets/Game/AR/Tests/EditMode/Occupancy/` et `Tiers/` n'utilisent que NUnit et `System.Numerics` : ils tournent dans le Test Runner de Unity et sous `dotnet test`, à partir d'un projet qui inclut ces fichiers par lien.
+
+La grille est dans le repère de la session AR. Le décalage vers le repère du jeu (y = 0 au sol détecté) et l'implémentation de `IWorldGeometry` viennent avec le lot suivant.
+
+Aucune image couleur n'est lue. La profondeur et sa confiance sont traitées sur l'appareil, dans deux tableaux réutilisés d'une image à l'autre ; rien n'est enregistré ni transmis.
+
+#### Hypothèses à confirmer sur appareil
+
+Aucune n'a été observée. Les valeurs réglables sont dans `DepthSourceSettings`.
+
+- **Format de la profondeur.** ARKit : `DepthFloat32`, en mètres. ARCore : `DepthUint16`, en millimètres. Lu dans les sources des deux plug-ins au tag 6.3.5.
+- **Format de la confiance.** `OneComponent8` sur les deux plateformes. ARKit : 0, 1 ou 2. ARCore : de 0 à 255, donnée pour la profondeur brute. La coupure ARCore en trois niveaux (moyenne à partir de 85, haute à partir de 170) n'est fixée par aucune spec.
+- **Orientation en portrait.** L'image du capteur doit tourner d'un quart de tour horaire pour être droite à l'écran (la droite de l'image est le bas de l'écran), sur ARKit comme sur ARCore.
+- **Ordre des lignes.** La ligne 0 de l'image CPU est le haut de l'image.
+- **Image de référence des paramètres intrinsèques.** `ARCameraManager.TryGetIntrinsics` décrit l'image de la caméra ; on suppose que l'image de profondeur couvre le même champ, à une mise à l'échelle près. Sur ARCore, l'image de profondeur peut ne pas avoir le même rapport largeur sur hauteur que l'image caméra : à vérifier en premier.
+- **Pose.** La pose associée à une image de profondeur est celle de la caméra au moment de la lecture, pas celle de la prise de vue.
+- **Horodatage.** Une image de profondeur n'est intégrée qu'une fois, d'après `XRCpuImage.timestamp`. Si un appareil rendait un horodatage constant, la grille ne recevrait plus rien après la première image.
+- **Niveau d'appareil.** ARKit ne rapporte la profondeur d'environnement que sur LiDAR ; ARCore ne connaît la prise en charge qu'une fois la session démarrée, donc le détecteur peut répondre C puis B.
+- **Temps d'intégration.** Budget de la spec : 4 ms hors du thread principal. Mesuré sur un serveur x86, pas sur téléphone ; le pire cas mesuré (mur à 7,5 m) est déjà autour de 4 ms. La spec prévoit un job Burst : à faire si la mesure sur appareil dépasse le budget.
 
 ### Ce que fait ProjectSetup
 
@@ -66,6 +98,7 @@ L'identifiant d'application est une constante de `ProjectSetup.cs` et une ligne 
 13. **Analyse Unity.** AR Foundation et ARCore déclarent le module `com.unity.modules.unityanalytics` : constater sa présence dans `packages-lock.json`, vérifier que Unity Analytics et tout service Unity sont désactivés (Project Settings > Services, aucun projet lié) et qu'aucune donnée n'est envoyée. La spec interdit tout SDK d'analyse : si le module ne peut pas être neutralisé, le signaler à l'humain.
 14. **Builds.** Build Android (IL2CPP, ARM64) et iOS. Dans l'`AndroidManifest.xml` fusionné : seules `CAMERA` et, quand le jeu lira la position, `ACCESS_COARSE_LOCATION` parmi les permissions dangereuses ; `com.google.ar.core` requis. Dans l'`Info.plist` : `NSCameraUsageDescription` et `NSLocationWhenInUseUsageDescription`.
 15. **Appareil.** L'image de la caméra s'affiche sur un iPhone et un téléphone Android : à constater par un humain, puis à consigner dans `docs/device-tests/`.
+16. **Profondeur.** Vérifier une à une les [hypothèses à confirmer sur appareil](#hypothèses-à-confirmer-sur-appareil) de la grille d'occupation, sur un appareil de niveau A et un de niveau B, et consigner le résultat dans `docs/device-tests/`.
 
 ## Règles
 
