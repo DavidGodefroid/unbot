@@ -32,14 +32,14 @@ Dépendances entre assemblies (spec, section 4) : `Game.AR`, `Game.Net` et `Game
 
 ### La scène Main
 
-La scène ne contient qu'un objet `App` portant `AppBootstrap`. Les objets AR (`AR Session`, `XR Origin` > `Camera Offset` > `Main Camera`) sont créés par code dans `ArRig.Create()`, avec les mêmes composants que les menus **XR > AR Session** et **XR > XR Origin (Mobile AR)** d'AR Foundation 6.3.5. Raison : une scène YAML écrite à la main devrait reproduire les champs sérialisés de six composants de paquets sans pouvoir les valider ; le code, lui, n'utilise que leur API publique, relue dans les sources au tag.
+La scène ne contient qu'un objet `App` portant `AppBootstrap`. Les objets AR (`AR Session`, `XR Origin` > `Camera Offset` > `Main Camera`) sont créés par code dans `ArRig.Create()`, selon la hiérarchie décrite par la documentation d'AR Foundation 6.3.5. Raison : une scène YAML écrite à la main devrait reproduire les champs sérialisés de six composants de paquets sans pouvoir les valider ; le code passe par leur API publique, relue dans les sources au tag. La caméra n'a pas d'`AudioListener` : il viendra avec le son, dans `Game.Presentation`.
 
 ### Ce que fait ProjectSetup
 
 `Game.App.Editor.ProjectSetup.Apply` est idempotent et applique ce qui ne s'écrit pas raisonnablement à la main :
 
-- réglages joueur : nom, identifiant `dev.unbot.app`, portrait, IL2CPP, ARM64, Android API 29, Vulkan puis OpenGLES3, iOS 16.0, textes d'usage de la caméra et de la localisation ;
-- assets URP dans `Assets/Game/App/Rendering/` avec `ARBackgroundRendererFeature` et `ARCommandBufferSupportRendererFeature` (exigé par ARCore sous Vulkan), assignés comme pipeline par défaut ;
+- réglages joueur : nom, identifiant `dev.unbot.app`, portrait, IL2CPP, ARM64, Android API 29, Vulkan puis OpenGLES3, iOS 16.0, textes d'usage de la caméra et de la localisation (brouillon en anglais, à valider par l'humain, version française à ajouter) ;
+- assets URP dans `Assets/Game/App/Rendering/` avec `ARBackgroundRendererFeature` et `ARCommandBufferSupportRendererFeature` (exigé par ARCore sous Vulkan), assignés comme pipeline par défaut. Les features sont ajoutées par la liste publique `rendererFeatures` ; la table interne `m_RendererFeatureMap` du renderer, sans API publique, n'est pas renseignée ;
 - loaders XR : ARCore (Android), ARKit (iOS), XR Simulation (éditeur), dans `Assets/XR/` ;
 - scène `Main` dans les scènes du build.
 
@@ -51,20 +51,21 @@ L'identifiant d'application est une constante de `ProjectSetup.cs` et une ligne 
 
 À faire une fois, par quelqu'un qui a l'éditeur, puis à commiter dans une PR `client/`.
 
-1. **Résolution des paquets.** Vérifier que l'éditeur résout `manifest.json` sans erreur. Les versions de `com.unity.xr.management` (4.7.0), `com.unity.test-framework` (1.4.6), `com.unity.burst` (1.8.29), `com.unity.collections` (2.7.1) et `com.unity.inputsystem` (1.20.1) n'ont pas pu être vérifiées dans le registre Unity ; l'éditeur peut en imposer d'autres. Repli pour Input System : 1.19.0.
+1. **Résolution des paquets.** Vérifier que l'éditeur résout `manifest.json` sans erreur. `com.unity.test-framework` (1.4.6) n'a pas pu être vérifié dans le registre Unity ; l'éditeur peut imposer une autre version. `com.unity.inputsystem` est en 1.19.0, la version de repli de `docs/versions.md` (celle du projet d'exemples officiel), parce que la 1.20.1 n'a été vue que sur un miroir : la monter si le registre la propose. `com.unity.xr.management`, Burst et Collections ne sont pas listés : XR Management arrive par dépendance d'AR Foundation (4.4.0 au minimum, `ProjectSetup` s'en sert), Burst et Collections seront ajoutés avec le lot qui les utilise.
 2. **`Packages/packages-lock.json`.** Le commiter, et recopier les versions résolues dans `docs/versions.md` (lignes « celle que résout l'éditeur »). Vérifier au passage qu'il n'existe pas d'AR Foundation 6.3.6 ou plus.
 3. **Compilation.** Aucune erreur ni avertissement dans la console pour les assemblies `Game.*`.
 4. **`ProjectSetup.Apply`.** Le lancer, vérifier qu'il se termine sans exception, puis commiter ce qu'il crée : `Assets/XR/`, `Assets/Game/App/Rendering/`, et les fichiers de `ProjectSettings/` modifiés ou créés.
 5. **Fichiers `.meta`.** Ils ne contiennent que le GUID ; Unity les complète. Commiter leur version complétée, dans `client/Assets/` et dans `core/`. Vérifier que les GUID n'ont pas changé (`git diff` ne doit montrer que des lignes ajoutées).
-6. **`ProjectSettings.asset`.** Le fichier écrit à la main ne liste que quelques champs. Après réécriture par l'éditeur, vérifier dans **Player Settings** : nom Unbot, identifiant `dev.unbot.app` sur iOS et Android, orientation Portrait seule, IL2CPP, ARM64 seul, API minimale 29, Graphics APIs Vulkan puis OpenGLES3 sans « Auto », iOS 16.0, **Active Input Handling** = Input System Package, **Low Accuracy Location** coché, et les deux textes d'usage.
+6. **`ProjectSettings.asset`.** Le fichier écrit à la main ne liste que quelques champs. Après réécriture par l'éditeur, vérifier dans **Player Settings** : nom Unbot, identifiant `dev.unbot.app` sur iOS et Android, orientation Portrait seule, IL2CPP, ARM64 seul, API minimale 29, Graphics APIs Vulkan puis OpenGLES3 sans « Auto », iOS 16.0, **Active Input Handling** = Input System Package, **Low Accuracy Location** coché, et les deux textes d'usage (brouillon en anglais, à valider par l'humain, version française à ajouter).
 7. **Project Validation** (Project Settings > XR Plug-in Management > Project Validation), onglets Android et iOS : aucune erreur. Noter le minimum Android affiché et le reporter dans `docs/versions.md`. Lu dans les sources d'ARCore 6.3.5 : API 29 avec Vulkan et ARCore requis, API 25 avec OpenGLES3.
 8. **ARCore et ARKit requis.** Project Settings > XR Plug-in Management > ARCore : **Requirement** = Required (valeur par défaut dans les sources). Idem pour ARKit.
-9. **URP.** Sur `UnbotRenderer` : les deux Renderer Features sont présentes, **Depth Priming Mode** = Disabled. Project Settings > Graphics : `UnbotPipeline` est le pipeline par défaut.
+9. **URP.** Sur `UnbotRenderer` : les deux Renderer Features sont présentes et sans avertissement de référence manquante, **Depth Priming Mode** = Disabled, **Post Process Data** renseigné (`PostProcessData` du paquet URP). Project Settings > Graphics : `UnbotPipeline` est le pipeline par défaut.
 10. **Scène.** `Main.unity` s'ouvre sans composant manquant sur `App`. En mode Play avec XR Simulation, l'environnement simulé s'affiche et la caméra suit les déplacements. XR Simulation a besoin d'un environnement : si l'éditeur propose d'importer ceux d'AR Foundation, ne pas les commiter sans ligne dans `docs/assets-licenses.md`.
 11. **Tests.** Test Runner : EditMode et PlayMode verts.
 12. **Minimums réels.** Minimum iOS accepté par Unity 6000.3 et par Xcode, minimum Android : s'ils dépassent iOS 16 ou API 29, mettre à jour `docs/versions.md`.
-13. **Builds.** Build Android (IL2CPP, ARM64) et iOS. Dans l'`AndroidManifest.xml` fusionné : seules `CAMERA` et, quand le jeu lira la position, `ACCESS_COARSE_LOCATION` parmi les permissions dangereuses ; `com.google.ar.core` requis. Dans l'`Info.plist` : `NSCameraUsageDescription` et `NSLocationWhenInUseUsageDescription`.
-14. **Appareil.** L'image de la caméra s'affiche sur un iPhone et un téléphone Android : à constater par un humain, puis à consigner dans `docs/device-tests/`.
+13. **Analyse Unity.** AR Foundation et ARCore déclarent le module `com.unity.modules.unityanalytics` : constater sa présence dans `packages-lock.json`, vérifier que Unity Analytics et tout service Unity sont désactivés (Project Settings > Services, aucun projet lié) et qu'aucune donnée n'est envoyée. La spec interdit tout SDK d'analyse : si le module ne peut pas être neutralisé, le signaler à l'humain.
+14. **Builds.** Build Android (IL2CPP, ARM64) et iOS. Dans l'`AndroidManifest.xml` fusionné : seules `CAMERA` et, quand le jeu lira la position, `ACCESS_COARSE_LOCATION` parmi les permissions dangereuses ; `com.google.ar.core` requis. Dans l'`Info.plist` : `NSCameraUsageDescription` et `NSLocationWhenInUseUsageDescription`.
+15. **Appareil.** L'image de la caméra s'affiche sur un iPhone et un téléphone Android : à constater par un humain, puis à consigner dans `docs/device-tests/`.
 
 ## Règles
 

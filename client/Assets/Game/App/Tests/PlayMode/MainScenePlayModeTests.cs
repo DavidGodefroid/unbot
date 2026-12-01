@@ -18,7 +18,7 @@ namespace Game.App.Tests
             var bootstrap = Object.FindFirstObjectByType<AppBootstrap>();
             Assert.IsNotNull(bootstrap, "La scène Main doit contenir AppBootstrap.");
             Assert.IsNotNull(bootstrap.Rig);
-            Assert.IsNotNull(Object.FindFirstObjectByType<ARSession>());
+            Assert.IsNotNull(bootstrap.Rig.Session);
             Assert.AreSame(bootstrap.Rig.Camera, Camera.main);
             Assert.IsNotNull(Camera.main.GetComponent<ARCameraBackground>());
         }

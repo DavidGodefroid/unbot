@@ -5,7 +5,9 @@
         "Game.Core",
         "Game.AR",
         "Game.Net",
-        "Game.Presentation"
+        "Game.Presentation",
+        "Unity.XR.ARFoundation",
+        "Unity.XR.CoreUtils"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

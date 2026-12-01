@@ -47,8 +47,8 @@ namespace Game.AR.Tests
             Assert.IsNotNull(go.GetComponent<ARCameraBackground>());
             var driver = go.GetComponent<TrackedPoseDriver>();
             Assert.IsNotNull(driver);
-            Assert.AreEqual(2, driver.positionInput.action.bindings.Count);
-            Assert.AreEqual(2, driver.rotationInput.action.bindings.Count);
+            Assert.AreEqual(1, driver.positionInput.action.bindings.Count);
+            Assert.AreEqual(1, driver.rotationInput.action.bindings.Count);
         }
     }
 }

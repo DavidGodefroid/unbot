@@ -25,8 +25,8 @@ namespace Game.AR
         public Camera Camera { get; }
 
         /// <summary>
-        /// Crée la même hiérarchie que les menus « XR > AR Session » et « XR > XR Origin (Mobile AR) »
-        /// d'AR Foundation 6.3.5 (Editor/ARFoundation/SceneUtils.cs et XROriginCreateUtil.cs).
+        /// Crée la hiérarchie décrite par la documentation d'AR Foundation (scene-setup.md) :
+        /// « AR Session », et « XR Origin » > « Camera Offset » > « Main Camera ».
         /// Les objets sont créés inactifs puis activés une fois reliés, parce que XROrigin.Awake
         /// lit ses champs Camera et CameraFloorOffsetObject.
         /// </summary>
@@ -61,23 +61,32 @@ namespace Game.AR
             var cameraGo = new GameObject("Main Camera") { tag = "MainCamera" };
             cameraGo.transform.SetParent(parent, false);
 
+            // Noir uni tant que la première image du téléphone n'est pas arrivée : pas de skybox
+            // derrière le monde réel.
             var camera = cameraGo.AddComponent<Camera>();
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Color.black;
+            // AR Foundation calcule la projection avec les plans de la caméra : le plan proche par
+            // défaut (0,3 m) couperait un objet virtuel tenu à bout de bras.
             camera.nearClipPlane = 0.1f;
-            camera.farClipPlane = 100f;
-            cameraGo.AddComponent<AudioListener>();
+
+            // ARCameraManager reçoit les images et la projection de l'appareil ; ARCameraBackground
+            // les dessine derrière la scène (il exige un ARCameraManager sur le même objet).
             cameraGo.AddComponent<ARCameraManager>();
             cameraGo.AddComponent<ARCameraBackground>();
 
-            var position = new InputAction("Position", binding: "<XRHMD>/centerEyePosition", expectedControlType: "Vector3");
-            position.AddBinding("<HandheldARInputDevice>/devicePosition");
-            var rotation = new InputAction("Rotation", binding: "<XRHMD>/centerEyeRotation", expectedControlType: "Quaternion");
-            rotation.AddBinding("<HandheldARInputDevice>/deviceRotation");
+            // La pose vient du périphérique HandheldARInputDevice d'AR Foundation, seul périphérique
+            // de pose d'un téléphone. Les actions définies ici, sans asset, sont activées et
+            // désactivées par le TrackedPoseDriver lui-même.
             var driver = cameraGo.AddComponent<TrackedPoseDriver>();
-            driver.positionInput = new InputActionProperty(position);
-            driver.rotationInput = new InputActionProperty(rotation);
+            driver.positionInput = HandheldControl("devicePosition");
+            driver.rotationInput = HandheldControl("deviceRotation");
             return camera;
+        }
+
+        static InputActionProperty HandheldControl(string control)
+        {
+            return new InputActionProperty(new InputAction(binding: "<HandheldARInputDevice>/" + control));
         }
     }
 }

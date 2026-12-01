@@ -88,6 +88,11 @@ namespace Game.App.Editor
                 ResourceReloader.ReloadAllNullIn(renderer, UniversalRenderPipelineAsset.packagePath);
             }
 
+            // Données de post-traitement livrées avec URP ; sans elles le renderer n'en fait aucun.
+            if (renderer.postProcessData == null)
+                renderer.postProcessData = AssetDatabase.LoadAssetAtPath<PostProcessData>(
+                    UniversalRenderPipelineAsset.packagePath + "/Runtime/Data/PostProcessData.asset");
+
             renderer.depthPrimingMode = DepthPrimingMode.Disabled; // exigé par XR Simulation
             AddRendererFeature<ARBackgroundRendererFeature>(renderer);
             AddRendererFeature<ARCommandBufferSupportRendererFeature>(renderer); // ARCore sous Vulkan
@@ -103,8 +108,9 @@ namespace Game.App.Editor
             GraphicsSettings.defaultRenderPipeline = pipeline;
         }
 
-        // Reprend ScriptableRendererDataEditor.AddComponent d'URP 17.3 : la feature est un sous-asset,
-        // référencé par la liste et par la table de ses identifiants locaux.
+        // Une Renderer Feature est un sous-asset du renderer, inscrit dans sa liste publique
+        // rendererFeatures. La table interne m_RendererFeatureMap, qui ne sert qu'à retrouver une
+        // référence perdue, n'a pas d'API publique : elle n'est pas renseignée ici.
         static void AddRendererFeature<T>(ScriptableRendererData renderer) where T : ScriptableRendererFeature
         {
             if (renderer.TryGetRendererFeature<T>(out _))
@@ -113,16 +119,7 @@ namespace Game.App.Editor
             var feature = ScriptableObject.CreateInstance<T>();
             feature.name = typeof(T).Name;
             AssetDatabase.AddObjectToAsset(feature, renderer);
-            AssetDatabase.TryGetGUIDAndLocalFileIdentifier(feature, out string _, out long localId);
-
-            var serialized = new SerializedObject(renderer);
-            var features = serialized.FindProperty("m_RendererFeatures");
-            features.arraySize++;
-            features.GetArrayElementAtIndex(features.arraySize - 1).objectReferenceValue = feature;
-            var map = serialized.FindProperty("m_RendererFeatureMap");
-            map.arraySize++;
-            map.GetArrayElementAtIndex(map.arraySize - 1).longValue = localId;
-            serialized.ApplyModifiedPropertiesWithoutUndo();
+            renderer.rendererFeatures.Add(feature);
         }
 
         static void ApplyXrLoaders()
