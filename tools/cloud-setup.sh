@@ -3,9 +3,10 @@
 # Claude Code, VM de contributeur) : .NET SDK, buf, golangci-lint, gitleaks, git-lfs,
 # ainsi que shellcheck et le module Python jsonschema (pour tools/check.sh balance).
 #
-# Idempotent : un outil déjà présent est laissé tel quel. Un échec d'installation
-# n'arrête pas le script ; le bilan final liste ce qui manque et le code de sortie
-# vaut le nombre d'outils manquants.
+# Idempotent : un outil déjà présent à la bonne version est laissé tel quel ; buf,
+# gitleaks et golangci-lint sont remplacés si leur version n'est pas celle figée ici.
+# Un échec d'installation n'arrête pas le script ; le bilan final liste ce qui manque
+# et le code de sortie vaut le nombre d'outils manquants.
 #
 # Usage :  tools/cloud-setup.sh
 # Réglages par variables d'environnement :
@@ -36,14 +37,15 @@ ORIGINAL_PATH="$PATH"
 export PATH="$BIN:$PATH"
 
 case "$(uname -m)" in
-  x86_64 | amd64) BUF_ARCH="x86_64" GO_ARCH="amd64" ;;
-  aarch64 | arm64) BUF_ARCH="aarch64" GO_ARCH="arm64" ;;
+  x86_64 | amd64) BUF_ARCH="x86_64" GO_ARCH="amd64" GITLEAKS_ARCH="x64" ;;
+  aarch64 | arm64) BUF_ARCH="aarch64" GO_ARCH="arm64" GITLEAKS_ARCH="arm64" ;;
   *) echo "architecture non gérée : $(uname -m)" >&2; exit 64 ;;
 esac
 
 log() { printf '\n==> %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
-fetch() { curl -fsSL --retry 3 --retry-delay 2 "$@"; }
+# Les téléchargements de releases GitHub répondent parfois 500 quelques secondes (observé en CI).
+fetch() { curl -fsSL --retry 6 --retry-delay 5 --retry-max-time 120 "$@"; }
 
 # fetch_verified <url de base> <fichier> <fichier de sommes> <dossier> : télécharge le
 # fichier et sa liste de sommes SHA-256 dans le dossier, échoue si la somme ne correspond pas.
@@ -84,16 +86,26 @@ install_dotnet() {
   apt_install "dotnet-sdk-$DOTNET_CHANNEL"
 }
 
+buf_version() { buf --version 2>/dev/null | head -n 1; }
+
 install_buf() {
-  have buf && return 0
-  log "Installation de buf $BUF_VERSION"
+  if have buf; then
+    [ "$(buf_version)" = "$BUF_VERSION" ] && return 0
+    log "Remplacement de buf $(buf_version) par $BUF_VERSION"
+  else
+    log "Installation de buf $BUF_VERSION"
+  fi
   local name="buf-Linux-$BUF_ARCH" dir rc=0
   dir="$(mktemp -d)"
   fetch_verified "https://github.com/bufbuild/buf/releases/download/v$BUF_VERSION" \
     "$name" sha256.txt "$dir" &&
     install -m 0755 "$dir/$name" "$BIN/buf" || rc=1
   rm -rf "$dir"
-  return "$rc"
+  [ "$rc" -eq 0 ] || return 1
+  [ "$(buf_version)" = "$BUF_VERSION" ] || {
+    echo "buf $(buf_version) reste devant $BIN dans le PATH" >&2
+    return 1
+  }
 }
 
 golangci_lint_version() { golangci-lint version --short 2>/dev/null | sed 's/^v//'; }
@@ -125,12 +137,30 @@ install_golangci_lint() {
   }
 }
 
+# Un gitleaks compilé par « go install » répond « version is set by build process » : il
+# est remplacé, faute de pouvoir prouver sa version.
+gitleaks_version() { gitleaks version 2>/dev/null | head -n 1 | sed 's/^v\([0-9]\)/\1/'; }
+
 install_gitleaks() {
-  have gitleaks && return 0
-  have go || { echo "go absent : gitleaks ne peut pas être compilé" >&2; return 1; }
-  log "Installation de gitleaks $GITLEAKS_VERSION"
-  GOBIN="$BIN" GOTOOLCHAIN=auto GOFLAGS=-buildvcs=false \
-    go install "github.com/zricethezav/gitleaks/v8@v$GITLEAKS_VERSION" || return 1
+  if have gitleaks; then
+    [ "$(gitleaks_version)" = "$GITLEAKS_VERSION" ] && return 0
+    log "Remplacement de gitleaks « $(gitleaks_version) » par $GITLEAKS_VERSION"
+  else
+    log "Installation de gitleaks $GITLEAKS_VERSION"
+  fi
+  # Archive de la release, vérifiée par sa somme : son binaire porte sa version.
+  local name="gitleaks_${GITLEAKS_VERSION}_linux_$GITLEAKS_ARCH.tar.gz" dir rc=0
+  dir="$(mktemp -d)"
+  fetch_verified "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION" \
+    "$name" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" "$dir" &&
+    tar -xzf "$dir/$name" -C "$dir" gitleaks &&
+    install -m 0755 "$dir/gitleaks" "$BIN/gitleaks" || rc=1
+  rm -rf "$dir"
+  [ "$rc" -eq 0 ] || return 1
+  [ "$(gitleaks_version)" = "$GITLEAKS_VERSION" ] || {
+    echo "gitleaks « $(gitleaks_version) » reste devant $BIN dans le PATH" >&2
+    return 1
+  }
 }
 
 install_git_lfs() {
@@ -180,6 +210,15 @@ if have golangci-lint && ! version_at_least "$(golangci_lint_version)" "$GOLANGC
   missing=$((missing + 1))
 fi
 report gitleaks gitleaks version
+# Version exacte exigée : un outil présent à une autre version compte comme manquant.
+exact() {
+  have "$1" || return 0
+  [ "$2" = "$3" ] && return 0
+  printf '  MANQUE   %s\n' "$1 $3 (trouvé : $2)"
+  missing=$((missing + 1))
+}
+exact buf "$(buf_version)" "$BUF_VERSION"
+exact gitleaks "$(gitleaks_version)" "$GITLEAKS_VERSION"
 report git-lfs git-lfs version
 report shellcheck shellcheck --version
 if have_jsonschema; then

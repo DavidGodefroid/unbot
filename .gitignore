@@ -45,3 +45,6 @@ client/*.sln
 .build/
 coverage.json
 coverage.*.xml
+
+# Rapport écrit par fastlane à chaque exécution
+tools/fastlane/report.xml
