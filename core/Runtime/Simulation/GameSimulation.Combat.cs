@@ -130,7 +130,9 @@ namespace Game.Core.Simulation
             }
             else
             {
-                _player.Health.Tick(Dt, InCover);
+                // Point d'entrée de l'escouade, avec la vie de relève de balance/ (ADR 0002). En solo il
+                // n'y a pas de coéquipier : distance infinie, la relève n'a jamais lieu.
+                _player.Health.Tick(Dt, InCover, float.PositiveInfinity, _config.Player.ReviveHealth);
             }
 
             StepPickups(camera.Position);
