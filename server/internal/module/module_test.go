@@ -115,7 +115,7 @@ func TestInitRegistersRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.reg.rpcs) != 2 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
+	if len(f.reg.rpcs) != 3 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
 		t.Errorf("%d RPC enregistrés, journal %q", len(f.reg.rpcs), f.logger.lines)
 	}
 
@@ -130,7 +130,7 @@ func TestInitRegistersRPCs(t *testing.T) {
 		t.Errorf("objet de profil %+v : attendu illisible et non modifiable par les clients", stored)
 	}
 
-	for id, payload := range map[string]string{"rpc_get_profile": `{}`, "rpc_enter_cell": `{"cell":"891f1d48a37ffff"}`} {
+	for id, payload := range map[string]string{"rpc_get_profile": `{}`, "rpc_enter_cell": `{"cell":"891f1d48a37ffff"}`, "rpc_request_encounter": `{"playable_area_m2":12,"device_tier":"A"}`} {
 		if body, err := f.call(t, id, "", payload); err != nil || !strings.Contains(body, `"code":"UNAUTHENTICATED"`) {
 			t.Errorf("%s sans session : %s, %v", id, body, err)
 		}
@@ -140,6 +140,14 @@ func TestInitRegistersRPCs(t *testing.T) {
 	}
 	if body, err := f.call(t, "rpc_enter_cell", userID, `{"cell":"881f1d48a3fffff"}`); err != nil || !strings.Contains(body, `"code":"INVALID_ARGUMENT"`) {
 		t.Errorf("rpc_enter_cell en résolution 8 : %s, %v", body, err)
+	}
+	if body, err := f.call(t, "rpc_request_encounter", userID, `{"playable_area_m2":12,"device_tier":"Z"}`); err != nil || !strings.Contains(body, `"code":"INVALID_ARGUMENT"`) {
+		t.Errorf("rpc_request_encounter avec un niveau d'appareil inconnu : %s, %v", body, err)
+	}
+	// Entrée valide : la demande va jusqu'à la base, absente en test unitaire.
+	if body, err := f.call(t, "rpc_request_encounter", userID, `{"playable_area_m2":12,"device_tier":"A"}`); err == nil || body != "" ||
+		!f.logger.contains("ERROR rpc_request_encounter : panne interne : encounter: enregistrement") {
+		t.Errorf("rpc_request_encounter sans base : %s, %v, journal %q", body, err, f.logger.lines)
 	}
 }
 

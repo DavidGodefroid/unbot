@@ -2,6 +2,7 @@ package module
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"fmt"
 	"os"
@@ -11,9 +12,11 @@ import (
 
 	"github.com/davidgodefroid/unbot/server/internal/balance"
 	"github.com/davidgodefroid/unbot/server/internal/cell"
+	"github.com/davidgodefroid/unbot/server/internal/encounter"
 	"github.com/davidgodefroid/unbot/server/internal/profile"
 	"github.com/davidgodefroid/unbot/server/internal/progression"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
+	"github.com/davidgodefroid/unbot/server/internal/score"
 )
 
 // codeInternal est le code gRPC « Internal » (HTTP 500) rendu pour une panne interne,
@@ -56,22 +59,27 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	for name, weapon := range cfg.Weapons.Weapons {
 		unlockLevels[name] = weapon.UnlockLevel
 	}
+	table := progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlockLevels)
 	profiles := &profile.Service{
-		Store: profileStore{nk}, Accounts: accounts{nk},
-		Table: progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlockLevels),
-		Warn:  func(format string, args ...any) { logger.Warn(format, args...) },
+		Store: profileStore{nk}, Accounts: accounts{nk}, Table: table,
+		Warn: func(format string, args ...any) { logger.Warn(format, args...) },
 	}
 	// Avant tout RPC : aucun client ne doit pouvoir écrire un profil à la place du serveur.
 	if err := registerStorageGuards(reg); err != nil {
 		return fmt.Errorf("module: protection du stockage : %w", err)
 	}
 	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg)}
+	encounters := &encounter.Service{
+		Store: encounter.SQLStore{DB: db}, Profiles: profiles, Cells: cells,
+		Balance: cfg, Table: table, Rules: score.NewRules(cfg), Now: time.Now, Entropy: rand.Reader,
+	}
 	handlers := []struct {
 		id      string
 		handler rpc.Handler
 	}{
 		{"rpc_get_profile", profiles.HandleGetProfile},
 		{"rpc_enter_cell", cells.HandleEnterCell},
+		{"rpc_request_encounter", encounters.HandleRequestEncounter},
 	}
 	for _, h := range handlers {
 		if err := reg.RegisterRpc(h.id, wrap(h.id, h.handler)); err != nil {
