@@ -1,0 +1,38 @@
+# Licences des assets
+
+**Règle : aucun asset sans ligne.** Tout fichier qui n'est pas du code (modèle 3D, texture, image, son, police, animation, shader repris d'un tiers) a une ligne dans le tableau ci-dessous avant d'entrer dans le dépôt. La ligne est ajoutée dans la même série de changements que l'asset. Une vérification automatique de cette règle est prévue dans la CI.
+
+## Licences par défaut
+
+- Code : Apache-2.0 (voir [`LICENSE`](../LICENSE)).
+- Assets originaux créés pour le projet : CC BY 4.0.
+
+Ce sont les valeurs par défaut de la spec (annexe F), à confirmer par le mainteneur. La licence des assets originaux se change ici.
+
+## Ce qui est accepté
+
+- Assets originaux créés pour le projet, sous la licence par défaut.
+- Assets tiers sous licence libre et redistribuable : CC0, CC BY, OFL, MIT, Apache-2.0 ou équivalent. La licence est vérifiée à la source, asset par asset.
+- Aucun asset payant, non redistribuable, ou dont l'origine ou la licence ne peut pas être établie.
+- Aucun asset réservé à un usage non commercial (NC) ou interdisant les modifications (ND) sans décision du mainteneur.
+
+## Remplir une ligne
+
+| Colonne | Contenu |
+|---|---|
+| Asset | Nom court |
+| Chemin | Chemin du fichier ou du dossier dans le dépôt |
+| Auteur | Auteur ou ayant droit, tel qu'indiqué par la source |
+| Source | URL d'origine, ou « original » pour un asset créé pour le projet |
+| Licence | Identifiant SPDX quand il existe (`CC0-1.0`, `CC-BY-4.0`, `OFL-1.1`…) |
+| Date de vérification | Date à laquelle la licence a été lue à la source, au format AAAA-MM-JJ |
+
+Si la licence impose une mention (CC BY, OFL), elle doit aussi apparaître dans l'écran « licences » des réglages de l'appli.
+
+## Registre
+
+| Asset | Chemin | Auteur | Source | Licence | Date de vérification |
+|---|---|---|---|---|---|
+| Police Inter | Prévue, pas encore dans le repo | The Inter Project Authors | <https://github.com/rsms/inter> | OFL-1.1 | À vérifier à l'ajout |
+
+Aucun autre asset n'est présent dans le dépôt pour l'instant.
