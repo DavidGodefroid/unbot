@@ -39,6 +39,10 @@ set_base
 CASE="sans argument" expect 64 '^Usage'
 CASE="zone inconnue" expect 64 '^Usage' nimporte
 CASE="dossier absent" expect 66 "n'existe pas" core
+# server/ avec des migrations seules, sans go.mod, compte comme zone absente.
+mkdir -p "$F/server/migrations"
+echo 'SELECT 1;' >"$F/server/migrations/0001_init.sql"
+CASE="server sans go.mod" expect 66 'zone server absente : .*go.mod' server
 CASE="all, zones absentes" expect 0 'absentes .*: core server proto balance client' all
 
 # --- core -------------------------------------------------------------------------------
@@ -96,7 +100,9 @@ tests_csproj "$COVERLET"
 
 # --- server -----------------------------------------------------------------------------
 mkdir -p "$F/server"
-printf 'module example.invalid/server\n\ngo 1.24\n' >"$F/server/go.mod"
+# Version de Go de docs/versions.md : téléchargée par GOTOOLCHAIN, exige golangci-lint >= 2.15.0.
+# Pas de ligne « toolchain go1.27.3 » : égale à la ligne go, Go la refuse (« go mod tidy »).
+printf 'module example.invalid/server\n\ngo 1.27.3\n' >"$F/server/go.mod"
 server_source() {
   printf 'package server\n\n// Add additionne.\nfunc Add(a, b int) int { return a + b }\n%s' "$1" >"$F/server/add.go"
 }
@@ -185,7 +191,16 @@ printf 'x' >"$F/client/Assets/Game/AR/Robot.PNG"
 CASE="repo asset sans licence" expect ko 'sans licence consignée : client/Assets/Game/AR/Robot.PNG' repo
 mkdir -p "$F/docs"
 echo '| client/Assets/Game/AR/Robot.PNG | CC0 | auteur |' >"$F/docs/assets-licenses.md"
-CASE="repo asset avec licence" expect 0 '1 asset\(s\), tous cités' repo
+CASE="repo asset avec licence" expect 0 '1 asset\(s\), tous couverts' repo
+# Citer un fichier ne couvre pas ses voisins ; citer un dossier (« / » final) couvre son contenu.
+printf 'x' >"$F/client/Assets/Game/AR/Other.png"
+CASE="repo voisin d'un fichier cité" expect ko 'sans licence consignée : client/Assets/Game/AR/Other.png' repo
+rm "$F/client/Assets/Game/AR/Other.png"
+mkdir -p "$F/client/Assets/Game/Presentation/Pack/Sons"
+printf 'x' >"$F/client/Assets/Game/Presentation/Pack/Sons/tir.wav"
+CASE="repo dossier non cité" expect ko 'sans licence consignée : client/Assets/Game/Presentation/Pack/Sons/tir.wav' repo
+echo "| \`client/Assets/Game/Presentation/Pack/\` | CC0 | auteur |" >>"$F/docs/assets-licenses.md"
+CASE="repo dossier cité" expect 0 '2 asset\(s\), tous couverts' repo
 
 printf '\n%s cas en échec\n' "$failures"
 exit "$((failures > 0))"
