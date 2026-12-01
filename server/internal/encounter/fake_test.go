@@ -272,3 +272,12 @@ func (f *fakeBoards) Remove(_ context.Context, userID string) error {
 	delete(f.best, userID)
 	return f.fail
 }
+
+// show écrit des valeurs séparées par des espaces, quel que soit leur type.
+func show(values ...any) string {
+	parts := make([]string, len(values))
+	for i, value := range values {
+		parts[i] = fmt.Sprint(value)
+	}
+	return strings.Join(parts, " ")
+}
