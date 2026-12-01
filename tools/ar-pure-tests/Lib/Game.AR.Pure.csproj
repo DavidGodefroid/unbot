@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Code pur de Game.AR : ni UnityEngine ni AR Foundation, seulement System.Numerics et
+       Game.Core. Même cible que Game.Core (netstandard2.1). -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Game.AR.Pure</AssemblyName>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(UnbotAr)/Occupancy/**/*.cs" />
+    <Compile Include="$(UnbotAr)/Tiers/**/*.cs" />
+    <ProjectReference Include="$(UnbotRoot)/core/Game.Core.csproj" />
+  </ItemGroup>
+</Project>
