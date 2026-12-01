@@ -29,7 +29,8 @@
         "indoor_m",
         "outdoor_m",
         "outdoor_min_playable_area_m2",
-        "max_distance_m"
+        "max_distance_m",
+        "retry_s"
       ],
       "properties": {
         "indoor_m": {
@@ -75,6 +76,11 @@
         "max_distance_m": {
           "type": "number",
           "minimum": 0
+        },
+        "retry_s": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Délai avant une nouvelle recherche de point quand aucun n'est valide. ADR 0002."
         }
       }
     },

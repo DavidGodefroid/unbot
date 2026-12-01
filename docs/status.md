@@ -27,17 +27,17 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M0 | Structure : fichiers communautaires | #1 | Fait (PR #27) |
 | M0 | Structure : `tools/check.sh`, `tools/tests/`, `cloud-setup.sh` figé | #1 | Fait (PR #30, #31). Relu : deux contournements par variable d'environnement trouvés et corrigés |
 | M0 | `docs/versions.md` | #3 | Fait (PR #29). Recoupé par l'orchestrateur sur les registres, pas par un `reviewer` séparé |
-| M0 | Workflows CI, Docker Compose | #3 | Agent en cours (`devops/3-compose`, `devops/3-ci`) |
+| M0 | Workflows CI, Docker Compose | #3 | PR #59 à #62 en relecture. Observé par l'agent : `core`, `proto`, `repo`, `tools` verts sur GitHub ; Nakama répond au contrôle de santé en local |
 | M0 | Projet Unity vide | #4 | Fusionné (PR #36), **écrit sans éditeur, jamais ouvert ni compilé**. Relu contre les sources des paquets figés. Voir `client/README.md`, « Première ouverture » |
 | M1 | Chargement de `balance/` | #8 | Fait (PR #33, #35) : 159 tests, les 251 valeurs mutées une à une sont détectées |
 | M1 | `FakeWorldGeometry`, hasard, horloge, A* | #9, #7 | Fait (PR #34, #37 à #40) |
-| M1 | Armes et tir | #5 | Agent en cours (`core/5-armes`) |
-| M1 | Vie, série, score, progression | #6 | Agent en cours (`core/6-vie-score`) |
-| M1 | Directeur d'apparition, objets | #8 | Agent en cours (`core/8-directeur`) |
+| M1 | Armes et tir | #5 | PR #47 à #57 en relecture |
+| M1 | Vie, série, score, progression | #6 | Fait (PR #42 à #46). Relu : la série n'était pas remise à zéro à la mort sans abonné, corrigé et testé |
+| M1 | Directeur d'apparition, objets | #8 | Fait (PR #48 à #58). Relu : budget recalculé sur 24 180 combinaisons ; trois défauts corrigés (identifiants d'objets, Éclaireur sous plafond bas, coéquipiers) |
 | M1 | Machine à états des robots, jetons | #7 | Agent en cours (`core/7-robots`) |
 | M1 | Boucle de simulation, joueur simulé, reproductibilité | #9 | À lancer après les quatre lots ci-dessus |
-| M2 | Grille d'occupation | #10 | Agent en cours (`client/10-grille`) |
-| M4 | Module Go, profil, cellules, menace | #17 | Agent en cours (`server/17-module`), lancé en avance : ne dépend que des contrats |
+| M2 | Grille d'occupation | #10 | PR #64 à #71 en relecture. Cœur pur testé hors Unity (48 tests) ; adaptateurs AR Foundation **non compilés** |
+| M4 | Module Go, profil, cellules, menace | #17 | PR #72 à #81 en relecture. Observé par l'agent : module chargé dans Nakama 3.42.0, tests d'intégration verts |
 
 Aucune CI n'existe encore : jusqu'à la fusion des workflows, le point 2 de la validation (« la CI est verte ») est remplacé par `tools/check.sh` relancé par l'orchestrateur sur `main` fusionné avec la branche. Les piles de PR sont fusionnées en un seul squash depuis leur sommet ; les PR inférieures sont fermées avec un renvoi.
 
@@ -55,6 +55,11 @@ Les lots non listés ici ne sont pas démarrés : voir leurs issues.
 - `balance/` : les sept fichiers valident leur schéma (draft 2020-12) ; quatre fichiers falsifiés sont rejetés.
 - `server/migrations/0001_init.sql` : appliquée deux fois de suite sur PostgreSQL 16 en conteneur, sans erreur.
 - Non vérifié : compilation de `core/` par Unity (asmdef, `csc.rsp`), faute d'éditeur et de CI Unity.
+
+## Points de conception à juger sur appareil
+
+- Petits intérieurs peu peuplés : le salon de test (21,5 m²) ne reçoit que 2 robots sur un groupe prévu de 4 à 6, faute de points d'apparition valides (3 m du joueur, 0,5 m des obstacles, hors de vue ou à plus de 4 m).
+- Objets en extérieur : la spec les place à 15–50 m, la grille d'occupation couvre 15 m. À traiter par le lot #11.
 
 ## En attente d'une action humaine
 
@@ -81,4 +86,5 @@ Constaté le 2026-12-01 en session cloud : `https://dot.net/v1/dotnet-install.sh
 
 ## Décisions prises
 
+- ADR 0002, valeurs absentes de la spec ajoutées à `balance/` (vie à la relève 50, nouvelle tentative de placement 1 s, portée de tir 200 m) et règles fixées pendant M1 : `docs/adr/0002-valeurs-absentes-de-la-spec.md`.
 - ADR 0001, contrats initiaux : `docs/adr/0001-contrats-initiaux.md`. Trois valeurs d'équilibrage que la spec ne chiffre pas y sont posées par défaut.
