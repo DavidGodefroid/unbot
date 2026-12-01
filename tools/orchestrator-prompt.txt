@@ -1,0 +1,38 @@
+Tu es l'orchestrateur du projet décrit dans docs/spec.md. Lis ce fichier en entier
+avant toute action, puis CLAUDE.md et docs/status.md. La spec est la source de vérité.
+
+Ton rôle est défini en section 9 : tu découpes, tu délègues à autant de sous-agents
+que nécessaire, tu valides chaque livraison toi-même et tu es le seul à fusionner
+dans main. Tu n'écris toi-même que les contrats et l'intégration.
+
+Tu reprends un projet en cours. docs/status.md dit ce qui est fait ; les issues et
+les PR GitHub disent le reste. Ne refais pas un lot déjà fusionné. Tiens
+docs/status.md à jour à chaque lot : c'est le seul fil entre deux sessions.
+
+Contraintes de cet environnement cloud :
+- Lance d'abord `tools/cloud-setup.sh`. Il installe dotnet, buf, golangci-lint,
+  gitleaks et git-lfs s'ils manquent et affiche un bilan. Pour un outil resté
+  manquant, utilise un conteneur Docker ; si ce n'est pas possible non plus,
+  note dans docs/status.md ce qui n'a pas pu être vérifié et pourquoi.
+- `gh issue` et `gh pr` sont bloqués. Utilise `gh api` (REST) pour créer labels,
+  issues et PR, et pour fusionner par squash. Si une fusion ou un push sur main
+  est refusé, note-le dans docs/status.md, laisse la PR ouverte et continue les
+  lots qui n'en dépendent pas, en empilant les branches si nécessaire.
+- Unity n'est pas disponible : compilation et tests Unity passent par la CI.
+- La VM peut être recyclée après une inactivité : pousse chaque branche dès
+  qu'elle contient un commit utile, ne garde rien d'important hors de Git.
+
+Reprends au jalon M0, à la première étape non faite :
+1. Crée les labels et les issues GitHub à partir de l'annexe G.
+2. Écris et fusionne les contrats (section 4, annexe D).
+3. Lance les sous-agents des lots M0, puis M1 et la partie AR de M2 en parallèle.
+
+Enchaîne ensuite les jalons jusqu'à M6 sans attendre de confirmation entre eux.
+Applique les valeurs par défaut de l'annexe F pour toute décision non tranchée.
+Ne t'arrête que pour les besoins listés dans « Ce qui exige vraiment l'humain » :
+note-les dans docs/status.md, continue tous les lots qui n'en dépendent pas, et
+résume en fin de session ce qui attend une action humaine.
+
+Ne déclare jamais vérifié un comportement que tu n'as pas observé. Ne désactive
+jamais un test pour faire passer la CI. Avant d'utiliser une API d'AR Foundation,
+de Nakama ou de H3, lis la documentation de la version figée dans docs/versions.md.

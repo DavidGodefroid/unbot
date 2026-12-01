@@ -20,6 +20,10 @@ Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-01.
 |---|---|---|---|
 | M0 | Amorçage : `docs/spec.md`, `CLAUDE.md`, `docs/status.md` | — | Fait |
 
+| M0 | Relais cloud : `tools/cloud-setup.sh`, `tools/orchestrator-prompt.txt` | — | Fait |
+
+Prochaine étape : labels et issues de l'annexe G, puis contrats. Aucune issue n'existe encore.
+
 Les autres lots sont suivis dans les issues GitHub, étiquetées par jalon et par zone.
 
 ## En attente d'une action humaine
@@ -37,7 +41,7 @@ Les autres lots sont suivis dans les issues GitHub, étiquetées par jalon et pa
 
 ## Environnement de l'orchestrateur
 
-Absents de la machine locale, sans droits d'installation système : `dotnet`, `buf`, `git-lfs`, `golangci-lint`, `gitleaks`, éditeur Unity. `tools/check.sh` les exécute dans des conteneurs Docker. Unity ne se vérifie que par la CI.
+L'orchestration tourne en session cloud Claude Code, relancée avec `claude --cloud "$(cat tools/orchestrator-prompt.txt)"`. `tools/cloud-setup.sh` installe `dotnet`, `buf`, `golangci-lint`, `gitleaks` et `git-lfs` ; vérifié le 2026-12-01 dans un conteneur Ubuntu 24.04 neuf (.NET 10.0.404, buf 1.75.0, golangci-lint 2.15.0, gitleaks 8.30.1, git-lfs 3.4.1). Unity ne se vérifie que par la CI.
 
 ## Décisions prises
 
