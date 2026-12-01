@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Tant que le lot backend n'a pas créé server/go.mod, il n'y a rien à vérifier :
       # le job reste neutre et le dit. Dès que go.mod existe, tout échec est un vrai échec.
       - name: Le module Go existe-t-il ?
@@ -46,6 +48,12 @@ jobs:
         uses: ./.github/actions/setup-tools
         with:
           go-version-file: server/go.mod
+      # Le harnais d'intégration monte le cache de modules dans ses conteneurs avec
+      # GOPROXY=off : tout doit être téléchargé avant.
+      - if: steps.detect.outputs.present == 'true'
+        name: go mod download
+        working-directory: server
+        run: go mod download
       - if: steps.detect.outputs.present == 'true'
         name: tools/check.sh server (avec les tests d'intégration)
         env:
@@ -61,6 +69,8 @@ jobs:
         working-directory: server
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Le fichier Compose existe-t-il ?
         id: detect
         run: |
@@ -75,6 +85,8 @@ jobs:
           if [ -f go.mod ]; then echo "module=true" >>"$GITHUB_OUTPUT"; else echo "module=false" >>"$GITHUB_OUTPUT"; fi
       - if: steps.detect.outputs.present == 'true'
         run: docker compose config --quiet
+      # Dès que server/go.mod existe, c'est le vrai module qui est compilé puis chargé :
+      # un module qui ne se charge pas empêche Nakama de passer en santé.
       - if: steps.detect.outputs.present == 'true' && steps.detect.outputs.module == 'true'
         name: Compilation du module dans nakama-pluginbuilder
         run: docker compose --profile module run --rm module-build
