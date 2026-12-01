@@ -7,7 +7,7 @@ set -uo pipefail
 
 CHECK="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/check.sh"
 F="$(mktemp -d)"
-trap 'rm -rf "$F"' EXIT
+trap 'rm -rf "$F" "$F.toml" "$F.up"' EXIT
 export UNBOT_ROOT="$F" GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -39,6 +39,8 @@ set_base
 CASE="sans argument" expect 64 '^Usage'
 CASE="zone inconnue" expect 64 '^Usage' nimporte
 CASE="dossier absent" expect 66 "n'existe pas" core
+# Aucun code de sortie ne vient de l'environnement.
+CASE="FAIL_CODE=0 ignoré" FAIL_CODE=0 expect 66 "n'existe pas" core
 # server/ avec des migrations seules, sans go.mod, compte comme zone absente.
 mkdir -p "$F/server/migrations"
 echo 'SELECT 1;' >"$F/server/migrations/0001_init.sql"
@@ -58,7 +60,8 @@ cat >"$F/core/Game.Core.csproj" <<'XML'
   <ItemGroup><Compile Remove="Tests~/**" /></ItemGroup>
 </Project>
 XML
-COVERLET='<PackageReference Include="coverlet.msbuild" Version="6.*" />'
+# Versions figées dans docs/versions.md.
+COVERLET='<PackageReference Include="coverlet.msbuild" Version="10.1.1" />'
 tests_csproj() {
   cat >"$F/core/Tests~/Game.Core.Tests.csproj" <<XML
 <Project Sdk="Microsoft.NET.Sdk">
@@ -67,9 +70,9 @@ tests_csproj() {
     <Exclude>[Game.Core.Tests]*</Exclude>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
-    <PackageReference Include="xunit" Version="2.9.*" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.*" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
     $1
     <ProjectReference Include="../Game.Core.csproj" />
   </ItemGroup>
@@ -88,8 +91,11 @@ printf 'using Xunit;\n\nnamespace Game.Core.Tests\n{\n    public class CalcTests
 CASE="core valide" expect 0 '^OK : core' core
 core_source $'        public static int Sub(int a, int b)\n        {\n            if (a > b)\n            {\n                return a - b;\n            }\n\n            return b - a;\n        }\n'
 CASE="core couverture < 80 %" expect ko 'below the specified 80' core
+# MSBuild lit l'environnement comme des propriétés : check.sh doit l'assainir.
+CASE="core ExcludeByFile ignoré" ExcludeByFile='**/Calc.cs' expect ko 'below the specified 80' core
 core_source $'        public static int Zero()\n        {\n            int unused = 0;\n            return 0;\n        }\n'
 CASE="core avertissement" expect ko 'CS0219' core
+CASE="core NoWarn ignoré" NoWarn=CS0219 expect ko 'CS0219' core
 core_source ''
 printf 'namespace Game.Core {\npublic static class Bad {    }\n}\n' >"$F/core/Bad.cs"
 CASE="core mal formaté" expect ko 'WHITESPACE' core
@@ -161,6 +167,16 @@ rm "$F/balance/schema/items.schema.json"
 schema http://json-schema.org/draft-07/schema#
 CASE="balance mauvais draft" expect ko 'doit valoir https://json-schema.org/draft/2020-12' balance
 schema https://json-schema.org/draft/2020-12/schema
+echo '{"hp": 0, "hp": 40}' >"$F/balance/robots.json"
+CASE="balance clé dupliquée" expect ko 'clé dupliquée : hp' balance
+echo '{"hp": 40}' >"$F/balance/robots.json"
+mkdir "$F/balance/ancien"
+echo '{}' >"$F/balance/ancien/robots.json"
+CASE="balance JSON en sous-dossier" expect ko 'ancien/robots.json : fichier JSON dans un sous-dossier' balance
+rm -r "$F/balance/ancien"
+echo '{}' >"$F/balance/extra.JSON"
+CASE="balance extension .JSON" expect ko 'extra.JSON : .*minuscules' balance
+rm "$F/balance/extra.JSON"
 
 # --- client -----------------------------------------------------------------------------
 mkdir -p "$F/client/Assets/Game/AR/Editor"
@@ -169,7 +185,15 @@ printf '#if UNITY_EDITOR\nusing UnityEditor;\n#endif\n' >"$F/client/Assets/Game/
 CASE="client valide" expect 0 'NON VÉRIFIÉ ICI' client
 echo 'using UnityEditor;' >"$F/client/Assets/Game/AR/Grid.cs"
 CASE="client UnityEditor hors Editor/" expect ko 'AR/Grid.cs' client
+# Un dossier Editor/ au-dessus de la racine ne blanchit rien.
+mkdir -p "$F.up/Editor"
+ln -s "$F" "$F.up/Editor/repo"
+CASE="client racine sous Editor/" UNBOT_ROOT="$F.up/Editor/repo" expect ko 'AR/Grid.cs' client
 rm "$F/client/Assets/Game/AR/Grid.cs"
+# Le mot UNITY_EDITOR dans un commentaire ne vaut pas une directive #if.
+printf '// UNITY_EDITOR\nusing UnityEditor;\n' >"$F/client/Assets/Game/AR/Comment.cs"
+CASE="client UNITY_EDITOR en commentaire" expect ko 'AR/Comment.cs' client
+rm "$F/client/Assets/Game/AR/Comment.cs"
 
 # --- repo et all ------------------------------------------------------------------------
 printf 'bin/\nobj/\n.env\n' >"$F/.gitignore"
@@ -181,7 +205,10 @@ echo "token = \"ghp_$(printf '%s' aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jL5)\"" >"$F/
 CASE="repo secret, fichier ignoré" expect 0 '^OK : repo' repo
 mv "$F/.env" "$F/notes.txt"
 CASE="repo secret dans l'arbre" expect ko 'leaks found: 1' repo
-CASE="all avec une zone en échec" expect ko 'en échec : repo' all
+# Une configuration gitleaks sans règle, passée par l'environnement, ne doit rien changer.
+echo 'title = "vide"' >"$F.toml"
+CASE="repo GITLEAKS_CONFIG ignoré" GITLEAKS_CONFIG="$F.toml" expect ko 'leaks found: 1' repo
+CASE="all en échec, FAIL_CODE=0 ignoré" FAIL_CODE=0 expect 1 'en échec : repo' all
 commit fuite
 rm "$F/notes.txt"
 commit retrait
