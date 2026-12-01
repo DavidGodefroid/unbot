@@ -3,11 +3,19 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.XR;
 using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
 
 namespace Game.AR
 {
     /// <summary>
-    /// Les objets AR de la scène : session, origine XR et caméra qui affiche l'image du téléphone.
+    /// Les objets AR de la scène : session, origine XR et caméra qui affiche l'image du téléphone,
+    /// avec la détection des plans horizontaux, l'occlusion du rendu et le monde vu par le jeu.
+    /// <para>Occlusion du rendu, lue dans la documentation 6.3.5 (« Configure occlusion in your
+    /// project ») : sur téléphone, <c>AROcclusionManager</c> et <c>ARCameraBackground</c> sur la
+    /// caméra suffisent, le second écrivant la profondeur de l'environnement avec l'image.
+    /// <c>ARShaderOcclusion</c> est réservé aux casques et désactiverait cette occlusion : il
+    /// n'est pas ajouté. Avec URP, c'est <c>ARBackgroundRendererFeature</c> (posée par
+    /// <c>ProjectSetup</c>) qui dessine ce fond. NON COMPILÉ, non observé sur appareil.</para>
     /// </summary>
     public sealed class ArRig
     {
@@ -18,6 +26,8 @@ namespace Game.AR
             Camera = camera;
             CameraManager = camera.GetComponent<ARCameraManager>();
             Occlusion = camera.GetComponent<AROcclusionManager>();
+            PlaneManager = origin.GetComponent<ARPlaneManager>();
+            World = origin.GetComponent<ArWorld>();
         }
 
         public ARSession Session { get; }
@@ -31,6 +41,12 @@ namespace Game.AR
 
         /// <summary>Profondeur d'environnement : occlusion au rendu et grille d'occupation.</summary>
         public AROcclusionManager Occlusion { get; }
+
+        /// <summary>Plans horizontaux détectés : sol du jeu et emprise de la navigation.</summary>
+        public ARPlaneManager PlaneManager { get; }
+
+        /// <summary>Géométrie du monde réel et pose du joueur, pour la simulation.</summary>
+        public ArWorld World { get; }
 
         /// <summary>
         /// Crée la hiérarchie décrite par la documentation d'AR Foundation (scene-setup.md) :
@@ -59,6 +75,13 @@ namespace Game.AR
             // en mode de suivi Device. Le repère du jeu (y = 0 au sol détecté) sera posé par Game.AR.
             origin.CameraYOffset = 0f;
 
+            // Plans horizontaux seulement : ARPlaneManager exige un XROrigin sur le même objet et,
+            // sans prefab, crée pour chaque plan un objet vide portant un ARPlane.
+            var planes = originGo.AddComponent<ARPlaneManager>();
+            planes.requestedDetectionMode = PlaneDetectionMode.Horizontal;
+            var world = originGo.AddComponent<ArWorld>();
+            world.Initialize(camera.GetComponent<AROcclusionManager>(), camera.GetComponent<ARCameraManager>(), planes);
+
             originGo.SetActive(true);
             sessionGo.SetActive(true);
             return new ArRig(session, origin, camera);
@@ -80,12 +103,20 @@ namespace Game.AR
 
             // ARCameraManager reçoit les images et la projection de l'appareil ; ARCameraBackground
             // les dessine derrière la scène (il exige un ARCameraManager sur le même objet).
-            cameraGo.AddComponent<ARCameraManager>();
+            // L'estimation de la luminosité ambiante sert à la pause « trop sombre » ; aucune
+            // image n'est lue pour cela.
+            var cameraManager = cameraGo.AddComponent<ARCameraManager>();
+            cameraManager.requestedLightEstimation = LightEstimation.AmbientIntensity;
             cameraGo.AddComponent<ARCameraBackground>();
 
-            // AROcclusionManager demande la profondeur d'environnement (mode « Fastest » par
-            // défaut dans les sources 6.3.5). Sans prise en charge par l'appareil, il ne fait rien.
-            cameraGo.AddComponent<AROcclusionManager>();
+            // AROcclusionManager demande la profondeur d'environnement : elle masque les robots
+            // derrière le décor et nourrit la grille d'occupation. Les deux valeurs ci-dessous sont
+            // celles par défaut des sources 6.3.5, écrites pour ne pas en dépendre : ARCore n'a que
+            // « Fastest », et l'environnement passe avant la segmentation des personnes (niveau C,
+            // iOS : à revoir au lot M3). Sans prise en charge par l'appareil, il ne fait rien.
+            var occlusion = cameraGo.AddComponent<AROcclusionManager>();
+            occlusion.requestedEnvironmentDepthMode = EnvironmentDepthMode.Fastest;
+            occlusion.requestedOcclusionPreferenceMode = OcclusionPreferenceMode.PreferEnvironmentOcclusion;
 
             // La pose vient du périphérique HandheldARInputDevice d'AR Foundation, seul périphérique
             // de pose d'un téléphone. Les actions définies ici, sans asset, sont activées et
