@@ -288,6 +288,36 @@ ar_test 4
 ar_source $'        public static int Zero()\n        {\n            int unused = 0;\n            return 0;\n        }\n'
 CASE="ar avertissement" expect ko 'CS0219' ar
 ar_source ''
+# Tout sous-dossier de AR/ est pur et lié avec ses tests, sans liste à tenir à jour.
+mkdir -p "$AR/World" "$AR/Tests/EditMode/World"
+printf 'namespace Game.AR.World\n{\n    public static class Floor\n    {\n        public static int Height() => 3;\n    }\n}\n' >"$AR/World/Floor.cs"
+ar_world_test() {
+  printf 'using Game.AR.World;\nusing NUnit.Framework;\n\nnamespace Game.AR.Tests\n{\n    public class FloorTests\n    {\n        [Test]\n        public void IsThree() => Assert.AreEqual(%s, Floor.Height());\n    }\n}\n' "$1" >"$AR/Tests/EditMode/World/FloorTests.cs"
+}
+ar_world_test 4
+CASE="ar test en échec, autre dossier" expect ko 'Failed IsThree|Failed!' ar
+ar_world_test 3
+CASE="ar deux dossiers purs" expect 0 'Passed: +2, Skipped' ar
+# Les fichiers qui dépendent de Unity restent à la racine de AR/, de Tests/EditMode/ ou dans
+# Tests/PlayMode/ : ils ne sont pas liés, sinon la compilation échouerait.
+mkdir -p "$AR/Tests/PlayMode"
+printf 'using UnityEngine;\n\npublic class Rig : MonoBehaviour\n{\n}\n' >"$AR/Rig.cs"
+printf 'using UnityEngine;\n\npublic class RigTests\n{\n    GameObject _rig;\n}\n' >"$AR/Tests/EditMode/RigTests.cs"
+cp "$AR/Tests/EditMode/RigTests.cs" "$AR/Tests/PlayMode/RigPlayTests.cs"
+CASE="ar fichiers Unity à la racine" expect 0 'Passed: +2, Skipped' ar
+# Rangé dans un dossier pur, un fichier Unity est refusé, avec son chemin.
+cp "$AR/Rig.cs" "$AR/World/Rig.cs"
+CASE="ar fichier Unity en dossier pur" expect ko 'AR/World/Rig.cs' ar
+rm "$AR/World/Rig.cs"
+printf '// UnityEngine. Rien ici ne dépend de UnityEngine.\n' >"$AR/World/Note.cs"
+CASE="ar Unity cité en commentaire" expect 0 '^OK : ar' ar
+cp "$AR/Tests/EditMode/RigTests.cs" "$AR/Tests/EditMode/World/RigTests.cs"
+CASE="ar test Unity en dossier pur" expect ko 'EditMode/World/RigTests.cs' ar
+rm "$AR/Tests/EditMode/World/RigTests.cs"
+# Un dossier pur sans dossier de tests est signalé, pas refusé.
+mkdir -p "$AR/Tracking"
+printf 'namespace Game.AR.Tracking\n{\n    public static class Speed\n    {\n        public static int Zero() => 0;\n    }\n}\n' >"$AR/Tracking/Speed.cs"
+CASE="ar dossier pur sans test" expect 0 'NON TESTÉ : .*Tracking' ar
 
 # --- repo et all ------------------------------------------------------------------------
 printf 'bin/\nobj/\n.env\n' >"$F/.gitignore"

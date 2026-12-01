@@ -1,0 +1,246 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Game.Core.Balance;
+using Game.Core.Contracts;
+using Game.Core.Player;
+using Game.Core.Simulation;
+
+namespace Game.Core.Testing
+{
+    /// <summary>Comportement de <see cref="FakeBackend"/>.</summary>
+    public enum FakeBackendMode
+    {
+        /// <summary>Le serveur répond.</summary>
+        Online = 0,
+
+        /// <summary>Serveur injoignable : <see cref="IBackend.IsOnline"/> est faux, tout appel rend <c>Offline</c>.</summary>
+        Offline = 1,
+
+        /// <summary>Le serveur se dit en ligne mais chaque appel rend une erreur interne (<c>Unknown</c>).</summary>
+        Error = 2,
+    }
+
+    /// <summary>
+    /// Serveur simulé pour les tests, sans réseau ni horloge. En ligne, il compose les rencontres avec
+    /// <see cref="EncounterGenerator"/> comme le ferait le serveur, tient le profil du joueur (expérience,
+    /// série, groupes détruits), contrôle grossièrement chaque résumé et rend la récompense recalculée.
+    /// </summary>
+    /// <remarks>
+    /// Latence : avec <see cref="LatencySteps"/> à zéro, la tâche rendue est déjà terminée. Sinon elle
+    /// se termine au <see cref="AdvanceStep"/> numéro <c>LatencySteps</c> après l'appel ; le banc d'essai
+    /// appelle <see cref="AdvanceStep"/> une fois avant chaque pas de simulation. Le résultat est
+    /// calculé à l'appel, seul son retour est différé. Contrôles d'un résumé (<c>IMPLAUSIBLE</c> sinon) :
+    /// durée et dégâts positifs ou nuls, au moins un tir par robot détruit, robots détruits tous
+    /// délivrés et distincts, instants croissants et dans la durée, durée non nulle s'il y a un kill.
+    /// </remarks>
+    public sealed partial class FakeBackend : IBackend
+    {
+        private readonly BalanceConfig _config;
+        private readonly SeededRandom _random;
+        private readonly Progression _progression;
+        private readonly StreakScore _streak;
+        private readonly List<Pending> _pending = new List<Pending>();
+        private readonly List<EncounterSummary> _summaries = new List<EncounterSummary>();
+        private readonly List<Encounter> _delivered = new List<Encounter>();
+        private long _step;
+
+        public FakeBackend(BalanceConfig config, ulong seed, long totalXp = 0)
+        {
+            _config = config ?? throw new ArgumentNullException(nameof(config));
+            _random = new SeededRandom(seed);
+            _progression = new Progression(config.Progression, config.Weapons, totalXp);
+            _streak = new StreakScore(config.Player, config.Robots);
+            ThreatLevel = config.Spawn.ThreatMin;
+        }
+
+        public FakeBackendMode Mode { get; set; }
+
+        /// <summary>Nombre d'appels à <see cref="AdvanceStep"/> avant qu'une réponse soit disponible.</summary>
+        public int LatencySteps { get; set; }
+
+        /// <summary>Menace des cellules connues ; une demande sans cellule reçoit la menace par défaut.</summary>
+        public int ThreatLevel { get; set; }
+
+        /// <inheritdoc />
+        public bool IsOnline => Mode != FakeBackendMode.Offline;
+
+        public int EnterCellCalls { get; private set; }
+
+        public int EncounterRequests { get; private set; }
+
+        public int CompleteCalls { get; private set; }
+
+        /// <summary>Résumés refusés par les contrôles de vraisemblance.</summary>
+        public int Rejections { get; private set; }
+
+        /// <summary>Groupes détruits dans la série, vus du serveur.</summary>
+        public int GroupsDestroyedInStreak { get; private set; }
+
+        /// <summary>Rencontres délivrées, dans l'ordre.</summary>
+        public IReadOnlyList<Encounter> Delivered => _delivered;
+
+        /// <summary>Résumés reçus, acceptés ou non, dans l'ordre.</summary>
+        public IReadOnlyList<EncounterSummary> Summaries => _summaries;
+
+        /// <summary>Réponses pas encore rendues.</summary>
+        public int PendingResponses => _pending.Count;
+
+        /// <summary>Robots détruits crédités depuis le début.</summary>
+        public long TotalKills { get; private set; }
+
+        public long TotalXp => _progression.TotalXp;
+
+        public int Level => _progression.Level;
+
+        public long StreakScore => _streak.Score;
+
+        /// <summary>Un pas de simulation s'est écoulé : termine les tâches arrivées à échéance, dans l'ordre des appels.</summary>
+        public void AdvanceStep()
+        {
+            _step++;
+            for (int i = 0; i < _pending.Count; i++)
+            {
+                if (_pending[i].DueStep <= _step)
+                {
+                    Action complete = _pending[i].Complete;
+                    _pending.RemoveAt(i--);
+                    complete();
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<BackendResult<PlayerProfile>> GetProfileAsync(CancellationToken cancellationToken)
+        {
+            if (Refuses(out BackendResult<PlayerProfile> refusal))
+            {
+                return Deliver(refusal);
+            }
+
+            var unlocked = new List<WeaponId>();
+            foreach (WeaponConfig weapon in _config.Weapons.All)
+            {
+                if (_progression.IsUnlocked(weapon.Id))
+                {
+                    unlocked.Add(weapon.Id);
+                }
+            }
+
+            return Deliver(BackendResult<PlayerProfile>.Success(new PlayerProfile
+            {
+                UserId = "fake-user",
+                DisplayName = "fake-user",
+                Level = _progression.Level,
+                Xp = _progression.TotalXp,
+                XpNextLevel = _progression.XpNextLevel,
+                UnlockedWeapons = unlocked,
+                BestStreak = _streak.BestScore,
+                TotalKills = TotalKills,
+            }));
+        }
+
+        /// <inheritdoc />
+        public Task<BackendResult<CellInfo>> EnterCellAsync(string cell, CancellationToken cancellationToken)
+        {
+            EnterCellCalls++;
+            if (Refuses(out BackendResult<CellInfo> refusal))
+            {
+                return Deliver(refusal);
+            }
+
+            return Deliver(string.IsNullOrEmpty(cell)
+                ? BackendResult<CellInfo>.Failure(BackendErrorCode.InvalidArgument, "cell")
+                : BackendResult<CellInfo>.Success(new CellInfo { Cell = cell, ThreatLevel = ThreatLevel, PeriodEndsAt = DateTimeOffset.MaxValue }));
+        }
+
+        /// <inheritdoc />
+        public Task<BackendResult<Encounter>> RequestEncounterAsync(EncounterRequest request, CancellationToken cancellationToken)
+        {
+            _ = request ?? throw new ArgumentNullException(nameof(request));
+            EncounterRequests++;
+            if (Refuses(out BackendResult<Encounter> result))
+            {
+                return Deliver(result);
+            }
+
+            result = BackendResult<Encounter>.Failure(BackendErrorCode.Unknown, "rencontres non simulées");
+            Compose(request, ref result);
+            return Deliver(result);
+        }
+
+        /// <inheritdoc />
+        public Task<BackendResult<EncounterReward>> CompleteEncounterAsync(EncounterSummary summary, CancellationToken cancellationToken)
+        {
+            _ = summary ?? throw new ArgumentNullException(nameof(summary));
+            CompleteCalls++;
+            if (Refuses(out BackendResult<EncounterReward> result))
+            {
+                return Deliver(result);
+            }
+
+            _summaries.Add(summary);
+            result = BackendResult<EncounterReward>.Failure(BackendErrorCode.Unknown, "rencontres non simulées");
+            Judge(summary, ref result);
+            return Deliver(result);
+        }
+
+        /// <inheritdoc />
+        public Task<BackendResult<SquadTicket>> CreateSquadAsync(string cell, CancellationToken cancellationToken)
+        {
+            return Deliver(BackendResult<SquadTicket>.Failure(BackendErrorCode.Unknown, "escouade non simulée"));
+        }
+
+        /// <inheritdoc />
+        public Task<BackendResult<SquadTicket>> JoinSquadAsync(string joinToken, CancellationToken cancellationToken)
+        {
+            return Deliver(BackendResult<SquadTicket>.Failure(BackendErrorCode.Unknown, "escouade non simulée"));
+        }
+
+        /// <inheritdoc />
+        public Task<BackendResult<LeaderboardPage>> GetLeaderboardAsync(LeaderboardKind kind, string cursor, CancellationToken cancellationToken)
+        {
+            return Deliver(BackendResult<LeaderboardPage>.Failure(BackendErrorCode.Unknown, "classement non simulé"));
+        }
+
+        private bool Refuses<T>(out BackendResult<T> refusal)
+            where T : class
+        {
+            refusal = Mode == FakeBackendMode.Offline ? BackendResult<T>.Failure(BackendErrorCode.Offline)
+                : Mode == FakeBackendMode.Error ? BackendResult<T>.Failure(BackendErrorCode.Unknown, "erreur interne simulée")
+                : default;
+            return Mode != FakeBackendMode.Online;
+        }
+
+        private Task<BackendResult<T>> Deliver<T>(BackendResult<T> result)
+            where T : class
+        {
+            if (LatencySteps <= 0 || Mode == FakeBackendMode.Offline)
+            {
+                return Task.FromResult(result);
+            }
+
+            var source = new TaskCompletionSource<BackendResult<T>>();
+            _pending.Add(new Pending(_step + LatencySteps, () => source.SetResult(result)));
+            return source.Task;
+        }
+
+        partial void Compose(EncounterRequest request, ref BackendResult<Encounter> result);
+
+        partial void Judge(EncounterSummary summary, ref BackendResult<EncounterReward> result);
+
+        private readonly struct Pending
+        {
+            public Pending(long dueStep, Action complete)
+            {
+                DueStep = dueStep;
+                Complete = complete;
+            }
+
+            public long DueStep { get; }
+
+            public Action Complete { get; }
+        }
+    }
+}
