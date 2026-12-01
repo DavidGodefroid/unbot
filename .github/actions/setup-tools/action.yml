@@ -1,0 +1,50 @@
+name: Outils de vérification
+description: >
+  Installe les outils de tools/check.sh aux versions figées. Une seule source de
+  versions : tools/cloud-setup.sh (buf, golangci-lint, gitleaks, jsonschema), qui
+  recopie docs/versions.md. Le dépôt doit déjà être extrait.
+
+inputs:
+  go-version-file:
+    description: Fichier go.mod qui fixe la version de Go ; vide pour la version figée ci-dessous.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Dossier d'installation à part : sans lui, « dotnet » choisit le SDK le plus récent
+    # déjà présent sur le runner (11.x observé), pas celui de docs/versions.md.
+    - name: SDK .NET 10.0.115 (docs/versions.md)
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      env:
+        DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      with:
+        dotnet-version: 10.0.115
+
+    - name: Le SDK actif est celui qui est figé
+      shell: bash
+      run: |
+        [ "$(dotnet --version)" = 10.0.115 ] ||
+          { echo "::error::SDK .NET actif : $(dotnet --version), attendu 10.0.115"; exit 1; }
+
+    - name: Go (version de go.mod)
+      if: inputs.go-version-file != ''
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ inputs.go-version-file }}
+        cache-dependency-path: "**/go.sum"
+
+    - name: Go 1.27.3 (version de Nakama 3.42.0, docs/versions.md)
+      if: inputs.go-version-file == ''
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: 1.27.3
+        cache: false
+
+    - name: tools/cloud-setup.sh
+      shell: bash
+      # En root : le script installe dans /usr/local et passe par apt pour jsonschema.
+      # Son code de sortie est le nombre d'outils manquants. HOME=/root : « go install »
+      # (gitleaks) ne doit pas créer en root le cache de modules de l'utilisateur du
+      # runner, que « go test » ne pourrait plus écrire ensuite.
+      run: sudo env "PATH=$PATH" HOME=/root bash tools/cloud-setup.sh
