@@ -25,16 +25,28 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M0 | Labels et issues de l'annexe G | — | Fait |
 | M0 | Contrats | #2 | Fait (PR #28), relus par un `reviewer` |
 | M0 | Structure : fichiers communautaires | #1 | Fait (PR #27) |
-| M0 | Structure : `tools/check.sh` | #1 | PR #30 et #31 ouvertes, retouches demandées (relancé par l'orchestrateur : core, proto, balance, repo passent) |
-| M0 | `docs/versions.md` | #3 | Fait (PR #29). Relu par l'orchestrateur avec recoupement sur les registres, pas par un `reviewer` séparé |
-| M0 | Workflows CI, Docker Compose | #3 | À lancer après la fusion de `check.sh` |
-| M0 | Projet Unity vide | #4 | Agent en cours (`client/4-projet-unity`), écrit sans éditeur |
-| M1 | Chargement de `balance/` | #8 | Agent en cours (`core/8-balance-config`) |
-| M1 | `FakeWorldGeometry`, hasard, horloge, A* | #9, #7 | Agent en cours (`core/9-fake-geometry`, `core/7-pathfinder`) |
-| M1 | Armes ; vie et score ; machine à états ; directeur | #5, #6, #7, #8 | À lancer après les deux lots ci-dessus |
-| M2 | Grille d'occupation | #10 | À lancer après le projet Unity |
+| M0 | Structure : `tools/check.sh`, `tools/tests/`, `cloud-setup.sh` figé | #1 | Fait (PR #30, #31). Relu : deux contournements par variable d'environnement trouvés et corrigés |
+| M0 | `docs/versions.md` | #3 | Fait (PR #29). Recoupé par l'orchestrateur sur les registres, pas par un `reviewer` séparé |
+| M0 | Workflows CI, Docker Compose | #3 | Agent en cours (`devops/3-compose`, `devops/3-ci`) |
+| M0 | Projet Unity vide | #4 | Fusionné (PR #36), **écrit sans éditeur, jamais ouvert ni compilé**. Relu contre les sources des paquets figés. Voir `client/README.md`, « Première ouverture » |
+| M1 | Chargement de `balance/` | #8 | Fait (PR #33, #35) : 159 tests, les 251 valeurs mutées une à une sont détectées |
+| M1 | `FakeWorldGeometry`, hasard, horloge, A* | #9, #7 | Fait (PR #34, #37 à #40) |
+| M1 | Armes et tir | #5 | Agent en cours (`core/5-armes`) |
+| M1 | Vie, série, score, progression | #6 | Agent en cours (`core/6-vie-score`) |
+| M1 | Directeur d'apparition, objets | #8 | Agent en cours (`core/8-directeur`) |
+| M1 | Machine à états des robots, jetons | #7 | Agent en cours (`core/7-robots`) |
+| M1 | Boucle de simulation, joueur simulé, reproductibilité | #9 | À lancer après les quatre lots ci-dessus |
+| M2 | Grille d'occupation | #10 | Agent en cours (`client/10-grille`) |
+| M4 | Module Go, profil, cellules, menace | #17 | Agent en cours (`server/17-module`), lancé en avance : ne dépend que des contrats |
+
+Aucune CI n'existe encore : jusqu'à la fusion des workflows, le point 2 de la validation (« la CI est verte ») est remplacé par `tools/check.sh` relancé par l'orchestrateur sur `main` fusionné avec la branche. Les piles de PR sont fusionnées en un seul squash depuis leur sommet ; les PR inférieures sont fermées avec un renvoi.
 
 Les lots non listés ici ne sont pas démarrés : voir leurs issues.
+
+### Dérogations accordées
+
+- Taille supérieure à 400 lignes : contrats (#28), fichiers communautaires (#27), chargement de `balance/` (#35), `check.sh` (#30), A* (#40), projet Unity (#36). Lots de fondation difficiles à couper sans casser leurs tests.
+- #36 touche `client/` et ajoute des `.meta` dans `core/` (GUID stables du paquet local).
 
 ### Vérifications faites sur les contrats (2026-12-01, session cloud)
 
@@ -50,6 +62,8 @@ Les lots non listés ici ne sont pas démarrés : voir leurs issues.
 |---|---|---|
 | Accès de la session cloud aux hôtes de documentation Unity (`docs.unity3d.com`, `packages.unity.com`, `unity.com`) et changeset de l'éditeur 6000.3.29f1 | Lecture de la doc AR Foundation figée par les agents | Doc lue au tag 6.3.5 sur des miroirs GitHub, voir `docs/versions.md` |
 | Activer « Private vulnerability reporting » et fournir une adresse de contact (`SECURITY.md`, `CODE_OF_CONDUCT.md`) | Rien | Aucun canal de signalement privé opérationnel |
+| Première ouverture de `client/` dans Unity 6000.3.29f1 et rapport (compilation, `ProjectSetup.Apply`, `packages-lock.json`) : 15 étapes dans `client/README.md` | Tout le code client, écrit sans compilation | Relecture contre les sources des paquets |
+| Textes d'usage caméra et localisation (stores), aujourd'hui en brouillon anglais | Publication | Brouillon |
 | Licence Unity pour la CI (secrets GitHub) | Tests et builds Unity en CI | Code client écrit et relu sans compilation |
 | Comptes Apple Developer et Google Play Console, certificats | Builds installables, tests sur téléphone | Les lots continuent |
 | Téléphones de test, un par niveau A, B, C | Fermeture de M0, M2, M3, M4, M5, M6 | Check-lists préparées dans `docs/device-tests/` |
