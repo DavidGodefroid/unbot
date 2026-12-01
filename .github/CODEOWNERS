@@ -1,0 +1,17 @@
+# Propriétaires par dossier (spec, section 8). La dernière règle qui correspond l'emporte.
+*                   @DavidGodefroid
+
+# Contrats et règles : toute modification passe par une ADR (CLAUDE.md).
+/CLAUDE.md          @DavidGodefroid
+/docs/              @DavidGodefroid
+/docs/spec.md       @DavidGodefroid
+/docs/rpc.md        @DavidGodefroid
+/proto/             @DavidGodefroid
+/balance/           @DavidGodefroid
+/core/              @DavidGodefroid
+/core/Runtime/Contracts/ @DavidGodefroid
+/client/            @DavidGodefroid
+/server/            @DavidGodefroid
+/server/migrations/ @DavidGodefroid
+/tools/             @DavidGodefroid
+/.github/           @DavidGodefroid
