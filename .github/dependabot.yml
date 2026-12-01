@@ -1,0 +1,14 @@
+# Mises à jour proposées pour les actions GitHub seulement. Les autres versions (Unity,
+# Nakama, Go, NuGet, images Docker) sont figées dans docs/versions.md et ne montent que
+# par une PR sur ce fichier. Une montée d'action met aussi à jour docs/versions.md.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+    open-pull-requests-limit: 5
