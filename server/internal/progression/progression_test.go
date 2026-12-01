@@ -21,8 +21,8 @@ func fromRepo(t *testing.T) *Table {
 	return New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, levels)
 }
 
-// Vecteurs de référence, à reprendre tels quels dans les tests C# de core/ : expérience
-// cumulée, niveau, total à atteindre pour le niveau suivant (0 = absent au niveau maximal).
+// Vecteurs propres au serveur, autour de chaque seuil : expérience cumulée, niveau, total
+// à atteindre pour le niveau suivant (0 = absent au niveau maximal).
 var vectors = []struct {
 	xp   int64
 	lvl  int
@@ -46,6 +46,27 @@ func TestLevelVectors(t *testing.T) {
 		if level != v.lvl || next != v.next || ok != (v.next != 0) {
 			t.Errorf("xp %d : niveau %d, suivant %d (%v) ; attendu niveau %d, suivant %d",
 				v.xp, level, next, ok, v.lvl, v.next)
+		}
+	}
+}
+
+// Même table que core/Tests~/Player/ProgressionTests.cs
+// (Cumulative_xp_thresholds_follow_300_times_n) : niveau, expérience cumulée pour l'atteindre.
+func TestCumulativeThresholdsMatchCore(t *testing.T) {
+	table := fromRepo(t)
+	shared := []struct {
+		level   int
+		totalXP int64
+	}{{1, 0}, {2, 300}, {3, 900}, {4, 1800}, {5, 3000}, {8, 8400}, {30, 130500}}
+	for _, v := range shared {
+		if got := table.TotalXP(v.level); got != v.totalXP || table.Level(v.totalXP) != v.level {
+			t.Errorf("niveau %d : seuil %d et niveau %d à ce seuil, attendu %d", v.level, got, table.Level(v.totalXP), v.totalXP)
+		}
+		if v.level > 1 {
+			below, step := table.Level(v.totalXP-1), v.totalXP-table.TotalXP(v.level-1)
+			if below != v.level-1 || step != int64(300*(v.level-1)) {
+				t.Errorf("niveau %d : niveau %d un point avant, palier de %d points", v.level, below, step)
+			}
 		}
 	}
 }
