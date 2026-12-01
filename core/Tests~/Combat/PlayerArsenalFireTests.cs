@@ -28,6 +28,19 @@ namespace Game.Core.Tests.Combat
             Assert.InRange(Run(arsenal, 300, Tapped), expectedShots - 1, expectedShots + 1);
         }
 
+        // Comptes exacts sur 100 s à 30 Hz (3000 pas, premier tir au pas 0) : un écart d'un dixième
+        // de tir par seconde sur la cadence change le total.
+        [Theory]
+        [InlineData(WeaponId.Pistol, false, 300)] // 3 tirs/s, appuis répétés
+        [InlineData(WeaponId.AssaultRifle, true, 900)] // 9 tirs/s, détente tenue
+        [InlineData(WeaponId.SniperRifle, false, 70)] // 0,7 tir/s, appuis répétés
+        public void Exact_shot_count_over_one_hundred_seconds(WeaponId id, bool held, int expectedShots)
+        {
+            PlayerArsenal arsenal = Equipped(WithMagazines(100000).Weapons, id);
+
+            Assert.Equal(expectedShots, Run(arsenal, 3000, held ? Held : Tapped));
+        }
+
         [Theory]
         [InlineData(1f / 30f)]
         [InlineData(1f / 25f)]

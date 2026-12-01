@@ -77,6 +77,20 @@ namespace Game.Core.Tests.Combat
             Assert.Throws<ArgumentNullException>(() => SpreadCone.Sample(Vector3.UnitZ, 1f, null!));
         }
 
+        [Theory]
+        [InlineData(0f, 0f, 0f)]
+        [InlineData(float.NaN, 0f, 1f)]
+        [InlineData(0f, float.PositiveInfinity, 0f)]
+        [InlineData(float.MaxValue, float.MaxValue, 0f)]
+        public void A_null_or_non_finite_axis_is_rejected_before_any_draw(float x, float y, float z)
+        {
+            var random = new TestRandom(7);
+            var reference = new TestRandom(7);
+
+            Assert.Throws<ArgumentException>(() => SpreadCone.Sample(new Vector3(x, y, z), 1f, random));
+            Assert.Equal(reference.NextUInt(), random.NextUInt());
+        }
+
         internal static float AngleDegrees(Vector3 a, Vector3 b)
         {
             // atan2 reste précis pour les très petits angles, contrairement à acos.

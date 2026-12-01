@@ -1,3 +1,4 @@
+using System;
 using System.Numerics;
 using Game.Core.Balance;
 using Game.Core.Combat;
@@ -44,13 +45,14 @@ namespace Game.Core.Tests.Combat
             arsenal.AddAmmoCrate();
             Assert.Equal(crateRefill, arsenal.Reserve(id));
             arsenal.Tick(TickSeconds, new WeaponInput(reload: true));
+            Assert.True(arsenal.IsReloading);
             int reloadTicks = 0;
-            while (arsenal.IsReloading)
+            for (; reloadTicks < 600 && arsenal.IsReloading; reloadTicks++)
             {
                 arsenal.Tick(TickSeconds, default);
-                reloadTicks++;
             }
 
+            Assert.False(arsenal.IsReloading, "rechargement toujours en cours après 20 s");
             Assert.Equal(reloadSeconds, reloadTicks * TickSeconds, 3);
             Assert.Equal(magazine, arsenal.Magazine(id));
 
@@ -162,8 +164,145 @@ namespace Game.Core.Tests.Combat
             arsenal.Tick(TickSeconds, new WeaponInput(switchTo: WeaponId.AssaultRifle));
             arsenal.OnPlayerDeath();
             Assert.Equal(WeaponId.AssaultRifle, arsenal.Equipped);
-            Assert.True(arsenal.IsSwitching);
             Assert.False(arsenal.IsAvailable(WeaponId.SniperRifle));
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-1)]
+        [InlineData(int.MinValue)]
+        public void A_loan_without_ammo_is_rejected_and_changes_nothing(int ammo)
+        {
+            var arsenal = new PlayerArsenal(Weapons, 2);
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => arsenal.LoanWeapon(WeaponId.AssaultRifle, ammo));
+            arsenal.LoanWeapon(WeaponId.SniperRifle, 10);
+            Assert.Throws<ArgumentOutOfRangeException>(() => arsenal.LoanWeapon(WeaponId.SniperRifle, ammo));
+
+            Assert.False(arsenal.IsAvailable(WeaponId.AssaultRifle));
+            Assert.Equal(0, arsenal.Magazine(WeaponId.AssaultRifle));
+            Assert.Equal(5, arsenal.Magazine(WeaponId.SniperRifle));
+            Assert.Equal(5, arsenal.Reserve(WeaponId.SniperRifle));
+        }
+
+        [Fact]
+        public void Death_cancels_the_reload_the_switch_and_the_zoom_in_progress()
+        {
+            // Mort pendant un rechargement manuel : le chargeur reste à 11, rien ne reprend tout seul.
+            var arsenal = new PlayerArsenal(Weapons, 8);
+            Run(arsenal, 1, Tapped);
+            arsenal.Tick(TickSeconds, new WeaponInput(reload: true));
+            Assert.True(arsenal.IsReloading);
+            arsenal.OnPlayerDeath();
+            Assert.False(arsenal.IsReloading);
+            Run(arsenal, 60, default);
+            Assert.False(arsenal.IsReloading);
+            Assert.Equal(11, arsenal.Magazine(WeaponId.Pistol));
+
+            // Mort pendant un changement d'arme : l'arme demandée reste en main, prête tout de suite.
+            arsenal.Tick(TickSeconds, new WeaponInput(switchTo: WeaponId.SniperRifle));
+            Assert.True(arsenal.IsSwitching);
+            arsenal.OnPlayerDeath();
+            Assert.False(arsenal.IsSwitching);
+            Assert.Equal(WeaponId.SniperRifle, arsenal.Equipped);
+
+            // Mort en zoom : le zoom tombe jusqu'à la prochaine demande.
+            arsenal.Tick(TickSeconds, new WeaponInput(zoom: true));
+            Assert.True(arsenal.IsZoomed);
+            arsenal.OnPlayerDeath();
+            Assert.False(arsenal.IsZoomed);
+            Assert.Equal(1f, arsenal.ZoomFactor);
+            Assert.Equal(3f, arsenal.SpreadDegrees);
+        }
+
+        [Fact]
+        public void Death_with_an_empty_magazine_restarts_the_automatic_reload_from_zero()
+        {
+            var arsenal = new PlayerArsenal(Weapons, 1);
+            Assert.Equal(12, RunUntil(arsenal, Tapped, () => arsenal.IsReloading));
+            Run(arsenal, 30, default);
+
+            arsenal.OnPlayerDeath();
+            Assert.False(arsenal.IsReloading);
+
+            // 1,2 s = 36 pas à compter de la reprise, pas les 6 qui restaient avant la mort.
+            Run(arsenal, 1, default);
+            Assert.True(arsenal.IsReloading);
+            Run(arsenal, 35, default);
+            Assert.True(arsenal.IsReloading);
+            Run(arsenal, 1, default);
+            Assert.False(arsenal.IsReloading);
+            Assert.Equal(12, arsenal.Magazine(WeaponId.Pistol));
+        }
+
+        [Theory]
+        [InlineData(float.NaN)]
+        [InlineData(float.PositiveInfinity)]
+        [InlineData(float.NegativeInfinity)]
+        [InlineData(-0.01f)]
+        public void An_invalid_step_is_rejected(float dt)
+        {
+            var arsenal = new PlayerArsenal(Weapons, 1);
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => arsenal.Tick(dt, Tapped));
+            Assert.Equal(12, arsenal.Magazine(WeaponId.Pistol));
+            Assert.Equal(1, Run(arsenal, 1, Tapped));
+        }
+
+        [Fact]
+        public void A_zero_step_has_no_effect()
+        {
+            var arsenal = new PlayerArsenal(Weapons, 8);
+            var everything = new WeaponInput(
+                triggerHeld: true, triggerPressed: true, reload: true, switchTo: WeaponId.SniperRifle, zoom: true);
+
+            for (int i = 0; i < 100; i++)
+            {
+                Assert.False(arsenal.Tick(0f, everything));
+            }
+
+            Assert.Equal(WeaponId.Pistol, arsenal.Equipped);
+            Assert.Equal(12, arsenal.Magazine(WeaponId.Pistol));
+            Assert.False(arsenal.IsSwitching);
+            Assert.False(arsenal.IsReloading);
+
+            // Un rechargement en cours n'avance pas non plus.
+            Run(arsenal, 1, Tapped);
+            arsenal.Tick(TickSeconds, new WeaponInput(reload: true));
+            Run(arsenal, 1000, default, dt: 0f);
+            Assert.True(arsenal.IsReloading);
+        }
+
+        [Fact]
+        public void A_huge_step_still_fires_one_bullet_at_most()
+        {
+            // 9 tirs/s et des pas d'une seconde : une balle par pas, pas neuf.
+            PlayerArsenal arsenal = Equipped(Weapons, WeaponId.AssaultRifle);
+
+            Assert.Equal(5, Run(arsenal, 5, Held, dt: 1f));
+            Assert.Equal(25, arsenal.Magazine(WeaponId.AssaultRifle));
+        }
+
+        [Fact]
+        public void Zoom_factor_is_3_while_the_sniper_is_zoomed_and_1_otherwise()
+        {
+            PlayerArsenal arsenal = Equipped(Weapons, WeaponId.SniperRifle);
+            Assert.Equal(1f, arsenal.ZoomFactor);
+
+            arsenal.Tick(TickSeconds, new WeaponInput(zoom: true));
+            Assert.Equal(3f, arsenal.ZoomFactor);
+
+            arsenal.Tick(TickSeconds, default);
+            Assert.Equal(1f, arsenal.ZoomFactor);
+
+            // Pistolet et fusil d'assaut : pas de zoom, même demandé.
+            arsenal.Tick(TickSeconds, new WeaponInput(switchTo: WeaponId.AssaultRifle));
+            Run(arsenal, 15, new WeaponInput(zoom: true));
+            Assert.Equal(1f, arsenal.ZoomFactor);
+            arsenal.Tick(TickSeconds, new WeaponInput(switchTo: WeaponId.Pistol));
+            Run(arsenal, 15, new WeaponInput(zoom: true));
+            Assert.Equal(1f, arsenal.ZoomFactor);
+            Assert.Same(Weapons, arsenal.Weapons);
         }
 
         [Fact]
@@ -197,10 +336,9 @@ namespace Game.Core.Tests.Combat
             // 2° puis +0,3° par balle : la onzième balle part à 5°, les suivantes aussi.
             for (int shot = 0; shot < 14; shot++)
             {
-                while (!arsenal.Tick(TickSeconds, Held))
-                {
-                }
-
+                // 1/9 s entre deux balles : 4 pas au plus, sinon le test échoue au lieu d'attendre.
+                int before = arsenal.Magazine(WeaponId.AssaultRifle);
+                Assert.Equal(1, RunUntil(arsenal, Held, () => arsenal.Magazine(WeaponId.AssaultRifle) < before, maxTicks: 4));
                 Assert.Equal(shot < 10 ? 2f + (0.3f * shot) : 5f, arsenal.LastShotSpreadDegrees, 3);
             }
 

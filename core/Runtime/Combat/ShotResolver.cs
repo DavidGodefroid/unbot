@@ -17,10 +17,15 @@ namespace Game.Core.Combat
         /// Un robot est touché si le rayon atteint son corps ou son point faible avant la géométrie
         /// réelle ; le plus proche l'emporte, et à distance égale le premier de la liste. Le point
         /// faible compte dès que le rayon traverse sa sphère, même enfouie dans le corps : le corps
-        /// d'un robot ne protège pas son propre point faible. La distance retenue pour les dégâts
-        /// est celle de l'entrée du rayon dans le robot.
+        /// d'un robot ne protège pas son propre point faible, et un corps atteint avant la limite du
+        /// rayon (mur ou portée) donne le point faible même si la sphère commence juste après. La
+        /// distance retenue pour les dégâts est celle de l'entrée du rayon dans le robot.
         /// </summary>
         /// <param name="maxDistanceMeters">Longueur du rayon ; rien n'est touché au-delà.</param>
+        /// <returns>
+        /// <see cref="ShotHitKind.None"/>, sans interroger la géométrie, si l'origine ou la direction
+        /// n'est pas finie, si la direction est nulle, ou si la longueur n'est pas finie et positive.
+        /// </returns>
         public static ShotResult Resolve(
             IWorldGeometry geometry,
             Vector3 origin,
@@ -40,7 +45,14 @@ namespace Game.Core.Combat
                 throw new ArgumentNullException(nameof(targets));
             }
 
-            Vector3 dir = Vector3.Normalize(direction);
+            float length = direction.Length();
+            if (!IsFinite(origin) || !IsFinite(direction) || !(length > 0f) || float.IsInfinity(length)
+                || !(maxDistanceMeters > 0f) || float.IsInfinity(maxDistanceMeters))
+            {
+                return default;
+            }
+
+            Vector3 dir = direction / length;
             float limit = maxDistanceMeters;
             bool worldHit = geometry.Raycast(origin, dir, maxDistanceMeters, out GeometryHit wall);
             if (worldHit)
@@ -64,7 +76,7 @@ namespace Game.Core.Combat
                     && bodyDistance <= limit;
                 bool weak = RayIntersection.Sphere(
                     origin, dir, target.WeakPointCenter, target.WeakPointRadiusMeters, out float weakDistance)
-                    && weakDistance <= limit;
+                    && (body || weakDistance <= limit);
                 if (!body && !weak)
                 {
                     continue;
@@ -89,6 +101,12 @@ namespace Game.Core.Combat
             return worldHit
                 ? new ShotResult(ShotHitKind.World, wall.Point, wall.Distance, 0, false, 0f)
                 : default;
+        }
+
+        private static bool IsFinite(Vector3 v)
+        {
+            float sum = v.X + v.Y + v.Z;
+            return !float.IsNaN(sum) && !float.IsInfinity(sum);
         }
     }
 }

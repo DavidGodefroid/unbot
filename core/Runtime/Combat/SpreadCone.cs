@@ -13,6 +13,7 @@ namespace Game.Core.Combat
         /// (demi-angle du cône). Consomme toujours deux valeurs de <paramref name="random"/>,
         /// pour que la suite des tirages ne dépende pas de l'arme.
         /// </summary>
+        /// <exception cref="ArgumentException"><paramref name="forward"/> nul, infini ou NaN.</exception>
         public static Vector3 Sample(Vector3 forward, float spreadDegrees, IRandom random)
         {
             if (random == null)
@@ -20,7 +21,13 @@ namespace Game.Core.Combat
                 throw new ArgumentNullException(nameof(random));
             }
 
-            Vector3 axis = Vector3.Normalize(forward);
+            float length = forward.Length();
+            if (!(length > 0f) || float.IsInfinity(length))
+            {
+                throw new ArgumentException("L'axe de visée doit être fini et non nul.", nameof(forward));
+            }
+
+            Vector3 axis = forward / length;
             float u = random.NextFloat();
             float v = random.NextFloat();
             if (spreadDegrees <= 0f)

@@ -47,7 +47,7 @@ namespace Game.Core.Combat
         private readonly WeaponsConfig _weapons;
         private readonly int[] _magazine;
         private readonly int[] _reserve;
-        private readonly float[] _cooldown;
+        private readonly double[] _cooldown;
         private readonly bool[] _unlocked;
         private readonly bool[] _loaned;
         private int _equipped = -1;
@@ -65,7 +65,7 @@ namespace Game.Core.Combat
             int count = weapons.All.Count;
             _magazine = new int[count];
             _reserve = new int[count];
-            _cooldown = new float[count];
+            _cooldown = new double[count];
             _unlocked = new bool[count];
             _loaned = new bool[count];
             for (int i = 0; i < count; i++)
@@ -96,6 +96,12 @@ namespace Game.Core.Combat
 
         /// <summary>Zoom actif : demandé, sur une arme qui en a un, hors changement d'arme.</summary>
         public bool IsZoomed { get; private set; }
+
+        /// <summary>Grossissement courant : celui de l'arme équipée si le zoom est actif, 1 sinon.</summary>
+        public float ZoomFactor => IsZoomed ? EquippedConfig.ZoomFactor : 1f;
+
+        /// <summary>Réglages d'armes dont cet arsenal est issu.</summary>
+        public WeaponsConfig Weapons => _weapons;
 
         /// <summary>Arme équipée à sec : chargeur et réserve vides.</summary>
         public bool IsDry => _magazine[_equipped] == 0 && !HasReserve(_equipped);
@@ -150,15 +156,29 @@ namespace Game.Core.Combat
 
         /// <summary>
         /// Avance d'un pas. Ordre : minuteries, changement d'arme, rechargement manuel, tir,
-        /// rechargement automatique. Rend vrai si une balle est partie pendant ce pas (une au plus).
+        /// rechargement automatique. Rend vrai si une balle est partie pendant ce pas : une au plus,
+        /// même si <paramref name="dt"/> dépasse l'intervalle entre deux tirs (la cadence est alors
+        /// plafonnée à une balle par pas). Un pas de durée nulle n'a aucun effet et ignore ses entrées.
         /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="dt"/> négatif, infini ou NaN.</exception>
         public bool Tick(float dt, in WeaponInput input)
         {
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f)
+            {
+                throw new ArgumentOutOfRangeException(nameof(dt), dt, "Le pas doit être fini et positif ou nul.");
+            }
+
+            if (dt == 0f)
+            {
+                return false;
+            }
+
             // Une arme prête garde au plus un pas d'avance : la phase de la cadence est conservée
             // d'un tir au suivant (pas de dérive), sans accumuler de crédit quand on ne tire pas.
+            // En double : l'erreur d'arrondi cumulée sur des milliers de tirs reste négligeable.
             for (int i = 0; i < _cooldown.Length; i++)
             {
-                _cooldown[i] = MathF.Max(_cooldown[i] - dt, -dt);
+                _cooldown[i] = Math.Max(_cooldown[i] - dt, -dt);
             }
 
             if (IsSwitching)
@@ -196,8 +216,8 @@ namespace Game.Core.Combat
                 LastShotSpreadDegrees = SpreadDegrees;
                 _burstShots++;
                 _magazine[_equipped]--;
-                float carried = _cooldown[_equipped] > -dt ? _cooldown[_equipped] : 0f;
-                _cooldown[_equipped] = carried + (1f / weapon.FireRatePerSecond);
+                double carried = _cooldown[_equipped] > -dt ? _cooldown[_equipped] : 0d;
+                _cooldown[_equipped] = carried + (1d / weapon.FireRatePerSecond);
                 fired = true;
             }
             else if (!idle || _cooldown[_equipped] <= TimeEpsilon)
@@ -257,8 +277,14 @@ namespace Game.Core.Combat
         /// chargeur d'abord, le reste en réserve (plafonnée). Une arme déjà prêtée reçoit les
         /// munitions en réserve. Rend faux, sans effet, si l'arme est déjà débloquée.
         /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="ammo"/> nul ou négatif.</exception>
         public bool LoanWeapon(WeaponId id, int ammo)
         {
+            if (ammo <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(ammo), ammo, "Un prêt apporte au moins une munition.");
+            }
+
             int slot = Slot(id);
             if (_unlocked[slot])
             {
@@ -274,8 +300,10 @@ namespace Game.Core.Combat
         }
 
         /// <summary>
-        /// Mort du joueur : les armes prêtées sont retirées avec leurs munitions. Si l'arme équipée
-        /// en fait partie, la première arme débloquée est équipée, sans délai.
+        /// Mort du joueur : les armes prêtées sont retirées avec leurs munitions, et le rechargement,
+        /// le changement d'arme et le zoom en cours sont annulés. Si l'arme équipée était prêtée, la
+        /// première arme débloquée est équipée, sans délai. Un chargeur resté vide se recharge de
+        /// lui-même au pas suivant.
         /// </summary>
         public void OnPlayerDeath()
         {
@@ -292,11 +320,12 @@ namespace Game.Core.Combat
             if (!_unlocked[_equipped])
             {
                 _equipped = Array.IndexOf(_unlocked, true);
-                IsSwitching = false;
-                IsReloading = false;
-                IsZoomed = false;
-                _burstShots = 0;
             }
+
+            IsSwitching = false;
+            IsReloading = false;
+            IsZoomed = false;
+            _burstShots = 0;
         }
 
         private bool Available(int slot) => _unlocked[slot] || _loaned[slot];

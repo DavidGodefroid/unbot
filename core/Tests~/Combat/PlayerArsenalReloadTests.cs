@@ -25,11 +25,8 @@ namespace Game.Core.Tests.Combat
             arsenal.AddAmmoCrate();
             int? reserveBefore = arsenal.Reserve(id);
 
-            int shots = 0;
-            while (!arsenal.IsReloading)
-            {
-                shots += Run(arsenal, 1, Tapped);
-            }
+            // 20 s au plus : le chargeur le plus long à vider est celui du fusil de précision (5,7 s).
+            int shots = RunUntil(arsenal, Tapped, () => arsenal.IsReloading);
 
             // Le rechargement a commencé au pas du dernier tir : il dure reloadTicks pas de plus.
             Assert.Equal(magazine, shots);

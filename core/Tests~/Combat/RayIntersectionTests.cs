@@ -53,6 +53,41 @@ namespace Game.Core.Tests.Combat
             Assert.Equal(1.65f * 1.41421356f, distance, 4);
         }
 
+        [Fact]
+        public void An_oblique_ray_enters_through_the_top_disc()
+        {
+            // De (0, 3, 4,5) vers (0, -1, 0,5) : atteint le sommet (y = 1,7) en z = 5,15, à 0,15 m de l'axe.
+            Vector3 dir = Vector3.Normalize(new Vector3(0f, -1f, 0.5f));
+            var origin = new Vector3(0f, 3f, 4.5f);
+
+            Assert.True(RayIntersection.Cylinder(origin, dir, Base, Radius, Height, out float distance));
+            Vector3 entry = origin + (dir * distance);
+            Assert.Equal(1.7f, entry.Y, 4);
+            Assert.Equal(5.15f, entry.Z, 4);
+            Assert.Equal(1.3f * 1.118034f, distance, 4);
+        }
+
+        [Fact]
+        public void A_tangent_ray_is_the_boundary_between_hit_and_miss()
+        {
+            // Rayon horizontal le long de z, décalé en x : touche jusqu'au rayon du corps (0,35 m), pas au-delà.
+            Assert.True(RayIntersection.Cylinder(new Vector3(0.349f, 1f, 0f), Vector3.UnitZ, Base, Radius, Height, out float inside));
+            Assert.False(RayIntersection.Cylinder(new Vector3(0.351f, 1f, 0f), Vector3.UnitZ, Base, Radius, Height, out _));
+            Assert.Equal(5f, inside, 1);
+
+            // Tangence exacte : l'arrondi décide, mais la distance reste finie et proche de 5 m.
+            if (RayIntersection.Cylinder(new Vector3(0.35f, 1f, 0f), Vector3.UnitZ, Base, Radius, Height, out float tangent))
+            {
+                Assert.Equal(5f, tangent, 1);
+            }
+
+            // Même frontière pour la sphère du point faible (0,12 m).
+            var center = new Vector3(0f, 1.55f, 5f);
+            Assert.True(RayIntersection.Sphere(new Vector3(0.119f, 1.55f, 0f), Vector3.UnitZ, center, 0.12f, out float grazing));
+            Assert.False(RayIntersection.Sphere(new Vector3(0.121f, 1.55f, 0f), Vector3.UnitZ, center, 0.12f, out _));
+            Assert.Equal(5f, grazing, 1);
+        }
+
         [Theory]
         [InlineData(0f, 1.55f, 0f, 0f, 0f, 1f, true, 4.88f)] // point faible du Soldat : 0,12 m à 1,55 m
         [InlineData(0f, 1.55f, 5f, 0f, 0f, 1f, true, 0f)] // origine dans la sphère
