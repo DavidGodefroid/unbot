@@ -17,14 +17,32 @@ import (
 	"github.com/davidgodefroid/unbot/server/internal/balance"
 )
 
+type (
+	writeHook  = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.WriteStorageObjectsRequest) (*api.WriteStorageObjectsRequest, error)
+	deleteHook = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.DeleteStorageObjectsRequest) (*api.DeleteStorageObjectsRequest, error)
+)
+
 type fakeRegistrar struct {
-	rpcs     map[string]RPCFunc
-	failWith error
+	rpcs         map[string]RPCFunc
+	beforeWrite  writeHook
+	beforeDelete deleteHook
+	failWith     error
+	failHooks    error
 }
 
 func (f *fakeRegistrar) RegisterRpc(id string, fn RPCFunc) error { //nolint:revive // nom imposé par Nakama
 	f.rpcs[id] = fn
 	return f.failWith
+}
+
+func (f *fakeRegistrar) RegisterBeforeWriteStorageObjects(fn writeHook) error {
+	f.beforeWrite = fn
+	return f.failHooks
+}
+
+func (f *fakeRegistrar) RegisterBeforeDeleteStorageObjects(fn deleteHook) error {
+	f.beforeDelete = fn
+	return f.failHooks
 }
 
 // fakeLogger garde les lignes journalisées, préfixées par leur niveau.
@@ -97,7 +115,7 @@ func TestInitRegistersRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.reg.rpcs) != 2 || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
+	if len(f.reg.rpcs) != 2 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
 		t.Errorf("%d RPC enregistrés, journal %q", len(f.reg.rpcs), f.logger.lines)
 	}
 
@@ -122,6 +140,23 @@ func TestInitRegistersRPCs(t *testing.T) {
 	}
 	if body, err := f.call(t, "rpc_enter_cell", userID, `{"cell":"881f1d48a3fffff"}`); err != nil || !strings.Contains(body, `"code":"INVALID_ARGUMENT"`) {
 		t.Errorf("rpc_enter_cell en résolution 8 : %s, %v", body, err)
+	}
+}
+
+// Un profil posé par un client avant la mise en place des hooks n'est pas cru.
+func TestForgedProfileIsReplacedAndLogged(t *testing.T) {
+	f, err := initModule(t, "../../../balance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.nk.objects["profile/profile/"+userID] = &runtime.StorageWrite{Value: `{"xp":130500}`, Version: "client", PermissionRead: 1, PermissionWrite: 1}
+	body, err := f.call(t, "rpc_get_profile", userID, "")
+	if err != nil || !strings.Contains(body, `"level":1,"xp":0,`) {
+		t.Errorf("profil falsifié accepté : %s, %v", body, err)
+	}
+	stored := f.nk.objects["profile/profile/"+userID]
+	if stored.PermissionRead != 0 || stored.PermissionWrite != 0 || !f.logger.contains("WARN profil de "+userID+" rejeté et recréé") {
+		t.Errorf("objet après l'appel %+v, journal %q", stored, f.logger.lines)
 	}
 }
 
@@ -157,6 +192,11 @@ func TestInitFailures(t *testing.T) {
 	err := Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, f.reg, getenv)
 	if err == nil || !strings.Contains(err.Error(), "rpc_get_profile") {
 		t.Errorf("enregistrement refusé : %v", err)
+	}
+	f.reg = &fakeRegistrar{rpcs: map[string]RPCFunc{}, failHooks: errors.New("refus")}
+	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, f.reg, getenv)
+	if err == nil || !strings.Contains(err.Error(), "protection du stockage") || len(f.reg.rpcs) != 0 {
+		t.Errorf("hooks refusés : %v, %d RPC enregistrés malgré tout", err, len(f.reg.rpcs))
 	}
 }
 

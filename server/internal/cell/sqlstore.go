@@ -25,16 +25,24 @@ func (s SQLStore) Kills(ctx context.Context, cell string, periodStart time.Time)
 	return kills, err
 }
 
-// Ensure implémente Store. Une seule instruction : en cas de conflit, la mise à jour sans
-// effet verrouille la ligne existante et RETURNING rend sa menace, si bien que deux
-// appels simultanés reçoivent la même valeur.
+// Ensure implémente Store. La ligne est lue d'abord : le cas courant, une cellule déjà
+// visitée pendant la période, ne fait aucune écriture. Sinon elle est insérée avec
+// ON CONFLICT DO NOTHING, qui attend la fin d'une insertion concurrente sans jamais
+// réécrire la ligne, puis relue : deux appels simultanés reçoivent la même valeur.
 func (s SQLStore) Ensure(ctx context.Context, cell string, periodStart time.Time, threatLevel int) (int, error) {
+	const read = `SELECT threat_level FROM cell_state WHERE cell = $1 AND period_start = $2`
 	var stored int
-	err := s.DB.QueryRowContext(ctx,
+	err := s.DB.QueryRowContext(ctx, read, cell, periodStart.UTC()).Scan(&stored)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return stored, err
+	}
+	if _, err := s.DB.ExecContext(ctx,
 		`INSERT INTO cell_state (cell, period_start, threat_level) VALUES ($1, $2, $3)
-		 ON CONFLICT (cell, period_start) DO UPDATE SET threat_level = cell_state.threat_level
-		 RETURNING threat_level`,
-		cell, periodStart.UTC(), threatLevel).Scan(&stored)
+		 ON CONFLICT (cell, period_start) DO NOTHING`,
+		cell, periodStart.UTC(), threatLevel); err != nil {
+		return 0, err
+	}
+	err = s.DB.QueryRowContext(ctx, read, cell, periodStart.UTC()).Scan(&stored)
 	return stored, err
 }
 

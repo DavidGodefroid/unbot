@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 )
@@ -127,24 +126,13 @@ func (p *Postgres) SQL(script string) (string, error) {
 		"psql", "-v", "ON_ERROR_STOP=1", "-q", "-At", "-U", dbUser, "-d", dbName)
 }
 
-// ApplyMigrations applique server/migrations/*.sql dans l'ordre des noms.
-func (p *Postgres) ApplyMigrations() error {
-	files, err := filepath.Glob(filepath.Join(ServerDir(), "migrations", "*.sql"))
-	if err != nil {
-		return err
-	}
-	if len(files) == 0 {
-		return fmt.Errorf("aucune migration trouvée dans %s", ServerDir())
-	}
-	sort.Strings(files)
-	for _, file := range files {
-		script, err := os.ReadFile(file)
-		if err != nil {
-			return err
-		}
-		if _, err := p.SQL(string(script)); err != nil {
-			return fmt.Errorf("migration %s : %w", filepath.Base(file), err)
-		}
-	}
-	return nil
+// ApplyMigrations applique les migrations du jeu avec server/docker/migrate.sh, le script
+// du service « migrations » de docker-compose.yml, lancé de la même façon : dans l'image
+// PostgreSQL, connexion par les variables de libpq. Rend la sortie du script.
+func (p *Postgres) ApplyMigrations() (string, error) {
+	return Docker(nil, "run", "--rm", "--network", p.Network,
+		"-e", "PGHOST="+p.Container, "-e", "PGUSER="+dbUser, "-e", "PGPASSWORD="+dbPassword, "-e", "PGDATABASE="+dbName,
+		"-v", filepath.Join(ServerDir(), "migrations")+":/migrations:ro",
+		"-v", filepath.Join(ServerDir(), "docker", "migrate.sh")+":/usr/local/bin/unbot-migrate:ro",
+		"--entrypoint", "/bin/sh", PostgresImage, "/usr/local/bin/unbot-migrate")
 }

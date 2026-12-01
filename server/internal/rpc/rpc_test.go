@@ -37,20 +37,35 @@ func errorCode(t *testing.T, body string) Code {
 }
 
 func TestCallSuccess(t *testing.T) {
+	const a, empty = `{"api_version":"1.0","name":"a","user":"u1"}`, `{"api_version":"1.0","name":"","user":"u1"}`
 	cases := map[string]string{
-		`{"name":"a"}`:                      `{"api_version":"1.0","name":"a","user":"u1"}`,
-		``:                                  `{"api_version":"1.0","name":"","user":"u1"}`,
-		"  {}\n":                            `{"api_version":"1.0","name":"","user":"u1"}`,
-		`{"name":"a","inconnu":[1,2]}`:      `{"api_version":"1.0","name":"a","user":"u1"}`,
-		`{"api_version":"1.0","name":"a"}`:  `{"api_version":"1.0","name":"a","user":"u1"}`,
-		`{"api_version":"1.7","name":"a"}`:  `{"api_version":"1.0","name":"a","user":"u1"}`,
-		`{"api_version":"1","name":"a"}`:    `{"api_version":"1.0","name":"a","user":"u1"}`,
-		`{"api_version":null,"name":"été"}`: `{"api_version":"1.0","name":"été","user":"u1"}`,
+		`{"name":"a"}`:                      a,
+		``:                                  empty,
+		"  {}\n":                            empty,
+		`{"name":"a","inconnu":[1,2]}`:      a,
+		`{"api_version":"1.0","name":"a"}`:  a,
+		`{"api_version":"1.7","name":"a"}`:  a,
+		`{"api_version":"01.0","name":"a"}`: a, // majeurs comparés en entiers
+		`{"api_version":null,"name":"\u00e9t\u00e9"}`: `{"api_version":"1.0","name":"été","user":"u1"}`,
+		// Noms de champs sensibles à la casse : ceux-ci sont des champs inconnus, ignorés.
+		`{"NAME":"b","Name":"c"}`:                          empty,
+		`{"name":"a","NAME":"b"}`:                          a,
+		`{"API_VERSION":"2.0","Api_Version":7,"name":"a"}`: a,
 	}
 	for payload, want := range cases {
 		got, err := Call(context.Background(), echo, "u1", payload)
 		if err != nil || got != want {
 			t.Errorf("Call(%q) = %q, %v ; attendu %q", payload, got, err, want)
+		}
+	}
+}
+
+func TestVersionErrorMessageIsTruncated(t *testing.T) {
+	long := strings.Repeat("9", 5000)
+	for _, version := range []string{long, long + ".0", "2." + long, "2.0" + long} {
+		body, err := Call(context.Background(), echo, "u1", `{"api_version":"`+version+`"}`)
+		if err != nil || len(body) > 200 || !strings.Contains(body, `"code":"`) {
+			t.Errorf("version de %d caractères : corps de %d octets, %v : %.120s", len(version), len(body), err, body)
 		}
 	}
 }
@@ -75,6 +90,13 @@ func TestCallContractErrors(t *testing.T) {
 		{"majeur supérieur", "u1", `{"api_version":"2.0"}`, VersionMismatch},
 		{"majeur inférieur", "u1", `{"api_version":"0.9"}`, VersionMismatch},
 		{"version vide", "u1", `{"api_version":""}`, InvalidArgument},
+		{"majeur seul", "u1", `{"api_version":"1"}`, InvalidArgument},
+		{"mineur absent", "u1", `{"api_version":"1."}`, InvalidArgument},
+		{"trois parties", "u1", `{"api_version":"1.0.0"}`, InvalidArgument},
+		{"signe", "u1", `{"api_version":"+1.0"}`, InvalidArgument},
+		{"espace", "u1", `{"api_version":" 1.0"}`, InvalidArgument},
+		{"majeur 10", "u1", `{"api_version":"10.0"}`, VersionMismatch},
+		{"majeur 002", "u1", `{"api_version":"002.0"}`, VersionMismatch},
 		{"version non numérique", "u1", `{"api_version":"v1.0"}`, InvalidArgument},
 		{"version de mauvais type", "u1", `{"api_version":1}`, InvalidArgument},
 		{"JSON tronqué", "u1", `{"name":`, InvalidArgument},

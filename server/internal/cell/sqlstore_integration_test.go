@@ -7,12 +7,14 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // pilote « pgx », celui de Nakama
 
+	"github.com/davidgodefroid/unbot/server/internal/balance"
 	"github.com/davidgodefroid/unbot/server/internal/itest"
 	"github.com/davidgodefroid/unbot/server/internal/threat"
 )
@@ -35,10 +37,11 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer pg.Stop()
-	// Deux fois : une migration doit pouvoir être rejouée sans erreur.
-	for range 2 {
-		if err := pg.ApplyMigrations(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+	// Deux fois : la seconde passe ne doit rien rejouer.
+	for _, want := range []string{"1 appliquée(s), 0 déjà en place", "0 appliquée(s), 1 déjà en place"} {
+		out, err := pg.ApplyMigrations()
+		if err != nil || !strings.Contains(out, want) {
+			fmt.Fprintf(os.Stderr, "migrations : %q, %v ; attendu %q\n", out, err, want)
 			return 1
 		}
 	}
@@ -60,6 +63,16 @@ func TestSQLStoreEnsureKeepsFirstValue(t *testing.T) {
 		if level, err := store.Ensure(ctx, "ensure", period, proposed); level != 3 || err != nil {
 			t.Fatalf("Ensure(%d) : %d, %v ; attendu 3, la première valeur", proposed, level, err)
 		}
+	}
+	// Une ligne existante n'est pas réécrite : son identifiant de version (xmin) ne bouge pas.
+	var xminBefore, xminAfter string
+	_ = db.QueryRowContext(ctx, `SELECT xmin::text FROM cell_state WHERE cell = 'ensure'`).Scan(&xminBefore)
+	if _, err := store.Ensure(ctx, "ensure", period, 4); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.QueryRowContext(ctx, `SELECT xmin::text FROM cell_state WHERE cell = 'ensure'`).Scan(&xminAfter)
+	if xminBefore == "" || xminBefore != xminAfter {
+		t.Errorf("ligne réécrite par Ensure : xmin %q puis %q", xminBefore, xminAfter)
 	}
 	if level, err := store.Ensure(ctx, "ensure", period.Add(30*time.Minute), 5); level != 5 || err != nil {
 		t.Errorf("autre période : %d, %v", level, err)
@@ -132,12 +145,14 @@ func TestSQLStoreKillsAndPurge(t *testing.T) {
 func TestServiceOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 15, 10, 0, 0, time.UTC)
-	s := &Service{Store: SQLStore{DB: db}, Now: func() time.Time { return now }, Config: Config{
-		MinThreat: 1, MaxThreat: 5, Period: 30 * time.Minute, KillsBonusThreshold: 50,
-		H3Resolution: 9, Retention: 7 * 24 * time.Hour}}
+	loaded, err := balance.Load("../../../balance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Store: SQLStore{DB: db}, Now: func() time.Time { return now }, Config: ConfigFrom(loaded)}
 	cells := map[string]int{"891f1d48a37ffff": 50, "891f1d48a33ffff": 51}
 	for cell, kills := range cells {
-		if err := s.RecordKills(ctx, cell, kills); err != nil {
+		if err := s.RecordKills(ctx, cell, kills, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -157,7 +172,7 @@ func TestServiceOnPostgres(t *testing.T) {
 		t.Fatalf("purge : %d ligne(s), %v", purged, err)
 	}
 	var left int
-	err := db.QueryRowContext(ctx, `SELECT count(*) FROM cell_state WHERE cell LIKE '891f1d48a3%'`).Scan(&left)
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM cell_state WHERE cell LIKE '891f1d48a3%'`).Scan(&left)
 	if err != nil || left != 2 {
 		t.Errorf("%d ligne(s) restantes (%v), attendu les 2 de la période de 15:30", left, err)
 	}

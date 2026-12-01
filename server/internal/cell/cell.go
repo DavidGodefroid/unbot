@@ -10,6 +10,7 @@ import (
 
 	"github.com/uber/h3-go/v4"
 
+	"github.com/davidgodefroid/unbot/server/internal/balance"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 	"github.com/davidgodefroid/unbot/server/internal/threat"
 )
@@ -23,6 +24,7 @@ type Store interface {
 	Kills(ctx context.Context, cell string, periodStart time.Time) (int, error)
 	// Ensure crée la ligne (cell, periodStart) avec threatLevel si elle n'existe pas, et
 	// rend la menace stockée : celle du premier arrivé quand deux appels se croisent.
+	// Une ligne existante n'est jamais réécrite.
 	Ensure(ctx context.Context, cell string, periodStart time.Time, threatLevel int) (int, error)
 	// AddKills ajoute kills à kills_in_period d'une ligne existante.
 	AddKills(ctx context.Context, cell string, periodStart time.Time, kills int) error
@@ -37,6 +39,17 @@ type Config struct {
 	KillsBonusThreshold  int
 	H3Resolution         int
 	Retention            time.Duration
+}
+
+// ConfigFrom extrait les réglages des cellules de balance/.
+func ConfigFrom(cfg *balance.Config) Config {
+	return Config{
+		MinThreat: cfg.Spawn.Threat.Min, MaxThreat: cfg.Spawn.Threat.Max,
+		Period:              time.Duration(cfg.Spawn.Threat.PeriodMinutes) * time.Minute,
+		KillsBonusThreshold: cfg.Spawn.Threat.KillsBonusThreshold,
+		H3Resolution:        cfg.Spawn.Cell.H3Resolution,
+		Retention:           time.Duration(cfg.Progression.Plausibility.CellStateRetentionDays) * 24 * time.Hour,
+	}
 }
 
 // Service calcule la menace des cellules. Now est l'horloge du serveur.
@@ -77,34 +90,53 @@ func Validate(cell string, resolution int) error {
 // Threat rend la menace de la cellule pour la période en cours et la fin de cette période.
 // La ligne cell_state est créée à la demande.
 func (s *Service) Threat(ctx context.Context, cell string) (level int, periodEnd time.Time, err error) {
+	level, start, err := s.threatAt(ctx, cell, s.Now())
+	return level, start.Add(s.Config.Period), err
+}
+
+// threatAt rend la menace de la cellule pour la période qui contient at, et le début de
+// cette période.
+//
+// La valeur écrite à la création de la ligne fait foi pour toute la période : elle est
+// calculée une fois, à partir du tirage et des kills de la période précédente connus à
+// cet instant, puis relue telle quelle. Des kills crédités ensuite à la période
+// précédente (rencontre validée juste après la frontière) ne la changent plus ; c'est ce
+// qui garantit que deux joueurs voient la même menace pendant toute la période.
+func (s *Service) threatAt(ctx context.Context, cell string, at time.Time) (level int, start time.Time, err error) {
 	if err := Validate(cell, s.Config.H3Resolution); err != nil {
 		return 0, time.Time{}, err
 	}
-	start := threat.PeriodStart(s.Now(), s.Config.Period)
+	start = threat.PeriodStart(at, s.Config.Period)
 	previousKills, err := s.Store.Kills(ctx, cell, start.Add(-s.Config.Period))
 	if err != nil {
-		return 0, time.Time{}, fmt.Errorf("cell: kills de la période précédente : %w", err)
+		return 0, start, fmt.Errorf("cell: kills de la période précédente : %w", err)
 	}
 	base := threat.Base(cell, start, s.Config.MinThreat, s.Config.MaxThreat)
 	computed := threat.WithBonus(base, previousKills, s.Config.KillsBonusThreshold, s.Config.MaxThreat)
 	level, err = s.Store.Ensure(ctx, cell, start, computed)
 	if err != nil {
-		return 0, time.Time{}, fmt.Errorf("cell: état de la cellule : %w", err)
+		return 0, start, fmt.Errorf("cell: état de la cellule : %w", err)
 	}
-	return level, start.Add(s.Config.Period), nil
+	return level, start, nil
 }
 
-// RecordKills ajoute kills robots détruits à la cellule pour la période en cours. Les
-// lots qui valident les rencontres l'appellent ; la période suivante en tire son bonus.
-func (s *Service) RecordKills(ctx context.Context, cell string, kills int) error {
+// RecordKills ajoute kills robots détruits à la cellule, pour la période qui contient
+// killedAt, l'instant du kill : une rencontre validée juste après xx:00 ou xx:30 crédite
+// la période où les robots sont tombés. Un instant futur est ramené à l'heure du serveur.
+// Les lots qui valident les rencontres l'appellent ; la période suivante en tire son
+// bonus, si sa ligne n'existe pas encore (voir threatAt).
+func (s *Service) RecordKills(ctx context.Context, cell string, kills int, killedAt time.Time) error {
 	if kills < 0 {
 		return fmt.Errorf("cell: nombre de kills négatif : %d", kills)
 	}
-	_, periodEnd, err := s.Threat(ctx, cell)
+	if now := s.Now(); killedAt.After(now) {
+		killedAt = now
+	}
+	_, start, err := s.threatAt(ctx, cell, killedAt)
 	if err != nil {
 		return err
 	}
-	if err := s.Store.AddKills(ctx, cell, periodEnd.Add(-s.Config.Period), kills); err != nil {
+	if err := s.Store.AddKills(ctx, cell, start, kills); err != nil {
 		return fmt.Errorf("cell: ajout de kills : %w", err)
 	}
 	return nil

@@ -11,6 +11,7 @@ import (
 
 	"github.com/uber/h3-go/v4"
 
+	"github.com/davidgodefroid/unbot/server/internal/balance"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 	"github.com/davidgodefroid/unbot/server/internal/threat"
 )
@@ -79,9 +80,21 @@ func newService(now string) (*Service, *memStore, *time.Time) {
 		panic(err)
 	}
 	store := &memStore{rows: map[string]row{}}
-	cfg := Config{MinThreat: 1, MaxThreat: 5, Period: 30 * time.Minute, KillsBonusThreshold: 50,
+	loaded, err := balance.Load("../../../balance")
+	if err != nil {
+		panic(err)
+	}
+	return &Service{Store: store, Config: ConfigFrom(loaded), Now: func() time.Time { return clock }}, store, &clock
+}
+
+// Les réglages viennent de balance/ ; les valeurs attendues restent en clair ici.
+func TestConfigFromBalance(t *testing.T) {
+	s, _, _ := newService("2026-12-01T12:00:00Z")
+	want := Config{MinThreat: 1, MaxThreat: 5, Period: 30 * time.Minute, KillsBonusThreshold: 50,
 		H3Resolution: 9, Retention: 7 * 24 * time.Hour}
-	return &Service{Store: store, Config: cfg, Now: func() time.Time { return clock }}, store, &clock
+	if s.Config != want {
+		t.Errorf("réglages = %+v, attendu %+v", s.Config, want)
+	}
 }
 
 func enter(t *testing.T, s *Service, userID, payload string) string {
@@ -129,6 +142,7 @@ func TestEnterCellErrors(t *testing.T) {
 		{"cell absente", "u1", `{}`, rpc.InvalidArgument},
 		{"cell vide", "u1", `{"cell":""}`, rpc.InvalidArgument},
 		{"cell de mauvais type", "u1", `{"cell":617700169958293503}`, rpc.InvalidArgument},
+		{"champ CELL, donc cell absente", "u1", `{"CELL":"891f1d48a37ffff"}`, rpc.InvalidArgument},
 		{"trop courte", "u1", `{"cell":"891f1d48a37fff"}`, rpc.InvalidArgument},
 		{"trop longue", "u1", `{"cell":"891f1d48a37fffff"}`, rpc.InvalidArgument},
 		{"préfixe 0x", "u1", `{"cell":"0x891f1d48a37ffff"}`, rpc.InvalidArgument},
@@ -166,7 +180,7 @@ func TestBonusFromPreviousPeriodKills(t *testing.T) {
 			for threat.Base(sampleCell, clock.Add(30*time.Minute), 1, 5) != base {
 				*clock = clock.Add(30 * time.Minute)
 			}
-			if err := s.RecordKills(context.Background(), sampleCell, tc.kills); err != nil {
+			if err := s.RecordKills(context.Background(), sampleCell, tc.kills, s.Now()); err != nil {
 				t.Fatal(err)
 			}
 			*clock = clock.Add(30 * time.Minute)
@@ -191,19 +205,49 @@ func TestBonusFromPreviousPeriodKills(t *testing.T) {
 func TestRecordKillsAccumulates(t *testing.T) {
 	s, store, _ := newService("2026-12-01T12:29:59Z")
 	for _, kills := range []int{20, 0, 31} {
-		if err := s.RecordKills(context.Background(), sampleCell, kills); err != nil {
+		if err := s.RecordKills(context.Background(), sampleCell, kills, s.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if got := store.rows[sampleCell+"@2026-12-01T12:00:00Z"].kills; got != 51 {
 		t.Errorf("kills_in_period = %d, attendu 51", got)
 	}
-	if err := s.RecordKills(context.Background(), sampleCell, -1); err == nil {
+	if err := s.RecordKills(context.Background(), sampleCell, -1, s.Now()); err == nil {
 		t.Error("nombre négatif accepté")
 	}
 	var contractErr *rpc.Error
-	if err := s.RecordKills(context.Background(), "pas-une-cellule", 1); !errors.As(err, &contractErr) {
+	if err := s.RecordKills(context.Background(), "pas-une-cellule", 1, s.Now()); !errors.As(err, &contractErr) {
 		t.Errorf("cellule invalide : %v", err)
+	}
+}
+
+// Une rencontre validée juste après la frontière crédite la période du kill, et la menace
+// déjà figée de la période en cours ne bouge plus.
+func TestRecordKillsCreditsThePeriodOfTheKill(t *testing.T) {
+	ctx := context.Background()
+	s, store, clock := newService("2026-12-01T12:29:58Z")
+	killedAt := *clock
+	*clock = clock.Add(7 * time.Second) // 12:30:05 : la validation arrive après la frontière
+	frozen, _, err := s.Threat(ctx, sampleCell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordKills(ctx, sampleCell, 60, killedAt); err != nil {
+		t.Fatal(err)
+	}
+	before, current := store.rows[sampleCell+"@2026-12-01T12:00:00Z"], store.rows[sampleCell+"@2026-12-01T12:30:00Z"]
+	if before.kills != 60 || current.kills != 0 || len(store.rows) != 2 {
+		t.Errorf("kills : %d à 12:00 et %d à 12:30, attendu 60 et 0 (%v)", before.kills, current.kills, store.rows)
+	}
+	if level, _, _ := s.Threat(ctx, sampleCell); level != frozen || frozen != threat.Base(sampleCell, *clock, 1, 5) {
+		t.Errorf("menace de 12:30 passée de %d à %d : la valeur figée à la création fait foi", frozen, level)
+	}
+	// Un instant futur (horloge du client en avance) est ramené à l'heure du serveur.
+	if err := s.RecordKills(ctx, sampleCell, 2, clock.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.rows[sampleCell+"@2026-12-01T12:30:00Z"].kills; got != 2 || len(store.rows) != 2 {
+		t.Errorf("kill daté du futur : %d kills à 12:30, lignes %v", got, store.rows)
 	}
 }
 
@@ -250,7 +294,7 @@ func TestStoreFailuresAreInternal(t *testing.T) {
 	if !errors.Is(err, store.err) || body != "" {
 		t.Errorf("corps %q, erreur %v ; attendu une panne interne", body, err)
 	}
-	if err := s.RecordKills(context.Background(), sampleCell, 1); !errors.Is(err, store.err) {
+	if err := s.RecordKills(context.Background(), sampleCell, 1, s.Now()); !errors.Is(err, store.err) {
 		t.Errorf("RecordKills : %v", err)
 	}
 }

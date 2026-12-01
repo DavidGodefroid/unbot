@@ -20,6 +20,12 @@ const (
 	DefaultDir = "/nakama/data/balance"
 )
 
+// Bornes de la colonne cell_state.threat_level (server/migrations/0001_init.sql).
+const (
+	sqlMinThreat = 1
+	sqlMaxThreat = 5
+)
+
 // Files liste les sept fichiers de réglage. Tous doivent être présents et bien formés,
 // même ceux dont le serveur ne lit encore aucune valeur.
 var Files = []string{
@@ -99,6 +105,8 @@ func Dir(getenv func(string) string) string {
 }
 
 // Load lit et valide les sept fichiers du dossier dir. L'erreur nomme le fichier en cause.
+// Les clés que le serveur ne lit pas sont tolérées : le contrat de balance/ autorise les
+// ajouts (ADR 0002), et la conformité aux schémas est vérifiée par tools/check.sh balance.
 func Load(dir string) (*Config, error) {
 	cfg := &Config{Raw: make(map[string]json.RawMessage, len(Files))}
 	for _, name := range Files {
@@ -133,7 +141,9 @@ func (c *Config) validate() error {
 		msg string
 	}{
 		{len(c.Weapons.Weapons) > 0, "weapons.json : weapons est vide"},
-		{t.Min >= 1 && t.Max >= t.Min, "spawn.json : threat.min et threat.max doivent vérifier 1 <= min <= max"},
+		{t.Min >= sqlMinThreat && t.Max >= t.Min && t.Max <= sqlMaxThreat,
+			"spawn.json : threat.min et threat.max doivent vérifier 1 <= min <= max <= 5 " +
+				"(contrainte CHECK de cell_state.threat_level ; l'élargir demande une migration)"},
 		{t.PeriodMinutes >= 1 && t.PeriodMinutes <= 60 && 60%max(t.PeriodMinutes, 1) == 0,
 			"spawn.json : threat.period_minutes doit diviser 60 (périodes alignées sur l'heure UTC)"},
 		{t.KillsBonusThreshold >= 1, "spawn.json : threat.kills_bonus_threshold doit être >= 1"},

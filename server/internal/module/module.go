@@ -28,6 +28,7 @@ type RPCFunc = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk r
 
 // Registrar est la partie de runtime.Initializer dont le module a besoin.
 type Registrar interface {
+	StorageHooks
 	RegisterRpc(id string, fn RPCFunc) error
 }
 
@@ -58,17 +59,13 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	profiles := &profile.Service{
 		Store: profileStore{nk}, Accounts: accounts{nk},
 		Table: progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlockLevels),
+		Warn:  func(format string, args ...any) { logger.Warn(format, args...) },
 	}
-	cells := &cell.Service{
-		Store: cell.SQLStore{DB: db}, Now: time.Now,
-		Config: cell.Config{
-			MinThreat: cfg.Spawn.Threat.Min, MaxThreat: cfg.Spawn.Threat.Max,
-			Period:              time.Duration(cfg.Spawn.Threat.PeriodMinutes) * time.Minute,
-			KillsBonusThreshold: cfg.Spawn.Threat.KillsBonusThreshold,
-			H3Resolution:        cfg.Spawn.Cell.H3Resolution,
-			Retention:           time.Duration(cfg.Progression.Plausibility.CellStateRetentionDays) * 24 * time.Hour,
-		},
+	// Avant tout RPC : aucun client ne doit pouvoir écrire un profil à la place du serveur.
+	if err := registerStorageGuards(reg); err != nil {
+		return fmt.Errorf("module: protection du stockage : %w", err)
 	}
+	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg)}
 	handlers := []struct {
 		id      string
 		handler rpc.Handler

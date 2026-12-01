@@ -51,7 +51,7 @@ func TestEnterCell(t *testing.T) {
 	parent, _ := h3.CellFromString(sampleCell).Parent(8)
 	child, _ := h3.CellFromString(sampleCell).CenterChild(10)
 	invalid := []string{"", "891f1d48a37fff", "891F1D48A37FFFF", parent.String(), child.String(), "48.8566,2.3522"}
-	payloads := []string{``, `{}`, `{"cell":12}`}
+	payloads := []string{``, `{}`, `{"cell":12}`, `{"CELL":"` + sampleCell + `"}`}
 	for _, cell := range invalid {
 		payloads = append(payloads, fmt.Sprintf(`{"cell":%q}`, cell))
 	}

@@ -48,7 +48,11 @@ func run(m *testing.M) int {
 		return fail(err)
 	}
 	defer pg.Stop()
-	if err := pg.ApplyMigrations(); err != nil {
+	// Même ordre que docker-compose.yml : tables de Nakama, puis tables du jeu.
+	if err := MigrateNakama(pg); err != nil {
+		return fail(err)
+	}
+	if _, err := pg.ApplyMigrations(); err != nil {
 		return fail(err)
 	}
 	// Lignes posées avant le démarrage : la purge lancée au chargement du module doit
@@ -173,5 +177,63 @@ func TestCommonErrors(t *testing.T) {
 	}
 	if code := errorCode(call(t, session, "rpc_get_profile", `[1,2]`)); code != "INVALID_ARGUMENT" {
 		t.Errorf("rpc_get_profile avec un tableau : code %q", code)
+	}
+}
+
+// Un client ne peut ni écrire ni supprimer son profil par l'API de stockage, avant comme
+// après sa création ; un objet posé hors du module n'est pas cru.
+func TestProfileCannotBeForged(t *testing.T) {
+	session := login(t, "faussaire")
+	forged := map[string]any{"objects": []map[string]any{{
+		"collection": "profile", "key": "profile", "value": `{"xp":130500,"level":30}`,
+		"permission_read": 1, "permission_write": 1,
+	}}}
+	remove := map[string]any{"object_ids": []map[string]string{{"collection": "profile", "key": "profile"}}}
+	row := func() string {
+		t.Helper()
+		out, err := pg.SQL(`SELECT read, write, value->>'xp' FROM storage WHERE collection = 'profile' AND user_id = '` + session.UserID + `'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	attempt := func(when string) {
+		t.Helper()
+		for label, request := range map[string][2]any{"écriture": {"/v2/storage", forged}, "suppression": {"/v2/storage/delete", remove}} {
+			status, body, err := nakama.Do(http.MethodPut, request[0].(string), session.bearer, request[1])
+			if err != nil || status != http.StatusForbidden || !strings.Contains(string(body), "collection réservée au serveur") {
+				t.Errorf("%s client %s : statut %d, %v, %s ; attendu 403", label, when, status, err, body)
+			}
+		}
+	}
+	attempt("avant la création du profil")
+	if got := row(); got != "" {
+		t.Fatalf("objet présent avant le premier rpc_get_profile : %q", got)
+	}
+	if out := call(t, session, "rpc_get_profile", ""); out["xp"] != 0.0 || out["level"] != 1.0 {
+		t.Errorf("profil après la tentative : %v, attendu un profil neuf", out)
+	}
+	attempt("après la création du profil")
+	if got := row(); got != "0|0|0" {
+		t.Errorf("objet de profil : %q, attendu 0|0|0 (permissions serveur, xp 0)", got)
+	}
+	// Les autres collections restent ouvertes au joueur.
+	notes := map[string]any{"objects": []map[string]any{{"collection": "notes", "key": "a", "value": `{"ok":true}`}}}
+	if status, body, err := nakama.Do(http.MethodPut, "/v2/storage", session.bearer, notes); err != nil || status != http.StatusOK {
+		t.Errorf("écriture dans une collection libre : statut %d, %v, %s", status, err, body)
+	}
+
+	// Objet posé directement en base avec les permissions d'un client, comme avant les hooks.
+	victim := login(t, "objet-pose")
+	if _, err := pg.SQL(`INSERT INTO storage (collection, key, user_id, value, version, read, write)
+		VALUES ('profile', 'profile', '` + victim.UserID + `', '{"xp":130500,"level":30}', md5('faux'), 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if out := call(t, victim, "rpc_get_profile", ""); out["xp"] != 0.0 || out["level"] != 1.0 || out["xp_next_level"] != 300.0 {
+		t.Errorf("profil posé hors du module accepté : %v", out)
+	}
+	replaced, err := pg.SQL(`SELECT read, write, value->>'xp' FROM storage WHERE collection = 'profile' AND user_id = '` + victim.UserID + `'`)
+	if err != nil || replaced != "0|0|0" || !strings.Contains(nakama.Logs(), "rejeté et recréé") {
+		t.Errorf("objet après l'appel : %q (%v), attendu 0|0|0 et un avertissement au journal", replaced, err)
 	}
 }

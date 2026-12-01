@@ -40,6 +40,22 @@ func TestLoadRepoFiles(t *testing.T) {
 	}
 }
 
+// Le contrat de balance/ autorise l'ajout de clés (ADR 0002) : elles ne gênent pas le serveur.
+func TestLoadToleratesUnknownKeys(t *testing.T) {
+	for _, file := range []string{"spawn.json", "progression.json", "weapons.json", "player.json"} {
+		dir := copyRepo(t, file, func(s string) string {
+			return strings.Replace(s, "{", `{"cle_future": {"a": [1, 2]},`, 1)
+		})
+		if _, err := Load(dir); err != nil {
+			t.Errorf("clé inconnue dans %s : %v", file, err)
+		}
+	}
+	cfg, err := Load(repoDir)
+	if err != nil || !strings.Contains(string(cfg.Raw["weapons.json"]), "max_shot_distance_m") {
+		t.Errorf("clé de l'ADR 0002 absente du texte gardé (%v)", err)
+	}
+}
+
 func TestDir(t *testing.T) {
 	env := map[string]string{}
 	getenv := func(key string) string { return env[key] }
@@ -97,6 +113,8 @@ func TestLoadErrors(t *testing.T) {
 		{"facteur nul", "progression.json", replace(`"xp_per_level_factor": 300`, `"xp_per_level_factor": 0`), "xp_per_level_factor"},
 		{"rétention absente", "progression.json", replace(`"cell_state_retention_days": 7`, `"x": 7`), "cell_state_retention_days"},
 		{"menace inversée", "spawn.json", replace(`"max": 5`, `"max": 0`), "1 <= min <= max"},
+		{"menace au-delà de la contrainte SQL", "spawn.json", replace(`"max": 5`, `"max": 6`), "contrainte CHECK de cell_state.threat_level"},
+		{"menace minimale nulle", "spawn.json", replace(`"min": 1`, `"min": 0`), "1 <= min <= max <= 5"},
 		{"période non alignée", "spawn.json", replace(`"period_minutes": 30`, `"period_minutes": 45`), "doit diviser 60"},
 		{"période nulle", "spawn.json", replace(`"period_minutes": 30`, `"period_minutes": 0`), "doit diviser 60"},
 		{"seuil nul", "spawn.json", replace(`"kills_bonus_threshold": 50`, `"kills_bonus_threshold": 0`), "kills_bonus_threshold"},

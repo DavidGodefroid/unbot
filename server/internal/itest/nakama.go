@@ -32,7 +32,7 @@ type Nakama struct {
 
 // BuildModule construit le greffon dans l'image de construction figée, comme en
 // production, et rend le dossier qui contient unbot.so. Les dépendances viennent du
-// cache de modules de la machine, monté dans le conteneur : la construction ne touche
+// cache de modules de la machine, monté en lecture seule dans le conteneur : la construction ne touche
 // pas au réseau et échoue si go.mod demande une autre version de Go que celle de l'image.
 func BuildModule(workDir string) (string, error) {
 	modules := filepath.Join(workDir, "modules")
@@ -44,20 +44,24 @@ func BuildModule(workDir string) (string, error) {
 		return "", fmt.Errorf("go env GOMODCACHE : %w", err)
 	}
 	_, err = Docker(nil, "run", "--rm",
-		"-v", ServerDir()+":/backend:ro", "-v", strings.TrimSpace(string(modCache))+":/go/pkg/mod",
+		"-v", ServerDir()+":/backend:ro", "-v", strings.TrimSpace(string(modCache))+":/go/pkg/mod:ro",
 		"-v", modules+":/out", "-w", "/backend",
 		"-e", "GOTOOLCHAIN=local", "-e", "GOPROXY=off", "-e", "GOFLAGS=-mod=readonly",
 		PluginBuilderImage, "build", "-trimpath", "-buildvcs=false", "-buildmode=plugin", "-o", "/out/unbot.so", ".")
 	return modules, err
 }
 
-// StartNakama applique les migrations de Nakama, puis lance le serveur avec le greffon
-// de modulesDir et le dossier balance/ du dépôt, et attend qu'il réponde.
+// MigrateNakama crée ou met à jour les tables internes de Nakama, comme le service
+// « nakama-migrate » de docker-compose.yml. À lancer avant les migrations du jeu.
+func MigrateNakama(pg *Postgres) error {
+	_, err := Docker(nil, "run", "--rm", "--network", pg.Network, "--entrypoint", "/nakama/nakama",
+		NakamaImage, "migrate", "up", "--database.address", pg.InternalAddress())
+	return err
+}
+
+// StartNakama lance le serveur avec le greffon de modulesDir et le dossier balance/ du
+// dépôt, et attend qu'il réponde. Les migrations doivent déjà être appliquées.
 func StartNakama(pg *Postgres, modulesDir string) (*Nakama, error) {
-	if _, err := Docker(nil, "run", "--rm", "--network", pg.Network, "--entrypoint", "/nakama/nakama",
-		NakamaImage, "migrate", "up", "--database.address", pg.InternalAddress()); err != nil {
-		return nil, err
-	}
 	n := &Nakama{Container: pg.Network + "-nakama"}
 	balanceDir := filepath.Join(ServerDir(), "..", "balance")
 	if _, err := Docker(nil, "run", "-d", "--name", n.Container, "--network", pg.Network, "-p", "127.0.0.1::7350",

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -50,10 +51,29 @@ func Errorf(code Code, format string, args ...any) *Error {
 // toute autre erreur est une panne interne.
 type Handler func(ctx context.Context, userID string, payload []byte) (any, error)
 
-// Decode lit l'entrée d'un RPC dans v. Les champs inconnus sont ignorés ; un champ de
-// mauvais type donne INVALID_ARGUMENT.
+// Decode lit l'entrée d'un RPC dans v, pointeur vers une structure dont les champs portent
+// une étiquette json. Les noms de champs sont sensibles à la casse (« CELL » n'est pas
+// « cell »), contrairement au décodage par défaut de encoding/json ; un champ inconnu est
+// ignoré, un champ de mauvais type donne INVALID_ARGUMENT. Seul le premier niveau est
+// filtré : une entrée à objets imbriqués devra filtrer chaque niveau de la même façon.
 func Decode(payload []byte, v any) error {
-	if err := json.Unmarshal(payload, v); err != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return Errorf(InvalidArgument, "entrée mal formée : %v", err)
+	}
+	exact := make(map[string]json.RawMessage, len(fields))
+	target := reflect.TypeOf(v).Elem()
+	for i := range target.NumField() {
+		name, _, _ := strings.Cut(target.Field(i).Tag.Get("json"), ",")
+		if raw, found := fields[name]; found {
+			exact[name] = raw
+		}
+	}
+	data, err := json.Marshal(exact)
+	if err == nil {
+		err = json.Unmarshal(data, v)
+	}
+	if err != nil {
 		return Errorf(InvalidArgument, "entrée mal formée : %v", err)
 	}
 	return nil
@@ -108,16 +128,33 @@ func call(ctx context.Context, h Handler, userID, payload string) (string, error
 	return withVersion(body)
 }
 
-// checkVersion compare la version majeure du client à celle du serveur.
+// maxVersionInMessage borne ce qu'un message d'erreur recopie d'une version reçue.
+const maxVersionInMessage = 16
+
+// checkVersion compare, en entiers, la version majeure du client à celle du serveur.
+// Une version qui n'est pas « MAJEUR.MINEUR » en chiffres donne INVALID_ARGUMENT.
 func checkVersion(client string) error {
-	clientMajor, _, _ := strings.Cut(client, ".")
-	if _, err := strconv.ParseUint(clientMajor, 10, 32); err != nil {
-		return Errorf(InvalidArgument, "api_version %q n'est pas de la forme MAJEUR.MINEUR", client)
+	shown := client
+	if len(shown) > maxVersionInMessage {
+		shown = shown[:maxVersionInMessage] + "…"
 	}
-	if serverMajor, _, _ := strings.Cut(APIVersion, "."); clientMajor != serverMajor {
-		return Errorf(VersionMismatch, "version %s du client, version %s du serveur", client, APIVersion)
+	clientMajor, ok := parseVersion(client)
+	if !ok {
+		return Errorf(InvalidArgument, "api_version %q n'est pas de la forme MAJEUR.MINEUR", shown)
+	}
+	if serverMajor, _ := parseVersion(APIVersion); clientMajor != serverMajor {
+		return Errorf(VersionMismatch, "version %s du client, version %s du serveur", shown, APIVersion)
 	}
 	return nil
+}
+
+// parseVersion rend le majeur d'une version « MAJEUR.MINEUR » faite de chiffres seuls.
+func parseVersion(version string) (major uint64, ok bool) {
+	majorText, minorText, found := strings.Cut(version, ".")
+	major, errMajor := strconv.ParseUint(majorText, 10, 32)
+	_, errMinor := strconv.ParseUint(minorText, 10, 32)
+	ok = found && errMajor == nil && errMinor == nil && !strings.ContainsAny(version, "+-")
+	return major, ok
 }
 
 // withVersion ajoute « api_version » en tête de l'objet JSON body.
