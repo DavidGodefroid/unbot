@@ -27,15 +27,15 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M0 | Structure : fichiers communautaires | #1 | Fait (PR #27) |
 | M0 | Structure : `tools/check.sh`, `tools/tests/`, `cloud-setup.sh` figé | #1 | Fait (PR #30, #31). Relu : deux contournements par variable d'environnement trouvés et corrigés |
 | M0 | `docs/versions.md` | #3 | Fait (PR #29). Recoupé par l'orchestrateur sur les registres, pas par un `reviewer` séparé |
-| M0 | Workflows CI, Docker Compose, fastlane | #3 | Fait (PR #59 à #62). `core`, `proto`, `repo`, `tools`, `server` verts sur `main` ; jobs Unity ignorés faute de licence ; `release.yml` jamais exécuté. Suite en cours (durcissement de `release.yml`, zone `ar`, `.meta` de `core/`) |
+| M0 | Workflows CI, Docker Compose, fastlane | #3 | Fait (PR #59 à #62). `core`, `proto`, `repo`, `tools`, `server` verts sur `main` ; jobs Unity ignorés faute de licence ; `release.yml` jamais exécuté. Suite faite (PR #96 à #98) : `release.yml` refuse un tag hors de `main`, zone `check.sh ar`, `.meta` de `core/` vérifiés |
 | M0 | Projet Unity vide | #4 | Fusionné (PR #36), **écrit sans éditeur, jamais ouvert ni compilé**. Voir `client/README.md`, « Première ouverture » |
 | M1 | Chargement de `balance/` | #8 | Fait (PR #33, #35) |
 | M1 | `FakeWorldGeometry`, hasard, horloge, A* | #9, #7 | Fait (PR #34, #37 à #40) |
 | M1 | Armes et tir | #5 | Fait (PR #47 à #57). Relu : cadences contraintes par des comptes exacts, boucles de test bornées |
 | M1 | Vie, série, score, progression | #6 | Fait (PR #42 à #46) |
 | M1 | Directeur d'apparition, objets | #8 | Fait (PR #48 à #58) |
-| M1 | Machine à états des robots, jetons | #7 | PR #85 à #94 : relecture faite, quatre défauts trouvés par simulation (Éclaireur bloqué, Brutes figées quand la caméra surplombe un obstacle, sortie de couverture à travers un obstacle, visée au-delà de 12 m), corrections en cours |
-| M1 | Boucle de simulation, joueur simulé, reproductibilité | #9 | À lancer dès la fusion des robots |
+| M1 | Machine à états des robots, jetons | #7 | Fait (PR #85 à #94). Relu : quatre défauts trouvés par simulation et corrigés ; invariants vérifiés sur 144 simulations de 120 s. La version corrigée n'a pas eu de seconde relecture indépendante : la boucle de simulation (#9) sert de contre-épreuve |
+| M1 | Boucle de simulation, joueur simulé, reproductibilité | #9 | Agent en cours (`core/9-simulation`) |
 | M2 | Grille d'occupation | #10 | Fait (PR #64 à #71). Cœur pur : 76 tests hors Unity. Adaptateurs AR Foundation **non compilés**. Budget de 4 ms non tenu au pire cas sur poste de travail (médiane 4 ms) : risque ouvert, Burst prévu à M3 |
 | M2 | Sol, navigation, `IWorldGeometry`, pose, occlusion | #11 | Agent en cours (`client/11-monde`) |
 | M4 | Module Go, profil, cellules, menace | #17 | Fait (PR #72 à #81, #95). Tests d'intégration contre Nakama 3.42.0 relancés par l'orchestrateur. Relu : un client pouvait forger son profil avant sa création, corrigé |
@@ -89,5 +89,6 @@ Constaté le 2026-12-01 en session cloud : `https://dot.net/v1/dotnet-install.sh
 
 ## Décisions prises
 
+- ADR 0003, interprétations retenues pour l'IA des robots (annexe B) et la grille d'occupation (annexe E) : `docs/adr/0003-ia-des-robots-et-grille.md`.
 - ADR 0002, valeurs absentes de la spec ajoutées à `balance/` (vie à la relève 50, nouvelle tentative de placement 1 s, portée de tir 200 m) et règles fixées pendant M1 : `docs/adr/0002-valeurs-absentes-de-la-spec.md`.
 - ADR 0001, contrats initiaux : `docs/adr/0001-contrats-initiaux.md`. Trois valeurs d'équilibrage que la spec ne chiffre pas y sont posées par défaut.
