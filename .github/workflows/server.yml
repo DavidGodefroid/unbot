@@ -109,8 +109,10 @@ jobs:
           wait_for "Grafana /api/health" curl -fsS http://127.0.0.1:3000/api/health
           {
             echo "### Compose : Nakama en santé"
-            echo "Module Go chargé : ${{ steps.detect.outputs.module }}"
+            echo "Module Go compilé et monté : ${{ steps.detect.outputs.module }}"
             echo '```'
+            docker compose logs --no-color --no-log-prefix nakama | grep -m 1 'Found runtime modules' ||
+              echo "(ligne « Found runtime modules » introuvable dans le journal de Nakama)"
             docker compose ps --all --format 'table {{.Service}}\t{{.Status}}'
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"

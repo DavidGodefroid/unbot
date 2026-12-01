@@ -44,5 +44,7 @@ runs:
     - name: tools/cloud-setup.sh
       shell: bash
       # En root : le script installe dans /usr/local et passe par apt pour jsonschema.
-      # Son code de sortie est le nombre d'outils manquants.
-      run: sudo env "PATH=$PATH" "HOME=$HOME" bash tools/cloud-setup.sh
+      # Son code de sortie est le nombre d'outils manquants. HOME=/root : « go install »
+      # (gitleaks) ne doit pas créer en root le cache de modules de l'utilisateur du
+      # runner, que « go test » ne pourrait plus écrire ensuite.
+      run: sudo env "PATH=$PATH" HOME=/root bash tools/cloud-setup.sh
