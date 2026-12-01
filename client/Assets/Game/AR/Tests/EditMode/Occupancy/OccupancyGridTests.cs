@@ -1,0 +1,161 @@
+using System;
+using System.Numerics;
+using Game.AR.Occupancy;
+using NUnit.Framework;
+
+namespace Game.AR.Tests
+{
+    /// <summary>Compteurs, blocs et suppression de la grille d'écriture. Sans Unity : ces tests
+    /// tournent aussi sous <c>dotnet test</c>.</summary>
+    public sealed class OccupancyGridTests
+    {
+        static readonly Vector3 Here = new Vector3(0.25f, 1.25f, 0.35f);
+
+        [Test]
+        public void SettingsAreCopiedAtConstruction()
+        {
+            var settings = new OccupancySettings { CounterMax = 2, FullThreshold = 1 };
+            var grid = new OccupancyGrid(settings);
+            settings.CounterMax = 8;
+            Hit(grid, Here, 5);
+            Assert.AreEqual(2, grid.GetCount(Here));
+        }
+
+        [Test]
+        public void CounterGoesUpByOnePerImageAndIsCappedAtEight()
+        {
+            var grid = new OccupancyGrid();
+            for (int image = 1; image <= 12; image++)
+            {
+                Hit(grid, Here, 1);
+                Assert.AreEqual(Math.Min(image, 8), grid.GetCount(Here));
+            }
+        }
+
+        [Test]
+        public void SeveralSamplesOfOneImageCountOnce()
+        {
+            var grid = new OccupancyGrid();
+            grid.MarkHit(Here);
+            grid.MarkHit(Here + new Vector3(0.01f, 0.02f, 0.03f));
+            Assert.AreEqual(0, grid.GetCount(Here), "les marques ne comptent qu'au Commit");
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(1, grid.GetCount(Here));
+        }
+
+        [Test]
+        public void CounterGoesDownByOnePerImageWithFloorZero()
+        {
+            var grid = new OccupancyGrid();
+            Vector3 neighbour = Here + new Vector3(0.1f, 0f, 0f);
+            Hit(grid, Here, 2);
+            Hit(grid, neighbour, 8);
+            for (int image = 1; image <= 4; image++)
+            {
+                grid.MarkFree(Here);
+                grid.MarkFree(Here);
+                grid.Commit(Vector3.Zero);
+                Assert.AreEqual(Math.Max(2 - image, 0), grid.GetCount(Here));
+            }
+
+            Assert.AreEqual(8, grid.GetCount(neighbour));
+        }
+
+        [Test]
+        public void HitWinsOverFreeInTheSameImageWhateverTheOrder()
+        {
+            var grid = new OccupancyGrid();
+            Hit(grid, Here, 1);
+            grid.MarkFree(Here);
+            grid.MarkHit(Here);
+            grid.MarkFree(Here);
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(2, grid.GetCount(Here));
+        }
+
+        [Test]
+        public void FreeingEmptySpaceAllocatesNothing()
+        {
+            var grid = new OccupancyGrid();
+            grid.MarkFree(Here);
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(0, grid.BlockCount);
+            Assert.AreEqual(0, grid.GetCount(Here));
+        }
+
+        [Test]
+        public void BlockEmptiedByFreeingIsRemoved()
+        {
+            var grid = new OccupancyGrid();
+            Hit(grid, Here, 1);
+            Assert.AreEqual(1, grid.BlockCount);
+            grid.MarkFree(Here);
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(0, grid.BlockCount);
+            Hit(grid, Here, 1);
+            Assert.AreEqual(1, grid.GetCount(Here), "un bloc recyclé repart de zéro");
+        }
+
+        [Test]
+        public void NegativeCoordinatesRoundDown()
+        {
+            var grid = new OccupancyGrid();
+            Hit(grid, new Vector3(-0.05f, -0.05f, -0.05f), 1);
+            Assert.AreEqual(1, grid.GetCount(new Vector3(-0.01f, -0.09f, -0.05f)));
+            Assert.AreEqual(0, grid.GetCount(new Vector3(0.01f, -0.05f, -0.05f)), "le voxel 0 n'est pas le voxel -1");
+            Assert.AreEqual(0, grid.GetCount(new Vector3(-0.11f, -0.05f, -0.05f)));
+
+            // De part et d'autre d'une limite de bloc négative (-1,6 m) : deux blocs distincts.
+            Hit(grid, new Vector3(-1.65f, 0.05f, 0.05f), 1);
+            Hit(grid, new Vector3(-1.55f, 0.05f, 0.05f), 1);
+            Assert.AreEqual(1, grid.GetCount(new Vector3(-1.65f, 0.05f, 0.05f)));
+            Assert.AreEqual(1, grid.GetCount(new Vector3(-1.55f, 0.05f, 0.05f)));
+            Assert.AreEqual(3, grid.BlockCount);
+        }
+
+        [Test]
+        public void BlocksFartherThanFifteenMetresFromThePlayerAreRemoved()
+        {
+            var grid = new OccupancyGrid();
+            Vector3 near = new Vector3(0.85f, 0.85f, 0.85f);
+            Vector3 far = new Vector3(20.05f, 0.85f, 0.85f);
+            grid.MarkHit(near);
+            grid.MarkHit(far);
+            grid.Commit(new Vector3(10f, 0f, 0f));
+            Assert.AreEqual(1, grid.GetCount(near));
+            Assert.AreEqual(1, grid.GetCount(far));
+
+            // Le joueur avance : le premier bloc (centre en x = 0,8) passe à plus de 15 m.
+            grid.Commit(new Vector3(16.5f, 0.8f, 0.8f));
+            Assert.AreEqual(0, grid.GetCount(near));
+            Assert.AreEqual(1, grid.GetCount(far));
+            Assert.AreEqual(1, grid.BlockCount);
+
+            // Juste en deçà du rayon, le bloc reste.
+            grid.Commit(new Vector3(20f + 14.9f, 0.8f, 0.8f));
+            Assert.AreEqual(1, grid.BlockCount);
+        }
+
+        [Test]
+        public void NonFinitePositionsAreIgnored()
+        {
+            var grid = new OccupancyGrid();
+            Hit(grid, Here, 1);
+            grid.MarkHit(new Vector3(float.NaN, 0f, 0f));
+            grid.MarkHit(new Vector3(0f, float.PositiveInfinity, 0f));
+            grid.MarkFree(new Vector3(0f, 0f, 1e12f));
+            grid.Commit(new Vector3(float.NaN, 0f, 0f));
+            Assert.AreEqual(1, grid.BlockCount, "une position de joueur non finie ne supprime rien");
+            Assert.AreEqual(0, grid.GetCount(new Vector3(float.NaN, 0f, 0f)));
+        }
+
+        static void Hit(OccupancyGrid grid, Vector3 position, int images)
+        {
+            for (int n = 0; n < images; n++)
+            {
+                grid.MarkHit(position);
+                grid.Commit(Vector3.Zero);
+            }
+        }
+    }
+}
