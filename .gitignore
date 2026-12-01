@@ -1,0 +1,42 @@
+# Secrets et configuration locale
+.env
+.env.*
+!.env.example
+*.p12
+*.mobileprovision
+*.keystore
+*.jks
+.claude/settings.local.json
+.claude/worktrees/
+
+# .NET
+bin/
+obj/
+TestResults/
+coverage/
+*.user
+
+# Go
+server/build/
+*.test
+*.out
+
+# Unity
+client/[Ll]ibrary/
+client/[Tt]emp/
+client/[Oo]bj/
+client/[Bb]uild/
+client/[Bb]uilds/
+client/[Ll]ogs/
+client/[Uu]ser[Ss]ettings/
+client/*.csproj
+client/*.sln
+*.apk
+*.aab
+*.ipa
+
+# Système et éditeurs
+.DS_Store
+.idea/
+.vscode/
+*.swp
