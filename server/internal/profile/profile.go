@@ -53,6 +53,16 @@ type Stored struct {
 	// validée et retombe à zéro quand le joueur meurt. Elle vit dans le profil, écrit
 	// d'un bloc avec l'expérience et les records, plutôt que dans une table à part.
 	Streak score.Streak `json:"streak"`
+	// LoanedWeapons liste les armes prêtées par les caisses d'arme de la série en cours :
+	// le prêt dure jusqu'à la mort du joueur (annexe A) et finit avec la série.
+	LoanedWeapons []string `json:"loaned_weapons,omitempty"`
+}
+
+// EndStreak termine la série en cours : robots, score, groupes détruits et armes prêtées.
+// Le record (BestStreak) et l'expérience restent.
+func (p *Stored) EndStreak() {
+	p.Streak = score.Streak{}
+	p.LoanedWeapons = nil
 }
 
 // View est la sortie de rpc_get_profile, sans « api_version » que l'enveloppe ajoute.

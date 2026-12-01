@@ -48,6 +48,7 @@ type Config struct {
 // Weapons reprend weapons.json.
 type Weapons struct {
 	WeakPointMultiplier Decimal           `json:"weak_point_multiplier"`
+	SwitchTimeS         Decimal           `json:"switch_time_s"`
 	Weapons             map[string]Weapon `json:"weapons"`
 }
 

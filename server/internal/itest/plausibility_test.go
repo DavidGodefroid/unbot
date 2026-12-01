@@ -19,7 +19,14 @@ func TestForgedSummariesAreRejectedEndToEnd(t *testing.T) {
 		label, rule string
 		forge       func(s *summary, e issued)
 	}{
-		{"durée trop courte", "min_duration", func(s *summary, _ issued) {
+		{"durée trop courte", "min_duration", func(s *summary, e issued) {
+			damageMs, _ := limits(e)
+			s.DurationMs = damageMs - 1
+			s.Kills[len(s.Kills)-1].AtMs = s.DurationMs
+		}},
+		// Une milliseconde sous la durée honnête : la cadence, ou la vie retirée quand les
+		// deux bornes se confondent (rule vide : calculée d'après le groupe délivré).
+		{"durée trop courte pour les tirs", "", func(s *summary, _ issued) {
 			s.DurationMs--
 			s.Kills[len(s.Kills)-1].AtMs--
 		}},
@@ -42,13 +49,17 @@ func TestForgedSummariesAreRejectedEndToEnd(t *testing.T) {
 			e := request(t, session, "")
 			s, _ := honest(e, 0)
 			tc.forge(&s, e)
+			rule := tc.rule
+			if damageMs, fireMs := limits(e); rule == "" {
+				rule = map[bool]string{true: "fire_rate", false: "min_duration"}[fireMs > damageMs]
+			}
 			if out := complete(t, session, s); errorCode(out) != "IMPLAUSIBLE" {
 				t.Fatalf("réponse %v, attendu IMPLAUSIBLE", out)
 			}
 			row := sqlExec(t, `SELECT e.status, f.rule, f.detail->>'encounter_id' = e.id::text, e.result IS NULL
 				FROM encounters e JOIN plausibility_flags f ON f.user_id = e.user_id WHERE e.id = '`+e.id+`'`)
-			if row != "rejected|"+tc.rule+"|t|t" {
-				t.Errorf("rencontre et signalement : %q, attendu rejected|%s|t|t", row, tc.rule)
+			if row != "rejected|"+rule+"|t|t" {
+				t.Errorf("rencontre et signalement : %q, attendu rejected|%s|t|t", row, rule)
 			}
 			// Aucun crédit, et la rencontre rejetée ne se rejoue pas, même honnêtement.
 			honestAgain, _ := honest(e, 0)

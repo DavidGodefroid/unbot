@@ -12,7 +12,7 @@ type Completed struct {
 	Points      int64    `json:"points"`       // points de la rencontre, multiplicateur compris
 	XPTotal     int64    `json:"xp_total"`     // expérience cumulée après la rencontre
 	Level       int      `json:"level"`        //
-	StreakScore int64    `json:"streak_score"` // score de la série ; si le joueur est mort, celui qu'elle a atteint
+	StreakScore int64    `json:"streak_score"` // score de la série ; après une mort, voir credit
 	Multiplier  float64  `json:"multiplier"`   // multiplicateur du prochain robot détruit
 	Unlocked    []string `json:"unlocked"`     // armes débloquées par cette rencontre
 }
@@ -23,6 +23,15 @@ type Completed struct {
 // multipliés par la série en cours, et autant d'expérience que xp_per_point le veut.
 // Le groupe compte pour la série s'il est entièrement détruit sans que le joueur meure ;
 // à la mort, le score de la série est gardé dans best_streak puis la série retombe à zéro.
+//
+// Sortie après une mort (docs/rpc.md ne le précise pas) : streak_score est le score que la
+// série a atteint avant la remise à zéro, celui que le client affiche à l'écran de mort et
+// qui est proposé au classement de la meilleure série ; multiplier vaut 1.0, celui du
+// prochain robot détruit, puisque la série suivante repart de zéro.
+//
+// Armes prêtées : la caisse d'arme d'une rencontre prête son arme jusqu'à la mort du
+// joueur (annexe A). Le serveur ne sait pas si la caisse a été ramassée : dès qu'elle est
+// délivrée, l'arme est admise, et elle le reste pour les rencontres suivantes de la série.
 func (s *Service) credit(p *profile.Stored, composition Composition, summary Summary) Completed {
 	types := make(map[int64]string, len(composition.Robots))
 	for _, robot := range composition.Robots {
@@ -40,9 +49,12 @@ func (s *Service) credit(p *profile.Stored, composition Composition, summary Sum
 	out.StreakScore = p.Streak.Score
 	switch {
 	case summary.Died:
-		p.Streak = score.Streak{}
+		p.EndStreak()
 	case len(summary.Kills) == len(composition.Robots) && len(composition.Robots) > 0:
 		p.Streak.Groups++
+	}
+	if !summary.Died {
+		p.LoanedWeapons = lent(p.LoanedWeapons, composition)
 	}
 	out.XPTotal, out.Level = p.XP, s.Table.Level(p.XP)
 	out.Multiplier = s.Rules.Multiplier(p.Streak.Kills)
@@ -51,6 +63,42 @@ func (s *Service) credit(p *profile.Stored, composition Composition, summary Sum
 		if !slices.Contains(before, weapon) {
 			out.Unlocked = append(out.Unlocked, weapon)
 		}
+	}
+	return out
+}
+
+// lent rend les armes prêtées au joueur pendant une rencontre : celles de la série en
+// cours et celle de la caisse d'arme de la composition. La liste rendue est neuve.
+func lent(loaned []string, composition Composition) []string {
+	out := slices.Clone(loaned)
+	for _, pickup := range composition.Pickups {
+		if pickup.Weapon != "" && !slices.Contains(out, pickup.Weapon) {
+			out = append(out, pickup.Weapon)
+		}
+	}
+	return out
+}
+
+// arsenals rend, pour chaque kill du résumé, les armes dont le joueur disposait avant
+// lui : armes débloquées par l'expérience acquise jusque-là, recalculée kill par kill
+// comme Progression.AddPoints (Game.Core), et armes prêtées. Une arme débloquée par un
+// kill sert donc dès le kill suivant de la même rencontre.
+func (s *Service) arsenals(p *profile.Stored, composition Composition, kills []Kill) [][]string {
+	types := make(map[int64]string, len(composition.Robots))
+	for _, robot := range composition.Robots {
+		types[int64(robot.RobotID)] = robot.Type
+	}
+	loaned := lent(p.LoanedWeapons, composition)
+	xp, streak := p.XP, p.Streak
+	out := make([][]string, len(kills))
+	for i, kill := range kills {
+		out[i] = s.Table.UnlockedWeapons(s.Table.Level(xp))
+		for _, weapon := range loaned {
+			if !slices.Contains(out[i], weapon) {
+				out[i] = append(out[i], weapon)
+			}
+		}
+		xp = score.AddXP(xp, s.Rules.XP(streak.RegisterKill(s.Rules, types[kill.RobotID])))
 	}
 	return out
 }

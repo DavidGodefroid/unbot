@@ -142,6 +142,7 @@ func (c *Config) validateGame() []error {
 		"pickups.json : weapon_crate doit vérifier 0 <= chance_per_group <= 1 et min_guards >= 0")
 	multiplier, ok := c.Weapons.WeakPointMultiplier.Rat()
 	check(ok && multiplier.Cmp(big.NewRat(1, 1)) >= 0, "weapons.json : weak_point_multiplier doit être >= 1")
+	check(notNegative(c.Weapons.SwitchTimeS), "weapons.json : switch_time_s doit être un décimal positif ou nul")
 	for _, name := range WeaponIDs {
 		weapon, found := c.Weapons.Weapons[name]
 		rate, ok := weapon.FireRatePerS.Rat()

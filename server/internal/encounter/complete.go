@@ -105,9 +105,9 @@ func (s *Service) HandleCompleteEncounter(ctx context.Context, userID string, pa
 	if err != nil {
 		return nil, err
 	}
-	unlocked := s.Table.UnlockedWeapons(s.Table.Level(stored.XP))
 	elapsedMs := now.Sub(record.IssuedAt).Milliseconds()
-	if violation := CheckPlausibility(s.Balance, record.Composition, summary, unlocked, elapsedMs); violation != nil {
+	arsenals := s.arsenals(stored, record.Composition, summary.Kills)
+	if violation := CheckPlausibility(s.Balance, record.Composition, summary, arsenals, elapsedMs); violation != nil {
 		return nil, s.reject(ctx, record, stored, violation)
 	}
 	closed, err := s.Store.Close(ctx, id, StatusCompleted)

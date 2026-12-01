@@ -90,22 +90,35 @@ type kill struct {
 }
 
 // honest détruit tous les robots au pistolet avec le moins de balles possible
-// (⌈vie ÷ 40⌉ chacun) dans la durée la plus courte admise (⌈vie totale × 1000 ÷ 120⌉ ms),
-// le dernier kill à la dernière milliseconde. points est le score attendu pour une série
-// qui compte déjà streakKills robots.
+// (⌈vie ÷ 40⌉ chacun) dans la durée la plus courte admise (voir limits), le dernier kill
+// à la dernière milliseconde. points est le score attendu pour une série qui compte déjà
+// streakKills robots.
 func honest(e issued, streakKills int) (s summary, points int) {
 	s = summary{EncounterID: e.id, DamageTaken: 12}
-	health := 0
 	for i, robot := range e.robots {
-		health += robotHealth[robot.Type]
 		s.ShotsFired += (robotHealth[robot.Type] + 39) / 40
 		s.Kills = append(s.Kills, kill{RobotID: robot.RobotID, Weapon: "PISTOL", WeakPoint: true})
 		// Points × (1 + 0,1 × robots déjà détruits), arrondi au plus proche, demie vers le haut.
 		points += (robotPoints[robot.Type]*(10+streakKills+i) + 5) / 10
 	}
-	s.DurationMs = (health*1000 + 119) / 120
+	_, s.DurationMs = limits(e)
 	s.Kills[len(s.Kills)-1].AtMs = s.DurationMs
 	return s, points
+}
+
+// limits rend les deux durées minimales d'un combat au pistolet seul, en millisecondes.
+// La première balle part à l'instant zéro, les suivantes tous les tiers de seconde, et le
+// serveur tolère 100 ms : damageMs est le temps de tirer ⌈vie totale ÷ 40⌉ balles
+// (contrôle min_duration), fireMs celui de tirer ⌈vie ÷ 40⌉ balles par robot (contrôle
+// fire_rate), toujours au moins aussi long.
+func limits(e issued) (damageMs, fireMs int) {
+	health, shots := 0, 0
+	for _, robot := range e.robots {
+		health += robotHealth[robot.Type]
+		shots += (robotHealth[robot.Type] + 39) / 40
+	}
+	interval := func(bullets int) int { return max(0, ((bullets-1)*1000+2)/3-100) }
+	return interval((health + 39) / 40), interval(shots)
 }
 
 func complete(t *testing.T, session *Session, s summary) map[string]any {

@@ -13,11 +13,32 @@ const (
 	RuleKillCount      = "kill_count"               // plus de kills que de robots délivrés
 	RuleUnknownRobot   = "unknown_robot"            // robot absent de la composition
 	RuleDuplicateRobot = "duplicate_robot"          // robot détruit deux fois
-	RuleWeaponLocked   = "weapon_locked"            // arme ni débloquée ni prêtée par la caisse
+	RuleWeaponLocked   = "weapon_locked"            // arme ni débloquée ni prêtée au moment du kill
 	RuleKillTime       = "kill_time"                // instants de kill hors de la durée ou décroissants
 	RuleShotsFired     = "shots_fired"              // moins de tirs que les kills n'en demandent
-	RuleMinDuration    = "min_duration"             // durée inférieure à points de vie / dégâts par seconde
+	RuleMinDuration    = "min_duration"             // durée trop courte pour retirer la vie des robots détruits
+	RuleFireRate       = "fire_rate"                // durée trop courte pour tirer le minimum de balles
 	RuleElapsed        = "duration_exceeds_elapsed" // durée supérieure au temps écoulé depuis l'émission
+)
+
+// Tolérances des contrôles de temps. Ce ne sont pas des réglages d'équilibrage : elles
+// couvrent ce que le serveur ne peut pas connaître du client.
+const (
+	// cadenceToleranceMs s'ajoute à la durée déclarée avant de la comparer aux cadences
+	// de tir. PlayerArsenal (Game.Core) avance par pas : une arme prête garde au plus un
+	// pas d'avance, si bien que n tirs d'une arme tiennent dans (n − 1) intervalles moins
+	// un pas, et le client arrondit ses durées à la milliseconde. 100 ms couvrent un pas
+	// de simulation jusqu'à 10 par seconde.
+	cadenceToleranceMs = 100
+	// switchSlackMs est retiré du temps de changement d'arme : la minuterie de
+	// PlayerArsenal tolère un dix-millième de seconde à chaque bout.
+	switchSlackMs = 1
+	// elapsedToleranceMs s'ajoute au temps écoulé depuis l'émission. L'instant d'émission
+	// est une borne : le client chronomètre depuis le début du combat, forcément après,
+	// et le serveur reçoit le résumé après la fin. Une durée honnête ne dépasse donc pas
+	// le temps écoulé ; la tolérance couvre la dérive de l'horloge du téléphone sur une
+	// heure et l'arrondi des deux horloges.
+	elapsedToleranceMs = 2000
 )
 
 // Kill est un robot détruit, dans le résumé de combat.
@@ -44,29 +65,34 @@ type Violation struct {
 }
 
 // CheckPlausibility applique les contrôles de la section 6 au résumé d'une rencontre et
-// rend le premier qui échoue, nil si le résumé est vraisemblable. unlocked liste les armes
-// débloquées du joueur ; elapsedMs est le temps écoulé depuis l'émission de la rencontre.
+// rend le premier qui échoue, nil si le résumé est vraisemblable. arsenals[i] liste les
+// armes dont le joueur disposait avant le kill n° i (Service.arsenals) : une arme
+// débloquée par un kill sert dès le suivant. elapsedMs est le temps écoulé depuis
+// l'émission de la rencontre.
+//
+// Chaque borne est la plus permissive qui reste vraie pour tout joueur honnête : le
+// serveur ne voit ni les tirs ni les changements d'arme, seulement les kills. Il suppose
+// donc partout le meilleur cas : chaque balle touche le point faible, à portée utile,
+// sans rechargement ni panne de munitions. « weak_point » et l'arme d'un kill ne
+// décrivent que la dernière balle ; ils ne disent rien des précédentes, tirées peut-être
+// avec une autre arme. Le générateur de combats honnêtes des tests vérifie ces bornes.
 //
 // Kills. Au plus un par robot délivré, sur des identifiants de la composition, sans
-// doublon ; chaque arme est débloquée ou prêtée par la caisse d'arme de la rencontre ;
-// les instants sont croissants (égaux admis) et ne dépassent pas la durée.
+// doublon ; l'arme du kill est disponible à cet instant ; les instants sont croissants
+// (égaux admis) et ne dépassent pas la durée.
 //
-// Tirs. « Nombre de tirs cohérent avec les kills » : il faut au moins, pour chaque robot
-// détruit, le nombre de balles qui le tue avec l'arme déclarée quand toutes touchent le
-// point faible, soit ⌈vie ÷ (dégâts × multiplicateur de point faible)⌉. C'est une borne
-// basse : la portée ne fait que baisser les dégâts.
+// Tirs. « Nombre de tirs cohérent avec les kills » : chaque robot détruit demande au
+// moins ⌈vie ÷ dégâts de la meilleure balle⌉ tirs, la meilleure balle étant celle de
+// l'arme disponible qui frappe le plus fort, point faible compris.
 //
 // Durée minimale. « Somme des points de vie des robots divisée par les dégâts par
-// seconde maximaux de l'arme la plus forte du joueur. » Les robots comptés sont ceux que
-// le résumé déclare détruits : un joueur mort avant la fin n'a pas eu à retirer la vie
-// des autres. Les dégâts par seconde maximaux d'une arme valent dégâts × cadence ×
-// multiplicateur de point faible : « maximaux » veut dire que chaque balle touche le
-// point faible, qui double les dégâts (annexe A) ; sans lui, un joueur honnête qui vise
-// le point faible serait rejeté. L'arme la plus forte est celle dont ce produit est le
-// plus grand parmi les armes débloquées et l'arme prêtée (fusil d'assaut : 14 × 9 × 2 =
-// 252 ; fusil de précision : 120 × 0,7 × 2 = 168 ; pistolet : 20 × 3 × 2 = 120). Le
-// rechargement n'est pas compté. Calcul en rationnels exacts.
-func CheckPlausibility(cfg *balance.Config, composition Composition, summary Summary, unlocked []string, elapsedMs int64) *Violation {
+// seconde maximaux de l'arme la plus forte du joueur » : voir maxDamage, qui en est la
+// forme exacte (la première balle part à l'instant zéro, et changer d'arme permet de
+// placer une balle forte entre deux rafales). Seuls les robots détruits comptent.
+//
+// Cadence. Deux tirs qui se suivent sont séparés par l'intervalle de l'arme ou par un
+// changement d'arme : le minimum de tirs demande (tirs − 1) fois le plus court des deux.
+func CheckPlausibility(cfg *balance.Config, composition Composition, summary Summary, arsenals [][]string, elapsedMs int64) *Violation {
 	if len(summary.Kills) > len(composition.Robots) {
 		return &Violation{RuleKillCount, map[string]any{"kills": len(summary.Kills), "robots": len(composition.Robots)}}
 	}
@@ -74,23 +100,21 @@ func CheckPlausibility(cfg *balance.Config, composition Composition, summary Sum
 	for _, robot := range composition.Robots {
 		types[int64(robot.RobotID)] = robot.Type
 	}
-	available := slices.Clone(unlocked)
-	for _, pickup := range composition.Pickups {
-		if pickup.Weapon != "" {
-			available = append(available, pickup.Weapon)
-		}
-	}
-	weakPoint := cfg.Weapons.WeakPointMultiplier.MustRat()
 	seen := make(map[int64]bool, len(summary.Kills))
 	var health, minShots, previousAt int64
-	for _, kill := range summary.Kills {
+	var available []gun
+	for i, kill := range summary.Kills {
 		robotType, found := types[kill.RobotID]
+		var weapons []string
+		if i < len(arsenals) {
+			weapons = arsenals[i]
+		}
 		switch {
 		case !found:
 			return &Violation{RuleUnknownRobot, map[string]any{"robot_id": kill.RobotID}}
 		case seen[kill.RobotID]:
 			return &Violation{RuleDuplicateRobot, map[string]any{"robot_id": kill.RobotID}}
-		case !slices.Contains(available, kill.Weapon):
+		case !slices.Contains(weapons, kill.Weapon):
 			return &Violation{RuleWeaponLocked, map[string]any{"robot_id": kill.RobotID, "weapon": kill.Weapon}}
 		case kill.AtMs > summary.DurationMs || kill.AtMs < previousAt:
 			return &Violation{RuleKillTime, map[string]any{"robot_id": kill.RobotID, "at_ms": kill.AtMs, "duration_ms": summary.DurationMs}}
@@ -98,32 +122,117 @@ func CheckPlausibility(cfg *balance.Config, composition Composition, summary Sum
 		seen[kill.RobotID], previousAt = true, kill.AtMs
 		robotHealth := int64(cfg.Robots.Robots[robotType].Health)
 		health += robotHealth
-		// ⌈vie ÷ (dégâts × multiplicateur)⌉ balles.
-		perBullet := new(big.Rat).Mul(big.NewRat(int64(cfg.Weapons.Weapons[kill.Weapon].Damage), 1), weakPoint)
-		minShots += ceilQuo(big.NewRat(robotHealth, 1), perBullet)
+		// L'arme du kill en fait partie : la liste n'est jamais vide.
+		available = guns(cfg, weapons)
+		best := available[0].bullet
+		for _, g := range available {
+			if g.bullet.Cmp(best) > 0 {
+				best = g.bullet
+			}
+		}
+		minShots += ceilQuo(big.NewRat(robotHealth, 1), best)
 	}
 	if summary.ShotsFired < minShots {
 		return &Violation{RuleShotsFired, map[string]any{"shots_fired": summary.ShotsFired, "min_shots": minShots}}
 	}
-	var maxDPS big.Rat
-	for _, name := range available {
-		weapon := cfg.Weapons.Weapons[name]
-		dps := new(big.Rat).Mul(big.NewRat(int64(weapon.Damage), 1), weapon.FireRatePerS.MustRat())
-		if dps.Mul(dps, weakPoint).Cmp(&maxDPS) > 0 {
-			maxDPS.Set(dps)
+	// Sans kill, il n'y a ni vie retirée ni tir à justifier. Sinon, available liste les
+	// armes d'avant le dernier kill : ce que lui débloque n'a pas pu servir.
+	if len(summary.Kills) > 0 {
+		window := big.NewRat(summary.DurationMs+cadenceToleranceMs, 1)
+		switchMs := new(big.Rat).Mul(cfg.Weapons.SwitchTimeS.MustRat(), big.NewRat(1000, 1))
+		if switchMs.Sub(switchMs, big.NewRat(switchSlackMs, 1)).Sign() < 0 {
+			switchMs.SetInt64(0)
+		}
+		if damage := maxDamage(available, window, switchMs); damage.Cmp(big.NewRat(health, 1)) < 0 {
+			most, _ := damage.Float64()
+			return &Violation{RuleMinDuration, map[string]any{"duration_ms": summary.DurationMs, "health": health, "max_damage": most}}
+		}
+		gap := available[0].interval
+		for _, g := range available[1:] {
+			if g.interval.Cmp(gap) < 0 {
+				gap = g.interval
+			}
+		}
+		if len(available) > 1 && switchMs.Cmp(gap) < 0 {
+			gap = switchMs
+		}
+		if needed := new(big.Rat).Mul(big.NewRat(minShots-1, 1), gap); needed.Cmp(window) > 0 {
+			return &Violation{RuleFireRate, map[string]any{
+				"duration_ms": summary.DurationMs, "min_shots": minShots,
+				"min_duration_ms": ceilQuo(needed, big.NewRat(1, 1)) - cadenceToleranceMs,
+			}}
 		}
 	}
-	// Sans arme (profil sans déblocage) et sans kill, il n'y a rien à vérifier ; avec des
-	// kills, le contrôle des armes a déjà échoué.
-	if health > 0 {
-		if minMs := ceilQuo(big.NewRat(health*1000, 1), &maxDPS); summary.DurationMs < minMs {
-			return &Violation{RuleMinDuration, map[string]any{"duration_ms": summary.DurationMs, "min_duration_ms": minMs}}
-		}
-	}
-	if summary.DurationMs > elapsedMs {
+	if summary.DurationMs > elapsedMs+elapsedToleranceMs {
 		return &Violation{RuleElapsed, map[string]any{"duration_ms": summary.DurationMs, "elapsed_ms": elapsedMs}}
 	}
 	return nil
+}
+
+// gun est une arme vue par les contrôles : dégâts d'une balle au point faible, et
+// millisecondes entre deux tirs.
+type gun struct {
+	bullet, interval *big.Rat
+}
+
+func guns(cfg *balance.Config, names []string) []gun {
+	weakPoint := cfg.Weapons.WeakPointMultiplier.MustRat()
+	out := make([]gun, 0, len(names))
+	for _, name := range names {
+		weapon := cfg.Weapons.Weapons[name]
+		out = append(out, gun{
+			bullet:   new(big.Rat).Mul(big.NewRat(int64(weapon.Damage), 1), weakPoint),
+			interval: new(big.Rat).Quo(big.NewRat(1000, 1), weapon.FireRatePerS.MustRat()),
+		})
+	}
+	return out
+}
+
+// maxDamage majore les dégâts qu'un joueur honnête inflige en window millisecondes avec
+// ces armes, d'après PlayerArsenal (Game.Core) : chaque arme a sa propre cadence, une
+// seule est équipée, et en changer prend switchMs pendant lesquelles rien ne tire.
+// Deux majorants sont vrais, le plus petit est rendu :
+//
+//   - par arme : n tirs d'une même arme s'étalent sur (n − 1) intervalles, donc chaque
+//     arme tire au plus 1 + ⌊window ÷ intervalle⌋ balles ;
+//   - par rafale : une suite de tirs d'une arme inflige une balle, puis au plus les
+//     dégâts par seconde de l'arme la plus forte pendant le temps qu'elle occupe ; chaque
+//     changement d'arme coûte switchMs à ce rythme et rapporte une balle de plus, ce qui
+//     ne profite qu'aux balles plus fortes que ce coût (le fusil de précision), dont le
+//     nombre est borné par leur propre cadence. Soit, avec D les dégâts par milliseconde
+//     de l'arme la plus forte : D × (window + switchMs) + Σ max(0, balle − D × switchMs)
+//     × (1 + ⌊window ÷ intervalle⌋).
+//
+// Avec une seule arme, le premier vaut exactement (1 + ⌊window ÷ intervalle⌋) balles :
+// la règle de la spec, à ceci près que la première balle part à l'instant zéro. Avec le
+// pistolet et le fusil d'assaut, le second vaut 252 par seconde : la règle de la spec.
+func maxDamage(available []gun, window, switchMs *big.Rat) *big.Rat {
+	rate := new(big.Rat)
+	for _, g := range available {
+		if perMs := new(big.Rat).Quo(g.bullet, g.interval); perMs.Cmp(rate) > 0 {
+			rate = perMs
+		}
+	}
+	perWeapon := new(big.Rat)
+	perBurst := new(big.Rat).Mul(rate, new(big.Rat).Add(window, switchMs))
+	switchCost := new(big.Rat).Mul(rate, switchMs)
+	for _, g := range available {
+		shots := big.NewRat(1+floorQuo(window, g.interval), 1)
+		perWeapon.Add(perWeapon, new(big.Rat).Mul(g.bullet, shots))
+		if gain := new(big.Rat).Sub(g.bullet, switchCost); gain.Sign() > 0 {
+			perBurst.Add(perBurst, gain.Mul(gain, shots))
+		}
+	}
+	if perBurst.Cmp(perWeapon) < 0 {
+		return perBurst
+	}
+	return perWeapon
+}
+
+// floorQuo rend ⌊a ÷ b⌋ pour a ≥ 0 et b > 0.
+func floorQuo(a, b *big.Rat) int64 {
+	q := new(big.Rat).Quo(a, b)
+	return new(big.Int).Quo(q.Num(), q.Denom()).Int64()
 }
 
 // ceilQuo rend ⌈a ÷ b⌉ pour a ≥ 0 et b > 0.

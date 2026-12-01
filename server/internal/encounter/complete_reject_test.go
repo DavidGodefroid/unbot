@@ -34,16 +34,20 @@ func TestImplausibleSummaryIsRejectedAndFlagged(t *testing.T) {
 	if out := f.complete(t, player, summaryJSON(id, "")); code(out) != "ALREADY_COMPLETED" || stored.XP != 0 {
 		t.Errorf("seconde complétion après un rejet : %v", out)
 	}
-	// La durée est bornée par le temps écoulé depuis l'émission, à l'horloge du serveur.
+	// La durée est bornée par le temps écoulé depuis l'émission, à l'horloge du serveur,
+	// avec deux secondes de tolérance pour l'horloge du téléphone.
+	long := func(id string) string {
+		return strings.NewReplacer(`"duration_ms":1167`, `"duration_ms":5000`).Replace(summaryJSON(id, ""))
+	}
 	early := f.issue(player)
-	f.now = f.now.Add(1166 * time.Millisecond)
-	if out, _ := f.call(t, f.HandleCompleteEncounter, player, summaryJSON(early, "")); code(out) != "IMPLAUSIBLE" || f.store.flags[1].rule != RuleElapsed {
-		t.Errorf("durée de 1167 ms déclarée 1166 ms après l'émission : %v, %+v", out, f.store.flags)
+	f.now = f.now.Add(2999 * time.Millisecond)
+	if out, _ := f.call(t, f.HandleCompleteEncounter, player, long(early)); code(out) != "IMPLAUSIBLE" || f.store.flags[1].rule != RuleElapsed {
+		t.Errorf("durée de 5000 ms déclarée 2999 ms après l'émission : %v, %+v", out, f.store.flags)
 	}
 	exact := f.issue(player)
-	f.now = f.now.Add(1167 * time.Millisecond)
-	if out, _ := f.call(t, f.HandleCompleteEncounter, player, summaryJSON(exact, "")); code(out) != "" {
-		t.Errorf("durée égale au temps écoulé : %v", out)
+	f.now = f.now.Add(3 * time.Second)
+	if out, _ := f.call(t, f.HandleCompleteEncounter, player, long(exact)); code(out) != "" {
+		t.Errorf("durée égale au temps écoulé plus la tolérance : %v", out)
 	}
 }
 
