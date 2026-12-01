@@ -3,6 +3,8 @@
 
 Usage : validate_balance.py <dossier balance>
 Appelé par tools/check.sh balance. JSON Schema draft 2020-12 uniquement.
+Refuse aussi les clés JSON dupliquées et tout fichier JSON mal rangé (sous-dossier
+autre que schema/, extension qui n'est pas exactement « .json »).
 Sortie : 0 si tout est valide, 1 sinon, 127 si le module jsonschema manque.
 """
 import json
@@ -22,9 +24,34 @@ except ImportError:
     sys.exit(127)
 
 
+def unique_keys(pairs):
+    keys = [key for key, _ in pairs]
+    duplicates = sorted({key for key in keys if keys.count(key) > 1})
+    if duplicates:
+        raise ValueError("clé dupliquée : " + ", ".join(duplicates))
+    return dict(pairs)
+
+
+def misplaced(balance, schema_dir):
+    """Fichiers JSON que l'appariement ignorerait en silence."""
+    found = []
+    for path in sorted(balance.rglob("*")):
+        if not path.is_file() or path.suffix.lower() != ".json":
+            continue
+        rel = path.relative_to(balance).as_posix()
+        if path.suffix != ".json":
+            found.append(f"{rel} : l'extension doit être « .json » en minuscules")
+        elif path.parent == schema_dir:
+            if not path.name.endswith(".schema.json"):
+                found.append(f"{rel} : un schéma doit se nommer <nom>.schema.json")
+        elif path.parent != balance:
+            found.append(f"{rel} : fichier JSON dans un sous-dossier autre que schema/")
+    return found
+
+
 def load(path, errors):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
     except (OSError, ValueError) as exc:
         errors.append(f"{path.name} : JSON illisible ({exc})")
         return None
@@ -34,7 +61,8 @@ def main(balance):
     schema_dir = balance / "schema"
     data = {p.name[: -len(".json")]: p for p in balance.glob("*.json")}
     schemas = {p.name[: -len(".schema.json")]: p for p in schema_dir.glob("*.schema.json")}
-    errors = [f"{data[n].name} : pas de schéma schema/{n}.schema.json" for n in sorted(data.keys() - schemas.keys())]
+    errors = misplaced(balance, schema_dir)
+    errors += [f"{data[n].name} : pas de schéma schema/{n}.schema.json" for n in sorted(data.keys() - schemas.keys())]
     errors += [f"schema/{schemas[n].name} : pas de fichier {n}.json" for n in sorted(schemas.keys() - data.keys())]
     if not data and not schemas:
         errors.append("aucun fichier de réglage ni schéma trouvé")

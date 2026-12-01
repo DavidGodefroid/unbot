@@ -16,7 +16,8 @@
 # toute montée de version passe par une PR sur ce fichier, puis ici. golangci-lint est
 # remplacé s'il est plus ancien que la version figée (il doit être construit avec un Go
 # au moins aussi récent que celui du module server/). Go 1.27.3 n'est pas installé ici :
-# la ligne toolchain de server/go.mod le fait télécharger par GOTOOLCHAIN.
+# la ligne « go 1.27.3 » de server/go.mod suffit à le faire télécharger par GOTOOLCHAIN=auto
+# (une ligne « toolchain go1.27.3 » identique est refusée par Go).
 
 set -uo pipefail
 
@@ -43,6 +44,13 @@ esac
 log() { printf '\n==> %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 fetch() { curl -fsSL --retry 3 --retry-delay 2 "$@"; }
+
+# fetch_verified <url de base> <fichier> <fichier de sommes> <dossier> : télécharge le
+# fichier et sa liste de sommes SHA-256 dans le dossier, échoue si la somme ne correspond pas.
+fetch_verified() {
+  fetch "$1/$2" -o "$4/$2" && fetch "$1/$3" -o "$4/sums" &&
+    (cd "$4" && grep " [*]\\?$2\$" sums | sha256sum -c --quiet -)
+}
 
 have_jsonschema() { python3 -c 'from jsonschema import Draft202012Validator' >/dev/null 2>&1; }
 
@@ -79,9 +87,13 @@ install_dotnet() {
 install_buf() {
   have buf && return 0
   log "Installation de buf $BUF_VERSION"
-  fetch "https://github.com/bufbuild/buf/releases/download/v$BUF_VERSION/buf-Linux-$BUF_ARCH" \
-    -o "$BIN/buf" || return 1
-  chmod +x "$BIN/buf"
+  local name="buf-Linux-$BUF_ARCH" dir rc=0
+  dir="$(mktemp -d)"
+  fetch_verified "https://github.com/bufbuild/buf/releases/download/v$BUF_VERSION" \
+    "$name" sha256.txt "$dir" &&
+    install -m 0755 "$dir/$name" "$BIN/buf" || rc=1
+  rm -rf "$dir"
+  return "$rc"
 }
 
 golangci_lint_version() { golangci-lint version --short 2>/dev/null | sed 's/^v//'; }
@@ -101,9 +113,7 @@ install_golangci_lint() {
   local name="golangci-lint-$GOLANGCI_LINT_VERSION-linux-$GO_ARCH" dir rc=0
   local url="https://github.com/golangci/golangci-lint/releases/download/v$GOLANGCI_LINT_VERSION"
   dir="$(mktemp -d)"
-  fetch "$url/$name.tar.gz" -o "$dir/$name.tar.gz" &&
-    fetch "$url/golangci-lint-$GOLANGCI_LINT_VERSION-checksums.txt" -o "$dir/sums" &&
-    (cd "$dir" && grep " $name.tar.gz\$" sums | sha256sum -c --quiet -) &&
+  fetch_verified "$url" "$name.tar.gz" "golangci-lint-$GOLANGCI_LINT_VERSION-checksums.txt" "$dir" &&
     tar -xzf "$dir/$name.tar.gz" -C "$dir" &&
     install -m 0755 "$dir/$name/golangci-lint" "$BIN/golangci-lint" || rc=1
   rm -rf "$dir"

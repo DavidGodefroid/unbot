@@ -11,6 +11,10 @@
 # Codes de sortie : 0 tout passe, 64 usage, 66 zone absente (dossier inexistant, ou
 # server/ sans go.mod), 127 outil manquant, autre valeur non nulle = vérification en échec.
 #
+# Aucun autre réglage ne vient de l'environnement : dotnet et gitleaks tournent dans un
+# environnement réduit à une liste blanche (voir clean_env), car MSBuild lit toute variable
+# comme une propriété (NoWarn, ExcludeByFile...) et gitleaks obéit à GITLEAKS_CONFIG.
+#
 # Les versions d'outils attendues sont figées dans docs/versions.md et installées par
 # tools/cloud-setup.sh. Pour le build, tools/app-config.json fait foi (identifiant et
 # versions minimales d'OS) ; docs/versions.md documente et justifie ces valeurs.
@@ -33,7 +37,29 @@ trap 'rm -rf "$TMP"' EXIT
 
 step() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
-fail() { printf 'ÉCHEC : %s\n' "$*" >&2; exit "${FAIL_CODE:-1}"; }
+# die <code> <message> : le code de sortie est toujours un argument, jamais une variable.
+die() {
+  local code="$1"
+  shift
+  printf 'ÉCHEC : %s\n' "$*" >&2
+  exit "$code"
+}
+fail() { die 1 "$@"; }
+
+# clean_env <commande...> : lance la commande avec les seules variables d'environnement
+# nécessaires (chemins, langue, dossiers temporaires, proxy et certificats, réglages
+# d'installation de .NET et de NuGet). Tout le reste est retiré.
+clean_env() {
+  local name kept=()
+  for name in $(compgen -e); do
+    case "$name" in
+      PATH | HOME | USER | LOGNAME | LANG | LC_* | TERM | TMPDIR | TMP | TEMP | \
+        HTTP_PROXY | HTTPS_PROXY | NO_PROXY | ALL_PROXY | http_proxy | https_proxy | no_proxy | all_proxy | \
+        SSL_CERT_FILE | SSL_CERT_DIR | DOTNET_* | NUGET_*) kept+=("$name=${!name}") ;;
+    esac
+  done
+  env -i "${kept[@]}" "$@"
+}
 
 usage() {
   echo "Usage : tools/check.sh <$(IFS='|'; echo "${ZONES[*]}")|all>" >&2
@@ -44,7 +70,7 @@ need() {
   local tool
   for tool in "$@"; do
     command -v "$tool" >/dev/null 2>&1 ||
-      FAIL_CODE=127 fail "outil manquant : $tool. Lance tools/cloud-setup.sh puis recommence."
+      die 127 "outil manquant : $tool. Lance tools/cloud-setup.sh puis recommence."
   done
 }
 
@@ -63,7 +89,7 @@ zone_absent_reason() {
 need_dir() {
   local reason
   reason="$(zone_absent_reason "$1")"
-  [ -z "$reason" ] || FAIL_CODE=66 fail "zone $1 absente : $reason."
+  [ -z "$reason" ] || die 66 "zone $1 absente : $reason."
 }
 
 check_core() {
@@ -73,14 +99,14 @@ check_core() {
   [ -f "$sln" ] || fail "solution absente : $sln"
 
   step "core : restauration"
-  dotnet restore "$sln" --nologo -v quiet
+  clean_env dotnet restore "$sln" --nologo -v quiet
   step "core : dotnet format --verify-no-changes"
-  dotnet format "$sln" --verify-no-changes --no-restore
+  clean_env dotnet format "$sln" --verify-no-changes --no-restore
   step "core : build sans avertissement"
-  dotnet build "$sln" --nologo --no-restore --no-incremental -warnaserror -v quiet
+  clean_env dotnet build "$sln" --nologo --no-restore --no-incremental -warnaserror -v quiet
   step "core : tests et couverture de lignes (seuil $CORE_MIN_COVERAGE %)"
   # L'exclusion de l'assembly de tests est fixée dans le csproj de tests (core/Tests~/).
-  dotnet test "$sln" --nologo --no-build \
+  clean_env dotnet test "$sln" --nologo --no-build \
     /p:CollectCoverage=true /p:Threshold="$CORE_MIN_COVERAGE" /p:ThresholdType=line \
     /p:CoverletOutputFormat=json "/p:CoverletOutput=$TMP/coverage/"
   # Sans le paquet coverlet.msbuild, les propriétés ci-dessus sont ignorées en silence.
@@ -91,7 +117,8 @@ check_core() {
 check_server() {
   need_dir server
   need go gofmt golangci-lint
-  # La version de Go vient de la ligne toolchain de go.mod : ne pas forcer GOTOOLCHAIN ici.
+  # La version de Go vient de la ligne « go » de go.mod, téléchargée par GOTOOLCHAIN=auto :
+  # ne pas forcer GOTOOLCHAIN ici.
   cd "$ROOT/server"
 
   step "server : gofmt"
@@ -158,12 +185,25 @@ check_balance() {
 check_client() {
   need_dir client
   step "client : vérifications statiques"
-  local game="$ROOT/client/Assets/Game" bad
-  if [ -d "$game" ]; then
-    # Hors d'un dossier Editor/, UnityEditor casse les builds joueur, sauf sous #if UNITY_EDITOR.
-    bad="$(grep -rlE --include='*.cs' '^[[:space:]]*using[[:space:]]+UnityEditor|UnityEditor\.' "$game" |
-      grep -v '/Editor/' | xargs -r -d '\n' grep -L 'UNITY_EDITOR' || true)"
-    [ -z "$bad" ] || fail "UnityEditor référencé hors dossier Editor/ et sans #if UNITY_EDITOR :"$'\n'"$bad"
+  local game=client/Assets/Game file rc bad=()
+  if [ -d "$ROOT/$game" ]; then
+    # Hors d'un dossier Editor/, UnityEditor casse les builds joueur. Seule tolérance : un
+    # fichier qui porte une directive « #if UNITY_EDITOR » (contrôle par fichier, pas par ligne).
+    # Chemins relatifs à la racine : un dossier Editor/ au-dessus du dépôt ne compte pas.
+    cd "$ROOT"
+    rc=0
+    grep -rlZE --include='*.cs' '^[[:space:]]*using[[:space:]]+UnityEditor|UnityEditor\.' "$game" \
+      >"$TMP/unityeditor" || rc=$?
+    [ "$rc" -le 1 ] || fail "grep a échoué (code $rc) en parcourant $game."
+    while IFS= read -r -d '' file; do
+      case "$file" in */Editor/*) continue ;; esac
+      rc=0
+      grep -qE '^[[:space:]]*#[[:space:]]*(if|elif)[[:space:]].*UNITY_EDITOR' "$file" || rc=$?
+      [ "$rc" -le 1 ] || fail "grep a échoué (code $rc) sur $file."
+      [ "$rc" -eq 0 ] || bad+=("$file")
+    done <"$TMP/unityeditor"
+    [ "${#bad[@]}" -eq 0 ] ||
+      fail "UnityEditor référencé hors dossier Editor/ et sans #if UNITY_EDITOR :$(printf '\n    %s' "${bad[@]}")"
     note "aucune référence à UnityEditor hors Editor/."
   else
     note "client/Assets/Game absent : rien à vérifier statiquement."
@@ -203,17 +243,18 @@ check_repo() {
   git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || fail "$ROOT n'est pas un dépôt Git."
 
   step "repo : gitleaks sur l'historique"
-  gitleaks git --no-banner --redact "$ROOT"
+  clean_env gitleaks git --no-banner --redact "$ROOT"
   step "repo : gitleaks sur l'arbre de travail (fichiers suivis ou non ignorés)"
   # Arbre de liens : évite de fouiller .git, les dossiers de build et les fichiers ignorés.
   local file
+  git -C "$ROOT" ls-files -z --cached --others --exclude-standard >"$TMP/files"
+  mkdir -p "$TMP/tree"
   while IFS= read -r -d '' file; do
     [ -f "$ROOT/$file" ] || continue
     mkdir -p "$TMP/tree/$(dirname "$file")"
     ln -s "$ROOT/$file" "$TMP/tree/$file"
-  done < <(git -C "$ROOT" ls-files -z --cached --others --exclude-standard)
-  mkdir -p "$TMP/tree"
-  (cd "$TMP/tree" && gitleaks dir --no-banner --redact --follow-symlinks .)
+  done <"$TMP/files"
+  (cd "$TMP/tree" && clean_env gitleaks dir --no-banner --redact --follow-symlinks .)
 
   step "repo : licences des assets"
   local assets="$ROOT/client/Assets" licenses="$ROOT/docs/assets-licenses.md" missing=0 count=0
@@ -221,13 +262,15 @@ check_repo() {
     note "client/Assets absent : rien à vérifier."
     return 0
   fi
+  find "$assets" -type f -regextype posix-extended -iregex ".*\.($ASSET_EXTENSIONS)" -print0 |
+    sort -z >"$TMP/assets"
   while IFS= read -r -d '' file; do
     count=$((count + 1))
     if ! asset_cited "${file#"$ROOT/"}" "$licenses"; then
       echo "    sans licence consignée : ${file#"$ROOT/"}" >&2
       missing=$((missing + 1))
     fi
-  done < <(find "$assets" -type f -regextype posix-extended -iregex ".*\.($ASSET_EXTENSIONS)" -print0 | sort -z)
+  done <"$TMP/assets"
   [ "$missing" -eq 0 ] ||
     fail "$missing asset(s) sans ligne citant leur chemin ou leur dossier dans docs/assets-licenses.md."
   note "$count asset(s), tous couverts par docs/assets-licenses.md."
