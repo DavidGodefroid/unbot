@@ -22,7 +22,7 @@ Projet Unity 6000.3.29f1 du jeu : AR Foundation 6.3.5 (ARKit et ARCore), URP, IL
 |---|---|
 | `Packages/manifest.json` | Paquets. `dev.unbot.core` pointe sur `../../core` : `Game.Core` est le même code que celui testé par `dotnet test`. |
 | `ProjectSettings/` | Seuls les fichiers indispensables sont écrits ; Unity crée les autres avec leurs valeurs par défaut. |
-| `Assets/Game/AR/` | `Game.AR` : adaptateurs AR Foundation. `ArRig.Create()` construit la session, l'origine XR et la caméra (avec `AROcclusionManager`). Grille d'occupation dans `Occupancy/`, niveau d'appareil dans `Tiers/` : voir [Grille d'occupation](#grille-doccupation). |
+| `Assets/Game/AR/` | `Game.AR` : adaptateurs AR Foundation. `ArRig.Create()` construit la session, l'origine XR (avec `ARPlaneManager` et `ArWorld`) et la caméra (avec `AROcclusionManager`). Grille d'occupation dans `Occupancy/`, niveau d'appareil dans `Tiers/`, sol, navigation et requêtes dans `World/`, vitesse et lumière dans `Tracking/` : voir [Grille d'occupation](#grille-doccupation) et [Monde réel](#monde-réel--sol-navigation-requêtes). |
 | `Assets/Game/Net/` | `Game.Net` : client Nakama (vide, le SDK arrive avec le lot `net-client`). |
 | `Assets/Game/Presentation/` | `Game.Presentation` : robots, effets, HUD (vide). |
 | `Assets/Game/App/` | `Game.App` : scène `Main`, `AppBootstrap`, et `Editor/ProjectSetup.cs`. |
@@ -32,7 +32,7 @@ Dépendances entre assemblies (spec, section 4) : `Game.AR`, `Game.Net` et `Game
 
 ### La scène Main
 
-La scène ne contient qu'un objet `App` portant `AppBootstrap`. Les objets AR (`AR Session`, `XR Origin` > `Camera Offset` > `Main Camera`) sont créés par code dans `ArRig.Create()`, selon la hiérarchie décrite par la documentation d'AR Foundation 6.3.5. Raison : une scène YAML écrite à la main devrait reproduire les champs sérialisés de six composants de paquets sans pouvoir les valider ; le code passe par leur API publique, relue dans les sources au tag. La caméra n'a pas d'`AudioListener` : il viendra avec le son, dans `Game.Presentation`.
+La scène ne contient qu'un objet `App` portant `AppBootstrap`. Les objets AR (`AR Session`, `XR Origin` > `Camera Offset` > `Main Camera`) sont créés par code dans `ArRig.Create()`, qui pose aussi `ArWorld` sur l'origine XR : la grille d'occupation tourne dès que la scène démarre, sans changement dans `Game.App`. Ils suivent la hiérarchie décrite par la documentation d'AR Foundation 6.3.5. Raison : une scène YAML écrite à la main devrait reproduire les champs sérialisés de six composants de paquets sans pouvoir les valider ; le code passe par leur API publique, relue dans les sources au tag. La caméra n'a pas d'`AudioListener` : il viendra avec le son, dans `Game.Presentation`.
 
 ### Grille d'occupation
 
@@ -43,18 +43,18 @@ La caméra créée par `ArRig.Create()` porte un `AROcclusionManager` : il deman
 | `Assets/Game/AR/Occupancy/` | `OccupancyGrid` (écriture), `OccupancySnapshot` (lecture : `Raycast`, `IsLineClear`, `IsOccupied`, voxels pleins d'une tranche de hauteur), `DepthFrame` (image de profondeur neutre), `OccupancySettings`, `DepthSourceSettings`, `DepthFrameGate` | C# pur, sans `UnityEngine` ni AR Foundation. Compilé et testé hors Unity, pas encore par Unity. |
 | `Assets/Game/AR/Tiers/` | `DeviceTierRules` : niveau A, B ou C d'après les capacités rapportées | Idem. |
 | `Assets/Game/AR/DepthFrameSource.cs` | Lit la profondeur brute et sa confiance, les réduit à 80 × 60 | Écrit sans éditeur, non compilé. |
-| `Assets/Game/AR/OccupancyGridRunner.cs` | `Tick()` par image : lecture sur le thread principal, intégration dans un `Task`, publication de l'instantané | Écrit sans éditeur, non compilé. Pas encore branché dans `Game.App` (lot de `IWorldGeometry`). |
+| `Assets/Game/AR/OccupancyGridRunner.cs` | `Tick()` par image : lecture sur le thread principal, intégration dans un `Task`, publication de l'instantané | Écrit sans éditeur, non compilé. Possédé par `ArWorld`, qui appelle `Tick()` à chaque image et `Dispose()` à sa destruction. |
 | `Assets/Game/AR/DeviceTierDetector.cs` | Interroge les sous-systèmes pour `DeviceTierRules` | Écrit sans éditeur, non compilé. |
 
-Les tests de `Assets/Game/AR/Tests/EditMode/Occupancy/` et `Tiers/` n'utilisent que NUnit et `System.Numerics` : ils tournent dans le Test Runner de Unity et sous `dotnet test`, à partir d'un projet qui inclut ces fichiers par lien.
+Les tests de `Assets/Game/AR/Tests/EditMode/Occupancy/`, `Tiers/`, `World/` et `Tracking/` n'utilisent que NUnit et `System.Numerics` : ils tournent dans le Test Runner de Unity et sous `dotnet test`, à partir du projet `tools/ar-pure-tests/` qui lie ces fichiers (`tools/check.sh ar`). Tant que ce projet ne liste pas `World/` et `Tracking/`, leurs tests se lancent avec le même projet complété de ces deux dossiers.
 
-La grille est dans le repère de la session AR. Le décalage vers le repère du jeu (y = 0 au sol détecté) et l'implémentation de `IWorldGeometry` viennent avec le lot suivant.
+La grille est dans le repère de la session AR. Le décalage vers le repère du jeu (y = 0 au sol détecté) et l'implémentation de `IWorldGeometry` sont décrits dans [Monde réel](#monde-réel--sol-navigation-requêtes).
 
 Aucune image couleur n'est lue. La profondeur et sa confiance sont traitées sur l'appareil, dans deux tableaux réutilisés d'une image à l'autre ; rien n'est enregistré ni transmis.
 
 #### Hypothèses à confirmer sur appareil
 
-Aucune n'a été observée. Les valeurs réglables sont dans `DepthSourceSettings`.
+Aucune n'a été observée. Les valeurs réglables sont dans `DepthSourceSettings`, `WorldSettings` et `PoseSettings`.
 
 - **Format de la profondeur.** ARKit : `DepthFloat32`, en mètres. ARCore : `DepthUint16`, en millimètres. Lu dans les sources des deux plug-ins au tag 6.3.5.
 - **Format de la confiance.** `OneComponent8` sur les deux plateformes. ARKit : 0, 1 ou 2. ARCore : de 0 à 255, donnée pour la profondeur brute. La coupure ARCore en trois niveaux (moyenne à partir de 85, haute à partir de 170) n'est fixée par aucune spec.
@@ -64,7 +64,70 @@ Aucune n'a été observée. Les valeurs réglables sont dans `DepthSourceSetting
 - **Pose.** La pose associée à une image de profondeur est celle de la caméra au moment de la lecture, pas celle de la prise de vue.
 - **Horodatage.** Une image de profondeur n'est intégrée qu'une fois, d'après `XRCpuImage.timestamp`. Si un appareil rendait un horodatage constant, la grille ne recevrait plus rien après la première image.
 - **Niveau d'appareil.** ARKit ne rapporte la profondeur d'environnement que sur LiDAR ; ARCore ne connaît la prise en charge qu'une fois la session démarrée, donc le détecteur peut répondre C puis B.
+- **Repère.** Le repère de la session est supposé confondu avec le repère du monde Unity : l'origine XR reste à l'identité. La profondeur, les plans et la pose en dépendent.
+- **Plans.** Seuls les plans `HorizontalUp` suivis, non absorbés par un autre et munis d'un contour sont gardés ; leur hauteur est celle de leur transformation. À vérifier : que les morceaux d'un même sol soient à 5 cm près les uns des autres, et que le contour ne couvre pas l'emprise des gros meubles.
+- **Occlusion du rendu.** `AROcclusionManager` et `ARCameraBackground` sur la caméra, profondeur d'environnement en mode `Fastest`, sans `ARShaderOcclusion` (documentation 6.3.5 : réservé aux casques). À constater : un objet virtuel placé derrière un mur est masqué, sur ARKit comme sur ARCore avec Vulkan.
+- **Suivi.** `IsTracking` est vrai quand `ARSession.state` vaut `SessionTracking` ; un suivi limité le rend faux, donc met le jeu en pause. À juger : un suivi limité bref ne doit pas hacher la partie.
+- **Lumière.** `averageBrightness` sous 0,12 rend la lumière insuffisante, au-dessus de 0,18 suffisante ; sans estimation, suffisante. Seuils posés sans mesure. ARKit donne des lumens, qu'AR Foundation convertit.
+- **Vitesse.** Moyenne sur 0,25 s, remise à zéro après un trou de 0,5 s ou un saut de plus de 15 m/s (relocalisation).
+- **Sol sans plan.** Le repli sur les voxels n'a été essayé que sur des scans synthétiques.
 - **Temps d'intégration.** Budget de la spec : 4 ms hors du thread principal. Mesuré sur un serveur x86, pas sur téléphone ; le pire cas mesuré (mur à 7,5 m) est déjà autour de 4 ms. La spec prévoit un job Burst : à faire si la mesure sur appareil dépasse le budget.
+
+### Monde réel : sol, navigation, requêtes
+
+`ArWorld` (sur l'origine XR) donne à la simulation `IWorldGeometry` et `IPlayerPose`, dans le repère du jeu : mêmes axes que la session AR, y = 0 au sol détecté. `FloorFrame` est la seule classe qui fait ce décalage ; `ArWorld.Frame` le donne à l'affichage, pour placer dans la scène Unity (repère de la session) ce que la simulation exprime dans le repère du jeu.
+
+| Chemin | Rôle | État |
+|---|---|---|
+| `Assets/Game/AR/World/` | `FloorEstimate`, `FloorFrame`, `NavigationGrid`, `PlayableZone`, `PointFinder`, `ArWorldGeometry : IWorldGeometry`, `WorldSettings`, `HorizontalPlane` (plan neutre) | C# pur. Compilé et testé hors Unity, pas encore par Unity. |
+| `Assets/Game/AR/Tracking/` | `VelocityEstimator` (vitesse moyennée sur 0,25 s), `LightGate` (deux seuils de luminosité), `PoseSettings` | Idem. |
+| `Assets/Game/AR/PlaneSource.cs` | `ARPlaneManager` vers des plans neutres : plans horizontaux tournés vers le haut, avec leur contour | Écrit sans éditeur, non compilé. |
+| `Assets/Game/AR/ArPlayerPose.cs` | `IPlayerPose` : caméra dans le repère du jeu, vitesse, suivi, lumière | Écrit sans éditeur, non compilé. |
+| `Assets/Game/AR/ArWorld.cs` | `MonoBehaviour` racine : pose, publication de la grille, reconstruction de la navigation dans un `Task`, au plus toutes les 0,25 s | Écrit sans éditeur, non compilé. |
+
+Règles appliquées, toutes réglables dans `WorldSettings` :
+
+- **Sol.** Les plans de même hauteur à 5 cm près forment un niveau ; le niveau de plus grande aire situé au moins 30 cm sous la caméra est le sol. Sans plan, la couche de voxels pleins la plus peuplée sous la caméra (à moins de 4 m à l'horizontale, 1 m² au moins) sert de sol, à un demi-voxel près. Le repère ne bouge que si l'estimation change de plus de 2 cm.
+- **Case sur le sol détecté.** Case entièrement couverte par un plan à la hauteur du sol, ou case sans obstacle où la profondeur a mesuré un voxel à la hauteur du sol.
+- **Case libre.** Sur le sol détecté et sans voxel plein entre 0,2 et 1,8 m au-dessus.
+- **Zone du joueur.** Cases libres reliées par leurs côtés à la case sous la caméra. Si cette case est bloquée (téléphone au-dessus d'une table, contre un mur), la zone part de la case libre la plus proche à moins de 60 cm.
+- **Points d'apparition et de couverture.** Même sémantique et même ordre que `FakeWorldGeometry` ; les points de couverture sont en plus limités à la zone du joueur.
+- **Reconstruction.** Trois temps, comme la grille d'occupation : `PrepareBuild` (thread du jeu), `BuildBack` (tâche), `Swap` (thread du jeu). La grille d'occupation n'est pas publiée pendant `BuildBack`, qui lit son instantané.
+
+#### Écarts mesurés avec FakeWorldGeometry
+
+Les tests `Conformance*` scannent les trois pièces de `Game.Core` par des images de profondeur synthétiques, puis comparent les réponses. Chaque pièce est testée telle quelle (« alignée » : toutes ses faces tombent sur des limites de voxel, le pire cas d'une grille) et décalée de 3 et 7 cm, avec le sol de la session à -1,33 m. Valeurs mesurées hors Unity, alignée puis décalée :
+
+| Mesure | Salon | Couloir | Rue |
+|---|---|---|---|
+| Cases praticables en accord | 88,9 % / 97,9 % | 94,5 % / 98,0 % | 98,3 % / 98,9 % |
+| Surface jouable, AR / référence | 0,85 / 1,04 | 0,90 / 1,05 | 0,98 / 1,01 |
+| Rayons de même issue (touché ou manqué) | 99,9 % / 99,3 % | 99,9 % / 76,7 % | 98,3 % / 98,7 % |
+| Impacts à moins d'un voxel d'une vraie surface | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| Lignes de vue en accord | 97,0 % / 96,0 % | 98,2 % / 96,6 % | 97,3 % / 97,8 % |
+| Lignes dégagées à tort | 0,05 % / 0,45 % | 0 % / 0 % | 0,10 % / 0,15 % |
+| Points d'apparition valides selon la référence | 29 sur 29 / 43 sur 44 | 20 sur 20 / 22 sur 24 | 256 sur 256 / 256 sur 256 |
+
+Trois causes expliquent les écarts :
+
+1. **Face posée sur une limite de voxel** (pose alignée). Le bruit d'arrondi remplit aussi le voxel voisin : la case au contact d'un obstacle est bloquée. D'où la surface jouable plus petite dans le salon et le couloir alignés. Aucune case praticable n'est perdue ailleurs qu'au contact d'un obstacle.
+2. **Obstacle qui mord de moins d'un voxel, vu en incidence rasante** (limite de l'annexe E, ADR 0003, point 11). Dans le couloir décalé, le mur de gauche n'occupe que 3 cm de ses voxels : les vues le long du couloir le vident par endroits et 23 % des rayons le traversent. La navigation y résiste, parce qu'un seul voxel plein sur la hauteur de la tranche bloque la case ; les rayons et les lignes de vue, non.
+3. **Intérieur jamais vu.** Les cases à l'intérieur d'un meuble plus haut que le regard (la bibliothèque) restent « libres » quand un plan couvre leur emprise, mais hors de la zone du joueur : ni surface jouable, ni apparition, ni couverture. Le scan de test lève le téléphone à 2 m pour voir le toit des voitures.
+
+Autres écarts connus avec `FakeWorldGeometry` : le sol mesuré est fait de voxels pleins, donc `IsOccupied` est vrai dans les 10 cm au-dessus du sol et une ligne qui rase le sol peut être coupée ; `Raycast` remplace un impact sur un voxel du sol par le point exact à y = 0.
+
+Durées indicatives sur la rue de test (serveur x86, .NET 10, code optimisé ; pas un téléphone) : reconstruction de la navigation 1,2 ms ; `FindSpawnPoints` (256 points à 12 m, hors de vue d'abord) 2 ms, presque tout en lignes de vue ; 10 000 `IsWalkable` 0,07 ms ; 1 000 `IsLineClear` 0,6 ms.
+
+#### Sol au-delà de la grille (proposition pour l'ADR 0002)
+
+En extérieur, les objets apparaissent à 15–50 m du joueur alors que la grille d'occupation s'arrête à 15 m. Règle proposée, derrière `WorldSettings.PlaneFloorBeyondGrid` (désactivé tant qu'une ADR ne l'a pas actée) : au-delà de 15 m et jusqu'à `PlaneFloorMaxDistance` (50 m), une case entièrement couverte par un plan horizontal à la hauteur du sol est un sol détecté, tant qu'aucun voxel connu ne l'occupe.
+
+Limites :
+
+- Aucun obstacle n'est connu là-bas : un objet peut être posé dans un poteau, ou sous une voiture garée sur l'emprise du plan.
+- La zone du joueur s'étend à travers ces cases sans savoir si le passage existe.
+- La profondeur ne porte qu'à 8 m : la même réserve vaut déjà entre 8 et 15 m, pour les endroits dont le joueur ne s'est pas approché.
+- Le plan doit être à la hauteur du sol à 5 cm près : un trottoir en pente ou une marche sortent de la règle.
 
 ### Ce que fait ProjectSetup
 
@@ -98,7 +161,8 @@ L'identifiant d'application est une constante de `ProjectSetup.cs` et une ligne 
 13. **Analyse Unity.** AR Foundation et ARCore déclarent le module `com.unity.modules.unityanalytics` : constater sa présence dans `packages-lock.json`, vérifier que Unity Analytics et tout service Unity sont désactivés (Project Settings > Services, aucun projet lié) et qu'aucune donnée n'est envoyée. La spec interdit tout SDK d'analyse : si le module ne peut pas être neutralisé, le signaler à l'humain.
 14. **Builds.** Build Android (IL2CPP, ARM64) et iOS. Dans l'`AndroidManifest.xml` fusionné : seules `CAMERA` et, quand le jeu lira la position, `ACCESS_COARSE_LOCATION` parmi les permissions dangereuses ; `com.google.ar.core` requis. Dans l'`Info.plist` : `NSCameraUsageDescription` et `NSLocationWhenInUseUsageDescription`.
 15. **Appareil.** L'image de la caméra s'affiche sur un iPhone et un téléphone Android : à constater par un humain, puis à consigner dans `docs/device-tests/`.
-16. **Profondeur.** Vérifier une à une les [hypothèses à confirmer sur appareil](#hypothèses-à-confirmer-sur-appareil) de la grille d'occupation, sur un appareil de niveau A et un de niveau B, et consigner le résultat dans `docs/device-tests/`.
+16. **Monde réel.** En mode Play avec XR Simulation, vérifier que des plans sont détectés, que `ArWorld.Frame.HasFloor` passe à vrai et que `ArWorld.Geometry.PlayableArea` devient positive. Le critère de M2 « un robot derrière un mur n'est pas visible » reste à écrire comme test de rendu : il faut un environnement XR Simulation avec un mur (voir `ArWorldPlayModeTests`).
+17. **Profondeur.** Vérifier une à une les [hypothèses à confirmer sur appareil](#hypothèses-à-confirmer-sur-appareil) de la grille d'occupation, sur un appareil de niveau A et un de niveau B, et consigner le résultat dans `docs/device-tests/`.
 
 ## Règles
 
