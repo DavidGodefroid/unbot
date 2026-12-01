@@ -44,7 +44,6 @@ namespace Game.Core.Tests
         [InlineData(0, 1)]
         [InlineData(-3, 4)]
         [InlineData(5, 12)]
-        [InlineData(int.MinValue, int.MaxValue)]
         public void NextInt_stays_in_bounds(int min, int max)
         {
             var random = new SeededRandom(99UL);
@@ -52,6 +51,21 @@ namespace Game.Core.Tests
             {
                 Assert.InRange(random.NextInt(min, max), min, max - 1);
             }
+        }
+
+        [Fact]
+        public void NextInt_spreads_over_the_full_int_range()
+        {
+            var random = new SeededRandom(11UL);
+            int[] quartiles = new int[4];
+            for (int n = 0; n < 4000; n++)
+            {
+                int value = random.NextInt(int.MinValue, int.MaxValue);
+                Assert.NotEqual(int.MaxValue, value);
+                quartiles[(int)(((long)value - int.MinValue) >> 30)]++;
+            }
+
+            Assert.All(quartiles, c => Assert.InRange(c, 850, 1150));
         }
 
         [Fact]

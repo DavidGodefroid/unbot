@@ -188,6 +188,35 @@ namespace Game.Core.Tests
             Assert.Equal(21, Find(Room(), (-11, 0), (9, 0), finder: finder).Count);
         }
 
+        [Theory]
+        [InlineData(13107.3f)]
+        [InlineData(-13107.3f)]
+        [InlineData(1e12f)]
+        [InlineData(float.MaxValue)]
+        [InlineData(float.NaN)]
+        [InlineData(float.PositiveInfinity)]
+        [InlineData(float.NegativeInfinity)]
+        public void Far_or_non_finite_positions_fail_without_throwing(float value)
+        {
+            FakeWorldGeometry world = Room();
+            var finder = new GridPathfinder(5000, 15f);
+            var near = new Vector3(0.1f, 0f, 0.1f);
+            var path = new List<Vector3> { Vector3.One };
+
+            foreach (Vector3 far in new[] { new Vector3(value, 0f, 0.1f), new Vector3(0.1f, 0f, value), new Vector3(value, 0f, value) })
+            {
+                Assert.False(finder.FindPath(world, near, far, path));
+                Assert.Empty(path);
+                Assert.False(finder.FindPath(world, far, near, path));
+                Assert.False(finder.FindPath(world, far, far, path));
+                Assert.Equal(0, finder.LastExploredNodes);
+            }
+
+            // La hauteur ne compte pas, et l'instance reste utilisable.
+            Assert.True(finder.FindPath(world, near, new Vector3(1.1f, float.NaN, 0.1f), path));
+            Assert.Equal(6, path.Count);
+        }
+
         [Fact]
         public void Invalid_bounds_are_rejected()
         {

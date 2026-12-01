@@ -14,14 +14,16 @@ namespace Game.Core.Testing
         /// vue de <see cref="SpawnQuery.Around"/>.</summary>
         public float SpawnSightHeight { get; set; } = 1f;
 
-        /// <summary>Salon de 4,8 × 5,2 m entouré de murs, avec un canapé bas contre le mur du
-        /// fond et une table au centre. Joueur debout près du mur opposé.</summary>
+        /// <summary>Salon de 4,8 × 5,2 m entouré de murs : canapé bas contre le mur du fond,
+        /// table au centre, et bibliothèque de 2 m de haut adossée par son petit côté au mur de
+        /// gauche, seule à cacher un robot d'un joueur debout. Joueur debout près du mur opposé.</summary>
         public static FakeWorldGeometry LivingRoom()
         {
             var room = new FakeWorldGeometry(-2.4f, -2.6f, 2.4f, 2.6f);
             room.AddWalls(2.5f);
             room.AddBox(new Vector3(-1f, 0f, 1.6f), new Vector3(1f, 0.8f, 2.6f));
             room.AddBox(new Vector3(-0.6f, 0f, -0.4f), new Vector3(0.6f, 0.75f, 0.4f));
+            room.AddBox(new Vector3(-2.4f, 0f, 0.8f), new Vector3(-1.2f, 2f, 1.2f));
             room.PlayerPosition = new Vector3(0f, 1.6f, -2f);
             return room;
         }
@@ -57,9 +59,11 @@ namespace Game.Core.Testing
         }
 
         /// <inheritdoc />
-        /// <remarks>Case libre dont le centre est entre les deux distances et à
-        /// <see cref="SpawnQuery.ObstacleClearance"/> au moins de toute boîte qui bloque la
-        /// navigation. Ordre : hors de vue d'abord si demandé, puis du plus proche au plus loin.</remarks>
+        /// <remarks>Case libre reliée à la case de <see cref="PlayerPosition"/> (la composante de
+        /// <see cref="PlayableArea"/>), dont le centre est entre les deux distances et à
+        /// <see cref="SpawnQuery.ObstacleClearance"/> au moins, à l'horizontale, de toute boîte
+        /// qui mord sur la tranche de navigation (une boîte hors de cette tranche ne compte pas).
+        /// Ordre : hors de vue d'abord si demandé, puis du plus proche au plus loin.</remarks>
         public int FindSpawnPoints(in SpawnQuery query, IList<Vector3> results)
         {
             Prepare();
@@ -73,7 +77,7 @@ namespace Game.Core.Testing
                     int index = (j * _width) + i;
                     Vector3 center = CellCenter(index);
                     float distance = HorizontalDistance(center, around);
-                    if (_cells[index] != Free || distance < query.MinDistance || distance > query.MaxDistance
+                    if (!_visited[index] || distance < query.MinDistance || distance > query.MaxDistance
                         || !HasClearance(center, query.ObstacleClearance))
                     {
                         continue;
@@ -90,7 +94,9 @@ namespace Game.Core.Testing
 
         /// <inheritdoc />
         /// <remarks>Case libre dans le rayon, dont une des huit voisines est touchée par une
-        /// boîte (mur compris), et d'où la ligne vers la menace est coupée à la hauteur de sonde (annexe B).</remarks>
+        /// boîte qui mord sur la tranche de navigation (mur compris ; une boîte hors de cette
+        /// tranche ne compte pas), et d'où la ligne vers la menace est coupée à la hauteur de
+        /// sonde (annexe B).</remarks>
         public int FindCoverPoints(in CoverQuery query, IList<Vector3> results)
         {
             Prepare();
@@ -117,7 +123,8 @@ namespace Game.Core.Testing
 
         private void Prepare()
         {
-            EnsureCells();
+            // Met aussi à jour les cases reliées au joueur, dont dépendent les points d'apparition.
+            _ = PlayableArea;
             if (_keys.Length != _cells.Length)
             {
                 _keys = new ulong[_cells.Length];
@@ -153,10 +160,22 @@ namespace Game.Core.Testing
 
         private void Window(Vector3 around, float radius, out int i0, out int i1, out int j0, out int j1)
         {
-            i0 = Math.Max(0, (int)MathF.Floor((around.X - radius) / NavCellSize) - _minI);
-            i1 = Math.Min(_width - 1, (int)MathF.Floor((around.X + radius) / NavCellSize) - _minI);
-            j0 = Math.Max(0, (int)MathF.Floor((around.Z - radius) / NavCellSize) - _minJ);
-            j1 = Math.Min(_depth - 1, (int)MathF.Floor((around.Z + radius) / NavCellSize) - _minJ);
+            // Borné au sol avant la conversion en entier : un rayon infini ou énorme ne déborde pas.
+            float x0 = MathF.Max(_minX, around.X - radius);
+            float x1 = MathF.Min(_maxX, around.X + radius);
+            float z0 = MathF.Max(_minZ, around.Z - radius);
+            float z1 = MathF.Min(_maxZ, around.Z + radius);
+            if (!(x0 <= x1) || !(z0 <= z1))
+            {
+                i0 = j0 = 0;
+                i1 = j1 = -1;
+                return;
+            }
+
+            i0 = Math.Max(0, (int)MathF.Floor(x0 / NavCellSize) - _minI);
+            i1 = Math.Min(_width - 1, (int)MathF.Floor(x1 / NavCellSize) - _minI);
+            j0 = Math.Max(0, (int)MathF.Floor(z0 / NavCellSize) - _minJ);
+            j1 = Math.Min(_depth - 1, (int)MathF.Floor(z1 / NavCellSize) - _minJ);
         }
 
         private bool HasClearance(Vector3 point, float clearance)

@@ -36,10 +36,16 @@ namespace Game.Core.Testing
             Position += velocity * seconds;
         }
 
-        /// <summary>Tourne la caméra pour que son axe +Z vise <paramref name="target"/>.</summary>
+        /// <summary>Tourne la caméra pour que son axe +Z vise <paramref name="target"/>. Sans
+        /// effet si la cible est la position de la caméra ou n'est pas finie.</summary>
         public void LookAt(Vector3 target)
         {
             Vector3 direction = Vector3.Normalize(target - Position);
+            if (!float.IsFinite(direction.X + direction.Y + direction.Z))
+            {
+                return;
+            }
+
             float yaw = MathF.Atan2(direction.X, direction.Z);
             float pitch = -MathF.Asin(direction.Y);
             Rotation = Quaternion.CreateFromYawPitchRoll(yaw, pitch, 0f);

@@ -9,8 +9,12 @@ namespace Game.Core.Testing
     /// Monde synthétique pour les tests : un sol rectangulaire à y = 0 et des boîtes alignées
     /// sur les axes, qu'on peut ajouter et retirer en cours de test. Suit les conventions de
     /// <see cref="IWorldGeometry"/> et de l'annexe E. Le sol arrête les rayons qui descendent ;
-    /// seules les boîtes comptent comme obstacles pour le reste. Après construction, les
-    /// requêtes n'allouent rien.
+    /// seules les boîtes comptent comme obstacles pour le reste. Les faces d'une boîte en font
+    /// partie : un rayon ou un segment qui la frôle est arrêté, un point posé sur une face est
+    /// occupé. Les points d'apparition sont toujours pris parmi les cases reliées à la case du
+    /// joueur (un robot placé dans une zone fermée n'aurait ni chemin ni ligne de tir) ; le
+    /// dégagement d'apparition et le voisinage d'un obstacle ne regardent que les boîtes qui
+    /// mordent sur la tranche de navigation. Après construction, les requêtes n'allouent rien.
     /// </summary>
     public sealed partial class FakeWorldGeometry
     {

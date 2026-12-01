@@ -153,14 +153,63 @@ namespace Game.Core.Tests
         }
 
         [Fact]
-        public void Living_room_offers_cover_behind_the_table_only_to_a_crouching_threat()
+        public void Living_room_offers_cover_and_hidden_spawn_points_against_a_standing_player()
         {
             FakeWorldGeometry room = FakeWorldGeometry.LivingRoom();
+            Vector3 player = room.PlayerPosition;
             var robot = new Vector3(0f, 0f, 1f);
 
-            // La table fait 0,75 m : elle ne coupe pas, à 1 m de haut, la ligne vers un joueur debout.
-            Assert.Empty(Cover(room, robot, 2f, room.PlayerPosition));
-            Assert.Contains(new Vector3(0.1f, 0f, 0.5f), Cover(room, robot, 2f, new Vector3(0f, 0.3f, -2f)));
+            // Seule la bibliothèque (2 m) cache d'un joueur debout ; la table (0,75 m) ne cache
+            // que d'un joueur accroupi.
+            List<Vector3> cover = Cover(room, robot, 3f, player);
+            Assert.NotEmpty(cover);
+            Assert.All(cover, p => Assert.True(p.X < -1.2f && p.Z > 1.2f, p.ToString()));
+            Assert.DoesNotContain(new Vector3(0.1f, 0f, 0.5f), cover);
+            Assert.Contains(new Vector3(0.1f, 0f, 0.5f), Cover(room, robot, 3f, new Vector3(0f, 0.3f, -2f)));
+
+            var spawn = new List<Vector3>();
+            Assert.True(room.FindSpawnPoints(new SpawnQuery(player, 3f, 10f, 0.5f, true, 100), spawn) > 1);
+            Assert.False(room.IsLineClear(player, new Vector3(spawn[0].X, room.SpawnSightHeight, spawn[0].Z)));
+            Assert.True(room.IsLineClear(player, new Vector3(spawn[^1].X, room.SpawnSightHeight, spawn[^1].Z)));
+        }
+
+        [Theory]
+        [InlineData(float.PositiveInfinity)]
+        [InlineData(1e10f)]
+        [InlineData(float.MaxValue)]
+        public void Huge_or_infinite_ranges_cover_the_whole_floor(float range)
+        {
+            FakeWorldGeometry world = Yard(pillar: true);
+            var robot = new Vector3(4f, 0f, 1f);
+
+            Assert.Equal(Spawn(world, 3f, 100f, 0.5f, hidden: true), Spawn(world, 3f, range, 0.5f, hidden: true));
+            Assert.Equal(Cover(world, robot, 100f, Player), Cover(world, robot, range, Player));
+            Assert.NotEmpty(Cover(world, robot, range, Player));
+            Assert.Empty(Spawn(world, 3f, float.NaN, 0.5f, hidden: true));
+            Assert.Empty(Cover(world, robot, float.NaN, Player));
+        }
+
+        [Fact]
+        public void Spawn_points_are_only_in_the_area_connected_to_the_player()
+        {
+            FakeWorldGeometry world = Yard(pillar: false);
+            int total = Spawn(world, 0f, 100f, 0f, hidden: false).Count;
+            Assert.Equal(2500, total);
+
+            // Mur de part en part : la moitié droite est fermée.
+            int wall = world.AddBox(new Vector3(1f, 0f, -5f), new Vector3(1.2f, 2.5f, 5f));
+            List<Vector3> points = Spawn(world, 0f, 100f, 0f, hidden: false);
+            Assert.Equal(30 * 50, points.Count);
+            Assert.All(points, p => Assert.True(p.X < 1f));
+
+            world.PlayerPosition = new Vector3(3f, 1.6f, 0f);
+            Assert.All(Spawn(world, 0f, 100f, 0f, hidden: false), p => Assert.True(p.X > 1.2f));
+            world.PlayerPosition = new Vector3(1.1f, 1.6f, 0f);
+            Assert.Empty(Spawn(world, 0f, 100f, 0f, hidden: false));
+
+            world.PlayerPosition = Player;
+            world.RemoveBox(wall);
+            Assert.Equal(total, Spawn(world, 0f, 100f, 0f, hidden: false).Count);
         }
 
         [Fact]
@@ -173,8 +222,8 @@ namespace Game.Core.Tests
             Assert.Equal(9.6f, corridor.PlayableArea, 2);
             Assert.Equal(9.6f, corridor.DetectedFloorArea, 2);
 
-            // 4,8 × 5,2 m moins le canapé (2 m²) et la table (0,96 m²).
-            Assert.Equal(22f, livingRoom.PlayableArea, 2);
+            // 4,8 × 5,2 m moins le canapé (2 m²), la table (0,96 m²) et la bibliothèque (0,48 m²).
+            Assert.Equal(21.52f, livingRoom.PlayableArea, 2);
             Assert.InRange(livingRoom.PlayableArea, 20f, 100f);
 
             // 8 × 24 m moins trois voitures de 1,8 × 4,4 m.

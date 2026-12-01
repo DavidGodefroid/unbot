@@ -134,12 +134,12 @@ namespace Game.Core.Testing
         {
             int startI = (int)MathF.Floor(_playerPosition.X / NavCellSize) - _minI;
             int startJ = (int)MathF.Floor(_playerPosition.Z / NavCellSize) - _minJ;
+            Array.Clear(_visited, 0, _visited.Length);
             if (CellAt(startI, startJ) != Free)
             {
                 return 0;
             }
 
-            Array.Clear(_visited, 0, _visited.Length);
             int head = 0;
             int tail = 0;
             _queue[tail++] = (startJ * _width) + startI;

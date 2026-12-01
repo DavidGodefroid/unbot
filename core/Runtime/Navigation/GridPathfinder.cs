@@ -17,6 +17,7 @@ namespace Game.Core.Navigation
     {
         private const int Straight = 1000;
         private const int Diagonal = 1414;
+        private const double MaxCellIndex = 1e9;
 
         // Ordre fixe des voisins : les quatre côtés, puis les quatre coins.
         private static readonly int[] StepX = { 1, -1, 0, 0, 1, 1, -1, -1 };
@@ -63,16 +64,29 @@ namespace Game.Core.Navigation
         /// à y = 0, de la case de départ à la case d'arrivée comprises. La case de départ
         /// n'a pas besoin d'être libre ; celle d'arrivée, si.
         /// </summary>
-        /// <returns>Faux sans chemin, hors rayon ou borne d'exploration atteinte : le robot reste sur place.</returns>
+        /// <returns>Faux sans chemin, hors rayon, position non finie ou borne d'exploration atteinte :
+        /// le robot reste sur place. Ne lève jamais d'exception pour une position quelconque.</returns>
         public bool FindPath(IWorldGeometry geometry, Vector3 start, Vector3 goal, IList<Vector3> path)
         {
             path.Clear();
             LastExploredNodes = 0;
             Prepare(geometry);
-            _originI = (int)MathF.Floor(start.X / _cellSize);
-            _originJ = (int)MathF.Floor(start.Z / _cellSize);
-            int goalX = (int)MathF.Floor(goal.X / _cellSize) - _originI;
-            int goalZ = (int)MathF.Floor(goal.Z / _cellSize) - _originJ;
+
+            // En double : une position lointaine ou non finie ne doit ni déborder ni lever d'exception.
+            double originI = Math.Floor((double)start.X / _cellSize);
+            double originJ = Math.Floor((double)start.Z / _cellSize);
+            double deltaX = Math.Floor((double)goal.X / _cellSize) - originI;
+            double deltaZ = Math.Floor((double)goal.Z / _cellSize) - originJ;
+            if (!(Math.Abs(originI) < MaxCellIndex) || !(Math.Abs(originJ) < MaxCellIndex)
+                || !(Math.Abs(deltaX) <= _half) || !(Math.Abs(deltaZ) <= _half))
+            {
+                return false;
+            }
+
+            _originI = (int)originI;
+            _originJ = (int)originJ;
+            int goalX = (int)deltaX;
+            int goalZ = (int)deltaZ;
             if (!IsWalkable(goalX, goalZ))
             {
                 return false;
@@ -170,7 +184,7 @@ namespace Game.Core.Navigation
         /// <summary>Case libre et dans le rayon. Chaque case n'est demandée qu'une fois par recherche.</summary>
         private bool IsWalkable(int x, int z)
         {
-            if ((x * x) + (z * z) > _radiusSquared)
+            if (Math.Abs(x) > _half || Math.Abs(z) > _half || (x * x) + (z * z) > _radiusSquared)
             {
                 return false;
             }

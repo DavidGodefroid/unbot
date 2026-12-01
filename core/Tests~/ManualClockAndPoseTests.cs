@@ -53,6 +53,19 @@ namespace Game.Core.Tests
             Assert.Equal(new Vector3(2f, 0f, 0f), pose.Velocity);
         }
 
+        [Fact]
+        public void LookAt_its_own_position_keeps_the_rotation()
+        {
+            var pose = new FakePlayerPose(new Vector3(1f, 1.6f, 1f));
+            pose.LookAt(new Vector3(4f, 1.6f, 1f));
+            Quaternion before = pose.Rotation;
+
+            pose.LookAt(pose.Position);
+            pose.LookAt(new Vector3(float.NaN, 0f, 0f));
+
+            Assert.Equal(before, pose.Rotation);
+        }
+
         [Theory]
         [InlineData(3f, 1.6f, 0f)]
         [InlineData(-2f, 0f, 5f)]
