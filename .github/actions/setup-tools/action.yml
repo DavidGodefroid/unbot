@@ -12,10 +12,20 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: SDK .NET 10
+    # Dossier d'installation à part : sans lui, « dotnet » choisit le SDK le plus récent
+    # déjà présent sur le runner (11.x observé), pas celui de docs/versions.md.
+    - name: SDK .NET 10.0.115 (docs/versions.md)
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      env:
+        DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
       with:
-        dotnet-version: 10.0.x
+        dotnet-version: 10.0.115
+
+    - name: Le SDK actif est celui qui est figé
+      shell: bash
+      run: |
+        [ "$(dotnet --version)" = 10.0.115 ] ||
+          { echo "::error::SDK .NET actif : $(dotnet --version), attendu 10.0.115"; exit 1; }
 
     - name: Go (version de go.mod)
       if: inputs.go-version-file != ''
