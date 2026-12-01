@@ -56,7 +56,8 @@
       "additionalProperties": false,
       "required": [
         "hold_s",
-        "radius_m"
+        "radius_m",
+        "health"
       ],
       "properties": {
         "hold_s": {
@@ -66,6 +67,11 @@
         "radius_m": {
           "type": "number",
           "minimum": 0
+        },
+        "health": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Vie rendue au joueur relevé. Non chiffrée par la spec : ADR 0002."
         }
       }
     },

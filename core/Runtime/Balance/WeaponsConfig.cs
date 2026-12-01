@@ -24,6 +24,7 @@ namespace Game.Core.Balance
             FalloffMinDamageFactor = falloff.Float("min_damage_factor");
             WeakPointMultiplier = root.Float("weak_point_multiplier");
             SwitchTimeSeconds = root.Float("switch_time_s");
+            MaxShotDistanceMeters = root.Float("max_shot_distance_m");
 
             BalanceNode weapons = root.Object("weapons");
             var all = new List<WeaponConfig>();
@@ -44,6 +45,9 @@ namespace Game.Core.Balance
         public float WeakPointMultiplier { get; }
 
         public float SwitchTimeSeconds { get; }
+
+        /// <summary>Portée maximale du rayon de tir du joueur (ADR 0002).</summary>
+        public float MaxShotDistanceMeters { get; }
 
         /// <summary>Toutes les armes, dans l'ordre de <see cref="WeaponId"/>.</summary>
         public IReadOnlyList<WeaponConfig> All { get; }

@@ -121,6 +121,7 @@ namespace Game.Core.Balance
             OutdoorDistanceMeters = placement.Range("outdoor_m");
             OutdoorMinPlayableAreaSquareMeters = placement.Float("outdoor_min_playable_area_m2");
             MaxDistanceMeters = placement.Float("max_distance_m");
+            PlacementRetrySeconds = placement.Float("retry_s");
             BalanceNode medkit = root.Object("medkit");
             MedkitHealthBelow = medkit.Int("health_below");
             MedkitMaxActive = medkit.Int("max_active");
@@ -161,6 +162,9 @@ namespace Game.Core.Balance
         public float OutdoorMinPlayableAreaSquareMeters { get; }
 
         public float MaxDistanceMeters { get; }
+
+        /// <summary>Délai avant une nouvelle recherche de point de placement (ADR 0002).</summary>
+        public float PlacementRetrySeconds { get; }
 
         /// <summary>Une trousse apparaît quand la vie passe sous cette valeur.</summary>
         public int MedkitHealthBelow { get; }

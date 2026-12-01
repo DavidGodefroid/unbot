@@ -9,7 +9,8 @@
   "downed_duration_s": 45.0,
   "revive": {
     "hold_s": 3.0,
-    "radius_m": 2.0
+    "radius_m": 2.0,
+    "health": 50
   },
   "streak": {
     "bonus_per_kill": 0.1,

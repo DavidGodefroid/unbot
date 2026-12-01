@@ -1,0 +1,122 @@
+name: server
+
+# Module Go Nakama (gofmt, golangci-lint, go test -race avec les tests d'intégration)
+# et environnement Docker Compose local : démarrage réel, contrôle de santé de Nakama.
+on:
+  pull_request:
+    paths: &paths
+      - server/**
+      - proto/**
+      - balance/**
+      - tools/**
+      - .github/workflows/server.yml
+      - .github/actions/**
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  module:
+    name: check.sh server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Tant que le lot backend n'a pas créé server/go.mod, il n'y a rien à vérifier :
+      # le job reste neutre et le dit. Dès que go.mod existe, tout échec est un vrai échec.
+      - name: Le module Go existe-t-il ?
+        id: detect
+        run: |
+          if [ -f server/go.mod ]; then
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "present=false" >>"$GITHUB_OUTPUT"
+            msg="server/go.mod n'existe pas encore : gofmt, golangci-lint et go test NON LANCÉS. Job neutre, rien n'a été vérifié."
+            echo "::notice title=server non vérifié::$msg"
+            echo "### NEUTRE : $msg" >>"$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.detect.outputs.present == 'true'
+        uses: ./.github/actions/setup-tools
+        with:
+          go-version-file: server/go.mod
+      - if: steps.detect.outputs.present == 'true'
+        name: tools/check.sh server (avec les tests d'intégration)
+        env:
+          UNBOT_INTEGRATION: "1"
+        run: tools/check.sh server
+
+  compose:
+    name: docker compose (Nakama en santé)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Le fichier Compose existe-t-il ?
+        id: detect
+        run: |
+          if [ -f docker-compose.yml ]; then
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "present=false" >>"$GITHUB_OUTPUT"
+            msg="server/docker-compose.yml n'existe pas encore : démarrage de Nakama NON VÉRIFIÉ. Job neutre."
+            echo "::notice title=compose non vérifié::$msg"
+            echo "### NEUTRE : $msg" >>"$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f go.mod ]; then echo "module=true" >>"$GITHUB_OUTPUT"; else echo "module=false" >>"$GITHUB_OUTPUT"; fi
+      - if: steps.detect.outputs.present == 'true'
+        run: docker compose config --quiet
+      - if: steps.detect.outputs.present == 'true' && steps.detect.outputs.module == 'true'
+        name: Compilation du module dans nakama-pluginbuilder
+        run: docker compose --profile module run --rm module-build
+      - if: steps.detect.outputs.present == 'true'
+        name: Démarrage
+        run: docker compose up --detach
+      - if: steps.detect.outputs.present == 'true'
+        name: Contrôle de santé de Nakama, tables du jeu, Prometheus, Grafana
+        run: |
+          wait_for() { # wait_for <nom> <commande...> : jusqu'à 2 minutes
+            local name="$1"
+            shift
+            for _ in $(seq 1 60); do
+              if "$@" >/dev/null 2>&1; then echo "ok : $name"; return 0; fi
+              sleep 2
+            done
+            echo "ÉCHEC : $name" >&2
+            return 1
+          }
+          wait_for "Nakama /healthcheck" curl -fsS http://127.0.0.1:7350/healthcheck
+          for table in encounters cell_state plausibility_flags; do
+            found="$(echo "SELECT to_regclass('public.$table');" |
+              docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')"
+            [ "$found" = "$table" ] || { echo "ÉCHEC : table $table absente" >&2; exit 1; }
+            echo "ok : table $table"
+          done
+          nakama_up() {
+            curl -fsS 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22nakama%22%7D' |
+              grep -q '"value":\[[0-9.]*,"1"\]'
+          }
+          wait_for "Prometheus voit Nakama up" nakama_up
+          wait_for "Grafana /api/health" curl -fsS http://127.0.0.1:3000/api/health
+          {
+            echo "### Compose : Nakama en santé"
+            echo "Module Go compilé et monté : ${{ steps.detect.outputs.module }}"
+            echo '```'
+            docker compose logs --no-color --no-log-prefix nakama | grep -m 1 'Found runtime modules' ||
+              echo "(ligne « Found runtime modules » introuvable dans le journal de Nakama)"
+            docker compose ps --all --format 'table {{.Service}}\t{{.Status}}'
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - if: failure() && steps.detect.outputs.present == 'true'
+        run: docker compose ps --all && docker compose logs --no-color --tail 200
+      - if: always() && steps.detect.outputs.present == 'true'
+        run: docker compose down --volumes
