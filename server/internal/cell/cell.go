@@ -1,0 +1,132 @@
+// Package cell porte l'état des cellules du monde permanent (table cell_state) et le RPC
+// rpc_enter_cell (docs/rpc.md). Le serveur ne reçoit et ne stocke que des index H3,
+// jamais de coordonnées.
+package cell
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/uber/h3-go/v4"
+
+	"github.com/davidgodefroid/unbot/server/internal/rpc"
+	"github.com/davidgodefroid/unbot/server/internal/threat"
+)
+
+// indexLength est la longueur d'un index H3 de cellule en hexadécimal.
+const indexLength = 15
+
+// Store est l'accès à la table cell_state.
+type Store interface {
+	// Kills rend kills_in_period pour (cell, periodStart), 0 si la ligne n'existe pas.
+	Kills(ctx context.Context, cell string, periodStart time.Time) (int, error)
+	// Ensure crée la ligne (cell, periodStart) avec threatLevel si elle n'existe pas, et
+	// rend la menace stockée : celle du premier arrivé quand deux appels se croisent.
+	Ensure(ctx context.Context, cell string, periodStart time.Time, threatLevel int) (int, error)
+	// AddKills ajoute kills à kills_in_period d'une ligne existante.
+	AddKills(ctx context.Context, cell string, periodStart time.Time, kills int) error
+	// PurgeBefore supprime les lignes dont la période commence avant cutoff.
+	PurgeBefore(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
+// Config reprend les réglages de balance/spawn.json et balance/progression.json.
+type Config struct {
+	MinThreat, MaxThreat int
+	Period               time.Duration
+	KillsBonusThreshold  int
+	H3Resolution         int
+	Retention            time.Duration
+}
+
+// Service calcule la menace des cellules. Now est l'horloge du serveur.
+type Service struct {
+	Store  Store
+	Config Config
+	Now    func() time.Time
+}
+
+// State est la sortie de rpc_enter_cell, sans « api_version » que l'enveloppe ajoute.
+type State struct {
+	Cell         string `json:"cell"`
+	ThreatLevel  int    `json:"threat_level"`
+	PeriodEndsAt string `json:"period_ends_at"`
+}
+
+// Validate vérifie que cell est un index H3 de cellule valide à la résolution voulue,
+// écrit sur 15 chiffres hexadécimaux minuscules.
+func Validate(cell string, resolution int) error {
+	if len(cell) != indexLength {
+		return rpc.Errorf(rpc.InvalidArgument, "cell doit compter %d caractères, reçu %d", indexLength, len(cell))
+	}
+	for _, c := range []byte(cell) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return rpc.Errorf(rpc.InvalidArgument, "cell doit être en hexadécimal minuscule")
+		}
+	}
+	index := h3.CellFromString(cell)
+	if !index.IsValid() {
+		return rpc.Errorf(rpc.InvalidArgument, "cell n'est pas un index H3 de cellule valide")
+	}
+	if got := index.Resolution(); got != resolution {
+		return rpc.Errorf(rpc.InvalidArgument, "cell est de résolution %d, attendu %d", got, resolution)
+	}
+	return nil
+}
+
+// Threat rend la menace de la cellule pour la période en cours et la fin de cette période.
+// La ligne cell_state est créée à la demande.
+func (s *Service) Threat(ctx context.Context, cell string) (level int, periodEnd time.Time, err error) {
+	if err := Validate(cell, s.Config.H3Resolution); err != nil {
+		return 0, time.Time{}, err
+	}
+	start := threat.PeriodStart(s.Now(), s.Config.Period)
+	previousKills, err := s.Store.Kills(ctx, cell, start.Add(-s.Config.Period))
+	if err != nil {
+		return 0, time.Time{}, fmt.Errorf("cell: kills de la période précédente : %w", err)
+	}
+	base := threat.Base(cell, start, s.Config.MinThreat, s.Config.MaxThreat)
+	computed := threat.WithBonus(base, previousKills, s.Config.KillsBonusThreshold, s.Config.MaxThreat)
+	level, err = s.Store.Ensure(ctx, cell, start, computed)
+	if err != nil {
+		return 0, time.Time{}, fmt.Errorf("cell: état de la cellule : %w", err)
+	}
+	return level, start.Add(s.Config.Period), nil
+}
+
+// RecordKills ajoute kills robots détruits à la cellule pour la période en cours. Les
+// lots qui valident les rencontres l'appellent ; la période suivante en tire son bonus.
+func (s *Service) RecordKills(ctx context.Context, cell string, kills int) error {
+	if kills < 0 {
+		return fmt.Errorf("cell: nombre de kills négatif : %d", kills)
+	}
+	_, periodEnd, err := s.Threat(ctx, cell)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.AddKills(ctx, cell, periodEnd.Add(-s.Config.Period), kills); err != nil {
+		return fmt.Errorf("cell: ajout de kills : %w", err)
+	}
+	return nil
+}
+
+// Purge supprime les lignes cell_state plus vieilles que la durée de rétention et rend
+// leur nombre.
+func (s *Service) Purge(ctx context.Context) (int64, error) {
+	return s.Store.PurgeBefore(ctx, s.Now().Add(-s.Config.Retention))
+}
+
+// HandleEnterCell est le handler de rpc_enter_cell.
+func (s *Service) HandleEnterCell(ctx context.Context, _ string, payload []byte) (any, error) {
+	var input struct {
+		Cell string `json:"cell"`
+	}
+	if err := rpc.Decode(payload, &input); err != nil {
+		return nil, err
+	}
+	level, periodEnd, err := s.Threat(ctx, input.Cell)
+	if err != nil {
+		return nil, err
+	}
+	return State{Cell: input.Cell, ThreatLevel: level, PeriodEndsAt: periodEnd.Format(time.RFC3339)}, nil
+}
