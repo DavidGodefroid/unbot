@@ -1,6 +1,7 @@
-using System;
 using System.IO;
+using System.Text.RegularExpressions;
 using Game.Core.Balance;
+using Game.Core.Combat;
 using Game.Core.Contracts;
 
 namespace Game.Core.Tests.Combat
@@ -12,24 +13,40 @@ namespace Game.Core.Tests.Combat
 
         internal static readonly BalanceConfig Config = BalanceLoader.LoadFromDirectory(BalanceSpecTests.BalanceDirectory);
 
-        /// <summary>Vraie configuration, avec un remplacement de texte dans <c>weapons.json</c>.</summary>
-        internal static BalanceConfig WithWeaponsEdit(string oldText, string newText)
+        /// <summary>
+        /// Vraie configuration, sauf la taille des chargeurs : sert à mesurer la cadence sur une
+        /// durée plus longue qu'un chargeur.
+        /// </summary>
+        internal static BalanceConfig WithMagazines(int magazine)
         {
             return BalanceLoader.Load(file =>
             {
                 string json = File.ReadAllText(Path.Combine(BalanceSpecTests.BalanceDirectory, file));
-                if (file != BalanceLoader.WeaponsFile)
-                {
-                    return json;
-                }
-
-                if (!json.Contains(oldText, StringComparison.Ordinal))
-                {
-                    throw new InvalidOperationException($"« {oldText} » absent de {file}.");
-                }
-
-                return json.Replace(oldText, newText, StringComparison.Ordinal);
+                return file == BalanceLoader.WeaponsFile
+                    ? Regex.Replace(json, "\"magazine\": \\d+", $"\"magazine\": {magazine}")
+                    : json;
             });
+        }
+
+        /// <summary>Arsenal de niveau 8 (tout débloqué), <paramref name="id"/> équipée et prête à tirer.</summary>
+        internal static PlayerArsenal Equipped(WeaponsConfig weapons, WeaponId id)
+        {
+            var arsenal = new PlayerArsenal(weapons, 8);
+            arsenal.Tick(TickSeconds, new WeaponInput(switchTo: id));
+            Run(arsenal, 15, default);
+            return arsenal;
+        }
+
+        /// <summary>Avance de <paramref name="ticks"/> pas avec la même entrée ; rend le nombre de tirs partis.</summary>
+        internal static int Run(PlayerArsenal arsenal, int ticks, WeaponInput input, float dt = TickSeconds)
+        {
+            int shots = 0;
+            for (int i = 0; i < ticks; i++)
+            {
+                shots += arsenal.Tick(dt, input) ? 1 : 0;
+            }
+
+            return shots;
         }
     }
 
