@@ -29,8 +29,10 @@ namespace Game.AR.Tests
         static readonly float[] Pitches = { -0.15f, 0.35f, 0.9f };
 
         readonly float[] _depth = new float[Columns * Rows];
+        uint _noiseState = 20261201u;
 
-        SyntheticScan(float minX, float minZ, float maxX, float maxZ, Vector3 offset, float floorHeight, bool shiftFloor)
+        SyntheticScan(
+            float minX, float minZ, float maxX, float maxZ, Vector3 offset, float floorHeight, bool shiftFloor, OccupancySettings settings = null)
         {
             Vector3 floorOffset = shiftFloor ? offset : Vector3.Zero;
             MinX = minX + floorOffset.X;
@@ -40,7 +42,7 @@ namespace Game.AR.Tests
             Offset = offset;
             FloorHeight = floorHeight;
             Fake = new FakeWorldGeometry(MinX, MinZ, MaxX, MaxZ);
-            Grid = new OccupancyGrid();
+            Grid = new OccupancyGrid(settings);
         }
 
         public FakeWorldGeometry Fake { get; }
@@ -56,6 +58,10 @@ namespace Game.AR.Tests
         public float MaxZ { get; }
 
         public Vector3 Offset { get; }
+
+        /// <summary>Amplitude d'un bruit uniforme ajouté à chaque profondeur, en mètres : 0 par
+        /// défaut. Tiré d'un générateur congruentiel local, le même sous .NET et sous Unity.</summary>
+        public float Noise { get; set; }
 
         /// <summary>Hauteur du sol dans le repère de la session.</summary>
         public float FloorHeight { get; }
@@ -94,9 +100,9 @@ namespace Game.AR.Tests
             return street;
         }
 
-        public static SyntheticScan Corridor(Vector3 offset = default, float floorHeight = 0f)
+        public static SyntheticScan Corridor(Vector3 offset = default, float floorHeight = 0f, OccupancySettings settings = null)
         {
-            var corridor = new SyntheticScan(-0.6f, -4f, 0.6f, 4f, offset, floorHeight, true);
+            var corridor = new SyntheticScan(-0.6f, -4f, 0.6f, 4f, offset, floorHeight, true, settings);
             corridor.Fake.AddWalls(2.5f);
             corridor.Fake.PlayerPosition = new Vector3(0f, 1.6f, -3.5f) + offset;
             return corridor;
@@ -125,13 +131,24 @@ namespace Game.AR.Tests
                     var ray = new Vector3((u + 0.5f - (Columns / 2f)) / Focal, -(v + 0.5f - (Rows / 2f)) / Focal, 1f);
                     float scale = ray.Length();
                     bool hit = Fake.Raycast(position, Vector3.Transform(ray / scale, rotation), 12f, out GeometryHit found);
-                    _depth[(v * Columns) + u] = hit ? found.Distance / scale : 0f;
+                    _depth[(v * Columns) + u] = hit ? (found.Distance / scale) + NextNoise() : 0f;
                 }
             }
 
             var pose = new Pose(ToSession(position), rotation);
             Grid.Integrate(new DepthFrame(_depth, null, Columns, Rows, Focal, Focal, Columns / 2f, Rows / 2f, pose));
             Images++;
+        }
+
+        float NextNoise()
+        {
+            if (Noise == 0f)
+            {
+                return 0f;
+            }
+
+            _noiseState = unchecked((_noiseState * 1664525u) + 1013904223u);
+            return Noise * (((_noiseState >> 8) / 8388608f) - 1f);
         }
 
         /// <summary>Tour complet sur place, à trois inclinaisons (un peu vers le haut, vers le
