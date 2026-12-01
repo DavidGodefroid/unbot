@@ -1,0 +1,175 @@
+# Environnement LOCAL d'Unbot : PostgreSQL, Nakama, Prometheus, Grafana.
+#
+#   cd server && docker compose up -d --wait     # démarre et attend les contrôles de santé
+#   curl http://127.0.0.1:7350/healthcheck       # Nakama répond 200 {}
+#   docker compose down                          # arrête ; « down -v » efface aussi les données
+#
+# Ordre de démarrage : postgres -> nakama-migrate (tables de Nakama) -> migrations
+# (tables du jeu, server/migrations/*.sql) -> nakama -> prometheus -> grafana.
+#
+# Les valeurs par défaut « dev-only-... » sont publiques et réservées au DÉVELOPPEMENT.
+# Hors de la machine locale, chaque variable vient de l'environnement (modèle : .env.example).
+# Tous les ports sont liés à 127.0.0.1. Les versions d'images sont figées dans docs/versions.md.
+#
+# Module Go du jeu : Nakama charge tout fichier .so présent dans ./build (ignoré par Git),
+# et démarre aussi sans module. Pour le compiler, quand server/go.mod existera :
+#   docker compose --profile module run --rm module-build
+#   docker compose restart nakama
+
+name: unbot
+
+x-database-env: &database-env
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGUSER: ${POSTGRES_USER:-unbot}
+  PGPASSWORD: ${POSTGRES_PASSWORD:-dev-only-postgres}
+  PGDATABASE: ${POSTGRES_DB:-nakama}
+
+services:
+  postgres:
+    image: postgres:16.16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-unbot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-nakama}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      # Par TCP : pendant l'initialisation, le serveur temporaire n'écoute que sur le socket Unix.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Tables internes de Nakama. Sans effet si elles sont à jour.
+  nakama-migrate:
+    image: heroiclabs/nakama:3.42.0
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *database-env
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - exec /nakama/nakama migrate up --database.address "$$PGUSER:$$PGPASSWORD@$$PGHOST:$$PGPORT/$$PGDATABASE"
+
+  # Tables du jeu : server/migrations/*.sql, dans l'ordre, une seule fois chacune.
+  migrations:
+    image: postgres:16.16-bookworm
+    restart: "no"
+    depends_on:
+      nakama-migrate:
+        condition: service_completed_successfully
+    environment: *database-env
+    volumes:
+      - ./migrations:/migrations:ro
+      - ./docker/migrate.sh:/usr/local/bin/unbot-migrate:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/unbot-migrate"]
+
+  nakama:
+    image: heroiclabs/nakama:3.42.0
+    restart: unless-stopped
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+    environment:
+      <<: *database-env
+      NAKAMA_SERVER_KEY: ${NAKAMA_SERVER_KEY:-dev-only-server-key}
+      NAKAMA_HTTP_KEY: ${NAKAMA_HTTP_KEY:-dev-only-http-key}
+      NAKAMA_SESSION_KEY: ${NAKAMA_SESSION_KEY:-dev-only-session-key}
+      NAKAMA_REFRESH_KEY: ${NAKAMA_REFRESH_KEY:-dev-only-refresh-key}
+      NAKAMA_CONSOLE_USER: ${NAKAMA_CONSOLE_USER:-admin}
+      NAKAMA_CONSOLE_PASSWORD: ${NAKAMA_CONSOLE_PASSWORD:-dev-only-console}
+      NAKAMA_CONSOLE_SIGNING_KEY: ${NAKAMA_CONSOLE_SIGNING_KEY:-dev-only-signing-key}
+      NAKAMA_LOG_LEVEL: ${NAKAMA_LOG_LEVEL:-INFO}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - >
+        exec tini -- /nakama/nakama
+        --name unbot1
+        --database.address "$$PGUSER:$$PGPASSWORD@$$PGHOST:$$PGPORT/$$PGDATABASE"
+        --logger.level "$$NAKAMA_LOG_LEVEL"
+        --runtime.path /nakama/data/modules
+        --metrics.prometheus_port 9100
+        --socket.server_key "$$NAKAMA_SERVER_KEY"
+        --runtime.http_key "$$NAKAMA_HTTP_KEY"
+        --session.encryption_key "$$NAKAMA_SESSION_KEY"
+        --session.refresh_encryption_key "$$NAKAMA_REFRESH_KEY"
+        --console.username "$$NAKAMA_CONSOLE_USER"
+        --console.password "$$NAKAMA_CONSOLE_PASSWORD"
+        --console.signing_key "$$NAKAMA_CONSOLE_SIGNING_KEY"
+    volumes:
+      - ./build:/nakama/data/modules
+    ports:
+      - "127.0.0.1:${NAKAMA_GRPC_PORT:-7349}:7349"
+      - "127.0.0.1:${NAKAMA_HTTP_PORT:-7350}:7350"
+      - "127.0.0.1:${NAKAMA_CONSOLE_PORT:-7351}:7351"
+    healthcheck:
+      test: ["CMD", "/nakama/nakama", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    depends_on:
+      nakama:
+        condition: service_healthy
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-dev-only-grafana}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Aucun envoi de statistiques ni vérification de mises à jour vers un service tiers.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  # Compile le module Go en ./build/unbot.so avec le Go et les dépendances exacts de
+  # Nakama 3.42.0. Hors du démarrage normal (profil « module ») : échoue sans server/go.mod.
+  module-build:
+    profiles: ["module"]
+    image: heroiclabs/nakama-pluginbuilder:3.42.0
+    restart: "no"
+    working_dir: /backend
+    volumes:
+      - ./:/backend
+    command: ["build", "-buildvcs=false", "-trimpath", "-buildmode=plugin", "-o", "build/unbot.so", "."]
+
+volumes:
+  postgres-data:
+  prometheus-data:
+  grafana-data:

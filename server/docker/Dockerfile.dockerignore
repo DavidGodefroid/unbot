@@ -1,0 +1,6 @@
+# Exclusions du contexte de build de docker/Dockerfile (contexte : server/).
+.env
+.env.*
+build/
+docker/
+docker-compose.yml
