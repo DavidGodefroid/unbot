@@ -168,7 +168,7 @@ Ces décisions tranchent les points ci-dessus qui pouvaient l'être sans l'humai
 
 | Point | Décision | Observé |
 |---|---|---|
-| 3. Go local | Go `1.27.3` par `GOTOOLCHAIN=go1.27.3` (`toolchain go1.27.3` dans `server/go.mod`) ; golangci-lint `v2.15.0`. Le `.so` se construit dans `heroiclabs/nakama-pluginbuilder:3.42.0` | `GOTOOLCHAIN=go1.27.3 go version` répond `go1.27.3` dans la session cloud ; `go.mod` de Nakama `v3.42.0` relu sur `proxy.golang.org` (`go 1.27.3`, nakama-common `v1.49.0`, protobuf `v1.36.12`) |
+| 3. Go local | Go `1.27.3` téléchargé par la seule ligne `go 1.27.3` de `server/go.mod` (une ligne `toolchain go1.27.3` identique est refusée par Go : « updates to go.mod needed », constaté) ; golangci-lint `v2.15.0`. Le `.so` se construit dans `heroiclabs/nakama-pluginbuilder:3.42.0` | `GOTOOLCHAIN=go1.27.3 go version` répond `go1.27.3` dans la session cloud ; `go.mod` de Nakama `v3.42.0` relu sur `proxy.golang.org` (`go 1.27.3`, nakama-common `v1.49.0`, protobuf `v1.36.12`) |
 | 4. h3-go | `v4.6.0`, avec le test croisé Go / C# du point 5 | Version relue sur `proxy.golang.org` |
 | 5. H3 côté C# | `pocketken.H3` `4.5.0.1` en DLL dans un dossier `Plugins`, sans NuGetForUnity. Repli si IL2CPP échoue : porter la conversion latitude/longitude vers cellule | Non observé : dépend du premier build Unity |
 | 6. xUnit et couverture | `xunit` `2.9.3`, `xunit.runner.visualstudio` `3.1.5`, `Microsoft.NET.Test.Sdk` `18.12.0`, `coverlet.msbuild` `10.1.1` | `dotnet test` avec seuil de couverture exécuté sur `core/` avec le SDK 10.0.115 |
