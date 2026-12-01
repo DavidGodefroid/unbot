@@ -1,0 +1,177 @@
+//go:build integration
+
+package itest
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+const sampleCell = "891f1d48a37ffff" // cellule d'exemple de docs/rpc.md
+
+var (
+	pg     *Postgres
+	nakama *Nakama
+)
+
+func TestMain(m *testing.M) {
+	if !Enabled() {
+		fmt.Println("SAUTÉ : tests de bout en bout contre Nakama (UNBOT_INTEGRATION=1 pour les lancer)")
+		return
+	}
+	os.Exit(run(m))
+}
+
+func run(m *testing.M) int {
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, "ÉCHEC du harnais :", err)
+		if nakama != nil {
+			fmt.Fprintln(os.Stderr, nakama.Logs())
+		}
+		return 1
+	}
+	workDir, err := os.MkdirTemp("", "unbot-itest-")
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = os.RemoveAll(workDir) }()
+	modules, err := BuildModule(workDir)
+	if err != nil {
+		return fail(err)
+	}
+	if pg, err = StartPostgres("e2e"); err != nil {
+		return fail(err)
+	}
+	defer pg.Stop()
+	if err := pg.ApplyMigrations(); err != nil {
+		return fail(err)
+	}
+	// Lignes posées avant le démarrage : la purge lancée au chargement du module doit
+	// supprimer la première (8 jours) et garder la seconde (6 jours).
+	if _, err := pg.SQL(`INSERT INTO cell_state (cell, period_start, threat_level) VALUES
+		('purge-vieille', now() - interval '8 days', 1), ('purge-recente', now() - interval '6 days', 1)`); err != nil {
+		return fail(err)
+	}
+	nakama, err = StartNakama(pg, modules)
+	if nakama != nil {
+		defer nakama.Stop()
+	}
+	if err != nil {
+		return fail(err)
+	}
+	code := m.Run()
+	if code != 0 {
+		fmt.Fprintln(os.Stderr, nakama.Logs())
+	}
+	return code
+}
+
+// call appelle un RPC et décode le corps rendu par le module.
+func call(t *testing.T, session *Session, id, payload string) map[string]any {
+	t.Helper()
+	status, body, err := nakama.RPC(session, id, payload)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("%s(%s) : statut %d, %v, %s", id, payload, status, err, body)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatalf("%s : corps illisible %q : %v", id, body, err)
+	}
+	return out
+}
+
+func login(t *testing.T, device string) *Session {
+	t.Helper()
+	session, err := nakama.Authenticate(fmt.Sprintf("unbot-itest-%s-%d", device, os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func errorCode(out map[string]any) string {
+	envelope, _ := out["error"].(map[string]any)
+	code, _ := envelope["code"].(string)
+	return code
+}
+
+func TestModuleLoadedAndPurgedAtStartup(t *testing.T) {
+	logs := nakama.Logs()
+	for _, want := range []string{"module Unbot chargé : API 1.0", "/nakama/data/balance", "Registered Go runtime RPC function invocation"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("journal de Nakama sans %q", want)
+		}
+	}
+	remaining := func() error {
+		rows, err := pg.SQL(`SELECT cell FROM cell_state WHERE cell LIKE 'purge-%'`)
+		if err == nil && rows != "purge-recente" {
+			err = fmt.Errorf("lignes restantes %q, attendu purge-recente seule", rows)
+		}
+		return err
+	}
+	if err := WaitFor(15*time.Second, remaining); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestGetProfile(t *testing.T) {
+	session := login(t, "profil")
+	for range 2 { // création puis relecture : même réponse
+		out := call(t, session, "rpc_get_profile", "")
+		want := map[string]any{
+			"api_version": "1.0", "user_id": session.UserID, "display_name": session.Username,
+			"level": 1.0, "xp": 0.0, "xp_next_level": 300.0, "best_streak": 0.0, "total_kills": 0.0,
+			"excluded_from_leaderboards": false,
+		}
+		for field, value := range want {
+			if out[field] != value {
+				t.Errorf("%s = %v, attendu %v", field, out[field], value)
+			}
+		}
+		if weapons := fmt.Sprint(out["unlocked_weapons"]); weapons != "[PISTOL]" || len(out) != len(want)+1 {
+			t.Errorf("armes %s, %d champs : %v", weapons, len(out), out)
+		}
+	}
+	if session.Username == "" {
+		t.Error("le compte n'a pas de nom d'utilisateur")
+	}
+	// Le profil stocké n'est pas lisible par le client, même par son propriétaire.
+	ids := map[string]any{"object_ids": []map[string]string{{"collection": "profile", "key": "profile", "user_id": session.UserID}}}
+	status, body, err := nakama.Do(http.MethodPost, "/v2/storage", session.bearer, ids)
+	if err != nil || status != http.StatusOK || strings.Contains(string(body), "xp") {
+		t.Errorf("lecture directe du stockage : statut %d, %v, %s ; attendu aucun objet", status, err, body)
+	}
+	row, err := pg.SQL(`SELECT read, write, value->>'level' FROM storage WHERE collection = 'profile' AND user_id = '` + session.UserID + `'`)
+	if err != nil || row != "0|0|1" {
+		t.Errorf("objet de stockage : %q (%v), attendu permissions 0|0 et niveau 1", row, err)
+	}
+}
+
+func TestCommonErrors(t *testing.T) {
+	session := login(t, "erreurs")
+	for id, payload := range map[string]string{"rpc_get_profile": `{"x":0}`, "rpc_enter_cell": `{"cell":"` + sampleCell + `"}`} {
+		// Clé HTTP sans joueur : le module répond lui-même UNAUTHENTICATED.
+		if code := errorCode(call(t, nil, id, payload)); code != "UNAUTHENTICATED" {
+			t.Errorf("%s sans joueur : code %q", id, code)
+		}
+		if code := errorCode(call(t, session, id, `{"api_version":"2.0"}`)); code != "VERSION_MISMATCH" {
+			t.Errorf("%s en version 2.0 : code %q", id, code)
+		}
+		if out := call(t, session, id, strings.Replace(payload, "}", `,"api_version":"1.9","inconnu":[1]}`, 1)); errorCode(out) != "" || out["api_version"] != "1.0" {
+			t.Errorf("%s en version 1.9 avec un champ inconnu : %v", id, out)
+		}
+		// Sans aucune authentification, Nakama refuse avant d'appeler le module.
+		status, body, err := nakama.Do(http.MethodPost, "/v2/rpc/"+id, "", payload)
+		if err != nil || status != http.StatusUnauthorized {
+			t.Errorf("%s sans authentification : statut %d, %v, %s", id, status, err, body)
+		}
+	}
+	if code := errorCode(call(t, session, "rpc_get_profile", `[1,2]`)); code != "INVALID_ARGUMENT" {
+		t.Errorf("rpc_get_profile avec un tableau : code %q", code)
+	}
+}
