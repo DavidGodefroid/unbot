@@ -27,21 +27,21 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M0 | Structure : fichiers communautaires | #1 | Fait (PR #27) |
 | M0 | Structure : `tools/check.sh`, `tools/tests/`, `cloud-setup.sh` figé | #1 | Fait (PR #30, #31). Relu : deux contournements par variable d'environnement trouvés et corrigés |
 | M0 | `docs/versions.md` | #3 | Fait (PR #29). Recoupé par l'orchestrateur sur les registres, pas par un `reviewer` séparé |
-| M0 | Workflows CI, Docker Compose | #3 | Agent en cours (`devops/3-compose`, `devops/3-ci`) |
-| M0 | Projet Unity vide | #4 | Fusionné (PR #36), **écrit sans éditeur, jamais ouvert ni compilé**. Relu contre les sources des paquets figés. Voir `client/README.md`, « Première ouverture » |
-| M1 | Chargement de `balance/` | #8 | Fait (PR #33, #35) : 159 tests, les 251 valeurs mutées une à une sont détectées |
+| M0 | Workflows CI, Docker Compose, fastlane | #3 | Fait (PR #59 à #62). `core`, `proto`, `repo`, `tools`, `server` verts sur `main` ; jobs Unity ignorés faute de licence ; `release.yml` jamais exécuté. Suite en cours (durcissement de `release.yml`, zone `ar`, `.meta` de `core/`) |
+| M0 | Projet Unity vide | #4 | Fusionné (PR #36), **écrit sans éditeur, jamais ouvert ni compilé**. Voir `client/README.md`, « Première ouverture » |
+| M1 | Chargement de `balance/` | #8 | Fait (PR #33, #35) |
 | M1 | `FakeWorldGeometry`, hasard, horloge, A* | #9, #7 | Fait (PR #34, #37 à #40) |
-| M1 | Armes et tir | #5 | Agent en cours (`core/5-armes`) |
-| M1 | Vie, série, score, progression | #6 | Agent en cours (`core/6-vie-score`) |
-| M1 | Directeur d'apparition, objets | #8 | Agent en cours (`core/8-directeur`) |
-| M1 | Machine à états des robots, jetons | #7 | Agent en cours (`core/7-robots`) |
-| M1 | Boucle de simulation, joueur simulé, reproductibilité | #9 | À lancer après les quatre lots ci-dessus |
-| M2 | Grille d'occupation | #10 | Agent en cours (`client/10-grille`) |
-| M4 | Module Go, profil, cellules, menace | #17 | Agent en cours (`server/17-module`), lancé en avance : ne dépend que des contrats |
+| M1 | Armes et tir | #5 | Fait (PR #47 à #57). Relu : cadences contraintes par des comptes exacts, boucles de test bornées |
+| M1 | Vie, série, score, progression | #6 | Fait (PR #42 à #46) |
+| M1 | Directeur d'apparition, objets | #8 | Fait (PR #48 à #58) |
+| M1 | Machine à états des robots, jetons | #7 | PR #85 à #94 : relecture faite, quatre défauts trouvés par simulation (Éclaireur bloqué, Brutes figées quand la caméra surplombe un obstacle, sortie de couverture à travers un obstacle, visée au-delà de 12 m), corrections en cours |
+| M1 | Boucle de simulation, joueur simulé, reproductibilité | #9 | À lancer dès la fusion des robots |
+| M2 | Grille d'occupation | #10 | Fait (PR #64 à #71). Cœur pur : 76 tests hors Unity. Adaptateurs AR Foundation **non compilés**. Budget de 4 ms non tenu au pire cas sur poste de travail (médiane 4 ms) : risque ouvert, Burst prévu à M3 |
+| M2 | Sol, navigation, `IWorldGeometry`, pose, occlusion | #11 | Agent en cours (`client/11-monde`) |
+| M4 | Module Go, profil, cellules, menace | #17 | Fait (PR #72 à #81, #95). Tests d'intégration contre Nakama 3.42.0 relancés par l'orchestrateur. Relu : un client pouvait forger son profil avant sa création, corrigé |
+| M4 | Rencontres, vraisemblance, classements | #18 | Agent en cours (`server/18-rencontres`) |
 
-Aucune CI n'existe encore : jusqu'à la fusion des workflows, le point 2 de la validation (« la CI est verte ») est remplacé par `tools/check.sh` relancé par l'orchestrateur sur `main` fusionné avec la branche. Les piles de PR sont fusionnées en un seul squash depuis leur sommet ; les PR inférieures sont fermées avec un renvoi.
-
-Les lots non listés ici ne sont pas démarrés : voir leurs issues.
+La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR sont fusionnées en un seul squash depuis leur sommet ; les PR inférieures sont fermées avec un renvoi. Avant chaque fusion, l'orchestrateur relance `tools/check.sh` sur `main` fusionné avec la branche, plus un sabotage.
 
 ### Dérogations accordées
 
@@ -56,6 +56,13 @@ Les lots non listés ici ne sont pas démarrés : voir leurs issues.
 - `server/migrations/0001_init.sql` : appliquée deux fois de suite sur PostgreSQL 16 en conteneur, sans erreur.
 - Non vérifié : compilation de `core/` par Unity (asmdef, `csc.rsp`), faute d'éditeur et de CI Unity.
 
+## Points de conception à juger sur appareil
+
+- Grille d'occupation : un mur vu sous une incidence de 65° à 75° n'est plein qu'à 40 % (les rayons qui vont plus loin sur le mur vident ses voxels). Limite de l'algorithme de l'annexe E, connue et testée.
+- Hypothèses des adaptateurs AR à confirmer : formats de profondeur et de confiance par plateforme, orientation en portrait, intrinsèques sur ARCore, horodatage des images de profondeur. Liste dans `client/README.md`.
+- Petits intérieurs peu peuplés : le salon de test (21,5 m²) ne reçoit que 2 robots sur un groupe prévu de 4 à 6, faute de points d'apparition valides (3 m du joueur, 0,5 m des obstacles, hors de vue ou à plus de 4 m).
+- Objets en extérieur : la spec les place à 15–50 m, la grille d'occupation couvre 15 m. À traiter par le lot #11.
+
 ## En attente d'une action humaine
 
 | Besoin | Bloque | Valeur appliquée en attendant |
@@ -64,6 +71,7 @@ Les lots non listés ici ne sont pas démarrés : voir leurs issues.
 | Activer « Private vulnerability reporting » et fournir une adresse de contact (`SECURITY.md`, `CODE_OF_CONDUCT.md`) | Rien | Aucun canal de signalement privé opérationnel |
 | Première ouverture de `client/` dans Unity 6000.3.29f1 et rapport (compilation, `ProjectSetup.Apply`, `packages-lock.json`) : 15 étapes dans `client/README.md` | Tout le code client, écrit sans compilation | Relecture contre les sources des paquets |
 | Textes d'usage caméra et localisation (stores), aujourd'hui en brouillon anglais | Publication | Brouillon |
+| Protection de la branche `main` et approbation obligatoire sur l'environnement GitHub `release` | Sécurité de la chaîne de release | `release.yml` refusera un tag hors de `main` (en cours) |
 | Licence Unity pour la CI (secrets GitHub) | Tests et builds Unity en CI | Code client écrit et relu sans compilation |
 | Comptes Apple Developer et Google Play Console, certificats | Builds installables, tests sur téléphone | Les lots continuent |
 | Téléphones de test, un par niveau A, B, C | Fermeture de M0, M2, M3, M4, M5, M6 | Check-lists préparées dans `docs/device-tests/` |
@@ -81,4 +89,5 @@ Constaté le 2026-12-01 en session cloud : `https://dot.net/v1/dotnet-install.sh
 
 ## Décisions prises
 
+- ADR 0002, valeurs absentes de la spec ajoutées à `balance/` (vie à la relève 50, nouvelle tentative de placement 1 s, portée de tir 200 m) et règles fixées pendant M1 : `docs/adr/0002-valeurs-absentes-de-la-spec.md`.
 - ADR 0001, contrats initiaux : `docs/adr/0001-contrats-initiaux.md`. Trois valeurs d'équilibrage que la spec ne chiffre pas y sont posées par défaut.

@@ -1,0 +1,37 @@
+# golangci-lint 2.15 (docs/versions.md). Lancé par tools/check.sh server.
+version: "2"
+run:
+  build-tags:
+    - integration
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - errorlint
+    - gocritic
+    - gosec
+    - nilerr
+    - noctx
+    - revive
+    - sqlclosecheck
+    - unconvert
+    - unparam
+  exclusions:
+    rules:
+      # Les tests d'intégration pilotent `docker` avec des arguments construits par le test.
+      - path: internal/itest/
+        linters:
+          - gosec
+      # Les tests lisent et écrivent des fichiers dont ils construisent le chemin.
+      - path: _test\.go
+        linters:
+          - gosec
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/davidgodefroid/unbot/server

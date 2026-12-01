@@ -29,6 +29,7 @@ namespace Game.Core.Balance
             BalanceNode revive = root.Object("revive");
             ReviveHoldSeconds = revive.Float("hold_s");
             ReviveRadiusMeters = revive.Float("radius_m");
+            ReviveHealth = revive.Int("health");
             BalanceNode streak = root.Object("streak");
             StreakBonusPerKill = streak.Float("bonus_per_kill");
             StreakMaxMultiplier = streak.Float("max_multiplier");
@@ -56,6 +57,9 @@ namespace Game.Core.Balance
         public float ReviveHoldSeconds { get; }
 
         public float ReviveRadiusMeters { get; }
+
+        /// <summary>Vie rendue au joueur relevé (ADR 0002).</summary>
+        public int ReviveHealth { get; }
 
         /// <summary>Part ajoutée au multiplicateur par robot détruit (0,1 = +10 %).</summary>
         public float StreakBonusPerKill { get; }

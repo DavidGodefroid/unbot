@@ -60,5 +60,6 @@
       "ammo_crate_refill": 10,
       "unlock_level": 8
     }
-  }
+  },
+  "max_shot_distance_m": 200.0
 }
