@@ -70,4 +70,4 @@ Règles du rapport :
 
 ## Fermeture d'un jalon
 
-L'orchestrateur ferme le jalon quand la check-list a un rapport pour chaque appareil demandé, que chaque étape est « OK » ou couverte par une issue acceptée comme non bloquante par le mainteneur, et que [`../status.md`](../status.md) est à jour.
+Un jalon est fermé quand ses deux colonnes de critères sont satisfaites (section 10 de la spec) : le critère de sortie automatique et le test humain sur appareil. Pour ce dernier, la check-list a un rapport pour chaque appareil demandé et chaque étape y est « OK ». Une étape « KO » ou « Non testé » laisse le jalon ouvert : elle est corrigée puis retestée, et un nouveau rapport est déposé. L'orchestrateur consigne ensuite la fermeture dans [`../status.md`](../status.md).

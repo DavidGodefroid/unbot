@@ -18,7 +18,7 @@ La v1 visée comprend le solo en monde permanent, la coopération en escouade de
 
 ## Arborescence
 
-Structure cible du dépôt (section 8 de la spec). La plupart de ces dossiers sont **prévus** et seront créés au fil des jalons ; seuls `CLAUDE.md`, `docs/` et une partie de `tools/` existent aujourd'hui.
+Structure cible du dépôt : celle de la section 8 de la spec, complétée par `docs/status.md` et `docs/art-direction.md`. La plupart de ces dossiers sont **prévus** et seront créés au fil des jalons. Existent aujourd'hui : `.gitignore`, `CLAUDE.md`, les fichiers communautaires de la racine, une partie de `docs/` (`spec.md`, `status.md`, `adr/`, `device-tests/`, `assets-licenses.md`, `art-direction.md`) et, dans `tools/`, `cloud-setup.sh` et `orchestrator-prompt.txt`.
 
 ```
 /

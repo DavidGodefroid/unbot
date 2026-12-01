@@ -33,6 +33,6 @@ Si la licence impose une mention (CC BY, OFL), elle doit aussi apparaître dans 
 
 | Asset | Chemin | Auteur | Source | Licence | Date de vérification |
 |---|---|---|---|---|---|
-| Police Inter | Prévue, pas encore dans le repo | The Inter Project Authors | <https://github.com/rsms/inter> | OFL-1.1 | À vérifier à l'ajout |
+| — | Aucun asset dans le dépôt pour l'instant | — | — | — | — |
 
-Aucun autre asset n'est présent dans le dépôt pour l'instant.
+Le registre ne liste que ce qui est dans le dépôt. La police Inter (licence OFL) est prévue pour l'interface : elle aura sa ligne, licence vérifiée à la source, quand elle sera ajoutée.

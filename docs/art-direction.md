@@ -25,7 +25,7 @@ Ce fichier est l'endroit où le mainteneur fixe la direction artistique du jeu (
 
 - Sobre.
 - Police Inter (licence OFL).
-- Une seule couleur d'accent : orange.
+- Une couleur d'accent orange.
 - Textes blancs sur fond sombre translucide.
 
 ### Textes

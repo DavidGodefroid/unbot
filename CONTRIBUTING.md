@@ -16,7 +16,7 @@ En participant, vous acceptez le [code de conduite](CODE_OF_CONDUCT.md).
 - Développement sur tronc : `main` est toujours vert et livrable.
 - Une branche courte par changement, nommée `<zone>/<issue>-<sujet>`, par exemple `core/12-dispersion-armes`.
 - Toute modification passe par une PR vers `main` qui référence son issue (`Closes #N`).
-- Fusion par squash, faite par le mainteneur ou l'orchestrateur. On ne fusionne jamais sa propre PR.
+- Fusion par squash. Seul l'orchestrateur fusionne dans `main` (section 9 de la spec) ; on ne fusionne jamais sa propre PR.
 - Commits au format [Conventional Commits](https://www.conventionalcommits.org/fr/v1.0.0/) : `feat(core): …`, `fix(server): …`, `docs: …`.
 - **Une PR change un seul dossier de premier niveau** (`core/`, `server/`, `client/`, `proto/`, `docs/`…), sauf les PR d'intégration de l'orchestrateur.
 - **Une PR fait moins de 400 lignes modifiées**, hors code généré. Un lot plus gros se découpe en plusieurs PR.
@@ -51,8 +51,8 @@ La CI (workflows prévus dans `.github/workflows/`) appliquera ces seuils à cha
 ## Secrets
 
 - Aucune clé d'API, aucun certificat, aucun mot de passe, aucun fichier `.env` dans Git, ni dans l'historique. Seul un `.env.example` sans valeur réelle est admis.
-- La licence Unity et les certificats de signature sont des secrets GitHub, jamais des fichiers du dépôt.
-- `gitleaks` tourne sur tout le dépôt. Si un secret a été poussé par erreur, considérez-le comme compromis : révoquez-le et prévenez le mainteneur par le canal privé décrit dans [`SECURITY.md`](SECURITY.md). Ne réécrivez pas l'historique vous-même.
+- La licence Unity et les certificats de signature seront des secrets GitHub, jamais des fichiers du dépôt.
+- Une vérification `gitleaks` de tout le dépôt est prévue dans la CI et dans `tools/check.sh` ; elle n'est pas encore en place. Si un secret a été poussé par erreur, considérez-le comme compromis : révoquez-le et prévenez le mainteneur par le canal privé décrit dans [`SECURITY.md`](SECURITY.md). Ne réécrivez pas l'historique vous-même.
 
 ## Assets
 
@@ -83,7 +83,17 @@ Ces chemins sont prévus et seront créés par l'orchestrateur.
 
 ## Validation d'une PR
 
-Une PR est fusionnée quand : `tools/check.sh` passe sur la zone touchée, la CI est verte, des tests couvrent chaque critère d'acceptation et les seuils tiennent, une relecture indépendante a été faite et ses remarques bloquantes sont traitées, aucun fichier n'est modifié hors du périmètre annoncé, aucun contrat n'a changé sans ADR, et [`docs/status.md`](docs/status.md) est à jour.
+Une PR est fusionnée par l'orchestrateur quand les sept points sont vrais (section 9 de la spec) :
+
+1. `tools/check.sh` passe en local : format, lint, tests de la zone touchée.
+2. La CI est verte.
+3. Des tests couvrent chaque critère d'acceptation, et les seuils de couverture ci-dessus tiennent.
+4. Un relecteur au contexte neuf a relu le diff contre la spec et ses remarques bloquantes sont traitées.
+5. Aucun fichier n'est modifié hors du périmètre annoncé, aucun contrat n'a changé sans ADR.
+6. L'orchestrateur a relancé lui-même les critères d'acceptation. Il ne se fie pas au compte rendu de l'auteur.
+7. [`docs/status.md`](docs/status.md) est à jour.
+
+`tools/check.sh` et la CI sont prévus au jalon M0 ; les points 1 et 2 s'appliqueront dès qu'ils existeront.
 
 ## Signaler un bug ou une faille
 

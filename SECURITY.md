@@ -4,11 +4,11 @@
 
 **N'ouvrez pas d'issue publique pour une faille de sécurité.**
 
-Utilisez le signalement privé de GitHub (GitHub Security Advisories) : onglet **Security** du dépôt, puis **Report a vulnerability**. Le rapport n'est visible que par le mainteneur et par vous.
+Le canal prévu est le signalement privé de GitHub (GitHub Security Advisories) : onglet **Security** du dépôt, puis **Report a vulnerability**. Le rapport n'est alors visible que par le mainteneur et par vous.
 
-Si ce bouton n'est pas proposé, le signalement privé n'est pas encore activé sur le dépôt : contactez alors le mainteneur du dépôt par message privé, sans détail technique dans un espace public.
+> **TODO(humain)** : activer « Private vulnerability reporting » dans les réglages du dépôt et indiquer ici une adresse de contact de secours.
 
-> **TODO(humain)** : activer « Private vulnerability reporting » dans les réglages du dépôt et, si souhaité, indiquer ici une adresse de contact dédiée.
+**Tant que ce TODO n'est pas levé, aucun canal privé n'est opérationnel.** Si le bouton « Report a vulnerability » n'apparaît pas, le signalement privé n'est pas encore activé : ouvrez une issue qui demande seulement son activation, sans aucun détail sur la faille, et attendez qu'il soit disponible.
 
 Indiquez dans le rapport :
 
@@ -40,6 +40,6 @@ Hors périmètre :
 
 ## Secrets
 
-Le dépôt ne contient aucun secret : pas de clé d'API, de certificat, de mot de passe ni de fichier `.env`. Les secrets de CI (licence Unity, certificats de signature) sont des secrets GitHub. `gitleaks` vérifie le dépôt.
+Le dépôt ne contient aucun secret : pas de clé d'API, de certificat, de mot de passe ni de fichier `.env`. Les secrets de CI (licence Unity, certificats de signature) seront des secrets GitHub, jamais des fichiers du dépôt. Une vérification `gitleaks` de tout le dépôt est prévue dans la CI ; elle n'est pas encore en place.
 
 Si vous trouvez un secret dans le dépôt ou son historique, signalez-le par le canal privé ci-dessus : il sera traité comme compromis et révoqué.

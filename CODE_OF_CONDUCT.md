@@ -36,13 +36,9 @@ Ce code de conduite s'applique à la fois au sein des espaces du projet ainsi qu
 
 ## Application
 
-Les cas de comportements abusifs, harcelants ou tout autre comportement inacceptables peuvent être signalés aux dirigeant·e·s de la communauté responsables de l'application du code de conduite par l'un des canaux privés suivants :
+Les cas de comportements abusifs, harcelants ou tout autre comportement inacceptables peuvent être signalés aux dirigeant·e·s de la communauté responsables de l'application du code de conduite par l'onglet **Security** du dépôt GitHub, bouton « Report a vulnerability », qui ouvre un échange privé avec le mainteneur. L'usage de ce canal, prévu pour les failles de sécurité, est provisoire pour les signalements de conduite : il sera remplacé par une adresse de contact dédiée.
 
-* l'onglet **Security** du dépôt GitHub, bouton « Report a vulnerability », qui ouvre un échange privé avec le mainteneur ;
-* un message privé au mainteneur du dépôt.
-
-<!-- TODO(humain) : indiquer ici une adresse de contact dédiée aux signalements. -->
-> **TODO(humain)** : aucune adresse e-mail de contact n'est encore définie pour ce projet. Le mainteneur doit en indiquer une ici.
+> **TODO(humain)** : activer « Private vulnerability reporting » dans les réglages du dépôt et indiquer ici une adresse de contact pour les signalements. Tant que ce n'est pas fait, aucun canal de signalement privé n'est opérationnel.
 
 Toutes les plaintes seront examinées et feront l'objet d'une enquête rapide et équitable.
 
