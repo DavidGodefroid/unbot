@@ -44,7 +44,8 @@ esac
 
 log() { printf '\n==> %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
-fetch() { curl -fsSL --retry 3 --retry-delay 2 "$@"; }
+# Les téléchargements de releases GitHub répondent parfois 500 quelques secondes (observé en CI).
+fetch() { curl -fsSL --retry 6 --retry-delay 5 --retry-max-time 120 "$@"; }
 
 # fetch_verified <url de base> <fichier> <fichier de sommes> <dossier> : télécharge le
 # fichier et sa liste de sommes SHA-256 dans le dossier, échoue si la somme ne correspond pas.
