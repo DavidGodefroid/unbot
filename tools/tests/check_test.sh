@@ -6,6 +6,7 @@
 set -uo pipefail
 
 CHECK="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/check.sh"
+GEN_META="$(dirname "$CHECK")/gen-meta.sh"
 F="$(mktemp -d)"
 trap 'rm -rf "$F" "$F.toml" "$F.up"' EXIT
 export UNBOT_ROOT="$F" GIT_CONFIG_GLOBAL=/dev/null
@@ -28,6 +29,19 @@ expect() {
     failures=$((failures + 1))
   fi
 }
+# expect_cmd <code attendu> <motif attendu en sortie> <commande...> : pour un autre script.
+expect_cmd() {
+  local want="$1" pattern="$2" out rc=0
+  shift 2
+  out="$("$@" 2>&1)" || rc=$?
+  if [ "$want" = "$rc" ] && grep -qE -- "$pattern" <<<"$out"; then
+    printf 'ok    %-32s code %-3s %s\n' "$CASE" "$rc" "$(grep -m 1 -E -- "$pattern" <<<"$out")"
+  else
+    printf 'RATÉ  %-32s code %s, attendu %s avec /%s/\n%s\n' "$CASE" "$rc" "$want" "$pattern" "$out"
+    failures=$((failures + 1))
+  fi
+}
+gen_meta() { bash "$GEN_META" >/dev/null; }
 commit() { git -C "$F" add -A && git -C "$F" commit -qm "$1"; }
 set_base() { git -C "$F" update-ref refs/remotes/origin/main HEAD; }
 
@@ -60,6 +74,15 @@ cat >"$F/core/Game.Core.csproj" <<'XML'
   <ItemGroup><Compile Remove="Tests~/**" /></ItemGroup>
 </Project>
 XML
+# Sorties dans un dossier caché, comme le vrai core/ : bin/ et obj/ exigeraient un .meta.
+cat >"$F/core/Directory.Build.props" <<'XML'
+<Project>
+  <PropertyGroup>
+    <BaseOutputPath>$(MSBuildThisFileDirectory).build/bin/$(MSBuildProjectName)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory).build/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>
+XML
 # Versions figées dans docs/versions.md.
 COVERLET='<PackageReference Include="coverlet.msbuild" Version="10.1.1" />'
 tests_csproj() {
@@ -88,6 +111,24 @@ printf 'using Xunit;\n\nnamespace Game.Core.Tests\n{\n    public class CalcTests
 (cd "$F/core" && dotnet new sln --format sln -n Game.Core >/dev/null &&
   dotnet sln add Game.Core.csproj Tests~/Game.Core.Tests.csproj >/dev/null)
 
+# --- .meta du paquet Unity core/ (tools/gen-meta.sh) --------------------------------------
+CASE="core sans .meta" expect ko '\.meta manquant : core/Calc\.cs\.meta' core
+CASE="gen-meta --check, manquants" expect_cmd 1 'core : 4 \.meta manquant\(s\), 0 orphelin' bash "$GEN_META" --check
+mkdir "$F/core/Sub" "$F/core/.cache"
+echo 'guid: garde' >"$F/core/Game.Core.sln.meta"
+CASE="gen-meta crée les manquants" expect_cmd 0 'core : 4 \.meta créé' bash "$GEN_META"
+# GUID = md5 du chemin relatif à la racine ; un .meta existant n'est pas réécrit ; les
+# dossiers cachés et « ~ » n'en reçoivent pas.
+CASE="gen-meta GUID déterministe" expect_cmd 0 "^guid: $(printf '%s' core/Calc.cs | md5sum | cut -c1-32)\$" \
+  cat "$F/core/Calc.cs.meta"
+CASE="gen-meta dossier" expect_cmd 0 '^folderAsset: yes$' cat "$F/core/Sub.meta"
+CASE="gen-meta garde l'existant" expect_cmd 0 '^guid: garde$' cat "$F/core/Game.Core.sln.meta"
+CASE="gen-meta ignore .x et x~" expect_cmd 2 'No such file' ls "$F/core/.cache.meta" "$F/core/Tests~.meta"
+CASE="gen-meta idempotent" expect_cmd 0 'core : 0 \.meta créé' bash "$GEN_META"
+rmdir "$F/core/Sub"
+CASE="core .meta orphelin" expect ko '\.meta orphelin : core/Sub\.meta' core
+rm "$F/core/Sub.meta"
+
 CASE="core valide" expect 0 '^OK : core' core
 core_source $'        public static int Sub(int a, int b)\n        {\n            if (a > b)\n            {\n                return a - b;\n            }\n\n            return b - a;\n        }\n'
 CASE="core couverture < 80 %" expect ko 'below the specified 80' core
@@ -98,8 +139,9 @@ CASE="core avertissement" expect ko 'CS0219' core
 CASE="core NoWarn ignoré" NoWarn=CS0219 expect ko 'CS0219' core
 core_source ''
 printf 'namespace Game.Core {\npublic static class Bad {    }\n}\n' >"$F/core/Bad.cs"
+gen_meta
 CASE="core mal formaté" expect ko 'WHITESPACE' core
-rm "$F/core/Bad.cs"
+rm "$F/core/Bad.cs" "$F/core/Bad.cs.meta"
 tests_csproj ''
 CASE="core sans coverlet.msbuild" expect ko 'aucun rapport de couverture' core
 tests_csproj "$COVERLET"
@@ -113,10 +155,38 @@ server_source() {
   printf 'package server\n\n// Add additionne.\nfunc Add(a, b int) int { return a + b }\n%s' "$1" >"$F/server/add.go"
 }
 server_source ''
-printf 'package server\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal("add")\n\t}\n}\n' >"$F/server/add_test.go"
+# TestReglage relit un fichier hors du module, comme le serveur relit ../balance.
+cat >"$F/server/add_test.go" <<'GO'
+package server
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestAdd(t *testing.T) {
+	if Add(1, 2) != 3 {
+		t.Fatal("add")
+	}
+}
+
+func TestReglage(t *testing.T) {
+	data, err := os.ReadFile("../reglage.txt")
+	if err != nil || strings.TrimSpace(string(data)) != "bon" {
+		t.Fatal("réglage relu : mauvais")
+	}
+}
+GO
+echo bon >"$F/reglage.txt"
 printf '//go:build integration\n\npackage server\n\nimport "testing"\n\nfunc TestIntegration(t *testing.T) {\n\tt.Fatal("integration lancée")\n}\n' >"$F/server/integration_test.go"
 
 CASE="server valide" expect 0 "SAUTÉ : tests d'intégration" server
+# Le cache de « go test » ne suit pas les fichiers hors du module : sans -count=1, le
+# résultat précédent serait resservi.
+echo mauvais >"$F/reglage.txt"
+CASE="server fichier hors module relu" expect ko 'réglage relu : mauvais' server
+echo bon >"$F/reglage.txt"
 CASE="server UNBOT_INTEGRATION=1" UNBOT_INTEGRATION=1 expect ko 'integration lancée' server
 server_source $'\n// Sub soustrait.\nfunc Sub(a, b int) int {\n\tif a > b {\n\t\treturn a - b\n\t}\n\treturn b - a\n}\n'
 CASE="server couverture < 70 %" expect ko 'sous le seuil de 70' server
@@ -197,11 +267,33 @@ printf '// UNITY_EDITOR\nusing UnityEditor;\n' >"$F/client/Assets/Game/AR/Commen
 CASE="client UNITY_EDITOR en commentaire" expect ko 'AR/Comment.cs' client
 rm "$F/client/Assets/Game/AR/Comment.cs"
 
+# --- ar : cœur pur de Game.AR, testé hors Unity -------------------------------------------
+AR="$F/client/Assets/Game/AR"
+CASE="ar sans Occupancy/" expect 66 'zone ar absente' ar
+mkdir -p "$AR/Occupancy" "$AR/Tiers"
+ar_source() {
+  printf 'namespace Game.AR.Occupancy\n{\n    public static class Cell\n    {\n        public static int Twice(int a) => Game.Core.Calc.Add(a, a);\n%s    }\n}\n' "$1" >"$AR/Occupancy/Cell.cs"
+}
+ar_test() {
+  printf 'using Game.AR.Occupancy;\nusing NUnit.Framework;\n\nnamespace Game.AR.Tests\n{\n    public class CellTests\n    {\n        [Test]\n        public void Doubles() => Assert.AreEqual(%s, Cell.Twice(2));\n    }\n}\n' "$1" >"$AR/Tests/EditMode/Occupancy/CellTests.cs"
+}
+ar_source ''
+CASE="ar sans test" expect ko 'aucun fichier de test' ar
+mkdir -p "$AR/Tests/EditMode/Occupancy"
+ar_test 4
+CASE="ar valide" expect 0 '^OK : ar' ar
+ar_test 5
+CASE="ar test en échec" expect ko 'Failed Doubles|Failed!' ar
+ar_test 4
+ar_source $'        public static int Zero()\n        {\n            int unused = 0;\n            return 0;\n        }\n'
+CASE="ar avertissement" expect ko 'CS0219' ar
+ar_source ''
+
 # --- repo et all ------------------------------------------------------------------------
 printf 'bin/\nobj/\n.env\n' >"$F/.gitignore"
 commit tout
 CASE="repo valide, sans asset" expect 0 '0 asset' repo
-CASE="all valide" expect 0 'réussies : core server proto balance client repo' all
+CASE="all valide" expect 0 'réussies : core server proto balance client ar repo' all
 # Faux jeton assemblé à l'exécution pour ne pas déclencher gitleaks sur ce fichier.
 echo "token = \"ghp_$(printf '%s' aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jL5)\"" >"$F/.env"
 CASE="repo secret, fichier ignoré" expect 0 '^OK : repo' repo
