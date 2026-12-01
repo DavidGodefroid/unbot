@@ -1,0 +1,25 @@
+{
+    "name": "Game.AR.Tests.PlayMode",
+    "rootNamespace": "Game.AR.Tests",
+    "references": [
+        "UnityEngine.TestRunner",
+        "Game.Core",
+        "Game.AR",
+        "Unity.XR.ARFoundation",
+        "Unity.XR.CoreUtils",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

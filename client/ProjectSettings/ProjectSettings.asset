@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!129 &1
+PlayerSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 28
+  defaultScreenOrientation: 0
+  companyName: Unbot
+  productName: Unbot
+  m_ActiveColorSpace: 1
+  allowedAutorotateToPortrait: 1
+  allowedAutorotateToPortraitUpsideDown: 0
+  allowedAutorotateToLandscapeRight: 0
+  allowedAutorotateToLandscapeLeft: 0
+  bundleVersion: 0.1.0
+  applicationIdentifier:
+    Android: dev.unbot.app
+    iPhone: dev.unbot.app
+  overrideDefaultApplicationIdentifier: 1
+  AndroidBundleVersionCode: 1
+  AndroidMinSdkVersion: 29
+  AndroidTargetSdkVersion: 0
+  ForceInternetPermission: 0
+  iOSTargetOSVersionString: 16.0
+  AndroidTargetArchitectures: 2
+  androidUseLowAccuracyLocation: 1
+  m_BuildTargetGraphicsAPIs:
+  - m_BuildTarget: AndroidPlayer
+    m_APIs: 150000000b000000
+    m_Automatic: 0
+  cameraUsageDescription: Unbot shows robots in your surroundings through the camera. Images are processed on your device and are never recorded or sent.
+  locationUsageDescription: Unbot uses your approximate location to pick the game area you are in. Your precise position is never sent.
+  scriptingBackend:
+    Android: 1
+  activeInputHandler: 1
