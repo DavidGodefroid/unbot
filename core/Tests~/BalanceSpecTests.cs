@@ -428,6 +428,14 @@ namespace Game.Core.Tests
         }
 
         [Fact]
+        public void Adr_0002_defaults_map_to_their_keys()
+        {
+            Assert.Equal(50, Config.Player.ReviveHealth);
+            Assert.Equal(1f, Config.Pickups.PlacementRetrySeconds);
+            Assert.Equal(200f, Config.Weapons.MaxShotDistanceMeters);
+        }
+
+        [Fact]
         public void Other_progression_values_map_to_their_keys()
         {
             ProgressionConfig progression = Config.Progression;

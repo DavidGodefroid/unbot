@@ -9,7 +9,8 @@
     "falloff",
     "weak_point_multiplier",
     "switch_time_s",
-    "weapons"
+    "weapons",
+    "max_shot_distance_m"
   ],
   "properties": {
     "falloff": {
@@ -358,6 +359,11 @@
           }
         }
       }
+    },
+    "max_shot_distance_m": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Portée maximale du rayon de tir du joueur. ADR 0002."
     }
   }
 }

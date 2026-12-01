@@ -1,0 +1,33 @@
+name: tools
+
+# Les scripts de vérification sont eux-mêmes vérifiés quand ils changent.
+on:
+  pull_request:
+    paths: &paths
+      - tools/**
+      - "**.sh"
+      - .github/workflows/tools.yml
+      - .github/actions/**
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tools:
+    name: shellcheck et check_test.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-tools
+      - name: shellcheck
+        run: git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck
+      - name: tools/tests/check_test.sh
+        run: bash tools/tests/check_test.sh

@@ -1,0 +1,34 @@
+name: proto
+
+# buf lint, et buf breaking contre origin/main (aucune rupture sans version majeure).
+on:
+  pull_request:
+    paths: &paths
+      - proto/**
+      - tools/**
+      - .github/workflows/proto.yml
+      - .github/actions/**
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  proto:
+    name: check.sh proto
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # buf breaking compare à origin/main
+      - uses: ./.github/actions/setup-tools
+      # Sur une PR, HEAD est un commit de fusion détaché : origin/main doit exister.
+      - run: git fetch --no-tags origin main:refs/remotes/origin/main
+      - run: tools/check.sh proto

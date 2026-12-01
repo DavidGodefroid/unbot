@@ -1,0 +1,100 @@
+# Envois de builds par .github/workflows/release.yml, sur un tag vX.Y.Z.
+#
+# ÉTAT : NON TESTÉ. Aucune de ces voies n'a tourné : il n'existe encore ni compte Apple,
+# ni compte Google, ni certificat. À valider par un humain au premier tag.
+#
+# Deux destinations seulement, toutes deux privées : la piste INTERNE de Play Console
+# et TestFlight sans testeurs externes. Aucune voie ne publie sur un store ni ne soumet
+# un build en revue : cette décision reste humaine (CLAUDE.md, « S'arrêter et demander »).
+# N'ajoute pas de voie « production », « beta » publique ou « deliver » ici sans elle.
+#
+# Lancement :  cd tools && bundle exec fastlane android internal
+#              cd tools && bundle exec fastlane ios beta
+# Aucun secret dans ce fichier : tout vient de variables d'environnement.
+
+require "json"
+
+opt_out_usage # aucune statistique d'usage envoyée à fastlane
+skip_docs     # ne génère pas fastlane/README.md
+
+APP_CONFIG = JSON.parse(File.read(File.expand_path("../app-config.json", __dir__)))
+APPLICATION_ID = APP_CONFIG.fetch("application_id")
+
+def required_env(name)
+  value = ENV[name].to_s
+  UI.user_error!("variable d'environnement manquante : #{name}") if value.empty?
+  value
+end
+
+platform :android do
+  desc "Envoie l'AAB signé ($AAB_PATH) sur la piste interne de Play Console"
+  lane :internal do
+    upload_to_play_store(
+      package_name: APPLICATION_ID,
+      track: "internal",
+      aab: required_env("AAB_PATH"),
+      json_key: required_env("PLAY_JSON_KEY_PATH"),
+      skip_upload_metadata: true,
+      skip_upload_changelogs: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+  end
+end
+
+platform :ios do
+  desc "Compile le projet Xcode produit par Unity ($XCODE_PROJECT_DIR) et l'envoie sur TestFlight"
+  lane :beta do
+    project_dir = required_env("XCODE_PROJECT_DIR")
+    project = File.join(project_dir, "Unity-iPhone.xcodeproj")
+    profile_path = required_env("IOS_PROFILE_PATH")
+    team_id = required_env("APPLE_TEAM_ID")
+
+    setup_ci # trousseau temporaire, détruit avec le runner
+    import_certificate(
+      certificate_path: required_env("IOS_P12_PATH"),
+      certificate_password: required_env("IOS_DISTRIBUTION_P12_PASSWORD"),
+      keychain_name: ENV.fetch("MATCH_KEYCHAIN_NAME"),
+      keychain_password: ENV.fetch("MATCH_KEYCHAIN_PASSWORD", "")
+    )
+    install_provisioning_profile(path: profile_path)
+    profile_name = sh(
+      "security cms -D -i '#{profile_path}' | plutil -extract Name raw -o - -", log: false
+    ).strip
+
+    api_key = app_store_connect_api_key(
+      key_id: required_env("APPSTORE_KEY_ID"),
+      issuer_id: required_env("APPSTORE_ISSUER_ID"),
+      key_content: required_env("APPSTORE_KEY_P8")
+    )
+
+    set_info_plist_value(
+      path: File.join(project_dir, "Info.plist"),
+      key: "CFBundleVersion",
+      value: required_env("IOS_BUILD_NUMBER")
+    )
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path: project,
+      team_id: team_id,
+      targets: ["Unity-iPhone"],
+      bundle_identifier: APPLICATION_ID,
+      code_sign_identity: "Apple Distribution",
+      profile_name: profile_name
+    )
+    build_app(
+      project: project,
+      scheme: "Unity-iPhone",
+      export_method: "app-store",
+      export_options: { provisioningProfiles: { APPLICATION_ID => profile_name } },
+      output_directory: File.join(project_dir, "output"),
+      output_name: "Unbot.ipa"
+    )
+    upload_to_testflight(
+      api_key: api_key,
+      skip_waiting_for_build_processing: true, # donc aucune distribution à des testeurs
+      distribute_external: false,
+      skip_submission: true
+    )
+  end
+end
