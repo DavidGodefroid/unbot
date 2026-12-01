@@ -76,10 +76,11 @@ namespace Game.AR.Tests
         [Test]
         public void MeasuresOfOneImageAreSummedWhateverTheirOrder()
         {
-            // Compteur au plafond, puis dans une même image cinq « touché » et cinq « traversé ».
-            // Appliqués un par un, ils donneraient 3 ou 8 selon l'ordre ; la somme (0) laisse 8.
-            var first = new OccupancyGrid();
-            var second = new OccupancyGrid();
+            // Lecture littérale. Compteur au plafond, puis dans une même image cinq « touché » et
+            // cinq « traversé ». Appliqués un par un, ils donneraient 3 ou 8 selon l'ordre ; la
+            // somme (0) laisse 8. Les autres règles sont dans OccupancyRuleTests.
+            var first = new OccupancyGrid(new OccupancySettings { Rule = IntegrationRule.Literal });
+            var second = new OccupancyGrid(new OccupancySettings { Rule = IntegrationRule.Literal });
             Hit(first, Here, 8);
             Hit(second, Here, 8);
             for (int n = 0; n < 5; n++)
@@ -105,6 +106,28 @@ namespace Game.AR.Tests
             first.MarkFree(Here);
             first.Commit(Vector3.Zero);
             Assert.AreEqual(7, first.GetCount(Here));
+        }
+
+        [Test]
+        public void TensOfThousandsOfMeasuresOnOneVoxelDoNotOverflow()
+        {
+            // Touchés et traversées sont comptés à part, chacun plafonné : 70 000 traversées ne
+            // débordent pas sur le compte des touchés (le voxel passerait alors pour touché).
+            var grid = new OccupancyGrid(new OccupancySettings { CounterMax = 255 });
+            for (int n = 0; n < 70000; n++)
+            {
+                grid.MarkHit(Here);
+            }
+
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(255, grid.GetCount(Here));
+            for (int n = 0; n < 70000; n++)
+            {
+                grid.MarkFree(Here);
+            }
+
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(0, grid.GetCount(Here));
         }
 
         [Test]

@@ -8,10 +8,13 @@ namespace Game.AR.Occupancy
     /// Grille d'occupation creuse, côté écriture (annexe E) : un compteur par voxel, rangé en
     /// blocs indexés par table de hachage. Sans dépendance à Unity. Un seul thread à la fois
     /// l'utilise ; les lectures du jeu passent par l'instantané.
-    /// <para>Annexe E à la lettre : chaque mesure retenue ajoute 1 au voxel touché, chaque rayon
-    /// retire 1 à chaque voxel qu'il traverse. Pour que le résultat ne dépende pas de l'ordre
-    /// des échantillons d'une image, les +1 et les -1 sont d'abord cumulés par voxel, puis
-    /// <see cref="Commit"/> applique la somme, bornée entre 0 et le plafond.</para>
+    /// <para>Annexe E : chaque mesure retenue ajoute 1 au voxel touché, chaque rayon retire 1 à
+    /// chaque voxel qu'il traverse. Pour que le résultat ne dépende pas de l'ordre des
+    /// échantillons d'une image, les touchés et les traversées sont d'abord cumulés par voxel,
+    /// puis <see cref="Commit"/> applique leur somme, bornée entre 0 et le plafond. Sauf en
+    /// lecture littérale (<see cref="IntegrationRule.Literal"/>), un voxel touché pendant
+    /// l'image ignore ses traversées de la même image : une surface y est mesurée, les rayons
+    /// qui le traversent ne sont passés que par sa partie libre.</para>
     /// </summary>
     public sealed partial class OccupancyGrid
     {
@@ -22,7 +25,10 @@ namespace Game.AR.Occupancy
         readonly List<Block> _removed = new List<Block>();
         readonly HashSet<long> _changed = new HashSet<long>();
         readonly Stack<Block> _pool = new Stack<Block>();
-        const int MaxDelta = short.MaxValue;
+        const int MaxMarks = short.MaxValue;
+        const int HitMark = 1 << 16;
+        const int FreeMark = 1;
+        const int FreeMask = HitMark - 1;
 
         long _cachedKey = -1;
         Block _cachedBlock;
@@ -56,22 +62,24 @@ namespace Game.AR.Occupancy
         {
             if (_layout.TryVoxel(position, out int x, out int y, out int z))
             {
-                Add(x, y, z, 1);
+                Add(x, y, z, HitMark);
             }
         }
 
         /// <summary>Ajoute une mesure « traversé » au voxel qui contient ce point : un rayon est
-        /// passé derrière lui (-1 au prochain <see cref="Commit"/>). Sans effet hors grille.</summary>
+        /// passé derrière lui (-1 au prochain <see cref="Commit"/>, sauf si le voxel est aussi touché
+        /// et que la règle n'est pas littérale). Sans effet hors grille.</summary>
         public void MarkFree(Vector3 position)
         {
             if (_layout.TryVoxel(position, out int x, out int y, out int z))
             {
-                Add(x, y, z, -1);
+                Add(x, y, z, FreeMark);
             }
         }
 
-        /// <summary>Termine une image : ajoute à chaque compteur la somme de ses mesures (bornée
-        /// entre 0 et le plafond), puis supprime les blocs vides et ceux dont le centre est à plus
+        /// <summary>Termine une image : ajoute à chaque compteur ses touchés moins ses traversées
+        /// (aucune traversée pour un voxel touché, hors lecture littérale), le tout borné entre 0
+        /// et le plafond, puis supprime les blocs vides et ceux dont le centre est à plus
         /// du rayon de conservation du joueur.</summary>
         public void Commit(Vector3 playerPosition)
         {
@@ -119,7 +127,7 @@ namespace Game.AR.Occupancy
             _cachedKey = -1;
         }
 
-        void Add(int x, int y, int z, int delta)
+        void Add(int x, int y, int z, int mark)
         {
             long key = _layout.Key(x, y, z);
             if (key != _cachedKey)
@@ -131,7 +139,7 @@ namespace Game.AR.Occupancy
             Block block = _cachedBlock;
             if (block == null)
             {
-                if (delta < 0)
+                if (mark == FreeMark)
                 {
                     // Rien à vider dans un bloc qui n'existe pas.
                     return;
@@ -143,13 +151,14 @@ namespace Game.AR.Occupancy
                 _cachedBlock = block;
             }
 
-            // Somme bornée à ±MaxDelta : pas de débordement, même si une grille d'échantillons
-            // de plusieurs dizaines de milliers de points vise un seul voxel.
+            // Touchés dans les 16 bits hauts, traversées dans les 16 bits bas, chacun plafonné à
+            // MaxMarks : pas de débordement, même si une grille d'échantillons de plusieurs
+            // dizaines de milliers de points vise un seul voxel.
             int index = _layout.Local(x, y, z);
-            int sum = block.Deltas[index] + delta;
-            if (sum <= MaxDelta && sum >= -MaxDelta)
+            int marks = block.Marks[index];
+            if ((mark == FreeMark ? marks & FreeMask : marks >> 16) < MaxMarks)
             {
-                block.Deltas[index] = (short)sum;
+                block.Marks[index] = marks + mark;
             }
 
             if (!block.Touched)
@@ -161,19 +170,22 @@ namespace Game.AR.Occupancy
 
         bool Apply(Block block)
         {
-            short[] deltas = block.Deltas;
+            int[] marks = block.Marks;
             byte[] counts = block.Counts;
             int max = _settings.CounterMax;
+            bool hitProtects = _settings.Rule != IntegrationRule.Literal;
             bool changed = false;
-            for (int i = 0; i < deltas.Length; i++)
+            for (int i = 0; i < marks.Length; i++)
             {
-                int delta = deltas[i];
-                if (delta == 0)
+                int mark = marks[i];
+                if (mark == 0)
                 {
                     continue;
                 }
 
-                deltas[i] = 0;
+                marks[i] = 0;
+                int hits = mark >> 16;
+                int delta = hits > 0 && hitProtects ? hits : hits - (mark & FreeMask);
                 int before = counts[i];
                 int after = Math.Min(max, Math.Max(0, before + delta));
                 if (after != before)
@@ -190,7 +202,7 @@ namespace Game.AR.Occupancy
         sealed class Block
         {
             public readonly byte[] Counts;
-            public readonly short[] Deltas;
+            public readonly int[] Marks;
             public long Key;
             public int NonZero;
             public bool Touched;
@@ -198,7 +210,7 @@ namespace Game.AR.Occupancy
             public Block(int volume)
             {
                 Counts = new byte[volume];
-                Deltas = new short[volume];
+                Marks = new int[volume];
             }
         }
     }

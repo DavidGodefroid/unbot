@@ -28,6 +28,16 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void LiteralReadingIsTheDefaultRuleAndTheOtherRulesAreAccepted()
+        {
+            var s = new OccupancySettings();
+            Assert.AreEqual(IntegrationRule.Literal, s.Rule);
+            Assert.AreEqual(0.02f, s.HitInset);
+            Assert.AreEqual(IntegrationRule.HitProtects, new OccupancySettings { Rule = IntegrationRule.HitProtects }.ValidatedCopy().Rule);
+            Assert.AreEqual(IntegrationRule.SurfaceAware, new OccupancySettings { Rule = IntegrationRule.SurfaceAware }.ValidatedCopy().Rule);
+        }
+
+        [Test]
         public void SettingsOutOfDomainAreRejected()
         {
             Assert.Throws<ArgumentException>(() => new OccupancySettings { BlockSize = 12 }.ValidatedCopy());
@@ -36,6 +46,10 @@ namespace Game.AR.Tests
             Assert.Throws<ArgumentException>(() => new OccupancySettings { CounterMax = 256 }.ValidatedCopy());
             Assert.Throws<ArgumentException>(() => new OccupancySettings { MaxDepth = 0.2f }.ValidatedCopy());
             Assert.Throws<ArgumentException>(() => new OccupancySettings { SampleRows = 0 }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { Rule = (IntegrationRule)3 }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { HitInset = -0.01f }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { HitInset = 0.1f }.ValidatedCopy(), "un voxel entier");
+            Assert.AreEqual(0f, new OccupancySettings { HitInset = 0f }.ValidatedCopy().HitInset);
         }
 
         [Test]
@@ -56,6 +70,8 @@ namespace Game.AR.Tests
             Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStep = nan }.ValidatedCopy());
             Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStopBeforeHit = inf }.ValidatedCopy());
             Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStopBeforeHit = nan }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { HitInset = inf }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { HitInset = nan }.ValidatedCopy());
         }
 
         [Test]
