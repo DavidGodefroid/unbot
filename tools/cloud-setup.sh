@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installe les outils de vérification absents d'une machine neuve (session cloud
-# Claude Code, VM de contributeur) : .NET SDK, buf, golangci-lint, gitleaks, git-lfs.
+# Claude Code, VM de contributeur) : .NET SDK, buf, golangci-lint, gitleaks, git-lfs,
+# ainsi que shellcheck et le module Python jsonschema (pour tools/check.sh balance).
 #
 # Idempotent : un outil déjà présent est laissé tel quel. Un échec d'installation
 # n'arrête pas le script ; le bilan final liste ce qui manque et le code de sortie
@@ -37,15 +38,36 @@ log() { printf '\n==> %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 fetch() { curl -fsSL --retry 3 --retry-delay 2 "$@"; }
 
+have_jsonschema() { python3 -c 'from jsonschema import Draft202012Validator' >/dev/null 2>&1; }
+
+# Installe des paquets apt. Échoue sans rien faire si l'on n'est pas root ou sans apt-get.
+apt_install() {
+  if [ "$(id -u)" -ne 0 ] || ! have apt-get; then
+    echo "droits root et apt-get requis : apt-get install $*" >&2
+    return 1
+  fi
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"
+}
+
+install_dotnet_script() {
+  local dir="$PREFIX/share/dotnet" script rc=0
+  script="$(mktemp)"
+  fetch https://dot.net/v1/dotnet-install.sh -o "$script" &&
+    bash "$script" --channel "$DOTNET_CHANNEL" --install-dir "$dir" --no-path &&
+    ln -sf "$dir/dotnet" "$BIN/dotnet" || rc=1
+  rm -f "$script"
+  return "$rc"
+}
+
 install_dotnet() {
   have dotnet && return 0
   log "Installation du SDK .NET $DOTNET_CHANNEL"
-  local dir="$PREFIX/share/dotnet" script
-  script="$(mktemp)"
-  fetch https://dot.net/v1/dotnet-install.sh -o "$script" || return 1
-  bash "$script" --channel "$DOTNET_CHANNEL" --install-dir "$dir" --no-path || return 1
-  rm -f "$script"
-  ln -sf "$dir/dotnet" "$BIN/dotnet"
+  install_dotnet_script && return 0
+  # Certains proxys refusent l'hôte de téléchargement de Microsoft : repli sur le paquet
+  # de la distribution (dotnet-sdk-10.0 existe sur Ubuntu 24.04).
+  echo "script d'installation officiel en échec, repli sur apt (dotnet-sdk-$DOTNET_CHANNEL)" >&2
+  apt_install "dotnet-sdk-$DOTNET_CHANNEL"
 }
 
 install_buf() {
@@ -74,12 +96,21 @@ install_gitleaks() {
 install_git_lfs() {
   have git-lfs && return 0
   log "Installation de git-lfs"
-  if [ "$(id -u)" -eq 0 ] && have apt-get; then
-    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git-lfs || return 1
-  else
-    echo "git-lfs demande les droits root (apt-get install git-lfs)" >&2
-    return 1
-  fi
+  apt_install git-lfs
+}
+
+install_shellcheck() {
+  have shellcheck && return 0
+  log "Installation de shellcheck"
+  apt_install shellcheck
+}
+
+install_jsonschema() {
+  have_jsonschema && return 0
+  log "Installation du module Python jsonschema"
+  apt_install python3-jsonschema && have_jsonschema && return 0
+  # Le python3 du PATH n'est pas forcément celui de la distribution.
+  python3 -m pip install --quiet 'jsonschema>=4'
 }
 
 install_dotnet
@@ -87,6 +118,8 @@ install_buf
 install_golangci_lint
 install_gitleaks
 install_git_lfs
+install_shellcheck
+install_jsonschema
 
 log "Bilan"
 missing=0
@@ -104,9 +137,17 @@ report buf buf --version
 report golangci-lint golangci-lint --version
 report gitleaks gitleaks version
 report git-lfs git-lfs version
+report shellcheck shellcheck --version
+if have_jsonschema; then
+  printf '  ok       %-14s %s\n' jsonschema "$(python3 -c 'from importlib.metadata import version; print(version("jsonschema"))')"
+else
+  printf '  MANQUE   %s\n' "jsonschema (module Python)"
+  missing=$((missing + 1))
+fi
 report go go version
 report docker docker --version
 
+# shellcheck disable=SC2016
 case ":$ORIGINAL_PATH:" in *":$BIN:"*) ;; *)
   printf '\nSi un outil reste introuvable dans un nouveau shell : export PATH="%s:$PATH"\n' "$BIN" ;;
 esac

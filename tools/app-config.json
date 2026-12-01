@@ -1,0 +1,11 @@
+{
+  "app_name": "Unbot",
+  "application_id": "dev.unbot.app",
+  "ios": {
+    "min_version": "16.0"
+  },
+  "android": {
+    "min_version": "10",
+    "min_sdk": 29
+  }
+}

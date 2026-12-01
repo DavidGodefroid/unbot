@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# Vérification locale unique d'Unbot, lancée par les agents et par la CI.
+#
+# Usage :  tools/check.sh <core|server|proto|balance|client|repo|all>
+#
+# Variables d'environnement :
+#   UNBOT_ROOT         racine à vérifier (défaut : racine du dépôt Git du script)
+#   UNBOT_INTEGRATION  1 = lance aussi les tests Go marqués `integration` (Docker requis)
+#   UNBOT_BASE_REF     référence Git de comparaison pour buf breaking (défaut : origin/main)
+#
+# Codes de sortie : 0 tout passe, 64 usage, 66 dossier de zone absent,
+# 127 outil manquant, autre valeur non nulle = vérification en échec.
+
+set -euo pipefail
+
+ZONES=(core server proto balance client repo)
+CORE_MIN_COVERAGE=80
+SERVER_MIN_COVERAGE=70
+ASSET_EXTENSIONS='png|jpg|jpeg|tga|psd|tif|tiff|exr|hdr|gif|bmp|webp|svg|fbx|glb|gltf|obj|dae|blend|wav|ogg|mp3|aif|aiff|flac|ttf|otf|mp4|mov|webm'
+
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+TOOLS_DIR="$(dirname "$SELF")"
+ROOT="${UNBOT_ROOT:-$(git -C "$TOOLS_DIR" rev-parse --show-toplevel)}"
+ROOT="$(cd "$ROOT" && pwd)"
+BASE_REF="${UNBOT_BASE_REF:-origin/main}"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+step() { printf '\n==> %s\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+fail() { printf 'ÉCHEC : %s\n' "$*" >&2; exit "${FAIL_CODE:-1}"; }
+
+usage() {
+  echo "Usage : tools/check.sh <$(IFS='|'; echo "${ZONES[*]}")|all>" >&2
+  exit 64
+}
+
+need() {
+  local tool
+  for tool in "$@"; do
+    command -v "$tool" >/dev/null 2>&1 ||
+      FAIL_CODE=127 fail "outil manquant : $tool. Lance tools/cloud-setup.sh puis recommence."
+  done
+}
+
+zone_dir() { [ "$1" = repo ] && echo "$ROOT" || echo "$ROOT/$1"; }
+
+need_dir() {
+  [ -d "$(zone_dir "$1")" ] || FAIL_CODE=66 fail "zone $1 : le dossier $(zone_dir "$1") n'existe pas."
+}
+
+check_core() {
+  need_dir core
+  need dotnet
+  local sln="$ROOT/core/Game.Core.sln"
+  [ -f "$sln" ] || fail "solution absente : $sln"
+
+  step "core : restauration"
+  dotnet restore "$sln" --nologo -v quiet
+  step "core : dotnet format --verify-no-changes"
+  dotnet format "$sln" --verify-no-changes --no-restore
+  step "core : build sans avertissement"
+  dotnet build "$sln" --nologo --no-restore --no-incremental -warnaserror -v quiet
+  step "core : tests et couverture de lignes (seuil $CORE_MIN_COVERAGE %)"
+  # L'exclusion de l'assembly de tests est fixée dans le csproj de tests (core/Tests~/).
+  dotnet test "$sln" --nologo --no-build \
+    /p:CollectCoverage=true /p:Threshold="$CORE_MIN_COVERAGE" /p:ThresholdType=line \
+    /p:CoverletOutputFormat=json "/p:CoverletOutput=$TMP/coverage/"
+  # Sans le paquet coverlet.msbuild, les propriétés ci-dessus sont ignorées en silence.
+  compgen -G "$TMP/coverage/*.json" >/dev/null ||
+    fail "aucun rapport de couverture produit : le projet de tests doit référencer coverlet.msbuild."
+}
+
+check_server() {
+  need_dir server
+  need go gofmt golangci-lint
+  [ -f "$ROOT/server/go.mod" ] || fail "module Go absent : $ROOT/server/go.mod"
+  cd "$ROOT/server"
+
+  step "server : gofmt"
+  local unformatted
+  unformatted="$(gofmt -l .)"
+  [ -z "$unformatted" ] || fail "fichiers à passer à gofmt :"$'\n'"$unformatted"
+  # vet et lint couvrent aussi les fichiers d'intégration : ils doivent toujours compiler.
+  step "server : go vet"
+  go vet -tags integration ./...
+  step "server : golangci-lint"
+  golangci-lint run --build-tags integration ./...
+
+  local tags=()
+  if [ "${UNBOT_INTEGRATION:-0}" = 1 ]; then
+    need docker
+    tags=(-tags integration)
+    step "server : go test -race avec les tests d'intégration (seuil $SERVER_MIN_COVERAGE %)"
+  else
+    step "server : go test -race (seuil $SERVER_MIN_COVERAGE %)"
+  fi
+  go test -race "${tags[@]}" -coverprofile="$TMP/cover.out" ./...
+  local total
+  total="$(go tool cover -func="$TMP/cover.out" | awk '$1 == "total:" { sub("%", "", $NF); print $NF }')"
+  [ -n "$total" ] || fail "couverture totale illisible."
+  note "couverture totale : $total %"
+  awk -v t="$total" -v min="$SERVER_MIN_COVERAGE" 'BEGIN { exit !(t + 0 >= min) }' ||
+    fail "couverture $total % sous le seuil de $SERVER_MIN_COVERAGE %."
+  if [ "${#tags[@]}" -eq 0 ]; then
+    note "SAUTÉ : tests d'intégration (-tags integration). Ils exigent Docker ;"
+    note "la CI les lance, ou en local : UNBOT_INTEGRATION=1 tools/check.sh server"
+  fi
+}
+
+check_proto() {
+  need_dir proto
+  need buf git
+  [ -f "$ROOT/proto/buf.yaml" ] || fail "configuration absente : $ROOT/proto/buf.yaml"
+  cd "$ROOT/proto"
+
+  step "proto : buf lint"
+  buf lint
+  step "proto : buf breaking contre $BASE_REF"
+  git -C "$ROOT" rev-parse --verify --quiet "$BASE_REF^{commit}" >/dev/null ||
+    fail "référence $BASE_REF introuvable : lance « git fetch origin main » (ou règle UNBOT_BASE_REF)."
+  if ! git -C "$ROOT" cat-file -e "$BASE_REF:proto" 2>/dev/null; then
+    note "SAUTÉ : pas de référence, breaking sauté ($BASE_REF ne contient pas encore proto/)."
+    return 0
+  fi
+  # Extraction par git archive : fonctionne aussi dans un worktree et un clone partiel.
+  mkdir "$TMP/base"
+  git -C "$ROOT" archive "$BASE_REF" proto | tar -x -C "$TMP/base"
+  buf breaking --against "$TMP/base/proto"
+}
+
+check_balance() {
+  need_dir balance
+  need python3
+  step "balance : validation JSON Schema (draft 2020-12)"
+  python3 "$TOOLS_DIR/validate_balance.py" "$ROOT/balance"
+}
+
+check_client() {
+  need_dir client
+  step "client : vérifications statiques"
+  local game="$ROOT/client/Assets/Game" bad
+  if [ -d "$game" ]; then
+    # Hors d'un dossier Editor/, UnityEditor casse les builds joueur, sauf sous #if UNITY_EDITOR.
+    bad="$(grep -rlE --include='*.cs' '^[[:space:]]*using[[:space:]]+UnityEditor|UnityEditor\.' "$game" |
+      grep -v '/Editor/' | xargs -r -d '\n' grep -L 'UNITY_EDITOR' || true)"
+    [ -z "$bad" ] || fail "UnityEditor référencé hors dossier Editor/ et sans #if UNITY_EDITOR :"$'\n'"$bad"
+    note "aucune référence à UnityEditor hors Editor/."
+  else
+    note "client/Assets/Game absent : rien à vérifier statiquement."
+  fi
+  note "NON VÉRIFIÉ ICI : compilation, tests EditMode/PlayMode et builds Unity."
+  note "Ils ne passent que par la CI (.github/workflows/client.yml) ; dis-le dans ton compte rendu."
+}
+
+check_repo() {
+  need gitleaks git
+  git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || fail "$ROOT n'est pas un dépôt Git."
+
+  step "repo : gitleaks sur l'historique"
+  gitleaks git --no-banner --redact "$ROOT"
+  step "repo : gitleaks sur l'arbre de travail (fichiers suivis ou non ignorés)"
+  # Arbre de liens : évite de fouiller .git, les dossiers de build et les fichiers ignorés.
+  local file
+  while IFS= read -r -d '' file; do
+    [ -f "$ROOT/$file" ] || continue
+    mkdir -p "$TMP/tree/$(dirname "$file")"
+    ln -s "$ROOT/$file" "$TMP/tree/$file"
+  done < <(git -C "$ROOT" ls-files -z --cached --others --exclude-standard)
+  mkdir -p "$TMP/tree"
+  (cd "$TMP/tree" && gitleaks dir --no-banner --redact --follow-symlinks .)
+
+  step "repo : licences des assets"
+  local assets="$ROOT/client/Assets" licenses="$ROOT/docs/assets-licenses.md" missing=0 count=0
+  if [ ! -d "$assets" ]; then
+    note "client/Assets absent : rien à vérifier."
+    return 0
+  fi
+  while IFS= read -r -d '' file; do
+    count=$((count + 1))
+    if [ ! -f "$licenses" ] || ! grep -qF -- "${file#"$ROOT/"}" "$licenses"; then
+      echo "    sans licence consignée : ${file#"$ROOT/"}" >&2
+      missing=$((missing + 1))
+    fi
+  done < <(find "$assets" -type f -regextype posix-extended -iregex ".*\.($ASSET_EXTENSIONS)" -print0 | sort -z)
+  [ "$missing" -eq 0 ] ||
+    fail "$missing asset(s) sans ligne citant leur chemin dans docs/assets-licenses.md."
+  note "$count asset(s), tous cités dans docs/assets-licenses.md."
+}
+
+check_all() {
+  local zone rc passed=() failed=() absent=()
+  for zone in "${ZONES[@]}"; do
+    if [ ! -d "$(zone_dir "$zone")" ]; then
+      absent+=("$zone")
+      continue
+    fi
+    # Un processus par zone : set -e y reste actif et un échec n'arrête pas les suivantes.
+    rc=0
+    UNBOT_ROOT="$ROOT" bash "$SELF" "$zone" || rc=$?
+    if [ "$rc" -eq 0 ]; then passed+=("$zone"); else failed+=("$zone (code $rc)"); fi
+  done
+  step "Bilan"
+  note "réussies : ${passed[*]:-aucune}"
+  note "absentes (dossier inexistant, non vérifiées) : ${absent[*]:-aucune}"
+  note "en échec : ${failed[*]:-aucune}"
+  [ "${#failed[@]}" -eq 0 ] || fail "${#failed[@]} zone(s) en échec."
+}
+
+[ "$#" -eq 1 ] || usage
+case "$1" in
+  core | server | proto | balance | client | repo | all) "check_$1" ;;
+  *) usage ;;
+esac
+printf '\nOK : %s\n' "$1"
