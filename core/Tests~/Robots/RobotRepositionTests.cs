@@ -109,23 +109,42 @@ namespace Game.Core.Tests.Robots
         public void Repositioning_without_a_clear_line_for_6_s_picks_a_flanking_point()
         {
             RobotWorld world = Open();
-            Robot marksman = world.Arrived(RobotType.Marksman, 0.1f, 3.1f);
-            world.TickUntil(() => world.Of(RobotEventKind.Fired).Count == 2);
-            world.TickUntil(marksman, RobotState.Repositioning);
+            Robot soldier = world.Arrived(RobotType.Soldier, 0.1f, 8.1f);
+            world.TickUntil(soldier, RobotState.Repositioning);
             world.Tick();
-            Vector3 first = marksman.Destination;
+            Vector3 first = soldier.Destination;
 
-            // Un mur tombe entre lui et sa cible pendant qu'il rejoint son poste, à 12 m.
-            world.Geometry.AddBox(new Vector3(-20f, 0f, 1.4f), new Vector3(3f, 2.5f, 1.8f));
-            world.Tick(179);
-            Assert.Equal(RobotState.Repositioning, marksman.State);
-            Assert.Equal(first, marksman.Destination);
-
+            // Un mur tombe entre lui et sa cible pendant qu'il rejoint son poste. Le trajet dure
+            // moins de 6 s : le test avance la minuterie interne à 5 s sans ligne dégagée.
+            world.Geometry.AddBox(new Vector3(-20f, 0f, 2f), new Vector3(3f, 2.5f, 2.4f));
             world.Tick();
-            Assert.Equal(RobotState.Repositioning, marksman.State);
-            Assert.NotEqual(first, marksman.Destination);
-            Assert.True(marksman.Destination.X > 3f);
-            Assert.True(world.Geometry.IsLineClear(marksman.Destination + new Vector3(0f, 1.4f, 0f), world.Players[0].CameraPosition));
+            soldier.NoLineSeconds = 5f;
+            world.Tick(29);
+            Assert.Equal(RobotState.Repositioning, soldier.State);
+            Assert.Equal(first, soldier.Destination);
+
+            world.Tick(2);
+            Assert.Equal(RobotState.Repositioning, soldier.State);
+            Assert.NotEqual(first, soldier.Destination);
+            Assert.True(soldier.Destination.X > 3f);
+            Assert.True(world.Geometry.IsLineClear(soldier.Destination + new Vector3(0f, 1.3f, 0f), world.Players[0].CameraPosition));
+        }
+
+        [Fact]
+        public void The_0_5_s_interruption_runs_out_even_with_nobody_to_target()
+        {
+            RobotWorld world = Open();
+            Robot soldier = world.Arrived(RobotType.Soldier, 0.1f, 6.1f);
+            world.TickUntil(soldier, RobotState.Aiming);
+            Vector3 post = soldier.Position;
+            world.System.ApplyDamage(soldier.Id, 30, "p1");
+
+            world.Player("p1", Player.X, Player.Z, standing: false);
+            world.Tick(15);
+            world.Player("p1", Player.X, Player.Z);
+            world.Tick(2);
+
+            Assert.NotEqual(post, soldier.Position);
         }
 
         [Fact]
@@ -142,10 +161,10 @@ namespace Game.Core.Tests.Robots
             Assert.Equal(posts[2], posts[3]);
             Assert.True(Vector3.Distance(posts[3], posts[4]) >= 2f);
 
-            // Parti de 6 m, il s'installe à 12 m : la plus grande distance d'engagement.
-            Assert.Equal(6f, Vector3.Distance(Player, posts[0]), 3);
-            Assert.Equal(12f, Vector3.Distance(Player, posts[2]), 3);
-            Assert.Equal(12f, Vector3.Distance(Player, posts[4]), 3);
+            // Parti de 6 m, il s'installe sur le plus grand cercle, une case en deçà des 12 m, et y reste.
+            Assert.Equal(11.8f, Vector3.Distance(Player, posts[0]), 3);
+            Assert.Equal(11.8f, Vector3.Distance(Player, posts[2]), 3);
+            Assert.Equal(11.8f, Vector3.Distance(Player, posts[4]), 3);
         }
 
         [Fact]

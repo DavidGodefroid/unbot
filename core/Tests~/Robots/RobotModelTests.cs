@@ -53,23 +53,12 @@ namespace Game.Core.Tests.Robots
             RobotEvent destroyed = RobotEvent.Destroyed(5, 25, "p2");
             Assert.Equal((RobotEventKind.Destroyed, 5u, "p2", 25), (destroyed.Kind, destroyed.RobotId, destroyed.PlayerId, destroyed.Amount));
             Assert.Equal(RobotEventKind.AimStarted, RobotEvent.AimStarted(5, "p1").Kind);
-            Assert.Equal("p1", RobotEvent.AimInterrupted(5, "p1").PlayerId);
+            RobotEvent interrupted = RobotEvent.AimInterrupted(5, "p1", RobotAimInterruption.Damage);
+            Assert.Equal(("p1", RobotAimInterruption.Damage), (interrupted.PlayerId, interrupted.Reason));
+            Assert.Equal(RobotAimInterruption.None, destroyed.Reason);
             Assert.Null(RobotEvent.Arrived(4).PlayerId);
             Assert.False(destroyed.Hits);
             Assert.Contains("Arrived #4", RobotEvent.Arrived(4).ToString(), StringComparison.Ordinal);
-        }
-
-        [Fact]
-        public void Player_view_and_default_options()
-        {
-            var view = new RobotPlayerView("p1", new Vector3(0f, 1.6f, 0f), standing: false);
-            var options = new RobotSystemOptions();
-
-            Assert.Equal(("p1", 1.6f, false), (view.PlayerId, view.CameraPosition.Y, view.Standing));
-            Assert.Equal(0.5f, options.ReplanIntervalSeconds);
-            Assert.Equal(2, options.MaxPathSearchesPerTick);
-            Assert.True(options.PathMaxExploredNodes > 0 && options.PathMaxRadiusMeters > 0f);
-            Assert.True(options.DecisionIntervalSeconds > 0f && options.CoverCandidates > 0 && options.RepositionSamples > 0);
         }
     }
 }

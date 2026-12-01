@@ -69,29 +69,24 @@ namespace Game.Core.Tests.Robots
 
         // Annexe A, tableau « Robots » : pause entre deux tirs (entre deux rafales pour le Soldat).
         [Theory]
-        [InlineData(RobotType.Scout, 5f, 2.5f, 1)]
-        [InlineData(RobotType.Soldier, 6f, 3.0f, -1)]
-        [InlineData(RobotType.Brute, 4f, 2.0f, 1)]
-        [InlineData(RobotType.Marksman, 10f, 5.0f, 2)]
-        public void A_pause_between_two_shots(RobotType type, float distance, float pauseSeconds, int extraSteps)
+        [InlineData(RobotType.Scout, 5f, 2.5f)]
+        [InlineData(RobotType.Soldier, 6f, 3.0f)]
+        [InlineData(RobotType.Brute, 4f, 2.0f)]
+        [InlineData(RobotType.Marksman, 10f, 5.0f)]
+        public void A_pause_between_two_shots(RobotType type, float distance, float pauseSeconds)
         {
             RobotWorld world = new RobotWorld().Player("p1", 0f, 0f);
             Robot robot = world.Arrived(type, 0f, distance);
             int shots = RobotWorld.Config[type].ShotsPerBurst;
             world.TickUntil(() => world.Of(RobotEventKind.Fired).Count == shots);
 
-            int steps = world.TickUntil(() => world.Of(RobotEventKind.AimStarted).Count == 2);
+            // Au sol, le robot reste en Tir toute la pause, au pas près. L'Éclaireur la passe en
+            // orbite : sa visée reprend au pas qui suit.
+            int steps = type == RobotType.Scout
+                ? world.TickUntil(() => world.Of(RobotEventKind.AimStarted).Count == 2) - 1
+                : world.TickUntil(() => robot.State != RobotState.Firing);
 
-            // La visée reprend dès la pause finie, plus le ou les pas de transition ; le Soldat
-            // doit d'abord marcher jusqu'à son nouveau poste.
-            if (extraSteps >= 0)
-            {
-                Assert.Equal(RobotWorld.Steps(pauseSeconds) + extraSteps, steps);
-            }
-            else
-            {
-                Assert.True(steps > RobotWorld.Steps(pauseSeconds));
-            }
+            Assert.Equal(RobotWorld.Steps(pauseSeconds), steps);
         }
 
         [Theory]

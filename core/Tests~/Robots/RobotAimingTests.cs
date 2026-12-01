@@ -90,7 +90,7 @@ namespace Game.Core.Tests.Robots
             world.Tick();
             Assert.Equal(RobotState.Repositioning, marksman.State);
             Assert.False(marksman.HasAttackToken);
-            Assert.Single(world.Of(RobotEventKind.AimInterrupted));
+            Assert.Equal(RobotAimInterruption.LineCut, Assert.Single(world.Of(RobotEventKind.AimInterrupted)).Reason);
             Assert.Empty(world.Of(RobotEventKind.Fired));
         }
 
@@ -179,23 +179,6 @@ namespace Game.Core.Tests.Robots
         }
 
         [Fact]
-        public void Brute_shot_only_hits_within_its_6_m_weapon_range()
-        {
-            RobotWorld world = Open();
-            Robot brute = world.Arrived(RobotType.Brute, 0f, 4f);
-            world.TickUntil(brute, RobotState.Aiming);
-            world.Tick(20);
-            world.Player("p1", 0f, -2.5f);
-
-            world.TickUntil(brute, RobotState.Firing);
-
-            RobotEvent fired = Assert.Single(world.Of(RobotEventKind.Fired));
-            Assert.True(fired.LineClear);
-            Assert.False(fired.InRange);
-            Assert.False(fired.Hits);
-        }
-
-        [Fact]
         public void Without_a_standing_player_no_robot_aims_and_an_aiming_robot_gives_up()
         {
             RobotWorld world = Open();
@@ -209,8 +192,62 @@ namespace Game.Core.Tests.Robots
             Assert.Null(brute.TargetPlayerId);
             Assert.False(brute.HasAttackToken);
             Assert.Single(world.Of(RobotEventKind.AimStarted));
-            Assert.Single(world.Of(RobotEventKind.AimInterrupted));
+            Assert.Equal(RobotAimInterruption.TargetLost, Assert.Single(world.Of(RobotEventKind.AimInterrupted)).Reason);
             Assert.Empty(world.Of(RobotEventKind.Fired));
+        }
+
+        // Section 2 : fusil à pompe de la Brute, portée 6 m, mesurée du canon à la caméra.
+        [Theory]
+        [InlineData(5.9f, true)]
+        [InlineData(6.1f, false)]
+        public void Brute_shot_only_hits_within_its_6_m_weapon_range(float distance, bool inRange)
+        {
+            // Caméra à la hauteur du canon (1,2 m) : la distance au sol est la distance du tir.
+            RobotWorld world = new RobotWorld().Player("p1", 0f, 0f, y: 1.2f);
+            Robot brute = world.Arrived(RobotType.Brute, 0f, 4f);
+            world.TickUntil(brute, RobotState.Aiming);
+            world.Tick(20);
+            world.Player("p1", 0f, 4f - distance, y: 1.2f);
+
+            world.TickUntil(brute, RobotState.Firing);
+
+            RobotEvent fired = Assert.Single(world.Of(RobotEventKind.Fired));
+            Assert.True(fired.LineClear);
+            Assert.Equal(inRange, fired.InRange);
+            Assert.Equal(inRange, fired.Hits);
+        }
+
+        // Section 11 : engagement à 12 m au plus, vérifié pendant toute la visée.
+        [Theory]
+        [InlineData(11.9f, false)]
+        [InlineData(12.1f, true)]
+        public void Aiming_is_abandoned_when_the_target_leaves_the_12_m_engagement_range(float distance, bool abandoned)
+        {
+            RobotWorld world = Open();
+            Robot brute = world.Arrived(RobotType.Brute, 0f, 4f);
+            world.TickUntil(brute, RobotState.Aiming);
+
+            world.Player("p1", 0f, 4f - distance);
+            world.Tick();
+
+            Assert.Equal(abandoned ? RobotState.Advancing : RobotState.Aiming, brute.State);
+            Assert.Equal(!abandoned, brute.HasAttackToken);
+            Assert.Equal(abandoned ? 1 : 0, world.Of(RobotEventKind.AimInterrupted).Count(e => e.Reason == RobotAimInterruption.OutOfRange));
+        }
+
+        [Fact]
+        public void A_burst_stops_when_the_target_leaves_the_engagement_range()
+        {
+            RobotWorld world = Open();
+            Robot soldier = world.Arrived(RobotType.Soldier, 0f, 6f);
+            world.TickUntil(soldier, RobotState.Firing);
+
+            world.Player("p1", 0f, -6.1f);
+            world.Tick(RobotWorld.Steps(1f));
+
+            Assert.Single(world.Of(RobotEventKind.Fired));
+            Assert.False(soldier.HasAttackToken);
+            Assert.Equal(RobotState.Firing, soldier.State);
         }
     }
 }

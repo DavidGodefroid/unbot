@@ -94,7 +94,7 @@ namespace Game.Core.Tests.Robots
             // Annexe B : interrompu, il rend son jeton et passe en Repositionnement.
             Assert.Equal(RobotState.Repositioning, soldier.State);
             Assert.False(soldier.HasAttackToken);
-            Assert.Single(world.Of(RobotEventKind.AimInterrupted));
+            Assert.Equal(RobotAimInterruption.Damage, Assert.Single(world.Of(RobotEventKind.AimInterrupted)).Reason);
             var frozenAt = soldier.Position;
             world.Tick(15);
             Assert.Equal(RobotState.Repositioning, soldier.State);
@@ -145,6 +145,25 @@ namespace Game.Core.Tests.Robots
 
             Assert.False(aiming[0].HasAttackToken);
             Assert.Equal(2, world.System.Robots.Count(r => r.State == RobotState.Aiming));
+        }
+
+        // Annexe A : 30 % de la vie maximale. Seule la Brute n'est jamais interrompue.
+        [Theory]
+        [InlineData(RobotType.Scout, 5f, 12)]
+        [InlineData(RobotType.Soldier, 6f, 30)]
+        [InlineData(RobotType.Marksman, 10f, 24)]
+        public void Every_type_but_the_Brute_is_interrupted_at_30_percent_of_its_max_health(RobotType type, float distance, int threshold)
+        {
+            RobotWorld world = new RobotWorld().Player("p1", 0f, 0f);
+            Robot robot = world.Arrived(type, 0f, distance);
+            world.TickUntil(robot, RobotState.Aiming);
+
+            world.System.ApplyDamage(robot.Id, threshold - 1, "p1");
+            Assert.Equal(RobotState.Aiming, robot.State);
+
+            world.System.ApplyDamage(robot.Id, 1, "p1");
+            Assert.Equal(RobotState.Repositioning, robot.State);
+            Assert.Equal(RobotAimInterruption.Damage, Assert.Single(world.Of(RobotEventKind.AimInterrupted)).Reason);
         }
     }
 }

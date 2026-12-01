@@ -174,6 +174,11 @@ namespace Game.Core.Robots
             robot.NoCoverNearby = false;
             robot.CoverPhase = 0;
             robot.DestinationChosen = false;
+            robot.PathWithoutSight = false;
+            robot.Backoff = 0f;
+            robot.Flanking = false;
+            robot.FlankStage = 0;
+            robot.FlankLength = float.PositiveInfinity;
         }
 
         partial void OnCreated();

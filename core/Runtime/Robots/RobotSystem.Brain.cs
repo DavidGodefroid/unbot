@@ -27,13 +27,15 @@ namespace Game.Core.Robots
             robot.Cooldown = MathF.Max(0f, robot.Cooldown - dt);
             robot.ReplanTimer = MathF.Max(0f, robot.ReplanTimer - dt);
             robot.WantsToken = false;
+            bool stunned = robot.Stun > 0f;
+            robot.Stun = MathF.Max(0f, robot.Stun - dt);
             int index = SelectTarget(robot, dt);
             if (index < 0)
             {
                 // Personne à viser : le robot attend sur place et rend son jeton.
                 if (robot.HasAttackToken)
                 {
-                    AbortAim(robot);
+                    AbortAim(robot, RobotAimInterruption.TargetLost);
                 }
 
                 return;
@@ -42,9 +44,8 @@ namespace Game.Core.Robots
             RobotPlayerView target = _players[index];
             robot.LineClear = _geometry.IsLineClear(robot.Muzzle, target.CameraPosition);
             robot.NoLineSeconds = robot.LineClear || robot.State == RobotState.InCover ? 0f : robot.NoLineSeconds + dt;
-            if (robot.Stun > 0f)
+            if (stunned)
             {
-                robot.Stun -= dt;
                 return;
             }
 
@@ -77,7 +78,14 @@ namespace Game.Core.Robots
         private void UpdateAdvancing(Robot robot, in RobotPlayerView target, float dt)
         {
             RobotConfig config = robot.Config;
-            if (config.Repositions && !config.Flies && Elapsed(robot.NoLineSeconds, _config.FlankAfterSeconds))
+            bool busy = false;
+            SeekFarPost(robot, target, dt, ref busy);
+            if (busy)
+            {
+                return;
+            }
+
+            if (config.Repositions && Elapsed(robot.NoLineSeconds, _config.FlankAfterSeconds))
             {
                 // Sans ligne dégagée depuis trop longtemps : contournement.
                 Enter(robot, RobotState.Repositioning);
@@ -91,7 +99,13 @@ namespace Game.Core.Robots
                 return;
             }
 
+            // La ligne qui sert à demander le jeton est celle d'après le déplacement de ce pas.
+            Vector3 before = robot.Position;
             Approach(robot, target, dt);
+            if (robot.Position != before)
+            {
+                robot.LineClear = _geometry.IsLineClear(robot.Muzzle, target.CameraPosition);
+            }
 
             // Sans chemin possible, le robot tire de là où il est, dans la limite d'engagement.
             float distance = HorizontalDistance(robot.Position, target.CameraPosition);
@@ -109,7 +123,9 @@ namespace Game.Core.Robots
             }
         }
 
-        partial void AbortAim(Robot robot);
+        partial void AbortAim(Robot robot, RobotAimInterruption reason);
+
+        partial void SeekFarPost(Robot robot, in RobotPlayerView target, float dt, ref bool busy);
 
         partial void UpdateAiming(Robot robot, in RobotPlayerView target, float dt);
 

@@ -37,6 +37,15 @@ namespace Game.Core.Robots
         internal float CruiseHeight;
         internal int OrbitSign;
         internal bool FlightBlocked;
+        internal float PathRange;
+        internal bool PathWithoutSight;
+        internal float Backoff;
+        internal int HeightTries;
+        internal bool NeedsPost;
+        internal int PostAttempt;
+        internal bool Flanking;
+        internal int FlankStage;
+        internal float FlankLength = float.PositiveInfinity;
 
         internal Robot(uint id, RobotConfig config, Vector3 position)
         {
@@ -45,6 +54,7 @@ namespace Game.Core.Robots
             Position = position;
             Health = config.Health;
             CruiseHeight = position.Y;
+            NeedsPost = config.PrefersFarthest;
         }
 
         public uint Id { get; }

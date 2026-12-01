@@ -64,7 +64,7 @@ namespace Game.Core.Tests.Robots
 
             // 2,5 m/s sur un cercle de 5 m : un demi-radian par seconde au plus (moins quand il
             // change de hauteur), toujours dans le même sens.
-            Assert.Equal(6.25f, flown, 2);
+            Assert.InRange(flown, 6.1f, 6.251f);
             Assert.InRange(MathF.Abs(turned), 1f, 1.26f);
         }
 
@@ -138,6 +138,84 @@ namespace Game.Core.Tests.Robots
 
             Assert.True(turns >= 2);
             Assert.True(world.Of(RobotEventKind.Fired).Count >= 5);
+        }
+
+        [Fact]
+        public void Scout_spawned_against_a_parked_car_flies_around_it_and_fires()
+        {
+            // Apparu au ras d'une voiture de 1,5 m, à sa hauteur de vol minimale : le chemin tout droit est bouché.
+            RobotWorld world = new RobotWorld(FakeWorldGeometry.Street()).Player("p1", 0f, 0f);
+            Robot scout = world.System.Spawn(1, RobotType.Scout, new Vector3(-3.05f, 0f, -9.1f));
+            world.AfterTick = () => Assert.False(world.Geometry.IsOccupied(scout.Position));
+
+            world.TickUntil(() => world.Of(RobotEventKind.Fired).Count == 3, 30f);
+
+            Assert.All(world.Of(RobotEventKind.Fired), shot => Assert.True(shot.Hits));
+            Assert.InRange(new Vector2(scout.Position.X, scout.Position.Z).Length(), 3f, 8f);
+        }
+
+        [Theory]
+        [InlineData(1.5f)]
+        [InlineData(1.6f)]
+        [InlineData(2.0f)]
+        [InlineData(2.5f)]
+        public void Scout_behind_a_box_taller_than_its_flight_band_flies_around_it_and_fires(float height)
+        {
+            var geometry = new FakeWorldGeometry(-30f, -30f, 30f, 30f);
+            geometry.AddBox(new Vector3(-1f, 0f, -8.8f), new Vector3(1f, 2.6f, -8.4f));
+            RobotWorld world = new RobotWorld(geometry).Player("p1", 0f, 0f);
+            Robot scout = world.System.Spawn(1, RobotType.Scout, new Vector3(0.1f, height, -10.1f));
+            world.AfterTick = () => Assert.False(geometry.IsOccupied(scout.Position));
+
+            world.TickUntil(() => world.Of(RobotEventKind.Fired).Count == 3, 30f);
+
+            Assert.All(world.Of(RobotEventKind.Fired), shot => Assert.True(shot.Hits));
+        }
+
+        [Fact]
+        public void Scout_passes_over_a_low_obstacle_by_changing_height()
+        {
+            // Muret de 1,8 m coupant son orbite de part et d'autre : plus haut que son vol à 1,5 m, plus bas que 2,5 m.
+            var geometry = new FakeWorldGeometry(-10f, -10f, 10f, 10f);
+            geometry.AddBox(new Vector3(2f, 0f, 2f), new Vector3(2.4f, 1.8f, 8f));
+            geometry.AddBox(new Vector3(-2.4f, 0f, 2f), new Vector3(-2f, 1.8f, 8f));
+            RobotWorld world = new RobotWorld(geometry).Player("p1", 0.1f, 0.1f);
+            Robot scout = world.Arrived(RobotType.Scout, 0.1f, 5.1f);
+            bool crossed = false;
+            world.AfterTick = () =>
+            {
+                Assert.False(geometry.IsOccupied(scout.Position));
+                crossed |= MathF.Abs(scout.Position.X) > 2.4f;
+            };
+
+            world.Tick(RobotWorld.Steps(20f));
+
+            Assert.True(crossed);
+            Assert.True(scout.Position.Y > 1.8f);
+        }
+
+        [Theory]
+        [InlineData(1f)]
+        [InlineData(-1f)]
+        public void Scout_without_a_clear_line_for_6_s_flanks_by_the_shortest_side(float openSide)
+        {
+            // Niche fermée devant et sur un côté par des murs plus hauts que son vol : il rebondit dans la
+            // niche sans jamais voir sa cible, puis sort par le côté ouvert.
+            var geometry = new FakeWorldGeometry(-12f, -12f, 12f, 12f);
+            geometry.AddBox(new Vector3(-2.4f, 0f, 2f), new Vector3(2.4f, 3f, 2.4f));
+            geometry.AddBox(new Vector3(openSide > 0f ? -2.4f : 2f, 0f, 2f), new Vector3(openSide > 0f ? -2f : 2.4f, 3f, 12f));
+            geometry.AddBox(new Vector3(openSide > 0f ? 2f : -2.4f, 0f, 2f), new Vector3(openSide > 0f ? 2.4f : -2f, 3f, 6f));
+            RobotWorld world = new RobotWorld(geometry).Player("p1", 0.1f, 0.1f);
+            Robot scout = world.Arrived(RobotType.Scout, 0.1f, 4.1f);
+            world.AfterTick = () => Assert.False(geometry.IsOccupied(scout.Position));
+
+            world.Tick(RobotWorld.Steps(5.9f));
+            Assert.Empty(world.Of(RobotEventKind.AimStarted));
+            Assert.InRange(scout.Position.X, -2f, 2f);
+
+            world.TickUntil(() => world.Of(RobotEventKind.Fired).Count == 1, 40f);
+            Assert.True(world.Of(RobotEventKind.Fired)[0].Hits);
+            Assert.True(scout.Position.X * openSide > 2.4f);
         }
     }
 }

@@ -5,17 +5,23 @@ using Game.Core.Balance;
 namespace Game.Core.Robots
 {
     /// <content>
-    /// Vol de l'Éclaireur (annexe B) : il ignore le sol, pas les obstacles. Il vole droit vers
-    /// sa cible tant qu'il est trop loin, puis tourne autour d'elle à sa distance de combat,
-    /// dans sa tranche de hauteur. Un pas qui finirait dans un obstacle est refusé et le sens
-    /// de rotation s'inverse.
+    /// Vol de l'Éclaireur (annexe B) : il ignore le sol, pas les obstacles. Trop loin, il suit
+    /// un chemin A* calculé dans sa tranche de vol, qui contourne les obstacles ; sans passage
+    /// à sa hauteur, il en essaie une autre. À distance de combat, il tourne autour de sa
+    /// cible ; devant un obstacle il change de hauteur si cela dégage le passage, sinon il
+    /// inverse son sens. Sans ligne dégagée depuis <c>flank_after_s</c>, il contourne par le
+    /// côté le plus court comme un robot au sol. Aucun pas ne finit dans un obstacle.
     /// </content>
     public sealed partial class RobotSystem
     {
         partial void FlyApproach(Robot robot, in RobotPlayerView target, float dt)
         {
-            Vector3 above = new Vector3(target.CameraPosition.X, robot.CruiseHeight, target.CameraPosition.Z);
-            if (HorizontalDistance(robot.Position, above) <= MaxAimDistance(robot.Config) || !FlyTowards(robot, above, dt))
+            float range = MaxAimDistance(robot.Config);
+            if (HorizontalDistance(robot.Position, target.CameraPosition) > range)
+            {
+                MoveAlongPath(robot, Ground(target.CameraPosition), range - (_geometry.NavCellSize * 0.5f), target.CameraPosition, dt);
+            }
+            else
             {
                 Orbit(robot, target, dt);
             }
@@ -33,8 +39,9 @@ namespace Game.Core.Robots
             }
 
             Orbit(robot, target, dt);
-            done = robot.Cooldown <= TimeEpsilon
-                && (robot.FlightBlocked || HorizontalDistance(robot.Position, robot.Post) >= _config.RepositionMinDistanceMeters);
+            bool farEnough = !robot.HasPost
+                || HorizontalDistance(robot.Position, robot.Post) >= _config.RepositionMinDistanceMeters;
+            done = robot.Cooldown <= TimeEpsilon && (robot.FlightBlocked || farEnough);
         }
 
         private void Orbit(Robot robot, in RobotPlayerView target, float dt)
@@ -49,31 +56,41 @@ namespace Game.Core.Robots
             float distance = offset.Length();
             Vector3 direction = distance > 1e-3f ? offset / distance : Vector3.UnitZ;
             RobotConfig config = robot.Config;
+            float reach = config.SpeedMetersPerSecond * dt;
             float radius = Math.Clamp(distance, MathF.Max(config.CombatDistanceMeters.Min, _geometry.NavCellSize), MaxAimDistance(config));
-            float angle = robot.OrbitSign * config.SpeedMetersPerSecond * dt / radius;
-            Vector3 point = center + (RotateAroundY(direction, angle) * radius);
-            point.Y = robot.CruiseHeight;
-            if (!FlyTowards(robot, point, dt))
+            Vector3 point = center + (RotateAroundY(direction, robot.OrbitSign * reach / radius) * radius);
+            robot.FlightBlocked = Step(robot, point, reach) < 0f;
+            if (robot.FlightBlocked && !ChangeHeight(robot, point))
             {
                 robot.OrbitSign = -robot.OrbitSign;
             }
         }
 
-        private bool FlyTowards(Robot robot, Vector3 point, float dt)
+        /// <summary>Cherche dans la tranche de vol une hauteur (bas, haut, milieu) où le point
+        /// visé et la verticale du robot sont libres, et en fait la hauteur de croisière.</summary>
+        private bool ChangeHeight(Robot robot, Vector3 point)
         {
-            Vector3 delta = point - robot.Position;
-            float length = delta.Length();
-            float reach = MathF.Min(length, robot.Config.SpeedMetersPerSecond * dt);
-            Vector3 next = length > 1e-6f ? robot.Position + (delta * (reach / length)) : robot.Position;
-            robot.FlightBlocked = _geometry.IsOccupied(next);
-            if (robot.FlightBlocked)
+            if (!(robot.Config.FlightHeightMeters is FloatRange height))
             {
                 return false;
             }
 
-            Face(robot, point);
-            robot.Position = next;
-            return true;
+            Vector3 position = robot.Position;
+            for (int n = 2; n >= 0; n--)
+            {
+                float candidate = height.Min + ((height.Max - height.Min) * 0.5f * ((n + 1) % 3));
+                if (MathF.Abs(candidate - robot.CruiseHeight) > TimeEpsilon
+                    && MathF.Abs(candidate - position.Y) > TimeEpsilon
+                    && !_geometry.IsOccupied(new Vector3(point.X, candidate, point.Z))
+                    && !_geometry.IsOccupied(new Vector3(position.X, candidate, position.Z)))
+                {
+                    robot.CruiseHeight = candidate;
+                    robot.FlightBlocked = false;
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }

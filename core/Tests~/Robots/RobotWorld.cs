@@ -21,11 +21,11 @@ namespace Game.Core.Tests.Robots
 
         private uint _nextId = 1;
 
-        public RobotWorld(FakeWorldGeometry? geometry = null, ulong seed = 1)
+        public RobotWorld(FakeWorldGeometry? geometry = null, ulong seed = 1, RobotSystemOptions? options = null)
         {
             Geometry = geometry ?? new FakeWorldGeometry(-30f, -30f, 30f, 30f);
             Random = new SeededRandom(seed);
-            System = new RobotSystem(Config, Events);
+            System = new RobotSystem(Config, Events, options);
         }
 
         public FakeWorldGeometry Geometry { get; }

@@ -68,8 +68,18 @@ namespace Game.Core.Robots
             return held;
         }
 
+        /// <summary>Entre en Visée, d'où que vienne le robot, sauf si sa cible est au-delà de la
+        /// distance d'engagement : il rend alors son jeton et repart en Avance.</summary>
         private void EnterAiming(Robot robot)
         {
+            int index = IndexOfStanding(robot.TargetPlayerId);
+            if (index < 0 || HorizontalDistance(robot.Position, _players[index].CameraPosition) > _config.MaxEngageDistanceMeters)
+            {
+                robot.HasAttackToken = false;
+                Enter(robot, RobotState.Advancing);
+                return;
+            }
+
             Enter(robot, RobotState.Aiming);
             robot.AimDamage = 0;
             robot.LineLostSeconds = 0f;
@@ -80,11 +90,11 @@ namespace Game.Core.Robots
 
         /// <summary>Quitte Visée ou Tir sans tirer : rend le jeton, puis Repositionnement
         /// (Avance pour un type qui ne se repositionne pas).</summary>
-        partial void AbortAim(Robot robot)
+        partial void AbortAim(Robot robot, RobotAimInterruption reason)
         {
             if (robot.State == RobotState.Aiming)
             {
-                _events.Add(RobotEvent.AimInterrupted(robot.Id, robot.TargetPlayerId ?? string.Empty));
+                _events.Add(RobotEvent.AimInterrupted(robot.Id, robot.TargetPlayerId ?? string.Empty, reason));
             }
 
             robot.HasAttackToken = false;
@@ -95,10 +105,16 @@ namespace Game.Core.Robots
         partial void UpdateAiming(Robot robot, in RobotPlayerView target, float dt)
         {
             Face(robot, target.CameraPosition);
+            if (HorizontalDistance(robot.Position, target.CameraPosition) > _config.MaxEngageDistanceMeters)
+            {
+                AbortAim(robot, RobotAimInterruption.OutOfRange);
+                return;
+            }
+
             robot.LineLostSeconds = robot.LineClear ? 0f : robot.LineLostSeconds + dt;
             if (robot.LineLostSeconds > _config.AimLineLostSeconds + TimeEpsilon)
             {
-                AbortAim(robot);
+                AbortAim(robot, RobotAimInterruption.LineCut);
                 return;
             }
 
@@ -118,7 +134,12 @@ namespace Game.Core.Robots
             if (robot.BurstShotsLeft > 0)
             {
                 robot.BurstTimer -= dt;
-                if (robot.BurstTimer <= TimeEpsilon)
+                if (HorizontalDistance(robot.Position, target.CameraPosition) > _config.MaxEngageDistanceMeters)
+                {
+                    // La cible est sortie de la distance d'engagement : la rafale s'arrête là.
+                    EndBurst(robot);
+                }
+                else if (robot.BurstTimer <= TimeEpsilon)
                 {
                     FireShot(robot, target);
                 }
@@ -147,13 +168,17 @@ namespace Game.Core.Robots
                 _nextShotSeq++));
             robot.BurstShotsLeft--;
             robot.BurstTimer += _config.BurstIntervalSeconds;
-            if (robot.BurstShotsLeft > 0)
+            if (robot.BurstShotsLeft == 0)
             {
-                return;
+                EndBurst(robot);
             }
+        }
 
+        private static void EndBurst(Robot robot)
+        {
+            robot.BurstShotsLeft = 0;
             robot.HasAttackToken = false;
-            robot.Cooldown = config.ShotCooldownSeconds;
+            robot.Cooldown = robot.Config.ShotCooldownSeconds;
             robot.ShotsAtPost++;
         }
 
@@ -168,7 +193,7 @@ namespace Game.Core.Robots
             robot.AimDamage += amount;
             if (robot.AimDamage >= MathF.Ceiling((_config.InterruptHealthFraction * robot.Config.Health) - 1e-3f))
             {
-                AbortAim(robot);
+                AbortAim(robot, RobotAimInterruption.Damage);
                 robot.Stun = _config.InterruptDurationSeconds;
             }
         }

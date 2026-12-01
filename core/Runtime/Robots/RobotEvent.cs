@@ -21,6 +21,24 @@ namespace Game.Core.Robots
         public bool Standing { get; }
     }
 
+    /// <summary>Pourquoi une visée a été abandonnée.</summary>
+    public enum RobotAimInterruption
+    {
+        None = 0,
+
+        /// <summary>Ligne coupée plus longtemps que <c>aim_line_lost_s</c>.</summary>
+        LineCut = 1,
+
+        /// <summary>Trop de dégâts reçus pendant la visée.</summary>
+        Damage = 2,
+
+        /// <summary>Cible à terre ou partie.</summary>
+        TargetLost = 3,
+
+        /// <summary>Cible sortie de la distance d'engagement.</summary>
+        OutOfRange = 4,
+    }
+
     public enum RobotEventKind
     {
         /// <summary>L'effet de largage est terminé.</summary>
@@ -44,8 +62,9 @@ namespace Game.Core.Robots
     public readonly struct RobotEvent
     {
         private RobotEvent(
-            RobotEventKind kind, uint robotId, string? playerId, Vector3 muzzle, bool lineClear, bool inRange, int amount, uint shotSeq)
+            RobotEventKind kind, uint robotId, string? playerId, Vector3 muzzle, bool lineClear, bool inRange, int amount, uint shotSeq, RobotAimInterruption reason = RobotAimInterruption.None)
         {
+            Reason = reason;
             Kind = kind;
             RobotId = robotId;
             PlayerId = playerId;
@@ -78,6 +97,9 @@ namespace Game.Core.Robots
         /// <summary>Tir : numéro de séquence, croissant sur tout le système, à partir de 1.</summary>
         public uint ShotSeq { get; }
 
+        /// <summary>Visée abandonnée : le motif.</summary>
+        public RobotAimInterruption Reason { get; }
+
         /// <summary>Le tir touche (section 4, « Règle de couverture »).</summary>
         public bool Hits => Kind == RobotEventKind.Fired && LineClear && InRange;
 
@@ -91,9 +113,9 @@ namespace Game.Core.Robots
             return new RobotEvent(RobotEventKind.AimStarted, robotId, targetId, default, false, false, 0, 0);
         }
 
-        public static RobotEvent AimInterrupted(uint robotId, string targetId)
+        public static RobotEvent AimInterrupted(uint robotId, string targetId, RobotAimInterruption reason)
         {
-            return new RobotEvent(RobotEventKind.AimInterrupted, robotId, targetId, default, false, false, 0, 0);
+            return new RobotEvent(RobotEventKind.AimInterrupted, robotId, targetId, default, false, false, 0, 0, reason);
         }
 
         public static RobotEvent Fired(
@@ -109,7 +131,7 @@ namespace Game.Core.Robots
 
         public override string ToString()
         {
-            return $"{Kind} #{RobotId} {PlayerId} {Muzzle} {LineClear} {InRange} {Amount} {ShotSeq}";
+            return $"{Kind} #{RobotId} {PlayerId} {Muzzle} {LineClear} {InRange} {Amount} {ShotSeq} {Reason}";
         }
     }
 }

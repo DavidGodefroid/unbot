@@ -25,7 +25,6 @@ namespace Game.Core.Tests.Robots
         // Annexe A, tableau « Robots » : utilise les couvertures.
         [Theory]
         [InlineData(RobotType.Soldier, true)]
-        [InlineData(RobotType.Marksman, true)]
         [InlineData(RobotType.Brute, false)]
         public void Advancing_with_a_cover_point_within_4_m_enters_InCover_if_its_type_uses_cover(RobotType type, bool usesCover)
         {
@@ -71,10 +70,9 @@ namespace Game.Core.Tests.Robots
             Assert.Equal(RobotState.InCover, soldier.State);
             Assert.Equal(CoverPoint, soldier.Position);
 
-            // Point de couverture : case de sol libre, voisine d'un obstacle, ligne coupée à 1 m de haut.
-            Assert.True(world.Geometry.IsWalkable(CoverPoint));
-            Assert.True(world.Geometry.IsOccupied(CoverPoint + new Vector3(0f, 1f, -0.1f)));
-            Assert.False(world.Geometry.IsLineClear(CoverPoint + new Vector3(0f, 1f, 0f), world.Players[0].CameraPosition));
+            // Caché : ni son canon ni le point à 1 m au-dessus de ses pieds ne voient la caméra.
+            Assert.False(world.LineClear(soldier, "p1"));
+            Assert.False(world.Geometry.IsLineClear(soldier.Position + new Vector3(0f, 1f, 0f), world.Players[0].CameraPosition));
         }
 
         [Fact]
@@ -174,6 +172,81 @@ namespace Game.Core.Tests.Robots
 
             Assert.Equal("p2", soldier.TargetPlayerId);
             Assert.Equal(RobotState.Advancing, soldier.State);
+        }
+
+        // Annexe B : « un point de couverture est à moins de 4 m ».
+        [Theory]
+        [InlineData(9.3f, true)]
+        [InlineData(9.7f, false)]
+        public void Cover_is_taken_at_3_8_m_and_ignored_at_4_2_m(float z, bool taken)
+        {
+            RobotWorld world = Crate();
+            Robot soldier = world.Arrived(RobotType.Soldier, 0.1f, z);
+
+            world.Tick();
+
+            Assert.Equal(taken ? RobotState.InCover : RobotState.Advancing, soldier.State);
+        }
+
+        // Annexe B : « la ligne vers le joueur est coupée à 1 m de haut ».
+        [Theory]
+        [InlineData(1.1f, true)]
+        [InlineData(0.9f, false)]
+        public void Cover_must_cut_the_line_1_m_above_the_ground(float obstacleHeight, bool isCover)
+        {
+            var geometry = new FakeWorldGeometry(-6f, -6f, 6f, 10f);
+            geometry.AddBox(new Vector3(-1f, 0f, 5f), new Vector3(1f, obstacleHeight, 5.4f));
+            RobotWorld world = new RobotWorld(geometry).Player("p1", 0.1f, 0.1f, y: 1f);
+            Robot soldier = world.Arrived(RobotType.Soldier, 0.1f, 8.1f);
+
+            world.Tick();
+
+            Assert.Equal(isCover ? RobotState.InCover : RobotState.Aiming, soldier.State);
+        }
+
+        [Fact]
+        public void Stepping_out_never_crosses_an_obstacle()
+        {
+            // Une cloison d'une case d'épaisseur longe le robot : il se cache contre elle, en (0,3 ; 8,1).
+            // À gauche, le point d'arrivée du pas de côté est libre mais la cloison est sur le trajet.
+            RobotWorld world = Crate();
+            world.Geometry.AddBox(new Vector3(0.42f, 0f, 5.42f), new Vector3(0.58f, 2f, 9.5f));
+            Robot soldier = world.Arrived(RobotType.Soldier, 0.1f, 8.1f);
+            world.AfterTick = () => Assert.True(world.Geometry.IsWalkable(soldier.Position));
+
+            world.TickUntil(soldier, RobotState.Aiming);
+
+            Assert.True(world.Geometry.IsWalkable(new Vector3(0.9f, 0f, 8.1f)));
+            Assert.Equal(-0.3f, soldier.Position.X, 2);
+            Assert.Equal(8.1f, soldier.Position.Z, 1);
+        }
+
+        [Fact]
+        public void Marksman_reaches_the_largest_distance_before_its_first_shot_and_fires_from_the_farthest_cover()
+        {
+            // Une seule couverture demandée par recherche pour les autres types : le Tireur d'élite les demande toutes.
+            var geometry = new FakeWorldGeometry(-6f, -6f, 6f, 16f);
+            geometry.AddBox(new Vector3(-1f, 0f, 11f), new Vector3(0.4f, 2f, 11.4f));
+            var world = new RobotWorld(geometry, options: new RobotSystemOptions { CoverCandidates = 1 });
+            world.Player("p1", 0.1f, 0.1f);
+            Robot marksman = world.Arrived(RobotType.Marksman, 0.1f, 6.1f);
+            var states = new List<RobotState>();
+            world.AfterTick = () =>
+            {
+                if (states.Count == 0 || states[states.Count - 1] != marksman.State)
+                {
+                    states.Add(marksman.State);
+                }
+            };
+
+            world.TickUntil(marksman, RobotState.Firing, 120f);
+
+            // Parti de 6 m avec une ligne dégagée, il ne vise pas : il rejoint d'abord le cercle de 11,8 m,
+            // se cache derrière la caisse au point le plus loin de sa cible, puis sort et tire.
+            Assert.Equal(new[] { RobotState.Advancing, RobotState.InCover, RobotState.Aiming, RobotState.Firing }, states);
+            Assert.Single(world.Of(RobotEventKind.AimStarted));
+            Assert.InRange(Vector3.Distance(marksman.Position, new Vector3(0.1f, 0f, 0.1f)), 11.4f, 12f);
+            Assert.Equal(0.6f, Vector3.Distance(marksman.Position, new Vector3(-0.9f, 0f, 11.5f)), 3);
         }
     }
 }

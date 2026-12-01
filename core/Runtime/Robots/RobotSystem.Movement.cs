@@ -6,17 +6,27 @@ using Game.Core.Navigation;
 namespace Game.Core.Robots
 {
     /// <content>
-    /// Déplacement au sol sur le chemin de <see cref="GridPathfinder"/>. Cadence des A* : un
-    /// robot calcule un chemin quand il prend une nouvelle destination, puis au plus une fois
-    /// par <see cref="RobotSystemOptions.ReplanIntervalSeconds"/> si elle bouge de plus d'une
-    /// case ou reste inaccessible ; le système en lance au plus
-    /// <see cref="RobotSystemOptions.MaxPathSearchesPerTick"/> par pas, dans l'ordre des
-    /// identifiants. Un robot qui attend son tour continue sur son ancien chemin.
+    /// Déplacement sur un chemin A*. Vers un point précis (couverture, nouveau poste), un robot
+    /// au sol utilise <see cref="GridPathfinder"/> ; vers sa cible, le but est la case
+    /// praticable la plus proche, par le chemin, d'où la cible est à distance de combat avec
+    /// une ligne dégagée (<see cref="RangePathfinder"/>), jamais la case du joueur. L'Éclaireur
+    /// suit les mêmes chemins dans sa tranche de vol. Cadence des A* : un calcul par nouvelle
+    /// destination, puis au plus un par <see cref="RobotSystemOptions.ReplanIntervalSeconds"/>
+    /// et par robot si la destination bouge de plus d'une case ; après un échec, le délai
+    /// double jusqu'à <see cref="RobotSystemOptions.MaxReplanBackoffSeconds"/> tant que la
+    /// destination ne change pas de case. Tout le système lance au plus
+    /// <see cref="RobotSystemOptions.MaxPathSearchesPerTick"/> recherches par pas, dans l'ordre
+    /// des identifiants. Chaque pas vérifie le point d'arrivée : un robot au sol ne quitte
+    /// jamais les cases marchables, un robot volant n'entre jamais dans un obstacle.
     /// </content>
     public sealed partial class RobotSystem
     {
         private GridPathfinder _pathfinder = null!;
+        private RangePathfinder _rangePathfinder = null!;
         private int _pathBudget;
+
+        /// <summary>Nombre de A* lancés pendant le dernier pas, tous robots confondus.</summary>
+        public int PathSearchesLastTick { get; private set; }
 
         private static Vector3 Ground(Vector3 position)
         {
@@ -26,15 +36,32 @@ namespace Game.Core.Robots
         partial void OnCreated()
         {
             _pathfinder = new GridPathfinder(_options.PathMaxExploredNodes, _options.PathMaxRadiusMeters);
+            _rangePathfinder = new RangePathfinder(_options.PathMaxExploredNodes, _options.PathMaxRadiusMeters);
         }
 
         partial void BeginTick()
         {
             _pathBudget = _options.MaxPathSearchesPerTick;
+            PathSearchesLastTick = 0;
         }
 
-        /// <summary>Avance : le robot marche vers sa cible tant qu'il est au-delà de sa distance
-        /// de combat, ou sans ligne dégagée et plus loin que sa distance minimale.</summary>
+        /// <summary>Prend une recherche dans le budget du pas. Faux s'il est épuisé.</summary>
+        private bool TakeSearch()
+        {
+            if (_pathBudget <= 0)
+            {
+                return false;
+            }
+
+            _pathBudget--;
+            PathSearchesLastTick++;
+            return true;
+        }
+
+        /// <summary>Avance : le robot marche vers la case la plus proche d'où sa cible est à
+        /// distance de combat, tant qu'il est trop loin ; il finit son chemin s'il n'a pas
+        /// encore de ligne dégagée. Un type qui ne se repositionne pas (la Brute) repart dès
+        /// qu'il perd sa ligne ; les autres attendent le contournement.</summary>
         partial void Approach(Robot robot, in RobotPlayerView target, float dt)
         {
             RobotConfig config = robot.Config;
@@ -44,29 +71,47 @@ namespace Game.Core.Robots
                 return;
             }
 
-            float distance = HorizontalDistance(robot.Position, target.CameraPosition);
-            bool tooFar = distance > MaxAimDistance(config);
-            bool seeksLine = !robot.LineClear && distance > config.CombatDistanceMeters.Min;
-            if (!HoldsPost(robot) && (tooFar || seeksLine))
+            if (HoldsPost(robot))
             {
-                MoveAlongPath(robot, Ground(target.CameraPosition), dt);
+                return;
+            }
+
+            float range = MaxAimDistance(config);
+            bool tooFar = HorizontalDistance(robot.Position, target.CameraPosition) > range;
+            bool onItsWay = robot.HasPath && !robot.PathBlocked && robot.PathIndex < robot.Path.Count;
+            if (tooFar || (!robot.LineClear && (onItsWay || !config.Repositions)))
+            {
+                MoveAlongPath(robot, Ground(target.CameraPosition), range - (_geometry.NavCellSize * 0.5f), target.CameraPosition, dt);
             }
         }
 
-        /// <summary>Suit le chemin vers <paramref name="goal"/> (au sol) à la vitesse du type. Rend vrai
-        /// une fois au bout. Sans chemin possible, <see cref="Robot.PathBlocked"/> est levé et
-        /// le robot reste sur place.</summary>
-        private bool MoveAlongPath(Robot robot, Vector3 goal, float dt)
+        private bool Passable(Robot robot, Vector3 point)
         {
-            bool stale = robot.HasPath && (robot.PathBlocked || HorizontalDistance(goal, robot.PathGoal) > _geometry.NavCellSize);
-            if ((!robot.HasPath || (stale && robot.ReplanTimer <= 0f)) && _pathBudget > 0)
+            return robot.Config.Flies ? !_geometry.IsOccupied(point) : _geometry.IsWalkable(point);
+        }
+
+        /// <summary>
+        /// Suit le chemin vers <paramref name="goal"/> à la vitesse du type et rend vrai une fois
+        /// au bout. Avec <paramref name="range"/> positif, le but est une zone : toute case d'où
+        /// <paramref name="goal"/> est à cette distance, de préférence avec une ligne dégagée vers
+        /// <paramref name="sightTarget"/>. Sans chemin possible, <see cref="Robot.PathBlocked"/>
+        /// est levé et le robot reste sur place.
+        /// </summary>
+        private bool MoveAlongPath(Robot robot, Vector3 goal, float range, Vector3 sightTarget, float dt)
+        {
+            bool finished = robot.HasPath && !robot.PathBlocked && robot.PathIndex >= robot.Path.Count;
+            bool moved = robot.HasPath && HorizontalDistance(goal, robot.PathGoal) > _geometry.NavCellSize;
+            if (moved)
             {
-                _pathBudget--;
-                robot.ReplanTimer = _options.ReplanIntervalSeconds;
-                robot.HasPath = true;
-                robot.PathGoal = goal;
-                robot.PathBlocked = !_pathfinder.FindPath(_geometry, robot.Position, goal, robot.Path);
-                robot.PathIndex = 1;
+                // La destination a changé de case : l'échec précédent ne vaut plus.
+                robot.Backoff = 0f;
+                robot.ReplanTimer = MathF.Min(robot.ReplanTimer, _options.ReplanIntervalSeconds);
+            }
+
+            bool stale = moved || robot.PathBlocked || (finished && range > 0f);
+            if ((!robot.HasPath || (stale && robot.ReplanTimer <= 0f)) && TakeSearch())
+            {
+                Plan(robot, goal, range, sightTarget);
             }
 
             if (!robot.HasPath || robot.PathBlocked)
@@ -77,40 +122,118 @@ namespace Game.Core.Robots
             float left = robot.Config.SpeedMetersPerSecond * dt;
             while (left > 0f && robot.PathIndex < robot.Path.Count)
             {
-                Vector3 next = robot.Path[robot.PathIndex];
-                if (!_geometry.IsWalkable(next))
+                left = Step(robot, robot.Path[robot.PathIndex], left);
+                if (left < 0f)
                 {
-                    // Un obstacle est apparu sur le chemin : nouveau calcul au prochain pas.
-                    robot.HasPath = false;
+                    // Un obstacle est apparu sur le chemin : nouveau calcul dès que la cadence le permet.
+                    robot.PathBlocked = true;
                     return false;
                 }
 
-                left = StepTowards(robot, next, left);
                 if (left > 0f)
                 {
                     robot.PathIndex++;
                 }
             }
 
-            // Le chemin s'arrête au centre de la dernière case : le dernier pas rejoint le point exact.
-            return left > 0f && StepTowards(robot, robot.PathGoal, left) > 0f;
-        }
-
-        /// <summary>Avance en ligne droite d'au plus <paramref name="reach"/> mètres. Rend la
-        /// distance qui reste à parcourir, positive si le point est atteint.</summary>
-        private static float StepTowards(Robot robot, Vector3 point, float reach)
-        {
-            Vector3 delta = point - robot.Position;
-            float length = delta.Length();
-            Face(robot, point);
-            if (length < reach)
+            if (robot.PathIndex < robot.Path.Count)
             {
-                robot.Position = point;
-                return reach - length;
+                return false;
             }
 
-            robot.Position += delta * (reach / length);
-            return 0f;
+            // Le chemin s'arrête au centre de la dernière case : le dernier pas rejoint le point exact.
+            return robot.PathRange > 0f || robot.Config.Flies || (left > 0f && Step(robot, robot.PathGoal, left) > 0f);
+        }
+
+        private void Plan(Robot robot, Vector3 goal, float range, Vector3 sightTarget)
+        {
+            RobotConfig config = robot.Config;
+            robot.HasPath = true;
+            robot.PathGoal = goal;
+            robot.PathRange = range;
+            robot.PathIndex = 1;
+            bool found;
+            bool withoutSight = false;
+            if (config.Flies || range > 0f)
+            {
+                float sight = range > 0f ? (config.Flies ? robot.CruiseHeight : 0f) + config.MuzzleHeightMeters : -1f;
+                found = _rangePathfinder.FindPath(
+                    _geometry, robot.Position, goal, range, config.Flies ? robot.CruiseHeight : (float?)null, sight, sightTarget, robot.Path);
+                withoutSight = _rangePathfinder.LastWithoutSight;
+            }
+            else
+            {
+                found = _pathfinder.FindPath(_geometry, robot.Position, goal, robot.Path);
+            }
+
+            robot.PathBlocked = !found;
+            robot.PathWithoutSight = found && withoutSight;
+            if (found && !withoutSight)
+            {
+                robot.Backoff = 0f;
+                robot.ReplanTimer = _options.ReplanIntervalSeconds;
+                return;
+            }
+
+            if (!found && config.FlightHeightMeters is FloatRange height)
+            {
+                // Pas de passage à cette hauteur : l'Éclaireur essaie le milieu, le haut puis le bas de sa
+                // tranche, une recherche par pas, avant de patienter.
+                robot.HeightTries++;
+                robot.CruiseHeight = height.Min + ((height.Max - height.Min) * 0.5f * (robot.HeightTries % 3));
+                if (robot.HeightTries % 3 != 0)
+                {
+                    robot.ReplanTimer = 0f;
+                    return;
+                }
+            }
+
+            // Échec, ou aucune case avec une ligne dégagée : délai croissant avant de recommencer.
+            robot.Backoff = Math.Clamp(robot.Backoff * 2f, _options.ReplanIntervalSeconds, _options.MaxReplanBackoffSeconds);
+            robot.ReplanTimer = robot.Backoff;
+        }
+
+        /// <summary>Avance vers <paramref name="point"/> d'au plus <paramref name="reach"/> mètres.
+        /// Rend la distance qui reste à parcourir (positive si le point est atteint), ou une
+        /// valeur négative si le pas finirait hors des cases marchables ou dans un obstacle.</summary>
+        private float Step(Robot robot, Vector3 point, float reach)
+        {
+            Vector3 position = robot.Position;
+            if (robot.Config.Flies)
+            {
+                // L'Éclaireur rejoint d'abord sa hauteur de croisière, à la verticale, puis avance à plat.
+                float climb = robot.CruiseHeight - position.Y;
+                if (MathF.Abs(climb) > TimeEpsilon)
+                {
+                    float vertical = MathF.Min(MathF.Abs(climb), reach);
+                    position.Y += MathF.Sign(climb) * vertical;
+                    reach -= vertical;
+                    if (_geometry.IsOccupied(position))
+                    {
+                        return -1f;
+                    }
+
+                    robot.Position = position;
+                    if (reach <= 0f)
+                    {
+                        return 0f;
+                    }
+                }
+
+                point.Y = position.Y;
+            }
+
+            Vector3 delta = point - position;
+            float length = delta.Length();
+            Vector3 next = length < reach ? point : position + (delta * (reach / length));
+            if (!Passable(robot, next))
+            {
+                return -1f;
+            }
+
+            Face(robot, point);
+            robot.Position = next;
+            return length < reach ? reach - length : 0f;
         }
 
         partial void FlyApproach(Robot robot, in RobotPlayerView target, float dt);
