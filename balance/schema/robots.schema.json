@@ -15,6 +15,7 @@
     "reposition",
     "destroyed_duration_s",
     "target_switch_min_s",
+    "burst_interval_s",
     "robots"
   ],
   "properties": {
@@ -135,6 +136,10 @@
       "type": "number",
       "minimum": 0
     },
+    "burst_interval_s": {
+      "type": "number",
+      "minimum": 0
+    },
     "robots": {
       "type": "object",
       "additionalProperties": false,
@@ -149,6 +154,9 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "body",
+            "weak_point",
+            "muzzle_height_m",
             "health",
             "weapon",
             "damage_per_shot",
@@ -171,6 +179,46 @@
             "relocate_after_shots"
           ],
           "properties": {
+            "body": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "radius_m",
+                "height_m"
+              ],
+              "properties": {
+                "radius_m": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "height_m": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "weak_point": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "radius_m",
+                "height_m"
+              ],
+              "properties": {
+                "radius_m": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "height_m": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "muzzle_height_m": {
+              "type": "number",
+              "minimum": 0
+            },
             "health": {
               "type": "integer",
               "minimum": 0
@@ -312,6 +360,9 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "body",
+            "weak_point",
+            "muzzle_height_m",
             "health",
             "weapon",
             "damage_per_shot",
@@ -334,6 +385,46 @@
             "relocate_after_shots"
           ],
           "properties": {
+            "body": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "radius_m",
+                "height_m"
+              ],
+              "properties": {
+                "radius_m": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "height_m": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "weak_point": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "radius_m",
+                "height_m"
+              ],
+              "properties": {
+                "radius_m": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "height_m": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "muzzle_height_m": {
+              "type": "number",
+              "minimum": 0
+            },
             "health": {
               "type": "integer",
               "minimum": 0
@@ -475,6 +566,9 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "body",
+            "weak_point",
+            "muzzle_height_m",
             "health",
             "weapon",
             "damage_per_shot",
@@ -497,6 +591,46 @@
             "relocate_after_shots"
           ],
           "properties": {
+            "body": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "radius_m",
+                "height_m"
+              ],
+              "properties": {
+                "radius_m": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "height_m": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "weak_point": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "radius_m",
+                "height_m"
+              ],
+              "properties": {
+                "radius_m": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "height_m": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "muzzle_height_m": {
+              "type": "number",
+              "minimum": 0
+            },
             "health": {
               "type": "integer",
               "minimum": 0
@@ -638,6 +772,9 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "body",
+            "weak_point",
+            "muzzle_height_m",
             "health",
             "weapon",
             "damage_per_shot",
@@ -660,6 +797,46 @@
             "relocate_after_shots"
           ],
           "properties": {
+            "body": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "radius_m",
+                "height_m"
+              ],
+              "properties": {
+                "radius_m": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "height_m": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "weak_point": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "radius_m",
+                "height_m"
+              ],
+              "properties": {
+                "radius_m": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "height_m": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "muzzle_height_m": {
+              "type": "number",
+              "minimum": 0
+            },
             "health": {
               "type": "integer",
               "minimum": 0

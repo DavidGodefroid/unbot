@@ -43,3 +43,5 @@ client/*.sln
 
 # Sorties de build de core/ (dossier caché pour Unity)
 .build/
+coverage.json
+coverage.*.xml

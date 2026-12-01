@@ -23,10 +23,10 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M0 | Amorçage : `docs/spec.md`, `CLAUDE.md`, `docs/status.md` | — | Fait |
 | M0 | Relais cloud : `tools/cloud-setup.sh`, `tools/orchestrator-prompt.txt` | — | Fait |
 | M0 | Labels et issues de l'annexe G | — | Fait |
-| M0 | Contrats | #2 | PR ouverte (`contracts/2-contrats-initiaux`) |
-| M0 | Structure : fichiers communautaires | #1 | PR #27 ouverte, à valider |
+| M0 | Contrats | #2 | Fait (PR #28), relus par un `reviewer` |
+| M0 | Structure : fichiers communautaires | #1 | Fait (PR #27) |
 | M0 | Structure : `tools/check.sh` | #1 | Agent en cours (`devops/1-check-sh`) |
-| M0 | `docs/versions.md` | #3 | Agent en cours (`docs/3-versions`) |
+| M0 | `docs/versions.md` | #3 | PR #29 ouverte, à valider |
 | M0 | Workflows CI, Docker Compose | #3 | À lancer après `check.sh` et `versions.md` |
 | M0 | Projet Unity vide | #4 | À lancer après `versions.md` |
 

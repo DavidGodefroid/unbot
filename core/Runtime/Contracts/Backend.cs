@@ -75,7 +75,11 @@ namespace Game.Core.Contracts
 
         public int Level { get; set; } = 1;
 
+        /// <summary>Expérience totale cumulée.</summary>
         public long Xp { get; set; }
+
+        /// <summary>Total à atteindre pour le niveau suivant, absent au niveau maximal.</summary>
+        public long? XpNextLevel { get; set; }
 
         public IReadOnlyList<WeaponId> UnlockedWeapons { get; set; } = Array.Empty<WeaponId>();
 
@@ -133,6 +137,7 @@ namespace Game.Core.Contracts
         /// <summary>Vide pour une rencontre générée hors connexion.</summary>
         public string EncounterId { get; set; } = string.Empty;
 
+        /// <summary>Graine de la rencontre, toujours inférieure à 2^63.</summary>
         public ulong Seed { get; set; }
 
         public int ThreatLevel { get; set; }

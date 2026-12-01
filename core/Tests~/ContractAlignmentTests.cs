@@ -75,12 +75,12 @@ namespace Game.Core.Tests
             var a = new System.Numerics.Vector3(1, 0, 2);
             var b = new System.Numerics.Vector3(4, 1, 6);
             var spawn = new SpawnQuery(a, 3f, 8f, 0.5f, true, 6);
-            var cover = new CoverQuery(a, 4f, b, 5);
+            var cover = new CoverQuery(a, 4f, b, 1f, 5);
             var hit = new GeometryHit(b, 5.5f);
             var received = new ReceivedMatchMessage("u1", new PickupClaimMessage { PickupId = 7 });
 
             Assert.Equal((a, 3f, 8f, 0.5f, true, 6), (spawn.Around, spawn.MinDistance, spawn.MaxDistance, spawn.ObstacleClearance, spawn.PreferOutOfSight, spawn.MaxResults));
-            Assert.Equal((a, 4f, b, 5), (cover.Around, cover.Radius, cover.Threat, cover.MaxResults));
+            Assert.Equal((a, 4f, b, 1f, 5), (cover.Around, cover.Radius, cover.Threat, cover.ProbeHeight, cover.MaxResults));
             Assert.Equal((b, 5.5f), (hit.Point, hit.Distance));
             Assert.Equal("u1", received.SenderUserId);
             Assert.Equal(MatchOpCode.PickupClaim, received.Message.OpCode);

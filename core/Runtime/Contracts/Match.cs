@@ -185,6 +185,7 @@ namespace Game.Core.Contracts
 
         public uint Wave { get; set; }
 
+        /// <summary>Toujours inférieure à 2^63.</summary>
         public ulong Seed { get; set; }
 
         public IReadOnlyList<RobotSpawnData> Spawns { get; set; } = Array.Empty<RobotSpawnData>();
@@ -309,6 +310,12 @@ namespace Game.Core.Contracts
 
         /// <summary>Identifiant du joueur local, vide tant que la connexion n'est pas établie.</summary>
         string LocalUserId { get; }
+
+        /// <summary>Identifiant de l'hôte de géométrie, vide hors match.</summary>
+        string HostUserId { get; }
+
+        /// <summary>Identifiants des membres présents, joueur local compris.</summary>
+        IReadOnlyCollection<string> MemberUserIds { get; }
 
         Task JoinAsync(string matchId, CancellationToken cancellationToken);
 
