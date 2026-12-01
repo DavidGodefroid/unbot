@@ -18,6 +18,7 @@ on:
       - core/**
       - tools/**
       - .github/workflows/client.yml
+      - .github/actions/**
   push:
     branches: [main]
     paths: *paths
@@ -42,7 +43,35 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: tools/check.sh client
+
+  # Cœur pur de Game.AR (grille d'occupation, niveaux d'appareil) : compilé et testé hors
+  # Unity, donc sans licence. Neutre tant que client/Assets/Game/AR/Occupancy n'existe pas.
+  ar:
+    name: check.sh ar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: La grille d'occupation existe-t-elle ?
+        id: detect
+        run: |
+          if [ -d client/Assets/Game/AR/Occupancy ]; then
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "present=false" >>"$GITHUB_OUTPUT"
+            msg="client/Assets/Game/AR/Occupancy n'existe pas encore : tests hors Unity de Game.AR NON LANCÉS. Job neutre."
+            echo "::notice title=ar non vérifié::$msg"
+            echo "### NEUTRE : $msg" >>"$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.detect.outputs.present == 'true'
+        uses: ./.github/actions/setup-tools
+      - if: steps.detect.outputs.present == 'true'
+        run: tools/check.sh ar
 
   # Les secrets ne sont pas lisibles dans un « if: » de job : ce job les résume en une sortie.
   license:
@@ -84,6 +113,8 @@ jobs:
         mode: [editmode, playmode]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -119,6 +150,8 @@ jobs:
         platform: [Android, iOS] # iOS : projet Xcode, compilé et signé par release.yml sur macOS
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Libère de l'espace disque pour l'image de l'éditeur
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
       - uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2
