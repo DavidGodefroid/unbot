@@ -7,8 +7,9 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="$(UnbotAr)/Tests/EditMode/Occupancy/**/*.cs" />
-    <Compile Include="$(UnbotAr)/Tests/EditMode/Tiers/**/*.cs" />
+    <!-- Tous les sous-dossiers de Tests/EditMode/, mais aucun fichier de sa racine : les
+         tests qui dépendent de Unity y restent. -->
+    <Compile Include="$(UnbotAr)/Tests/EditMode/*/**/*.cs" />
     <ProjectReference Include="../Lib/Game.AR.Pure.csproj" />
     <!-- Versions figées : Microsoft.NET.Test.Sdk comme core/ (docs/versions.md) ; NUnit 3.14.0
          et son adaptateur 4.6.0 sont celles du lot ar-client (PR #64). -->
