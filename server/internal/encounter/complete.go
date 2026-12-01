@@ -77,10 +77,12 @@ func closedError(status string) error {
 // réussit ; l'autre reçoit ALREADY_COMPLETED et ne crédite rien. Le crédit suit la
 // fermeture : profil (série, expérience, records) écrit d'un bloc à version constante,
 // puis classements et kills de la cellule. Si l'écriture du profil échoue, la rencontre
-// est rouverte et l'appel rend une panne interne : le client peut le rejouer. Une panne
-// entre la fermeture et le profil peut donc faire perdre un crédit, jamais le doubler.
+// est rouverte et l'appel rend une panne interne : le client peut le rejouer. Un arrêt du
+// serveur entre la fermeture et le profil fait donc perdre un crédit, sans jamais le
+// doubler. Limite connue : si Nakama rend une erreur pour une écriture de profil qui a en
+// réalité abouti, la rencontre rouverte peut être créditée une seconde fois.
 // Les classements et la cellule sont dérivés du profil : leur échec est journalisé sans
-// annuler le crédit.
+// annuler le crédit (les points de la semaine d'une rencontre peuvent alors manquer).
 func (s *Service) HandleCompleteEncounter(ctx context.Context, userID string, payload []byte) (any, error) {
 	id, summary, err := decodeSummary(payload)
 	if err != nil {
