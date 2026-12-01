@@ -61,6 +61,14 @@ func run(m *testing.M) int {
 		('purge-vieille', now() - interval '8 days', 1), ('purge-recente', now() - interval '6 days', 1)`); err != nil {
 		return fail(err)
 	}
+	// Rencontres posées avant le démarrage, pour la tâche de rétention lancée au chargement :
+	// 25 h (expirée, cellule effacée), 2 h (expirée, cellule gardée), 30 min (intacte).
+	if _, err := pg.SQL(`INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at)
+		SELECT ('00000000-0000-4000-8000-00000000000' || n)::uuid, '00000000-0000-4000-8000-0000000000aa', '` + sampleCell + `',
+			1, 1, '{}', now() - age, now() - age + interval '1 hour'
+		FROM (VALUES (1, interval '25 hours'), (2, interval '2 hours'), (3, interval '30 minutes')) AS v(n, age)`); err != nil {
+		return fail(err)
+	}
 	nakama, err = StartNakama(pg, modules)
 	if nakama != nil {
 		defer nakama.Stop()
@@ -120,6 +128,21 @@ func TestModuleLoadedAndPurgedAtStartup(t *testing.T) {
 	}
 	if err := WaitFor(15*time.Second, remaining); err != nil {
 		t.Error(err)
+	}
+	// Rétention des rencontres au chargement : expiration après une heure, cellule effacée après 24 h.
+	swept := func() error {
+		rows, err := pg.SQL(`SELECT right(id::text, 1), status, cell IS NULL FROM encounters
+			WHERE user_id = '00000000-0000-4000-8000-0000000000aa' ORDER BY id`)
+		if want := "1|expired|t\n2|expired|f\n3|issued|f"; err == nil && rows != want {
+			err = fmt.Errorf("rencontres posées avant le démarrage : %q, attendu %q", rows, want)
+		}
+		return err
+	}
+	if err := WaitFor(15*time.Second, swept); err != nil {
+		t.Error(err)
+	}
+	if !strings.Contains(nakama.Logs(), "rétention des rencontres : 2 expirée(s), 1 cellule(s) effacée(s)") {
+		t.Error("journal de Nakama sans le compte rendu de la rétention")
 	}
 }
 
