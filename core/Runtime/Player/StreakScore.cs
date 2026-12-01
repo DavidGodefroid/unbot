@@ -111,8 +111,9 @@ namespace Game.Core.Player
 
         private static long ToScaled(float rate) => (long)Math.Round(rate * (double)Scale, MidpointRounding.AwayFromZero);
 
+        // Sature à int.MaxValue : un taux de réglage aberrant ne fait pas déborder les points.
         private static int RoundedProduct(int points, long rateScaled) =>
-            (int)(((points * rateScaled) + (Scale / 2)) / Scale);
+            (int)Math.Min(int.MaxValue, ((points * rateScaled) + (Scale / 2)) / Scale);
 
         private void Add(int points)
         {

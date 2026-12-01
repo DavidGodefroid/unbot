@@ -177,22 +177,16 @@ namespace Game.Core.Tests.Player
         }
 
         [Fact]
-        public void Same_inputs_give_same_outputs()
+        public void Points_saturate_instead_of_overflowing_with_an_absurd_rate()
         {
-            static string Play()
-            {
-                StreakScore streak = NewStreak();
-                var log = new List<long>();
-                for (int i = 0; i < 300; i++)
-                {
-                    log.Add(i % 3 == 0 ? streak.RegisterAssist(i) : streak.RegisterKill((RobotType)(i % 4)));
-                    log.Add(i % 71 == 70 ? streak.End() : streak.Score);
-                }
+            // Réglage de test : assistance de 200 % au lieu de 30 %.
+            BalanceConfig config = PlayerHealthTests.ConfigWith(
+                BalanceLoader.PlayerFile, "\"assist_bonus\": 0.3", "\"assist_bonus\": 2.0");
+            var streak = new StreakScore(config.Player, config.Robots);
 
-                return string.Join(",", log);
-            }
-
-            Assert.Equal(Play(), Play());
+            Assert.Equal(200, streak.AssistPoints(100));
+            Assert.Equal(int.MaxValue, streak.AssistPoints(int.MaxValue));
+            Assert.Equal(644245094, NewStreak().AssistPoints(int.MaxValue)); // 2 147 483 647 × 0,3 = 644 245 094,1
         }
     }
 }

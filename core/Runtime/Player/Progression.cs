@@ -15,8 +15,12 @@ namespace Game.Core.Player
     /// </remarks>
     public sealed class Progression
     {
+        // Précision du taux d'expérience : dix-millièmes, la même que StreakScore. Pas un réglage.
+        private const long Scale = 10000;
+
         private readonly ProgressionConfig _config;
         private readonly WeaponsConfig _weapons;
+        private readonly long _xpPerPointScaled;
 
         /// <param name="config">Réglages de <c>balance/progression.json</c>.</param>
         /// <param name="weapons">Réglages de <c>balance/weapons.json</c> (niveau de déblocage).</param>
@@ -30,6 +34,7 @@ namespace Game.Core.Player
 
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
+            _xpPerPointScaled = (long)Math.Round(_config.XpPerPoint * (double)Scale, MidpointRounding.AwayFromZero);
             TotalXp = totalXp;
             Level = 1;
             while (Level < _config.MaxLevel && TotalXp >= TotalXpForLevel(Level + 1))
@@ -70,8 +75,10 @@ namespace Game.Core.Player
         public bool IsUnlocked(WeaponId weapon) => _weapons[weapon].UnlockLevel <= Level;
 
         /// <summary>
-        /// Ajoute l'expérience de points marqués (kill ou assistance) : <c>points × xp_per_point</c>,
-        /// arrondi à l'entier le plus proche, la demie vers le haut.
+        /// Ajoute l'expérience de points marqués (kill ou assistance) : <c>points × xp_per_point</c>.
+        /// Calcul en entiers, comme <see cref="StreakScore"/> : le taux est pris au dix-millième près,
+        /// le résultat arrondi à l'entier le plus proche, la demie vers le haut (25 × 1,5 = 37,5 donne 38).
+        /// Le total sature à <see cref="long.MaxValue"/> au lieu de déborder.
         /// </summary>
         /// <returns>Expérience gagnée.</returns>
         public long AddPoints(int points)
@@ -81,8 +88,8 @@ namespace Game.Core.Player
                 throw new ArgumentOutOfRangeException(nameof(points), points, "Points négatifs.");
             }
 
-            long gained = (long)Math.Round(points * (double)_config.XpPerPoint, MidpointRounding.AwayFromZero);
-            TotalXp += gained;
+            long gained = ((points * _xpPerPointScaled) + (Scale / 2)) / Scale;
+            TotalXp = gained > long.MaxValue - TotalXp ? long.MaxValue : TotalXp + gained;
             while (Level < _config.MaxLevel && TotalXp >= TotalXpForLevel(Level + 1))
             {
                 Level++;

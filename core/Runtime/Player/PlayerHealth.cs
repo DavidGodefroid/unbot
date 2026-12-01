@@ -122,11 +122,14 @@ namespace Game.Core.Player
             }
         }
 
-        /// <summary>Trousse de soin : rend toute la vie. Sans effet hors de l'état <see cref="PlayerStatus.Alive"/>.</summary>
+        /// <summary>
+        /// Trousse de soin : rend toute la vie. Sans effet hors de l'état <see cref="PlayerStatus.Alive"/>
+        /// et à vie pleine : la trousse n'est alors pas consommée.
+        /// </summary>
         /// <returns>Vrai si la trousse a été consommée.</returns>
         public bool HealFull()
         {
-            if (!CanPlay)
+            if (!CanPlay || _health >= _config.MaxHealth)
             {
                 return false;
             }
@@ -135,42 +138,51 @@ namespace Game.Core.Player
             return true;
         }
 
-        /// <summary>Avance d'un pas : régénération, temps à terre, récupération.</summary>
-        /// <param name="dt">Durée du pas en secondes.</param>
+        /// <summary>
+        /// Avance d'un pas sans coéquipier à portée (solo) : régénération, temps à terre, récupération.
+        /// En escouade, appeler la surcharge qui prend la distance du coéquipier le plus proche.
+        /// </summary>
+        /// <param name="dt">Durée du pas en secondes, finie et positive ou nulle.</param>
         /// <param name="inCover">Vrai si aucun robot vivant n'a de ligne dégagée vers la caméra (section 4).</param>
         public void Tick(float dt, bool inCover)
         {
-            if (!(dt >= 0f))
-            {
-                throw new ArgumentOutOfRangeException(nameof(dt), dt, "Pas de temps invalide.");
-            }
+            ValidateStep(dt);
 
-            if (_status == PlayerStatus.Alive)
+            // Un pas plus long que le temps restant reporte le reliquat sur l'état suivant.
+            double remaining = dt;
+            while (_status != PlayerStatus.Alive)
             {
-                if (!_paused)
+                if (_timer - remaining > Epsilon)
                 {
-                    Regenerate(dt, inCover);
+                    _timer -= remaining;
+                    return;
                 }
 
-                return;
+                remaining = Math.Max(0.0, remaining - _timer);
+                if (_status == PlayerStatus.Downed)
+                {
+                    Die();
+                }
+                else
+                {
+                    _status = PlayerStatus.Alive;
+                    _health = _config.MaxHealth;
+                    _sinceDamage = 0.0;
+                    Changed?.Invoke(PlayerLifeEvent.Recovered);
+                }
             }
 
-            _timer -= dt;
-            if (_timer > Epsilon)
+            if (!_paused)
             {
-                return;
+                Regenerate(remaining, inCover);
             }
+        }
 
-            if (_status == PlayerStatus.Downed)
+        private static void ValidateStep(float dt)
+        {
+            if (!(dt >= 0f) || float.IsPositiveInfinity(dt))
             {
-                Die();
-            }
-            else
-            {
-                _status = PlayerStatus.Alive;
-                _health = _config.MaxHealth;
-                _sinceDamage = 0.0;
-                Changed?.Invoke(PlayerLifeEvent.Recovered);
+                throw new ArgumentOutOfRangeException(nameof(dt), dt, "Pas de temps invalide.");
             }
         }
 
@@ -182,7 +194,7 @@ namespace Game.Core.Player
             Changed?.Invoke(PlayerLifeEvent.Died);
         }
 
-        private void Regenerate(float dt, bool inCover)
+        private void Regenerate(double dt, bool inCover)
         {
             double before = _sinceDamage;
             _sinceDamage += dt;

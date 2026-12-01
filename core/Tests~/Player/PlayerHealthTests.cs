@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Game.Core.Balance;
 using Game.Core.Contracts;
 using Game.Core.Player;
@@ -28,6 +29,20 @@ namespace Game.Core.Tests.Player
 
         internal static PlayerHealth Solo() => new PlayerHealth(Config.Player, inSquad: false);
 
+        /// <summary>Vraie configuration, avec un seul texte remplacé dans un fichier (réglage de test).</summary>
+        internal static BalanceConfig ConfigWith(string file, string oldText, string newText) =>
+            BalanceLoader.Load(name =>
+            {
+                string text = File.ReadAllText(Path.Combine(BalanceSpecTests.BalanceDirectory, name));
+                if (name != file)
+                {
+                    return text;
+                }
+
+                Assert.Contains(oldText, text, StringComparison.Ordinal);
+                return text.Replace(oldText, newText, StringComparison.Ordinal);
+            });
+
         [Fact]
         public void Starts_alive_with_100_health()
         {
@@ -50,7 +65,21 @@ namespace Game.Core.Tests.Player
 
             Assert.Equal(70f, health.Health);
             Assert.Throws<ArgumentOutOfRangeException>(() => health.ApplyDamage(-1));
-            Assert.Throws<ArgumentOutOfRangeException>(() => health.Tick(-Step, true));
+        }
+
+        [Theory]
+        [InlineData(-1f / 30f)]
+        [InlineData(float.NaN)]
+        [InlineData(float.PositiveInfinity)]
+        [InlineData(float.NegativeInfinity)]
+        public void Invalid_step_durations_are_rejected(float dt)
+        {
+            PlayerHealth health = Solo();
+            health.ApplyDamage(80);
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => health.Tick(dt, true));
+            Assert.Throws<ArgumentOutOfRangeException>(() => health.Tick(dt, true, 1f, 40));
+            Assert.Equal(20f, health.Health);
         }
 
         [Fact]
@@ -151,6 +180,18 @@ namespace Game.Core.Tests.Player
             Assert.True(health.HealFull());
 
             Assert.Equal(100f, health.Health);
+        }
+
+        [Fact]
+        public void Medkit_is_not_consumed_at_full_health()
+        {
+            PlayerHealth health = Solo();
+
+            Assert.False(health.HealFull());
+
+            health.ApplyDamage(1);
+            Assert.True(health.HealFull());
+            Assert.False(health.HealFull());
         }
 
         [Fact]

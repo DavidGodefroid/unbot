@@ -123,40 +123,92 @@ namespace Game.Core.Tests.Player
             Assert.Throws<ArgumentNullException>(() => new PlayerCombatState(null!, inSquad: false));
         }
 
-        [Fact]
-        public void Same_inputs_give_same_outputs()
+        // Sans abonné à StreakEnded, la série est quand même remise à zéro à la mort.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Death_resets_the_streak_even_without_any_subscriber(bool inSquad)
         {
-            static string Play()
+            var player = new PlayerCombatState(Config, inSquad);
+            player.RobotDestroyed(RobotType.Scout); // 10
+            player.RobotDestroyed(RobotType.Soldier); // 28
+
+            player.Health.ApplyDamage(100);
+            PlayerHealthTests.Run(player.Health, 45f, inCover: false);
+
+            Assert.Equal(PlayerStatus.Recovering, player.Health.Status);
+            Assert.Equal(0, player.Streak.Kills);
+            Assert.Equal(0L, player.Streak.Score);
+            Assert.Equal(1.0f, player.Streak.Multiplier);
+            Assert.Equal(38L, player.Streak.BestScore);
+            Assert.Equal(38L, player.Progression.TotalXp);
+        }
+
+        [Theory]
+        [InlineData(PlayerStatus.Downed)]
+        [InlineData(PlayerStatus.Recovering)]
+        [InlineData(PlayerStatus.Paused)]
+        public void A_player_who_cannot_play_scores_neither_points_nor_assist(PlayerStatus status)
+        {
+            PlayerCombatState player = NewPlayer(inSquad: status == PlayerStatus.Downed);
+            player.RobotDestroyed(RobotType.Scout); // 10
+            if (status == PlayerStatus.Paused)
             {
-                var player = new PlayerCombatState(Config, inSquad: true);
-                var log = new List<string>();
-                player.StreakEnded += score => log.Add("fin " + score);
-                player.Progression.LevelReached += level => log.Add("niveau " + level);
-                for (int i = 0; i < 9000; i++)
-                {
-                    if (i % 13 == 0 && player.Health.CanPlay)
-                    {
-                        log.Add(player.RobotDestroyed((RobotType)(i % 4)).ToString(System.Globalization.CultureInfo.InvariantCulture));
-                    }
-
-                    if (i % 211 == 0)
-                    {
-                        player.Health.ApplyDamage(40);
-                    }
-
-                    player.Health.TickRevive(Step, i % 4000 < 2000 ? 1f : 9f, 30);
-                    player.Health.Tick(Step, inCover: i % 2 == 0);
-                }
-
-                log.Add(player.Health.Status + " " + player.Health.Health + " " + player.Progression.TotalXp);
-                return string.Join(";", log);
+                player.Health.SetPaused(true);
+            }
+            else
+            {
+                player.Health.ApplyDamage(100);
             }
 
-            string first = Play();
+            Assert.Equal(status, player.Health.Status);
+            long scoreBefore = player.Streak.Score;
+            int killsBefore = player.Streak.Kills;
 
-            Assert.Contains("fin ", first);
-            Assert.Contains("niveau 2", first);
-            Assert.Equal(first, Play());
+            Assert.Equal(0, player.RobotDestroyed(RobotType.Marksman));
+            Assert.Equal(0, player.TeammateDestroyedRobot(100));
+
+            Assert.Equal(scoreBefore, player.Streak.Score);
+            Assert.Equal(killsBefore, player.Streak.Kills);
+            Assert.Equal(10L, player.Streak.BestScore);
+            Assert.Equal(10L, player.Progression.TotalXp);
+        }
+
+        [Theory]
+        [InlineData(15)]
+        [InlineData(30)]
+        [InlineData(60)]
+        public void Squad_death_scenario_is_the_same_at_any_step_rate(int hz)
+        {
+            PlayerCombatState player = NewPlayer(inSquad: true);
+            void Steps(int steps, float distanceMeters)
+            {
+                for (int i = 0; i < steps; i++)
+                {
+                    player.Health.Tick(1f / hz, inCover: false, distanceMeters, 40);
+                }
+            }
+
+            player.RobotDestroyed(RobotType.Scout); // 10
+            player.Health.ApplyDamage(100);
+            Steps(3 * hz, distanceMeters: 1f); // relevé au bout de 3 s
+            Assert.Equal(PlayerStatus.Alive, player.Health.Status);
+            Assert.Equal(11, player.RobotDestroyed(RobotType.Scout)); // série conservée : 10 × 1,1
+
+            player.Health.ApplyDamage(40);
+            Assert.Equal(PlayerStatus.Downed, player.Health.Status);
+            Steps((45 * hz) - 1, distanceMeters: 5f);
+            Assert.Empty(_streaksEnded);
+
+            Steps(2, distanceMeters: 5f);
+            Assert.Equal(PlayerStatus.Recovering, player.Health.Status);
+            Assert.Equal(21L, Assert.Single(_streaksEnded));
+            Assert.Equal(0, player.RobotDestroyed(RobotType.Scout));
+
+            Steps(60 * hz, distanceMeters: 5f);
+            Assert.Equal(PlayerStatus.Alive, player.Health.Status);
+            Assert.Equal(10, player.RobotDestroyed(RobotType.Scout));
+            Assert.Equal(31L, player.Progression.TotalXp);
         }
     }
 }

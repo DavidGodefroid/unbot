@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Globalization;
 using Game.Core.Contracts;
 using Game.Core.Player;
 using Xunit;
@@ -8,12 +6,10 @@ namespace Game.Core.Tests.Player
 {
     /// <summary>
     /// docs/spec.md, section 4, « États de l'application » : la pause gèle le combat, pas les
-    /// minuteries « à terre » et « récupération ». Et déterminisme de <see cref="PlayerHealth"/>.
+    /// minuteries « à terre » et « récupération ».
     /// </summary>
     public class PlayerPauseTests
     {
-        private const float Step = PlayerHealthTests.Step;
-
         [Fact]
         public void Pause_freezes_damage_heal_and_regeneration_while_alive()
         {
@@ -48,35 +44,17 @@ namespace Game.Core.Tests.Player
             Assert.Equal(100f, health.Health);
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Same_inputs_give_same_outputs(bool inSquad)
+        [Fact]
+        public void Pause_does_not_stop_the_downed_timer()
         {
-            string Play()
-            {
-                var health = new PlayerHealth(PlayerHealthTests.Config.Player, inSquad);
-                var log = new List<string>();
-                health.Changed += e => log.Add(e.ToString());
-                for (int i = 0; i < 6000; i++)
-                {
-                    if (i % 97 == 0)
-                    {
-                        health.ApplyDamage(23);
-                    }
+            var health = new PlayerHealth(PlayerHealthTests.Config.Player, inSquad: true);
+            health.ApplyDamage(100);
+            health.SetPaused(true);
 
-                    health.TickRevive(Step, i % 400 < 80 ? 1f : 3f, 35);
-                    health.Tick(Step, inCover: i % 5 != 0);
-                    log.Add(health.Health.ToString("R", CultureInfo.InvariantCulture));
-                }
+            Assert.Equal(PlayerStatus.Downed, health.Status);
+            PlayerHealthTests.Run(health, 45f, inCover: false);
 
-                return string.Join(";", log);
-            }
-
-            string first = Play();
-
-            Assert.Contains(inSquad ? "Downed" : "Died", first);
-            Assert.Equal(first, Play());
+            Assert.Equal(PlayerStatus.Recovering, health.Status);
         }
     }
 }

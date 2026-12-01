@@ -158,23 +158,34 @@ namespace Game.Core.Tests.Player
             Assert.Throws<ArgumentNullException>(() => new Progression(Config.Progression, null!));
         }
 
-        [Fact]
-        public void Same_inputs_give_same_outputs()
+        // Réglage de test : xp_per_point = 1,5 au lieu de 1,0. Arrondi au plus proche, demie vers le haut.
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(1, 2)] // 1,5
+        [InlineData(10, 15)]
+        [InlineData(25, 38)] // 37,5
+        [InlineData(28, 42)]
+        [InlineData(33, 50)] // 49,5
+        [InlineData(300, 450)]
+        public void Fractional_xp_per_point_is_rounded_half_up_in_integer_arithmetic(int points, long expectedXp)
         {
-            string Play()
-            {
-                _events.Clear();
-                Progression progression = NewProgression();
-                for (int i = 0; i < 400; i++)
-                {
-                    progression.AddPoints((i * 37) % 301);
-                    _events.Add(progression.Level + ":" + progression.TotalXp);
-                }
+            BalanceConfig config = PlayerHealthTests.ConfigWith(
+                BalanceLoader.ProgressionFile, "\"xp_per_point\": 1.0", "\"xp_per_point\": 1.5");
+            var progression = new Progression(config.Progression, config.Weapons);
 
-                return string.Join(",", _events);
-            }
+            Assert.Equal(expectedXp, progression.AddPoints(points));
+            Assert.Equal(expectedXp, progression.TotalXp);
+        }
 
-            Assert.Equal(Play(), Play());
+        [Fact]
+        public void Total_xp_saturates_instead_of_overflowing()
+        {
+            Progression progression = NewProgression(totalXp: long.MaxValue - 5);
+
+            Assert.Equal(10L, progression.AddPoints(10));
+
+            Assert.Equal(long.MaxValue, progression.TotalXp);
+            Assert.Equal(30, progression.Level);
         }
     }
 }

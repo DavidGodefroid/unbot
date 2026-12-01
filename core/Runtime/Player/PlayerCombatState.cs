@@ -41,20 +41,36 @@ namespace Game.Core.Player
 
         public Progression Progression { get; }
 
-        /// <summary>Ce joueur détruit un robot : points de la série, crédités aussi en expérience.</summary>
+        /// <summary>
+        /// Ce joueur détruit un robot : points de la série, crédités aussi en expérience.
+        /// Un joueur à terre, en récupération ou en pause ne marque rien : zéro, sans aucun changement.
+        /// </summary>
         /// <returns>Points marqués, à passer à <see cref="TeammateDestroyedRobot"/> chez les coéquipiers.</returns>
         public int RobotDestroyed(RobotType type)
         {
+            if (!Health.CanPlay)
+            {
+                return 0;
+            }
+
             int points = Streak.RegisterKill(type);
             Progression.AddPoints(points);
             return points;
         }
 
-        /// <summary>Un coéquipier détruit un robot : bonus d'assistance, crédité aussi en expérience.</summary>
+        /// <summary>
+        /// Un coéquipier détruit un robot : bonus d'assistance, crédité aussi en expérience.
+        /// Un joueur à terre, en récupération ou en pause ne reçoit rien : zéro, sans aucun changement.
+        /// </summary>
         /// <param name="killPoints">Points marqués par le tireur.</param>
         /// <returns>Points marqués par ce joueur.</returns>
         public int TeammateDestroyedRobot(int killPoints)
         {
+            if (!Health.CanPlay)
+            {
+                return 0;
+            }
+
             int points = Streak.RegisterAssist(killPoints);
             Progression.AddPoints(points);
             return points;
@@ -67,7 +83,9 @@ namespace Game.Core.Player
                 return;
             }
 
-            StreakEnded?.Invoke(Streak.End());
+            // La série est remise à zéro qu'il y ait ou non un abonné.
+            long score = Streak.End();
+            StreakEnded?.Invoke(score);
             LentWeaponsLost?.Invoke();
         }
     }
