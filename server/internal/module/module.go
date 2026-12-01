@@ -27,6 +27,11 @@ const codeInternal = 13
 // purgeInterval espace les purges de cell_state : une au démarrage, puis une par jour.
 const purgeInterval = 24 * time.Hour
 
+// sweepInterval espace les passes de rétention des rencontres (expiration, effacement des
+// cellules) : une au démarrage, puis une toutes les dix minutes. La cellule d'une
+// rencontre est donc effacée au plus tard 24 h et dix minutes après son émission.
+const sweepInterval = 10 * time.Minute
+
 // RPCFunc est la signature d'un RPC Nakama (runtime.Initializer.RegisterRpc).
 type RPCFunc = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, payload string) (string, error)
 
@@ -99,6 +104,15 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 			logger.Error("purge de cell_state : %v", err)
 		} else {
 			logger.Info("purge de cell_state : %d ligne(s) supprimée(s)", purged)
+		}
+	})
+	go every(ctx, sweepInterval, func() {
+		expired, cleared, err := encounters.Sweep(ctx)
+		if err != nil {
+			logger.Error("rétention des rencontres : %v", err)
+		}
+		if expired > 0 || cleared > 0 {
+			logger.Info("rétention des rencontres : %d expirée(s), %d cellule(s) effacée(s)", expired, cleared)
 		}
 	})
 	logger.Info("module Unbot chargé : API %s, réglages lus dans %s, %d RPC", rpc.APIVersion, dir, len(handlers))

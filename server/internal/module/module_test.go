@@ -198,13 +198,15 @@ func TestInternalFailureHidesDetails(t *testing.T) {
 	if !f.logger.contains("ERROR rpc_enter_cell : panne interne") || !f.logger.contains(errNoDatabase.Error()) {
 		t.Errorf("panne non journalisée : %q", f.logger.lines)
 	}
-	// La purge lancée au démarrage échoue elle aussi sans arrêter le module.
-	deadline := time.Now().Add(5 * time.Second)
-	for !f.logger.contains("ERROR purge de cell_state") && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !f.logger.contains("ERROR purge de cell_state") {
-		t.Errorf("échec de purge non journalisé : %q", f.logger.lines)
+	// La purge et la rétention lancées au démarrage échouent elles aussi sans arrêter le module.
+	for _, want := range []string{"ERROR purge de cell_state", "ERROR rétention des rencontres : encounter: expiration", "encounter: effacement des cellules"} {
+		deadline := time.Now().Add(5 * time.Second)
+		for !f.logger.contains(want) && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !f.logger.contains(want) {
+			t.Errorf("échec non journalisé (%s) : %q", want, f.logger.lines)
+		}
 	}
 }
 

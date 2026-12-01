@@ -28,6 +28,10 @@ type Store interface {
 	// Flag ajoute une ligne à plausibility_flags, datée de at, et rend le nombre de
 	// lignes du joueur créées après since, celle-ci comprise.
 	Flag(ctx context.Context, userID, rule string, detail []byte, at, since time.Time) (failures int, err error)
+	// Expire fait passer à « expired » les rencontres « issued » échues avant now et rend leur nombre.
+	Expire(ctx context.Context, now time.Time) (int64, error)
+	// ClearCells efface la cellule des rencontres délivrées avant issuedBefore et rend leur nombre.
+	ClearCells(ctx context.Context, issuedBefore time.Time) (int64, error)
 }
 
 // SQLStore lit et écrit les tables de server/migrations/.
