@@ -37,12 +37,12 @@ namespace Game.Core.Spawning
     /// points sont écartés d'au moins la somme de leurs rayons. Chaque robot, dans l'ordre du groupe,
     /// prend le premier candidat caché valide, sinon le premier visible valide.
     /// Un <see cref="IRandom.NextFloat"/> est tiré par robot volant, pour sa hauteur de vol.
-    /// La recherche n'a pas de distance maximale : la spec n'en donne pas.
+    /// La recherche n'a pas de distance maximale : la spec n'en donne pas. Tous les points de la
+    /// géométrie sont demandés : les plus proches sont souvent voisins (donc en chevauchement) ou
+    /// visibles de trop près, et une liste tronquée ferait manquer les points valides plus lointains.
     /// </remarks>
     public static class SpawnPlacer
     {
-        // Candidats demandés par robot : marge technique pour les refus, pas un réglage de jeu.
-        private const int CandidatesPerRobot = 4;
 
         /// <summary>Remplit <paramref name="placed"/> et <paramref name="unplaced"/> ; tout robot du groupe finit dans l'une des deux listes.</summary>
         public static void Place(
@@ -69,7 +69,7 @@ namespace Game.Core.Spawning
                 float.MaxValue,
                 spawn.SpawnObstacleClearanceMeters,
                 preferOutOfSight: true,
-                maxResults: robots.Count * CandidatesPerRobot);
+                maxResults: int.MaxValue);
             geometry.FindSpawnPoints(in query, candidates);
 
             int firstPlaced = placed.Count;

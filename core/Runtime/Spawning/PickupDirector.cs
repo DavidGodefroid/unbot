@@ -17,7 +17,7 @@ namespace Game.Core.Spawning
     /// la distance de ramassage est horizontale, l'objet étant au sol et le téléphone tenu en main.
     /// Ordre d'un pas : ramassages (joueurs dans l'ordre de la liste), disparitions, objets de la
     /// rencontre en attente, trousse, caisse de munitions. Tant qu'aucun point n'est valide,
-    /// l'apparition est retentée au pas suivant.
+    /// l'apparition est retentée après l'intervalle donné au constructeur (par défaut, au pas suivant).
     /// </remarks>
     public sealed class PickupDirector
     {
@@ -30,10 +30,16 @@ namespace Game.Core.Spawning
         private readonly Func<PickupPlayerState, bool> _isHurt;
         private readonly Func<PickupPlayerState, bool> _isLowOnAmmo;
         private float _sinceMedkit = float.PositiveInfinity;
+        private readonly float _placementRetrySeconds;
+        private float _retryIn;
         private uint _nextId = 1;
 
-        public PickupDirector(BalanceConfig config)
+        /// <param name="config">Réglages.</param>
+        /// <param name="placementRetrySeconds">Attente après une recherche de point sans résultat,
+        /// commune à tous les objets ; 0 = nouvelle tentative à chaque pas.</param>
+        public PickupDirector(BalanceConfig config, float placementRetrySeconds = 0f)
         {
+            _placementRetrySeconds = placementRetrySeconds;
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _pickups = config.Pickups;
 
@@ -65,6 +71,7 @@ namespace Game.Core.Spawning
             _ = events ?? throw new ArgumentNullException(nameof(events));
 
             _sinceMedkit += dt;
+            _retryIn -= dt;
             for (int i = _active.Count - 1; i >= 0; i--)
             {
                 _ages[i] += dt;
@@ -173,8 +180,14 @@ namespace Game.Core.Spawning
         private bool TrySpawn(
             uint id, PickupType type, WeaponId? weapon, int loanAmmo, PickupPlayerState near, IWorldGeometry geometry, IRandom random, IList<PickupEvent> events)
         {
+            if (_retryIn > 0f)
+            {
+                return false;
+            }
+
             if (!PickupPlacement.TryFindPoint(_pickups, near.Position, geometry, random, _scratch, out Vector3 point))
             {
+                _retryIn = _placementRetrySeconds;
                 return false;
             }
 

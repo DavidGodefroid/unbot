@@ -8,21 +8,18 @@ namespace Game.Core.Spawning
     /// réimplémentées en Go par le serveur : les deux doivent rendre le même entier.
     /// </summary>
     /// <remarks>
-    /// Règle de calcul à reproduire à l'identique côté serveur :
+    /// Règle de calcul à reproduire à l'identique côté serveur : arithmétique décimale EXACTE,
+    /// jamais de flottant binaire.
     /// <list type="bullet">
-    /// <item>tout est calculé en <c>double</c> IEEE 754 (<c>float64</c> en Go) ;</item>
-    /// <item>les coefficients sont les décimaux de <c>balance/spawn.json</c> lus en double
-    /// (0,15 est le double le plus proche de 0,15, pas un <c>float</c> élargi) ;</item>
-    /// <item>chaque facteur vaut <c>1 + coefficient × n</c>, la multiplication d'abord, puis l'addition,
-    /// sans opération fusionnée (en Go, écrire <c>1 + float64(k*n)</c> : sans la conversion explicite,
-    /// le compilateur peut émettre un FMA sur arm64 et changer le dernier bit) ;</item>
-    /// <item>le produit se fait de gauche à droite dans l'ordre de la formule :
-    /// base, menace, niveau, groupes détruits, joueurs ;</item>
+    /// <item>les coefficients sont les décimaux écrits dans <c>balance/spawn.json</c> (0,15 ; 0,05 ; 0,10 ; 0,60) ;</item>
+    /// <item>chaque facteur vaut <c>1 + coefficient × n</c> ; le budget est le produit exact de la base
+    /// et des quatre facteurs (menace, niveau, groupes détruits, joueurs) ;</item>
     /// <item>le résultat est arrondi à l'entier inférieur.</item>
     /// </list>
-    /// Conséquence assumée : quand le produit exact est un entier, le double peut tomber juste
-    /// en dessous. Avec les valeurs actuelles, c'est le cas de deux combinaisons (base 10, menace 1,
-    /// 4 joueurs, niveau 5 et 8 groupes, ou niveau 10 et 5 groupes) : 62 au lieu de 63.
+    /// Ici le calcul se fait en <c>decimal</c>, exact pour ces grandeurs. En Go : entiers mis à
+    /// l'échelle (coefficients en centièmes, produit sur 10^8) ou <c>big.Rat</c>. Un produit qui
+    /// tombe juste sur un entier donne cet entier (base 10, menace 1, niveau 5, 8 groupes,
+    /// 4 joueurs : 63, là où un calcul en double donnerait 62).
     /// </remarks>
     public static class SpawnBudget
     {
@@ -98,21 +95,19 @@ namespace Game.Core.Spawning
                 throw new ArgumentOutOfRangeException(nameof(playerCount), playerCount, "Il y a au moins un joueur.");
             }
 
-            double budget = baseBudget;
+            decimal budget = baseBudget;
             budget *= Factor(spawn.BudgetPerThreatLevel, threatLevel - 1);
             budget *= Factor(spawn.BudgetPerPlayerLevel, Math.Min(playerLevel, spawn.BudgetPlayerLevelCap));
             budget *= Factor(spawn.BudgetPerGroupInStreak, Math.Min(groupsDestroyedInStreak, spawn.BudgetGroupsInStreakCap));
             budget *= Factor(spawn.BudgetPerExtraPlayer, playerCount - 1);
-            return (int)Math.Floor(budget);
+            return (int)decimal.Floor(budget);
         }
 
-        private static double Factor(float coefficient, int count)
+        private static decimal Factor(float coefficient, int count)
         {
-            // La configuration expose des float. Le passage par decimal (7 chiffres significatifs)
-            // redonne le décimal écrit dans le JSON, donc le même double que le serveur.
-            double exact = (double)(decimal)coefficient;
-            double product = exact * count;
-            return 1.0 + product;
+            // La configuration expose des float. La conversion en decimal (7 chiffres significatifs)
+            // redonne exactement le décimal écrit dans le JSON.
+            return 1m + ((decimal)coefficient * count);
         }
     }
 }

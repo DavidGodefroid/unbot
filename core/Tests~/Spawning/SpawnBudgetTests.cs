@@ -27,7 +27,7 @@ namespace Game.Core.Tests.Spawning
         }
 
         /// <summary>
-        /// Table de vecteurs à reprendre telle quelle par le serveur Go :
+        /// Table de vecteurs à reprendre telle quelle par le serveur Go (arithmétique décimale exacte) :
         /// base, menace, niveau, groupes détruits dans la série, joueurs → budget.
         /// </summary>
         [Theory]
@@ -67,9 +67,13 @@ namespace Game.Core.Tests.Spawning
         [InlineData(3, 5, 20, 10, 1, 19)] // 19,2
         [InlineData(10, 5, 20, 10, 4, 179)] // 179,2 : maximum
         [InlineData(10, 5, 30, 12, 4, 179)]
-        // Produit exact entier (63), mais 62,99999999999999 en double : le budget vaut 62.
-        [InlineData(10, 1, 5, 8, 4, 62)]
-        [InlineData(10, 1, 10, 5, 4, 62)]
+        // Produit exact entier : 63 (un calcul en double donnerait 62,99999999999999, donc 62).
+        [InlineData(10, 1, 5, 8, 4, 63)]
+        [InlineData(10, 1, 10, 5, 4, 63)]
+        // Juste sous un entier, et juste dessus.
+        [InlineData(3, 1, 13, 0, 1, 4)] // 4,95
+        [InlineData(10, 2, 20, 10, 2, 73)] // 73,6
+        [InlineData(6, 4, 20, 5, 4, 73)] // 73,08
         public void Budget_vectors(int baseBudget, int threat, int level, int groups, int players, int expected)
         {
             Assert.Equal(expected, SpawnBudget.Compute(Spawn, baseBudget, threat, level, groups, players));

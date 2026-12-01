@@ -43,6 +43,8 @@ namespace Game.Core.Spawning
         }
 
         /// <summary>Rencontre générée localement : identifiant vide, jamais expirée, vague = groupes détruits + 1.</summary>
+        /// <remarks>En escouade, <paramref name="playerLevel"/> et <paramref name="unlockedWeapons"/> sont ceux
+        /// de l'hôte : c'est son niveau qui fixe le budget et les types de robots autorisés.</remarks>
         /// <param name="config">Réglages.</param>
         /// <param name="seed">Graine avec laquelle l'appelant a initialisé <paramref name="random"/>, inférieure à 2^63.</param>
         /// <param name="playableAreaSquareMeters">Surface jouable mesurée.</param>
