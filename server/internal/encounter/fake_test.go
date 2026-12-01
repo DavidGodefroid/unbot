@@ -27,34 +27,6 @@ const (
 
 var errBoom = errors.New("panne")
 
-// memoryStore garde les rencontres en mémoire, avec les mêmes règles que SQLStore.
-type memoryStore struct {
-	mu      sync.Mutex
-	records map[string]*Record
-	results map[string][]byte
-	flags   []flag
-	fail    map[string]error // par nom de méthode
-}
-
-func (m *memoryStore) Issue(_ context.Context, record Record, since time.Time, limit int) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.fail["Issue"]; err != nil {
-		return false, err
-	}
-	count := 0
-	for _, existing := range m.records {
-		if existing.UserID == record.UserID && existing.IssuedAt.After(since) {
-			count++
-		}
-	}
-	if count >= limit {
-		return false, nil
-	}
-	m.records[record.ID] = &record
-	return true, nil
-}
-
 // memoryProfiles garde un profil par joueur.
 type memoryProfiles struct {
 	mu       sync.Mutex
@@ -119,8 +91,11 @@ func (f *fakeCells) Threat(_ context.Context, cell string) (int, time.Time, erro
 func (f *fakeCells) RecordKills(_ context.Context, cell string, kills int, _ time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail != nil {
+		return f.fail
+	}
 	f.kills[cell] += kills
-	return f.fail
+	return nil
 }
 
 // fixture réunit un service et ses doublures. L'horloge avance à la main.
@@ -183,77 +158,21 @@ func code(out map[string]any) string {
 	return value
 }
 
-func (m *memoryStore) Get(_ context.Context, id string) (Record, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	record, found := m.records[id]
-	if !found || m.fail["Get"] != nil {
-		return Record{}, false, m.fail["Get"]
-	}
-	return *record, true, nil
-}
-
-func (m *memoryStore) Close(_ context.Context, id, status string) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	record := m.records[id]
-	if m.fail["Close"] != nil || record == nil || record.Status != StatusIssued {
-		return false, m.fail["Close"]
-	}
-	record.Status = status
-	return true, nil
-}
-
-func (m *memoryStore) Reopen(_ context.Context, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if record := m.records[id]; m.fail["Reopen"] == nil && record.Status == StatusCompleted && m.results[id] == nil {
-		record.Status = StatusIssued
-	}
-	return m.fail["Reopen"]
-}
-
-func (m *memoryStore) SetResult(_ context.Context, id string, result []byte) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.fail["SetResult"] == nil {
-		m.results[id] = result
-	}
-	return m.fail["SetResult"]
-}
-
-func (m *memoryStore) Flag(_ context.Context, userID, rule string, detail []byte, at, since time.Time) (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.fail["Flag"]; err != nil {
-		return 0, err
-	}
-	m.flags = append(m.flags, flag{userID, rule, string(detail), at})
-	failures := 0
-	for _, existing := range m.flags {
-		if existing.userID == userID && existing.at.After(since) {
-			failures++
-		}
-	}
-	return failures, nil
-}
-
-// flag est une ligne de plausibility_flags.
-type flag struct {
-	userID, rule, detail string
-	at                   time.Time
-}
-
-// fakeBoards note ce qui est écrit dans les classements.
+// fakeBoards note ce qui est écrit dans les classements. fail casse les écritures,
+// failRemove les retraits ; beforeSubmit est appelé juste avant chaque écriture.
 type fakeBoards struct {
-	mu      sync.Mutex
-	weekly  map[string]int64
-	best    map[string]int64
-	removed []string
-	fail    error
+	mu               sync.Mutex
+	weekly           map[string]int64
+	best             map[string]int64
+	removed          []string
+	fail, failRemove error
+	beforeSubmit     func()
 }
 
 func (f *fakeBoards) Submit(_ context.Context, userID string, weeklyPoints, bestStreak int64) error {
+	if f.beforeSubmit != nil {
+		f.beforeSubmit()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
@@ -267,10 +186,36 @@ func (f *fakeBoards) Submit(_ context.Context, userID string, weeklyPoints, best
 func (f *fakeBoards) Remove(_ context.Context, userID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failRemove != nil {
+		return f.failRemove
+	}
 	f.removed = append(f.removed, userID)
 	delete(f.weekly, userID)
 	delete(f.best, userID)
-	return f.fail
+	return nil
+}
+
+const smallRoom = `{"cell":"` + sampleCell + `","playable_area_m2":12,"device_tier":"A"}`
+
+// request demande une rencontre de petite surface et rend son identifiant et sa vague.
+func (f *fixture) request(t *testing.T, userID string) (id, wave string) {
+	t.Helper()
+	out, err := f.call(t, f.HandleRequestEncounter, userID, smallRoom)
+	if err != nil || code(out) != "" {
+		t.Fatalf("rpc_request_encounter : %v, %v", out, err)
+	}
+	return out["encounter_id"].(string), show(out["wave"])
+}
+
+// fight rend un résumé honnête de la rencontre, au pistolet seul : tous les robots, le
+// moins de balles possible (⌈vie ÷ 40⌉ chacun), tirées tous les tiers de seconde.
+func (f *fixture) fight(id string) string {
+	shots, kills := 0, []string{}
+	for _, robot := range f.store.records[id].Composition.Robots {
+		shots += (f.Balance.Robots.Robots[robot.Type].Health + 39) / 40
+		kills = append(kills, fmt.Sprintf(`{"robot_id":%d,"weapon":"PISTOL","weak_point":true,"at_ms":0}`, robot.RobotID))
+	}
+	return fmt.Sprintf(`{"encounter_id":%q,"duration_ms":%d,"shots_fired":%d,"kills":[%s]}`, id, (shots-1)*1000/3, shots, strings.Join(kills, ","))
 }
 
 // show écrit des valeurs séparées par des espaces, quel que soit leur type.

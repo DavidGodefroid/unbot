@@ -20,7 +20,7 @@ func (f *fixture) issue(userID string) string {
 	f.store.records[id] = &Record{
 		ID: id, UserID: userID, Cell: sampleCell, Seed: 1, Wave: 1, Status: StatusIssued,
 		IssuedAt: f.now, ExpiresAt: f.now.Add(time.Hour),
-		Composition: Composition{ThreatLevel: 3, Robots: []spawn.Robot{{RobotID: 1, Type: "SOLDIER"}, {RobotID: 2, Type: "SCOUT"}}, Pickups: []spawn.Pickup{}},
+		Composition: Composition{Robots: []spawn.Robot{{RobotID: 1, Type: "SOLDIER"}, {RobotID: 2, Type: "SCOUT"}}, Pickups: []spawn.Pickup{}},
 	}
 	return id
 }

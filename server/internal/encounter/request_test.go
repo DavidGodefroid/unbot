@@ -46,12 +46,13 @@ func TestRequestEncounterNominal(t *testing.T) {
 	}
 	if record.UserID != player || record.Cell != sampleCell || record.Wave != 3 || record.Status != StatusIssued ||
 		!record.IssuedAt.Equal(f.now) || record.ExpiresAt.Sub(record.IssuedAt) != time.Hour ||
-		record.Composition.ThreatLevel != 3 || len(record.Composition.Robots) != len(want.Robots) {
+		len(record.Composition.Robots) != len(want.Robots) {
 		t.Errorf("ligne enregistrée %+v", record)
 	}
-	// Ni surface ni niveau d'appareil dans ce qui est gardé.
+	// Ni surface ni niveau d'appareil dans ce qui est gardé, ni niveau de menace (point 9) :
+	// hachage public de (cellule, période), il permettrait de retrouver la cellule effacée.
 	stored, _ := json.Marshal(record.Composition)
-	if strings.Contains(string(stored), "34.5") || strings.Contains(string(stored), "tier") {
+	if strings.Contains(string(stored), "34.5") || strings.Contains(string(stored), "tier") || strings.Contains(string(stored), "threat") {
 		t.Errorf("composition enregistrée : %s", stored)
 	}
 }
@@ -65,7 +66,7 @@ func TestRequestEncounterWithoutCell(t *testing.T) {
 			t.Fatalf("%s : réponse %v, %v, cellules demandées %v", payload, out, err, f.cells.asked)
 		}
 		for _, record := range f.store.records {
-			if record.Cell != "" || record.Composition.ThreatLevel != 2 {
+			if record.Cell != "" {
 				t.Errorf("%s : ligne enregistrée %+v", payload, record)
 			}
 		}

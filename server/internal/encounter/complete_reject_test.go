@@ -77,8 +77,9 @@ func TestThreeFailuresIn24HoursExcludeFromLeaderboards(t *testing.T) {
 		t.Fatalf("après trois échecs en 24 h : profil %+v, retraits %v, avertissements %q", f.profiles.profiles[player], f.boards.removed, f.warnings)
 	}
 	// Pas de bannissement : l'exclu joue et progresse, mais n'écrit plus dans les classements.
+	// Les rejets ont terminé sa série : la rencontre rapporte 38 points, comme la première.
 	out := f.complete(t, player, summaryJSON(f.issue(player), ""))
-	if code(out) != "" || f.profiles.profiles[player].XP != 38+12+33 || len(f.boards.weekly) != 0 || len(f.boards.best) != 0 {
+	if code(out) != "" || f.profiles.profiles[player].XP != 38+38 || len(f.boards.weekly) != 0 || len(f.boards.best) != 0 {
 		t.Errorf("rencontre honnête d'un exclu : %v, classements %v", out, f.boards.weekly)
 	}
 	// Un quatrième échec ne répète ni l'exclusion ni le retrait.
@@ -124,76 +125,56 @@ func TestConcurrentCompletionsCreditOnce(t *testing.T) {
 	}
 }
 
-// racingStore simule un autre appel qui ferme la rencontre juste avant celui-ci.
+// racingStore simule un autre appel qui ferme la rencontre juste avant le rejet de celui-ci.
 type racingStore struct {
 	*memoryStore
 	status string
 }
 
-func (r racingStore) Close(_ context.Context, id, _ string) (bool, error) {
-	r.records[id].Status = r.status
-	return false, nil
+func (r racingStore) Reject(context.Context, Ref, string, []byte, time.Time, time.Time) (bool, int, error) {
+	for _, record := range r.records {
+		record.Status = r.status
+	}
+	return false, 0, nil
 }
 
-func TestCompleteEncounterLostRaceAndFailures(t *testing.T) {
+func TestRejectionLostRaceAndFailures(t *testing.T) {
 	for status, want := range map[string]string{StatusCompleted: "ALREADY_COMPLETED", StatusRejected: "ALREADY_COMPLETED", StatusExpired: "EXPIRED"} {
-		for _, payload := range []func(string) string{forged, func(id string) string { return summaryJSON(id, "") }} {
-			f := newFixture(t)
-			f.Store = racingStore{f.store, status}
-			if out := f.complete(t, player, payload(f.issue(player))); code(out) != want || len(f.store.flags) != 0 || len(f.profiles.profiles[player].UnlockedWeapons) != 0 {
-				t.Errorf("devancé par un appel qui laisse %q : %v, attendu %s sans effet", status, out, want)
-			}
+		f := newFixture(t)
+		f.Store = racingStore{f.store, status}
+		if out := f.complete(t, player, forged(f.issue(player))); code(out) != want || len(f.store.flags) != 0 || len(f.profiles.profiles[player].Settled) != 0 {
+			t.Errorf("devancé par un appel qui laisse %q : %v, attendu %s sans effet", status, out, want)
 		}
 	}
-	// Pannes du stockage : panne interne (le signalement ne sert qu'aux résumés falsifiés).
-	for _, method := range []string{"Get", "Close", "Flag"} {
-		for _, payload := range []func(string) string{forged, func(id string) string { return summaryJSON(id, "") }} {
-			f := newFixture(t)
-			id := f.issue(player)
-			f.store.fail[method] = errBoom
-			f.now = f.now.Add(2 * time.Second)
-			_, err := f.call(t, f.HandleCompleteEncounter, player, payload(id))
-			flagOnHonest := method == "Flag" && f.store.records[id].Status == StatusCompleted
-			if (err == nil) != flagOnHonest || len(f.boards.removed) != 0 {
-				t.Errorf("panne de %s : erreur %v, état %s", method, err, f.store.records[id].Status)
-			}
+	// Pannes du stockage : panne interne, et rien n'est écrit à moitié.
+	for _, method := range []string{"Get", "Reject"} {
+		f := newFixture(t)
+		id := f.issue(player)
+		f.store.fail[method] = errBoom
+		f.now = f.now.Add(2 * time.Second)
+		if _, err := f.call(t, f.HandleCompleteEncounter, player, forged(id)); err == nil || f.store.records[id].Status != StatusIssued || len(f.store.flags) != 0 {
+			t.Errorf("panne de %s : erreur %v, état %s, signalements %v", method, err, f.store.records[id].Status, f.store.flags)
 		}
 	}
-	// Profil en panne après la fermeture : la rencontre est rouverte, puis rejouée avec succès.
 	f := newFixture(t)
-	id := f.issue(player)
-	f.now = f.now.Add(2 * time.Second)
-	f.profiles.failUpdate = errBoom
-	if _, err := f.call(t, f.HandleCompleteEncounter, player, summaryJSON(id, "")); err == nil || f.store.records[id].Status != StatusIssued {
-		t.Fatalf("profil en panne : erreur %v, état %s ; attendu une rencontre rouverte", err, f.store.records[id].Status)
-	}
-	f.store.fail["Reopen"] = errBoom
-	if _, err := f.call(t, f.HandleCompleteEncounter, player, summaryJSON(id, "")); err == nil || len(f.warnings) != 1 || !strings.Contains(f.warnings[0], "réouverture impossible") {
-		t.Errorf("réouverture en panne : erreur %v, avertissements %q", err, f.warnings)
-	}
 	f.profiles.fail = errBoom
-	if _, err := f.call(t, f.HandleCompleteEncounter, player, summaryJSON(f.issue(player), "")); err == nil {
+	if _, err := f.call(t, f.HandleCompleteEncounter, player, forged(f.issue(player))); err == nil {
 		t.Error("lecture du profil en panne : attendu une panne interne")
 	}
-	// Écritures dérivées en panne : le crédit tient, chaque échec est journalisé.
-	f = newFixture(t)
-	f.store.fail["SetResult"], f.boards.fail, f.cells.fail = errBoom, errBoom, errBoom
-	if out := f.complete(t, player, summaryJSON(f.issue(player), "")); code(out) != "" || f.profiles.profiles[player].XP != 38 || len(f.warnings) != 3 {
-		t.Errorf("écritures dérivées en panne : %v, avertissements %q", out, f.warnings)
-	}
-	// Exclusion en panne : le rejet tient, l'exclusion est retentée à l'échec suivant.
+	// Profil en panne au troisième échec : le rejet et son signalement tiennent, l'appel
+	// rend une panne interne, et la tâche de rétention refait l'exclusion.
 	f = newFixture(t)
 	for range 2 {
 		f.complete(t, player, forged(f.issue(player)))
 	}
-	id = f.issue(player)
+	id := f.issue(player)
 	f.now = f.now.Add(2 * time.Second)
 	f.profiles.failUpdate = errBoom
-	if _, err := f.call(t, f.HandleCompleteEncounter, player, forged(id)); err == nil || f.store.records[id].Status != StatusRejected {
-		t.Errorf("exclusion en panne : erreur %v, état %s", err, f.store.records[id].Status)
+	if _, err := f.call(t, f.HandleCompleteEncounter, player, forged(id)); err == nil || f.store.records[id].Status != StatusRejected || len(f.store.flags) != 3 {
+		t.Fatalf("exclusion en panne : erreur %v, état %s, signalements %d", err, f.store.records[id].Status, len(f.store.flags))
 	}
-	f.profiles.failUpdate, f.boards.fail = nil, errBoom
-	if out := f.complete(t, player, forged(f.issue(player))); code(out) != "IMPLAUSIBLE" || !f.profiles.profiles[player].ExcludedFromLeaderboards || len(f.warnings) != 2 {
-		t.Errorf("exclusion retentée : %v, profil %+v, avertissements %q", out, f.profiles.profiles[player], f.warnings)
+	f.profiles.failUpdate = nil
+	if _, _, err := f.Sweep(context.Background()); err != nil || !f.profiles.profiles[player].ExcludedFromLeaderboards || len(f.boards.removed) != 1 {
+		t.Errorf("exclusion refaite par la tâche de rétention : %v, profil %+v, retraits %v", err, f.profiles.profiles[player], f.boards.removed)
 	}
 }

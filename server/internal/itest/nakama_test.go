@@ -63,7 +63,9 @@ func run(m *testing.M) int {
 	}
 	// Rencontres posées avant le démarrage, pour la tâche de rétention lancée au chargement :
 	// 25 h (expirée, cellule effacée), 2 h (expirée, cellule gardée), 30 min (intacte).
-	if _, err := pg.SQL(`INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at)
+	// Leur joueur existe : une rencontre échue se règle d'abord dans son profil.
+	if _, err := pg.SQL(`INSERT INTO users (id, username) VALUES ('00000000-0000-4000-8000-0000000000aa', 'retention');
+		INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at)
 		SELECT ('00000000-0000-4000-8000-00000000000' || n)::uuid, '00000000-0000-4000-8000-0000000000aa', '` + sampleCell + `',
 			1, 1, '{}', now() - age, now() - age + interval '1 hour'
 		FROM (VALUES (1, interval '25 hours'), (2, interval '2 hours'), (3, interval '30 minutes')) AS v(n, age)`); err != nil {

@@ -78,6 +78,13 @@ type Issued struct {
 }
 
 // HandleRequestEncounter est le handler de rpc_request_encounter.
+//
+// Un joueur n'a qu'une rencontre en cours : en demander une nouvelle abandonne la
+// précédente si elle n'a pas été complétée, ce qui termine sa série (score, robots,
+// groupes détruits, armes prêtées), et la nouvelle repart en « wave » 1. La fermeture des
+// anciennes et l'enregistrement de la nouvelle forment une transaction (Store.Issue) ; la
+// série est ensuite remise à zéro dans le profil. Un arrêt du serveur entre les deux
+// laisse la série en place : la demande suivante ne le rattrape pas.
 func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, payload []byte) (any, error) {
 	var input requestInput
 	if err := rpc.Decode(payload, &input); err != nil {
@@ -94,6 +101,9 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 	if input.DeviceTier != "A" && input.DeviceTier != "B" && input.DeviceTier != "C" {
 		return nil, rpc.Errorf(rpc.InvalidArgument, "device_tier doit valoir A, B ou C")
 	}
+	// L'entrée est valide : la suite ne dépend plus de la connexion du client.
+	ctx, cancel := detach(ctx)
+	defer cancel()
 	// Sans cellule (localisation refusée) : menace par défaut, aucune cellule enregistrée.
 	threatLevel := s.Balance.Spawn.Threat.DefaultWithoutLocation
 	if input.Cell != "" {
@@ -107,13 +117,7 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 	if err != nil {
 		return nil, err
 	}
-	level := s.Table.Level(stored.XP)
-	groups := stored.Streak.Groups
 	seed, err := newSeed(s.Entropy)
-	if err != nil {
-		return nil, err
-	}
-	group, err := spawn.Generate(s.Balance, seed, area, threatLevel, level, groups, soloPlayers, s.Table.UnlockedWeapons(level))
 	if err != nil {
 		return nil, err
 	}
@@ -123,21 +127,54 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 	}
 	now := s.Now().UTC().Truncate(time.Microsecond) // précision de TIMESTAMPTZ
 	limits := s.Balance.Progression.Plausibility
-	record := Record{
-		ID: id, UserID: userID, Cell: input.Cell, Seed: seed, Wave: groups + 1,
-		Composition: Composition{ThreatLevel: threatLevel, Robots: group.Robots, Pickups: group.Pickups},
-		IssuedAt:    now, ExpiresAt: now.Add(time.Duration(limits.EncounterTTLMinutes) * time.Minute),
-		Status: StatusIssued,
+	level := s.Table.Level(stored.XP)
+	// Rencontres créditées dans le profil dont la fermeture est restée en suspens : elles
+	// ne sont pas abandonnées, Issue finit de les fermer.
+	credited := map[string][]byte{}
+	for _, settlement := range stored.Settled {
+		if len(settlement.Result) > 0 {
+			credited[settlement.EncounterID] = settlement.Result
+		}
 	}
-	issued, err := s.Store.Issue(ctx, record, now.Add(-requestWindow), limits.MaxRequestsPerHour)
+	var record Record
+	// Une rencontre délivrée qui n'est pas complétée termine la série, comme une mort :
+	// si Issue en abandonne une, la nouvelle repart du premier groupe.
+	build := func(abandoned bool) (Record, error) {
+		groups := stored.Streak.Groups
+		if abandoned {
+			groups = 0
+		}
+		group, err := spawn.Generate(s.Balance, seed, area, threatLevel, level, groups, soloPlayers, s.Table.UnlockedWeapons(level))
+		record = Record{
+			ID: id, UserID: userID, Cell: input.Cell, Seed: seed, Wave: groups + 1,
+			Composition: Composition{Robots: group.Robots, Pickups: group.Pickups},
+			IssuedAt:    now, ExpiresAt: now.Add(time.Duration(limits.EncounterTTLMinutes) * time.Minute),
+			Status: StatusIssued,
+		}
+		return record, err
+	}
+	issued, abandoned, err := s.Store.Issue(ctx, userID, now.Add(-requestWindow), limits.MaxRequestsPerHour, credited, build)
 	if err != nil {
 		return nil, fmt.Errorf("encounter: enregistrement : %w", err)
 	}
 	if !issued {
 		return nil, rpc.Errorf(rpc.RateLimited, "plus de %d demandes de rencontre dans l'heure", limits.MaxRequestsPerHour)
 	}
+	if len(abandoned) > 0 {
+		// La série retombe dans le profil. Si un crédit a croisé l'abandon, c'est lui qui
+		// vaut : la rencontre est rendue à l'état « completed ».
+		late, err := s.forfeit(ctx, userID, abandoned, false)
+		if err != nil {
+			return nil, err
+		}
+		for lateID, result := range late {
+			if _, err := s.Store.Close(ctx, lateID, StatusCompleted, result); err != nil {
+				s.Warn("rencontre %s créditée puis abandonnée, fermeture en attente : %v", lateID, err)
+			}
+		}
+	}
 	return Issued{
 		EncounterID: id, Seed: seed, ThreatLevel: threatLevel, Wave: record.Wave,
-		Robots: group.Robots, Pickups: group.Pickups, ExpiresAt: record.ExpiresAt.Format(time.RFC3339),
+		Robots: record.Composition.Robots, Pickups: record.Composition.Pickups, ExpiresAt: record.ExpiresAt.Format(time.RFC3339),
 	}, nil
 }

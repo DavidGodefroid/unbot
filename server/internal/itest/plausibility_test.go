@@ -104,20 +104,32 @@ func TestCompletionByAnotherPlayerOrAfterAnHour(t *testing.T) {
 		sqlExec(t, `UPDATE encounters SET issued_at = now() - interval '`+minutes+` minutes',
 			expires_at = now() - interval '`+minutes+` minutes' + interval '1 hour' WHERE id = '`+id+`'`)
 	}
-	onTime, late, swept := request(t, owner, ""), request(t, owner, ""), request(t, owner, "")
+	// Une rencontre à la fois : chacune est demandée après la fin de la précédente.
+	onTime := request(t, owner, "")
 	age(onTime.id, "59")
-	age(late.id, "61")
-	age(swept.id, "61")
-	sqlExec(t, `UPDATE encounters SET status = 'expired' WHERE id = '`+swept.id+`'`)
 	onTimeSummary, _ := honest(onTime, len(e.robots))
 	if out := complete(t, owner, onTimeSummary); errorCode(out) != "" {
 		t.Errorf("complétion à 59 minutes : %v", out)
 	}
-	for _, expired := range []issued{late, swept} {
-		lateSummary, _ := honest(expired, 0)
-		if code := errorCode(complete(t, owner, lateSummary)); code != "EXPIRED" {
-			t.Errorf("complétion après une heure : code %q, attendu EXPIRED", code)
-		}
+	late := request(t, owner, "")
+	age(late.id, "61")
+	lateSummary, _ := honest(late, 0)
+	if code := errorCode(complete(t, owner, lateSummary)); code != "EXPIRED" {
+		t.Errorf("complétion après une heure : code %q, attendu EXPIRED", code)
+	}
+	// La tâche de rétention est passée, ou une nouvelle rencontre a été demandée : pareil.
+	swept := request(t, owner, "")
+	if status := sqlExec(t, `SELECT status FROM encounters WHERE id = '`+late.id+`'`); status != "expired" {
+		t.Errorf("rencontre échue après la demande suivante : %s", status)
+	}
+	if code := errorCode(complete(t, owner, lateSummary)); code != "EXPIRED" {
+		t.Errorf("complétion d'une rencontre abandonnée : code %q, attendu EXPIRED", code)
+	}
+	age(swept.id, "61")
+	sqlExec(t, `UPDATE encounters SET status = 'expired' WHERE id = '`+swept.id+`'`)
+	sweptSummary, _ := honest(swept, 0)
+	if code := errorCode(complete(t, owner, sweptSummary)); code != "EXPIRED" {
+		t.Errorf("complétion d'une rencontre expirée par la tâche : code %q, attendu EXPIRED", code)
 	}
 	if flags := sqlExec(t, `SELECT count(*) FROM plausibility_flags WHERE user_id IN ('`+owner.UserID+`', '`+thief.UserID+`')`); flags != "0" {
 		t.Errorf("%s signalement(s) pour des refus qui ne sont pas des contrôles de vraisemblance", flags)

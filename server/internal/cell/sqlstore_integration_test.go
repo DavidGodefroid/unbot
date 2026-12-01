@@ -38,7 +38,7 @@ func run(m *testing.M) int {
 	}
 	defer pg.Stop()
 	// Deux fois : la seconde passe ne doit rien rejouer.
-	for _, want := range []string{"2 appliquée(s), 0 déjà en place", "0 appliquée(s), 2 déjà en place"} {
+	for _, want := range []string{"3 appliquée(s), 0 déjà en place", "0 appliquée(s), 3 déjà en place"} {
 		out, err := pg.ApplyMigrations()
 		if err != nil || !strings.Contains(out, want) {
 			fmt.Fprintf(os.Stderr, "migrations : %q, %v ; attendu %q\n", out, err, want)

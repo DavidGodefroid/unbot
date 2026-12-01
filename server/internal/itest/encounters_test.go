@@ -164,7 +164,8 @@ func TestRequestEncounterEndToEnd(t *testing.T) {
 	row := sqlExec(t, `SELECT user_id, cell, seed, wave, status, (expires_at - issued_at)::text, composition->>'threat_level',
 		jsonb_array_length(composition->'robots'), (now() - issued_at < interval '1 minute')::text, result IS NULL
 		FROM encounters WHERE id = '`+out.EncounterID+`'`)
-	wantRow := fmt.Sprintf("%s|%s|%d|1|issued|01:00:00|%d|%d|true|t", session.UserID, cell, out.Seed, wantThreat, len(out.Robots))
+	// Point 9 : le niveau de menace n'est pas gardé dans la composition (colonne vide).
+	wantRow := fmt.Sprintf("%s|%s|%d|1|issued|01:00:00||%d|true|t", session.UserID, cell, out.Seed, len(out.Robots))
 	if row != wantRow {
 		t.Errorf("ligne encounters : %q\nattendu            %q", row, wantRow)
 	}
