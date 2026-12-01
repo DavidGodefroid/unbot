@@ -46,7 +46,29 @@ La caméra créée par `ArRig.Create()` porte un `AROcclusionManager` : il deman
 | `Assets/Game/AR/OccupancyGridRunner.cs` | `Tick()` par image : lecture sur le thread principal, intégration dans un `Task`, publication de l'instantané | Écrit sans éditeur, non compilé. Possédé par `ArWorld`, qui appelle `Tick()` à chaque image et `Dispose()` à sa destruction. |
 | `Assets/Game/AR/DeviceTierDetector.cs` | Interroge les sous-systèmes pour `DeviceTierRules` | Écrit sans éditeur, non compilé. |
 
-Les tests de `Assets/Game/AR/Tests/EditMode/Occupancy/`, `Tiers/`, `World/` et `Tracking/` n'utilisent que NUnit et `System.Numerics` : ils tournent dans le Test Runner de Unity et sous `dotnet test`, à partir du projet `tools/ar-pure-tests/` qui lie ces fichiers (`tools/check.sh ar`). Tant que ce projet ne liste pas `World/` et `Tracking/`, leurs tests se lancent avec le même projet complété de ces deux dossiers.
+Les tests de `Assets/Game/AR/Tests/EditMode/Occupancy/`, `Tiers/`, `World/` et `Tracking/` n'utilisent que NUnit et `System.Numerics` : ils tournent dans le Test Runner de Unity et sous `dotnet test`, à partir du projet `tools/ar-pure-tests/` qui lie ces fichiers (`tools/check.sh ar`). Ce projet doit lister les quatre dossiers : s'il ne lie encore que `Occupancy/` et `Tiers/`, les tests de `World/` et `Tracking/` se lancent avec le même projet complété de ces deux dossiers.
+
+#### Règle d'intégration
+
+L'annexe E ajoute 1 au voxel touché par chaque mesure et retire 1 à chaque voxel traversé par son rayon. Lue à la lettre, cette règle vide les murs vus en incidence rasante : un voxel dont le mur n'occupe que quelques centimètres est traversé, dans sa partie libre, par tous les rayons qui touchent le mur plus loin. Dans le couloir de test décalé, 58 % des rayons tirés vers le mur de gauche le traversaient. `OccupancySettings.Rule` choisit entre trois règles :
+
+| Règle | Ce qu'elle fait | Mur de gauche du couloir décalé traversé |
+|---|---|---|
+| `Literal` | Annexe E à la lettre. | 57,9 % des rayons |
+| `HitProtects` | Un voxel qui reçoit une mesure dans l'image n'est pas vidé par les rayons de cette image. | 17,1 % |
+| `SurfaceAware` (défaut) | `HitProtects`, plus deux corrections tirées de l'orientation de la surface, estimée sur les mesures voisines : la marge d'arrêt de 15 cm est comptée depuis le plan de la surface touchée, et la mesure est enfoncée de 2 cm (`HitInset`) dans cette surface avant de choisir son voxel. | 0,06 % (1 rayon sur 1 700) |
+
+Pourquoi les deux corrections. La marge comptée depuis le plan arrête un rayon rasant bien avant sa mesure (à 15 cm divisé par le cosinus de l'incidence) : il ne vide plus les voxels du mur qu'il longe, même ceux qu'aucune mesure de l'image ne touche. De face, rien ne change. Sans l'enfoncement, cette protection épaissirait d'un voxel toute face posée sur une limite de voxel (le couloir aligné tombait à 64 % de sa surface jouable, sans aucun point d'apparition) ; avec lui, la mesure tombe dans le voxel du mur et non dans le voxel libre devant.
+
+Ce que la règle ne change pas, mesuré sur cinq phases de départ : un passant qui approche de face coupe la ligne 82,6 % des images à 15 Hz (82,1 % à la lettre), 98,5 % à 30 Hz, 99,4 % à 60 Hz ; une fois parti, la ligne se dégage en 2, 3 et 6 images. Un passant latéral coupe la ligne 27 images sur 27 quand il est dessus (26 à la lettre) et la laisse coupée à tort 4,3 % du reste du temps à 15 Hz (3,2 % à la lettre) : son bord arrière tient une image de plus. Le temps d'intégration ne bouge pas (2,3 à 3,2 ms selon les passes pour les trois règles, mur à 7,5 m plus sol, serveur x86).
+
+Limites connues de la règle par défaut :
+
+- **Bruit plus grand que l'enfoncement.** Avec un bruit de ± 1 cm, le couloir aligné garde 98,8 % de sa surface jouable et ses 21 points d'apparition. Avec ± 2 cm, les faces proches d'une limite de voxel s'épaississent d'un voxel : 75 % de la surface et plus aucun point d'apparition à 50 cm des murs (90 % et 20 points à la lettre, qui érode ces voxels mais troue les murs). `HitInset` est à régler au-dessus du bruit mesuré sur appareil.
+- **Orientation estimée sur deux voisins.** Les voisins sont pris à 5 cm au moins du point. Un bruit de profondeur de plusieurs centimètres entre échantillons voisins fausse l'orientation : la marge d'arrêt s'allonge au hasard et la grille se vide moins vite au loin. Non mesuré : les essais ne dépassent pas ± 2 cm.
+- **Mur vu de très loin en biais.** Au-delà de 65° d'incidence à 4 m, une caméra immobile ne mesure qu'un voxel sur deux le long du mur : il est plein à 56 % (40 % à la lettre). Les voxels mesurés ne sont plus vidés ; les autres se remplissent quand la caméra bouge.
+- **Passant lointain à 15 Hz.** Au-delà de 4 m environ, un voxel reçoit moins de trois mesures par image : un passant qui approche ne coupe la ligne qu'une fois plus près (72 % des images dans la pire phase). Vrai pour les trois règles.
+- **Obstacle retiré.** Une caisse retirée est vidée en 2 images à 3 m et en 6 à 8 images à 5 m, à la lettre comme avec la règle par défaut.
 
 La grille est dans le repère de la session AR. Le décalage vers le repère du jeu (y = 0 au sol détecté) et l'implémentation de `IWorldGeometry` sont décrits dans [Monde réel](#monde-réel--sol-navigation-requêtes).
 
@@ -71,7 +93,8 @@ Aucune n'a été observée. Les valeurs réglables sont dans `DepthSourceSetting
 - **Lumière.** `averageBrightness` sous 0,12 rend la lumière insuffisante, au-dessus de 0,18 suffisante ; sans estimation, suffisante. Seuils posés sans mesure. ARKit donne des lumens, qu'AR Foundation convertit.
 - **Vitesse.** Moyenne sur 0,25 s, remise à zéro après un trou de 0,5 s ou un saut de plus de 15 m/s (relocalisation).
 - **Sol sans plan.** Le repli sur les voxels n'a été essayé que sur des scans synthétiques.
-- **Temps d'intégration.** Budget de la spec : 4 ms hors du thread principal. Mesuré sur un serveur x86, pas sur téléphone ; le pire cas mesuré (mur à 7,5 m) est déjà autour de 4 ms. La spec prévoit un job Burst : à faire si la mesure sur appareil dépasse le budget.
+- **Temps d'intégration.** Budget de la spec : 4 ms hors du thread principal. Mesuré sur un serveur x86, pas sur téléphone ; le pire cas mesuré (mur à 7,5 m) est déjà entre 2,3 et 3,2 ms au mieux, autour de 4 ms en médiane. La spec prévoit un job Burst : à faire si la mesure sur appareil dépasse le budget.
+- **Bruit de profondeur.** La [règle d'intégration](#règle-dintégration) par défaut suppose un bruit sous 2 cm entre échantillons voisins. À mesurer sur un mur plan, de face et en biais, sur un appareil de niveau A et un de niveau B ; puis à constater : un mur longé dans un couloir reste plein, et le couloir reste praticable sur toute sa largeur.
 
 ### Monde réel : sol, navigation, requêtes
 
@@ -96,23 +119,24 @@ Règles appliquées, toutes réglables dans `WorldSettings` :
 
 #### Écarts mesurés avec FakeWorldGeometry
 
-Les tests `Conformance*` scannent les trois pièces de `Game.Core` par des images de profondeur synthétiques, puis comparent les réponses. Chaque pièce est testée telle quelle (« alignée » : toutes ses faces tombent sur des limites de voxel, le pire cas d'une grille) et décalée de 3 et 7 cm, avec le sol de la session à -1,33 m. Valeurs mesurées hors Unity, alignée puis décalée :
+Les tests `Conformance*` scannent les trois pièces de `Game.Core` par des images de profondeur synthétiques, puis comparent les réponses. Chaque pièce est testée telle quelle (« alignée » : toutes ses faces tombent sur des limites de voxel, le pire cas d'une grille) et décalée de 3 et 7 cm, avec le sol de la session à -1,33 m. Valeurs mesurées hors Unity avec la règle d'intégration par défaut, alignée puis décalée :
 
 | Mesure | Salon | Couloir | Rue |
 |---|---|---|---|
-| Cases praticables en accord | 88,9 % / 97,9 % | 94,5 % / 98,0 % | 98,3 % / 98,9 % |
-| Surface jouable, AR / référence | 0,85 / 1,04 | 0,90 / 1,05 | 0,98 / 1,01 |
-| Rayons de même issue (touché ou manqué) | 99,9 % / 99,3 % | 99,9 % / 76,7 % | 98,3 % / 98,7 % |
+| Cases praticables en accord | 99,3 % / 98,8 % | 100 % / 100 % | 99,8 % / 100 % |
+| Surface jouable, AR / référence | 1,01 / 1,02 | 1,00 / 1,00 | 1,00 / 1,00 |
+| Rayons de même issue (touché ou manqué) | 100 % / 99,6 % | 100 % / 99,8 % | 99,1 % / 98,9 % |
 | Impacts à moins d'un voxel d'une vraie surface | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
-| Lignes de vue en accord | 97,0 % / 96,0 % | 98,2 % / 96,6 % | 97,3 % / 97,8 % |
-| Lignes dégagées à tort | 0,05 % / 0,45 % | 0 % / 0 % | 0,10 % / 0,15 % |
-| Points d'apparition valides selon la référence | 29 sur 29 / 43 sur 44 | 20 sur 20 / 22 sur 24 | 256 sur 256 / 256 sur 256 |
+| Lignes de vue en accord | 98,8 % / 95,5 % | 100 % / 95,1 % | 99,0 % / 97,9 % |
+| Lignes dégagées à tort | 0,05 % / 0,25 % | 0 % / 0 % | 0,10 % / 0,05 % |
+| Points d'apparition valides selon la référence | 48 sur 49 / 37 sur 38 | 21 sur 21 / 20 sur 20 | 256 sur 256 / 256 sur 256 |
 
-Trois causes expliquent les écarts :
+Avec la lecture littérale de l'annexe E (`IntegrationRule.Literal`), les mêmes mesures donnaient 76,7 % de rayons de même issue dans le couloir décalé, 0,45 % de lignes dégagées à tort dans le salon décalé, et une surface jouable de 0,85 et 0,90 fois la référence dans le salon et le couloir alignés.
 
-1. **Face posée sur une limite de voxel** (pose alignée). Le bruit d'arrondi remplit aussi le voxel voisin : la case au contact d'un obstacle est bloquée. D'où la surface jouable plus petite dans le salon et le couloir alignés. Aucune case praticable n'est perdue ailleurs qu'au contact d'un obstacle.
-2. **Obstacle qui mord de moins d'un voxel, vu en incidence rasante** (limite de l'annexe E, ADR 0003, point 11). Dans le couloir décalé, le mur de gauche n'occupe que 3 cm de ses voxels : les vues le long du couloir le vident par endroits et 23 % des rayons le traversent. La navigation y résiste, parce qu'un seul voxel plein sur la hauteur de la tranche bloque la case ; les rayons et les lignes de vue, non.
-3. **Intérieur jamais vu.** Les cases à l'intérieur d'un meuble plus haut que le regard (la bibliothèque) restent « libres » quand un plan couvre leur emprise, mais hors de la zone du joueur : ni surface jouable, ni apparition, ni couverture. Le scan de test lève le téléphone à 2 m pour voir le toit des voitures.
+Deux causes expliquent les écarts qui restent :
+
+1. **Voxel plein qui dépasse de la face réelle.** Un voxel est plein dès qu'une surface y est mesurée : en pose décalée, il dépasse de la face jusqu'à 7 cm. Les lignes de vue qui frôlent un mur ou un meuble de plus près sont coupées alors que la référence les laisse passer. Presque tout le désaccord des lignes de vue est de ce côté, sûr pour la couverture : dans le salon décalé, 4,25 % de lignes coupées à tort pour 0,25 % de lignes dégagées à tort.
+2. **Face jamais vue ou trop peu mesurée.** L'arrière de la bibliothèque n'est vu d'aucune position du scan : ses cases du fond restent « libres », le coin derrière elle les relie à la zone du joueur (5 cases, d'où la surface à 1,01), un point d'apparition est accepté à 30 cm de cette face, et quatre des cinq lignes dégagées à tort du salon décalé passent par elle. Dans la rue, les lignes dégagées à tort passent par le flanc d'une voiture côté bord de la chaussée, jamais vu, ou par son dessus vu de loin. Le scan de test lève le téléphone à 2 m pour voir le toit des voitures.
 
 Autres écarts connus avec `FakeWorldGeometry` : le sol mesuré est fait de voxels pleins, donc `IsOccupied` est vrai dans les 10 cm au-dessus du sol et une ligne qui rase le sol peut être coupée ; `Raycast` remplace un impact sur un voxel du sol par le point exact à y = 0.
 
