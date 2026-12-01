@@ -135,6 +135,9 @@ func (c *Config) validateGame() []error {
 	for _, name := range append(slices.Clone(c.Spawn.GuaranteedTypes), crate.GuardType) {
 		check(slices.Contains(RobotTypes, name), "type de robot inconnu dans guaranteed_types ou guard_type : %q", name)
 	}
+	for name := range crate.LoanAmmo {
+		check(slices.Contains(WeaponIDs, name), "pickups.json : weapon_crate.loan_ammo : arme inconnue %q", name)
+	}
 	check(crate.ChancePerGroup >= 0 && crate.ChancePerGroup <= 1 && crate.MinGuards >= 0,
 		"pickups.json : weapon_crate doit vérifier 0 <= chance_per_group <= 1 et min_guards >= 0")
 	multiplier, ok := c.Weapons.WeakPointMultiplier.Rat()

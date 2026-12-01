@@ -57,6 +57,7 @@ func TestLoadGameErrors(t *testing.T) {
 		{"robot sans vie", "robots.json", `"health": 250`, `"health": 0`, "robots.BRUTE"},
 		{"robot absent", "robots.json", `"MARKSMAN": {`, `"SNIPER": {`, "robots.MARKSMAN"},
 		{"garde inconnu", "pickups.json", `"guard_type": "SOLDIER"`, `"guard_type": "TANK"`, `"TANK"`},
+		{"arme prêtée inconnue", "pickups.json", `"SNIPER_RIFLE": 10`, `"BAZOOKA": 10`, `"BAZOOKA"`},
 		{"chance hors bornes", "pickups.json", `"chance_per_group": 0.1`, `"chance_per_group": 1.5`, "chance_per_group"},
 		{"point faible absent", "weapons.json", `"weak_point_multiplier": 2.0`, `"z": 2.0`, "weak_point_multiplier"},
 		{"arme sans cadence", "weapons.json", `"fire_rate_per_s": 9.0`, `"fire_rate_per_s": 0`, "weapons.ASSAULT_RIFLE"},
