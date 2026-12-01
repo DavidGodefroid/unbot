@@ -83,7 +83,7 @@ namespace Game.AR.Occupancy
 
         /// <summary>Règle d'intégration. <see cref="IntegrationRule.Literal"/> rend la lecture
         /// littérale de l'annexe E.</summary>
-        public IntegrationRule Rule { get; set; } = IntegrationRule.Literal;
+        public IntegrationRule Rule { get; set; } = IntegrationRule.SurfaceAware;
 
         /// <summary>Règle <see cref="IntegrationRule.SurfaceAware"/> : profondeur dont la mesure
         /// est enfoncée dans la surface, le long de sa normale, en mètres. La matière est

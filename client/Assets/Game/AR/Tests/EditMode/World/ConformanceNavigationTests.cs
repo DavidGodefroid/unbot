@@ -11,11 +11,12 @@ namespace Game.AR.Tests
     /// Conformité croisée, sol et navigation : les trois pièces de <c>Game.Core</c> sont
     /// scannées par des images de profondeur synthétiques, puis <see cref="ArWorldGeometry"/>
     /// est comparé à <see cref="FakeWorldGeometry"/>. Les seuils sont fixés un peu sous les
-    /// valeurs mesurées, rappelées à côté de chaque cas. Les écarts ont trois causes :
-    /// une face posée sur une limite de voxel remplit aussi le voxel d'à côté (pose alignée :
-    /// la case voisine d'un obstacle est bloquée) ; un obstacle qui mord de moins d'un voxel
-    /// sur une case peut être vidé par les rayons qui le frôlent (limite de l'annexe E relevée
-    /// au lot de la grille) ; l'intérieur d'un obstacle plus haut que le regard n'est jamais vu.
+    /// valeurs mesurées, rappelées à côté de chaque cas. Il reste une cause d'écart :
+    /// l'intérieur et l'arrière d'un obstacle plus haut que le regard ne sont jamais vus. Les
+    /// deux autres ont disparu avec la règle d'intégration par défaut
+    /// (<c>IntegrationRule.SurfaceAware</c>) : une face posée sur une limite de voxel ne remplit
+    /// plus le voxel libre d'à côté, et un obstacle qui mord de moins d'un voxel n'est plus
+    /// vidé par les rayons qui le frôlent.
     /// </summary>
     public sealed class ConformanceNavigationTests
     {
@@ -46,16 +47,16 @@ namespace Game.AR.Tests
             }
         }
 
-        // Mesuré, accord et cases praticables à tort : salon 88,9 % (5) et 97,9 % (18), couloir
-        // 94,5 % (0) et 98,0 % (9), rue 98,3 % (0) et 98,9 % (59). Les cases praticables à tort
-        // sont l'intérieur de la bibliothèque et des voitures, jamais vu, et, en pose décalée,
-        // des cases où un mur ou un meuble ne mord que de 3 cm.
-        [TestCase(ConformanceRoom.Living, false, 0.87, 8)]
-        [TestCase(ConformanceRoom.Living, true, 0.96, 25)]
-        [TestCase(ConformanceRoom.Corridor, false, 0.93, 0)]
-        [TestCase(ConformanceRoom.Corridor, true, 0.96, 14)]
-        [TestCase(ConformanceRoom.Street, false, 0.97, 0)]
-        [TestCase(ConformanceRoom.Street, true, 0.975, 80)]
+        // Mesuré, accord et cases praticables à tort : salon 99,3 % (5) et 98,8 % (10), couloir
+        // 100 % (0) et 100 % (0), rue 99,8 % (0) et 100 % (0). À la lettre : 88,9 % (5) et
+        // 97,9 % (18), 94,5 % (0) et 98,0 % (9), 98,3 % (0) et 98,9 % (59). Les cases
+        // praticables à tort qui restent sont la moitié arrière de la bibliothèque, jamais vue.
+        [TestCase(ConformanceRoom.Living, false, 0.98, 6)]
+        [TestCase(ConformanceRoom.Living, true, 0.98, 12)]
+        [TestCase(ConformanceRoom.Corridor, false, 0.99, 0)]
+        [TestCase(ConformanceRoom.Corridor, true, 0.99, 0)]
+        [TestCase(ConformanceRoom.Street, false, 0.99, 0)]
+        [TestCase(ConformanceRoom.Street, true, 0.99, 0)]
         public void WalkableCellsAgreeUpToTheCellsThatTouchAnObstacle(string name, bool shifted, double minAgreement, int maxGained)
         {
             ConformanceRoom room = ConformanceRoom.Get(name, shifted);
@@ -87,9 +88,12 @@ namespace Game.AR.Tests
             Assert.LessOrEqual(gained, maxGained);
         }
 
-        // Mesuré, surface AR / surface de référence : salon 0,846 et 1,039, couloir 0,900 et
-        // 1,046, rue 0,977 et 1,006. Pose décalée : à 5 % près. Pose alignée : jamais plus que
-        // la référence, et au pire la couronne de cases au contact des obstacles en moins.
+        // Mesuré, surface AR / surface de référence : salon 1,007 et 1,021, couloir 1,000 et
+        // 1,000, rue 0,997 et 1,000 (à la lettre : 0,846 et 1,039, 0,900 et 1,046, 0,977 et
+        // 1,006). À 3 % près dans les deux poses. Pose alignée : jamais plus que la référence
+        // augmentée des cases praticables à tort (la moitié arrière de la bibliothèque, jamais
+        // vue, que le coin derrière elle relie à la zone du joueur), et au pire la couronne de
+        // cases au contact des obstacles en moins.
         [TestCase(ConformanceRoom.Living, false)]
         [TestCase(ConformanceRoom.Living, true)]
         [TestCase(ConformanceRoom.Corridor, false)]
@@ -102,25 +106,26 @@ namespace Game.AR.Tests
             float expected = room.Fake.PlayableArea;
             float actual = room.World.PlayableArea;
             Console.WriteLine($"{name} décalé={shifted} : surface jouable {actual:F2} m², référence {expected:F2} m²");
+            Assert.That(actual / expected, Is.InRange(0.97f, 1.03f));
             if (shifted)
             {
-                Assert.That(actual / expected, Is.InRange(0.95f, 1.05f));
                 return;
             }
 
             float ring = 0f;
+            float gained = 0f;
             for (float z = room.Scan.MinZ + 0.1f; z < room.Scan.MaxZ; z += Cell)
             {
                 for (float x = room.Scan.MinX + 0.1f; x < room.Scan.MaxX; x += Cell)
                 {
                     var point = new Vector3(x, 0f, z);
                     ring += room.Fake.IsWalkable(point) && room.TouchesAnObstacle(point) ? Cell * Cell : 0f;
+                    gained += room.World.IsWalkable(point) && !room.Fake.IsWalkable(point) ? Cell * Cell : 0f;
                 }
             }
 
-            Assert.LessOrEqual(actual, expected + 1e-3f);
+            Assert.LessOrEqual(actual, expected + gained + 1e-3f);
             Assert.GreaterOrEqual(actual, expected - ring);
-            Assert.GreaterOrEqual(actual / expected, 0.8f);
         }
 
         [TestCase(ConformanceRoom.Living)]

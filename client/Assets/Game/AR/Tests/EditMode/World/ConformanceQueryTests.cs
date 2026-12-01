@@ -22,16 +22,19 @@ namespace Game.AR.Tests
         // touchés / pas plus loin que la référence à un voxel près) : voir les cas. Un rayon
         // rasant entre dans le voxel plein bien avant d'atteindre la surface : il touche plus
         // tôt, jamais plus tard. Les rayons qui touchent plus tard ou manquent passent par un
-        // trou : dans le couloir décalé, le mur de gauche ne mord que de 3 cm sur ses voxels
-        // et les vues rasantes le vident par endroits (limite de l'annexe E).
-        // Salon 99,9 / 82,7 / 99,0 % et 99,3 / 93,7 / 98,6 % ; couloir 99,9 / 94,3 / 100 % et
-        // 76,7 / 93,4 / 99,9 % ; rue 98,3 / 80,2 / 99,1 % et 98,7 / 96,3 / 97,8 %.
-        [TestCase(ConformanceRoom.Living, false, 0.98, 0.78, 0.97)]
-        [TestCase(ConformanceRoom.Living, true, 0.97, 0.90, 0.96)]
-        [TestCase(ConformanceRoom.Corridor, false, 0.98, 0.90, 0.98)]
-        [TestCase(ConformanceRoom.Corridor, true, 0.72, 0.90, 0.98)]
-        [TestCase(ConformanceRoom.Street, false, 0.96, 0.76, 0.97)]
-        [TestCase(ConformanceRoom.Street, true, 0.96, 0.92, 0.95)]
+        // trou : une face jamais vue ou trop peu mesurée (dessus d'une voiture vu de loin).
+        // Salon 100 / 98,0 / 98,8 % et 99,6 / 94,1 / 99,3 % ; couloir 100 / 100 / 100 % et
+        // 99,8 / 90,2 / 100 % ; rue 99,1 / 98,6 / 98,6 % et 98,9 / 97,2 / 98,9 %.
+        // À la lettre (IntegrationRule.Literal), le couloir décalé donnait 76,7 / 93,4 / 99,9 % :
+        // les vues rasantes vidaient le mur de gauche, qui ne mord que de 3 cm sur ses voxels.
+        // Les rayons qui le traversaient le touchent maintenant, en incidence rasante pour la
+        // plupart, donc plus de 15 cm avant la face : d'où 90,2 % « à 15 cm » au lieu de 93,4 %.
+        [TestCase(ConformanceRoom.Living, false, 0.99, 0.96, 0.97)]
+        [TestCase(ConformanceRoom.Living, true, 0.98, 0.92, 0.98)]
+        [TestCase(ConformanceRoom.Corridor, false, 0.99, 0.98, 0.99)]
+        [TestCase(ConformanceRoom.Corridor, true, 0.99, 0.88, 0.99)]
+        [TestCase(ConformanceRoom.Street, false, 0.98, 0.96, 0.97)]
+        [TestCase(ConformanceRoom.Street, true, 0.97, 0.95, 0.97)]
         public void RaycastsAgreeWithinOneVoxel(string name, bool shifted, double minSameOutcome, double minClose, double minNotLater)
         {
             ConformanceRoom room = ConformanceRoom.Get(name, shifted);
@@ -109,16 +112,22 @@ namespace Game.AR.Tests
             return false;
         }
 
-        // Mesuré sur 2 000 segments (accord / dégagés à tort) : salon 97,0 / 0,05 % et
-        // 96,0 / 0,45 % ; couloir 98,2 / 0 % et 96,6 / 0 % ; rue 97,3 / 0,10 % et 97,8 / 0,15 %. Les désaccords
-        // sont presque tous des lignes coupées par un bord épaissi d'un voxel ou par les voxels
-        // du sol ; une ligne dégagée à tort passe par un trou de la grille.
-        [TestCase(ConformanceRoom.Living, false, 0.95, 0.005)]
-        [TestCase(ConformanceRoom.Living, true, 0.94, 0.008)]
-        [TestCase(ConformanceRoom.Corridor, false, 0.96, 0.002)]
-        [TestCase(ConformanceRoom.Corridor, true, 0.95, 0.002)]
-        [TestCase(ConformanceRoom.Street, false, 0.96, 0.004)]
-        [TestCase(ConformanceRoom.Street, true, 0.96, 0.008)]
+        // Mesuré sur 2 000 segments (accord / dégagés à tort) : salon 98,8 / 0,05 % et
+        // 95,5 / 0,25 % ; couloir 100 / 0 % et 95,1 / 0 % ; rue 99,0 / 0,10 % et 97,9 / 0,05 %
+        // (à la lettre : 97,0 / 0,05 et 96,0 / 0,45 ; 98,2 / 0 et 96,5 / 0 ; 97,3 / 0,10 et
+        // 97,8 / 0,15). Les désaccords sont presque tous des lignes coupées par un voxel plein
+        // qui dépasse de la face réelle (jusqu'à 7 cm en pose décalée) ou par les voxels du
+        // sol. Les lignes dégagées à tort qui restent passent par une face jamais vue (l'arrière
+        // de la bibliothèque) ou trop peu mesurée (le bout et le dessus d'une voiture).
+        // Dans le couloir et le salon décalés, l'accord baisse de 1,4 et 0,5 point : les murs
+        // et les meubles ne sont plus vidés, donc les lignes qui les frôlent à moins de 7 cm
+        // sont coupées. C'est le côté sûr pour la couverture.
+        [TestCase(ConformanceRoom.Living, false, 0.97, 0.002)]
+        [TestCase(ConformanceRoom.Living, true, 0.94, 0.005)]
+        [TestCase(ConformanceRoom.Corridor, false, 0.99, 0.001)]
+        [TestCase(ConformanceRoom.Corridor, true, 0.94, 0.001)]
+        [TestCase(ConformanceRoom.Street, false, 0.98, 0.002)]
+        [TestCase(ConformanceRoom.Street, true, 0.96, 0.002)]
         public void LinesOfSightAgree(string name, bool shifted, double minAgreement, double maxWronglyClear)
         {
             ConformanceRoom room = ConformanceRoom.Get(name, shifted);
@@ -195,12 +204,15 @@ namespace Game.AR.Tests
 
         // Mesuré, points de la requête du directeur (3 à 12 m, dégagement 0,5 m, hors de vue
         // d'abord, 256 au plus) : nombre côté AR et part valide selon la référence, dégagement
-        // jugé à un voxel près. Salon 29 et 44 (43 valides), couloir 20 et 24 (22 valides),
-        // rue 256 et 256. Un point non valide est une case où un mur a été vidé par endroits.
-        [TestCase(ConformanceRoom.Living, false, 1.0)]
-        [TestCase(ConformanceRoom.Living, true, 0.95)]
+        // jugé à un voxel près. Salon 49 (48 valides) et 38 (37 valides), couloir 21 et 20,
+        // rue 256 et 256, tous valides. Le point non valide du salon est dans le coin derrière
+        // la bibliothèque, à 30 cm de sa face arrière, que le scan ne voit jamais. À la lettre,
+        // le salon aligné ne donnait que 29 points : ce coin, dont l'accès fait une case de
+        // large, était fermé par un voxel de trop.
+        [TestCase(ConformanceRoom.Living, false, 0.97)]
+        [TestCase(ConformanceRoom.Living, true, 0.97)]
         [TestCase(ConformanceRoom.Corridor, false, 1.0)]
-        [TestCase(ConformanceRoom.Corridor, true, 0.85)]
+        [TestCase(ConformanceRoom.Corridor, true, 1.0)]
         [TestCase(ConformanceRoom.Street, false, 1.0)]
         [TestCase(ConformanceRoom.Street, true, 1.0)]
         public void SpawnPointsAreValidForTheReferenceAndInItsOrder(string name, bool shifted, double minValid)

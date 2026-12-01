@@ -28,13 +28,15 @@ namespace Game.AR.Tests
         }
 
         [Test]
-        public void LiteralReadingIsTheDefaultRuleAndTheOtherRulesAreAccepted()
+        public void DefaultRuleIsSurfaceAwareAndTheLiteralReadingStaysAvailable()
         {
+            // ADR 0003, point 11 : la lecture littérale des étapes 5 et 6 vide les murs vus en
+            // incidence rasante. Elle reste disponible par le réglage.
             var s = new OccupancySettings();
-            Assert.AreEqual(IntegrationRule.Literal, s.Rule);
+            Assert.AreEqual(IntegrationRule.SurfaceAware, s.Rule);
             Assert.AreEqual(0.02f, s.HitInset);
+            Assert.AreEqual(IntegrationRule.Literal, new OccupancySettings { Rule = IntegrationRule.Literal }.ValidatedCopy().Rule);
             Assert.AreEqual(IntegrationRule.HitProtects, new OccupancySettings { Rule = IntegrationRule.HitProtects }.ValidatedCopy().Rule);
-            Assert.AreEqual(IntegrationRule.SurfaceAware, new OccupancySettings { Rule = IntegrationRule.SurfaceAware }.ValidatedCopy().Rule);
         }
 
         [Test]
