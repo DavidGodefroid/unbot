@@ -49,9 +49,11 @@ namespace Game.Core.Combat
         private readonly int[] _reserve;
         private readonly float[] _cooldown;
         private readonly bool[] _unlocked;
+        private readonly bool[] _loaned;
         private int _equipped = -1;
         private float _reloadRemaining;
         private float _switchRemaining;
+        private int _burstShots;
 
         /// <summary>
         /// Arsenal d'un joueur de niveau <paramref name="playerLevel"/> : les armes débloquées
@@ -65,6 +67,7 @@ namespace Game.Core.Combat
             _reserve = new int[count];
             _cooldown = new float[count];
             _unlocked = new bool[count];
+            _loaned = new bool[count];
             for (int i = 0; i < count; i++)
             {
                 WeaponConfig weapon = weapons.All[i];
@@ -97,7 +100,44 @@ namespace Game.Core.Combat
         /// <summary>Arme équipée à sec : chargeur et réserve vides.</summary>
         public bool IsDry => _magazine[_equipped] == 0 && !HasReserve(_equipped);
 
-        public bool IsAvailable(WeaponId id) => _unlocked[Slot(id)];
+        /// <summary>
+        /// Dispersion du prochain tir de l'arme équipée, en degrés (écart maximal à l'axe de visée) :
+        /// la valeur de zoom si le zoom est actif, sinon la base plus l'ajout par balle de la rafale
+        /// en cours, plafonnée. Une rafale est une suite de tirs partis chacun dès que la cadence le
+        /// permettait ; elle cesse, et la dispersion revient à la base, au premier pas où l'arme
+        /// pouvait tirer et ne l'a pas fait (détente relâchée), ou dès un rechargement ou un
+        /// changement d'arme. Relâcher moins longtemps que l'intervalle entre deux tirs ne suffit
+        /// donc pas à resserrer le tir.
+        /// </summary>
+        public float SpreadDegrees
+        {
+            get
+            {
+                WeaponConfig weapon = EquippedConfig;
+                if (IsZoomed && weapon.SpreadZoomedDegrees is float zoomed)
+                {
+                    return zoomed;
+                }
+
+                float spread = weapon.SpreadBaseDegrees + (weapon.SpreadPerShotDegrees * _burstShots);
+                return MathF.Min(spread, weapon.SpreadMaxDegrees);
+            }
+        }
+
+        /// <summary>Dispersion appliquée à la dernière balle partie : celle à passer à <see cref="SpreadCone"/>.</summary>
+        public float LastShotSpreadDegrees { get; private set; }
+
+        /// <summary>Débloquée par le niveau ou prêtée par une caisse d'arme.</summary>
+        public bool IsAvailable(WeaponId id) => Available(Slot(id));
+
+        public bool IsLoaned(WeaponId id) => _loaned[Slot(id)];
+
+        /// <summary>Part de la réserve maximale restante, de 0 à 1 ; 1 si la réserve est illimitée.</summary>
+        public float ReserveFraction(WeaponId id)
+        {
+            int slot = Slot(id);
+            return _weapons.All[slot].ReserveMax is int max ? (float)_reserve[slot] / max : 1f;
+        }
 
         public int Magazine(WeaponId id) => _magazine[Slot(id)];
 
@@ -153,10 +193,16 @@ namespace Game.Core.Combat
             bool fired = false;
             if (idle && wantsFire && _cooldown[_equipped] <= TimeEpsilon && _magazine[_equipped] > 0)
             {
+                LastShotSpreadDegrees = SpreadDegrees;
+                _burstShots++;
                 _magazine[_equipped]--;
                 float carried = _cooldown[_equipped] > -dt ? _cooldown[_equipped] : 0f;
                 _cooldown[_equipped] = carried + (1f / weapon.FireRatePerSecond);
                 fired = true;
+            }
+            else if (!idle || _cooldown[_equipped] <= TimeEpsilon)
+            {
+                _burstShots = 0;
             }
 
             if (idle && _magazine[_equipped] == 0 && HasReserve(_equipped))
@@ -177,7 +223,7 @@ namespace Game.Core.Combat
             for (int i = 0; i < _reserve.Length; i++)
             {
                 WeaponConfig weapon = _weapons.All[i];
-                if (_unlocked[i] && weapon.ReserveMax is int max)
+                if (Available(i) && weapon.ReserveMax is int max)
                 {
                     int before = _reserve[i];
                     _reserve[i] = Math.Min(before + weapon.AmmoCrateRefill, max);
@@ -187,6 +233,73 @@ namespace Game.Core.Combat
 
             return added;
         }
+
+        /// <summary>
+        /// Nouveau niveau du joueur : débloque les armes atteintes, chargeur plein. Une arme prêtée
+        /// qui se débloque est gardée telle quelle et n'est plus retirée à la mort.
+        /// </summary>
+        public void SetPlayerLevel(int playerLevel)
+        {
+            for (int i = 0; i < _unlocked.Length; i++)
+            {
+                WeaponConfig weapon = _weapons.All[i];
+                if (!_unlocked[i] && weapon.UnlockLevel <= playerLevel)
+                {
+                    _unlocked[i] = true;
+                    _magazine[i] = _loaned[i] ? _magazine[i] : weapon.Magazine;
+                    _loaned[i] = false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Caisse d'arme : prête une arme non débloquée avec <paramref name="ammo"/> munitions, le
+        /// chargeur d'abord, le reste en réserve (plafonnée). Une arme déjà prêtée reçoit les
+        /// munitions en réserve. Rend faux, sans effet, si l'arme est déjà débloquée.
+        /// </summary>
+        public bool LoanWeapon(WeaponId id, int ammo)
+        {
+            int slot = Slot(id);
+            if (_unlocked[slot])
+            {
+                return false;
+            }
+
+            WeaponConfig weapon = _weapons.All[slot];
+            int loaded = _loaned[slot] ? 0 : Math.Min(ammo, weapon.Magazine);
+            _magazine[slot] += loaded;
+            _reserve[slot] = Math.Min(_reserve[slot] + ammo - loaded, weapon.ReserveMax ?? 0);
+            _loaned[slot] = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Mort du joueur : les armes prêtées sont retirées avec leurs munitions. Si l'arme équipée
+        /// en fait partie, la première arme débloquée est équipée, sans délai.
+        /// </summary>
+        public void OnPlayerDeath()
+        {
+            for (int i = 0; i < _loaned.Length; i++)
+            {
+                if (_loaned[i])
+                {
+                    _loaned[i] = false;
+                    _magazine[i] = 0;
+                    _reserve[i] = 0;
+                }
+            }
+
+            if (!_unlocked[_equipped])
+            {
+                _equipped = Array.IndexOf(_unlocked, true);
+                IsSwitching = false;
+                IsReloading = false;
+                IsZoomed = false;
+                _burstShots = 0;
+            }
+        }
+
+        private bool Available(int slot) => _unlocked[slot] || _loaned[slot];
 
         private bool HasReserve(int slot) => _weapons.All[slot].ReserveMax == null || _reserve[slot] > 0;
 
@@ -206,7 +319,7 @@ namespace Game.Core.Combat
         private void TrySwitch(WeaponId id)
         {
             int slot = Slot(id);
-            if (slot == _equipped || !_unlocked[slot])
+            if (slot == _equipped || !Available(slot))
             {
                 return;
             }
@@ -216,6 +329,7 @@ namespace Game.Core.Combat
             IsSwitching = true;
             _switchRemaining = _weapons.SwitchTimeSeconds;
             IsReloading = false;
+            _burstShots = 0;
         }
 
         private void StartReload()
