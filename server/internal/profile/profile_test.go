@@ -87,12 +87,13 @@ func TestGetProfileCreatesOnFirstCall(t *testing.T) {
 	if store.writes != 1 {
 		t.Errorf("%d écritures pour deux appels, attendu 1", store.writes)
 	}
-	// Champs du modèle de données (docs/spec.md, section 6), rien d'autre.
+	// Champs du modèle de données (docs/spec.md, section 6) et série en cours, tenue par
+	// le serveur pour rpc_request_encounter et rpc_complete_encounter ; rien d'autre.
 	var stored map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(store.objects["u1"].Value), &stored); err != nil {
 		t.Fatal(err)
 	}
-	fields := []string{"xp", "level", "unlocked_weapons", "best_streak", "total_kills", "settings", "excluded_from_leaderboards"}
+	fields := []string{"xp", "level", "unlocked_weapons", "best_streak", "total_kills", "settings", "excluded_from_leaderboards", "streak"}
 	if len(stored) != len(fields) {
 		t.Errorf("objet stocké : %s", store.objects["u1"].Value)
 	}

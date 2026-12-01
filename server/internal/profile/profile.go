@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/davidgodefroid/unbot/server/internal/progression"
+	"github.com/davidgodefroid/unbot/server/internal/score"
 )
 
 // ErrConflict est rendue par Store.Write quand l'objet a changé depuis sa lecture.
@@ -48,6 +49,10 @@ type Stored struct {
 	TotalKills               int64           `json:"total_kills"`
 	Settings                 json.RawMessage `json:"settings"`
 	ExcludedFromLeaderboards bool            `json:"excluded_from_leaderboards"`
+	// Streak est la série en cours, tenue par le serveur : elle avance à chaque rencontre
+	// validée et retombe à zéro quand le joueur meurt. Elle vit dans le profil, écrit
+	// d'un bloc avec l'expérience et les records, plutôt que dans une table à part.
+	Streak score.Streak `json:"streak"`
 }
 
 // View est la sortie de rpc_get_profile, sans « api_version » que l'enveloppe ajoute.
@@ -79,30 +84,52 @@ type Service struct {
 // cru : il est remplacé par un profil neuf. Les hooks de stockage du module empêchent un
 // client d'en écrire un ; ce contrôle couvre un objet posé avant leur mise en place.
 func (s *Service) Load(ctx context.Context, userID string) (*Stored, error) {
-	for range 3 {
+	return s.Update(ctx, userID, nil)
+}
+
+// updateAttempts borne les reprises d'une écriture quand le profil change entre la
+// lecture et l'écriture.
+const updateAttempts = 8
+
+// Update lit le profil (créé au besoin, comme Load), lui applique change, puis l'écrit à
+// condition qu'il n'ait pas changé depuis la lecture ; sinon il relit et recommence :
+// change peut donc être appelée plusieurs fois, sur un profil relu à chaque fois, et ne
+// doit avoir aucun autre effet. Une erreur de change annule l'écriture et est rendue telle
+// quelle. Le niveau et les armes stockés sont recalculés à partir de l'expérience.
+func (s *Service) Update(ctx context.Context, userID string, change func(*Stored) error) (*Stored, error) {
+	for range updateAttempts {
 		object, found, err := s.Store.Read(ctx, userID)
 		if err != nil {
 			return nil, fmt.Errorf("profile: lecture : %w", err)
 		}
+		stored := &Stored{Level: 1, UnlockedWeapons: s.Table.UnlockedWeapons(1), Settings: json.RawMessage("{}")}
 		ifVersion := ""
 		if found {
-			stored, reason := decode(object)
-			if reason == "" {
-				return stored, nil
+			decoded, reason := decode(object)
+			if reason == "" && change == nil {
+				return decoded, nil
 			}
-			if s.Warn != nil {
+			if reason == "" {
+				stored = decoded
+			} else if s.Warn != nil {
 				s.Warn("profil de %s rejeté et recréé : %s", userID, reason)
 			}
 			ifVersion = object.Version
 		}
-		fresh := &Stored{Level: 1, UnlockedWeapons: s.Table.UnlockedWeapons(1), Settings: json.RawMessage("{}")}
-		data, err := json.Marshal(fresh)
+		if change != nil {
+			if err := change(stored); err != nil {
+				return nil, err
+			}
+			stored.Level = s.Table.Level(stored.XP)
+			stored.UnlockedWeapons = s.Table.UnlockedWeapons(stored.Level)
+		}
+		data, err := json.Marshal(stored)
 		if err != nil {
 			return nil, fmt.Errorf("profile: sérialisation : %w", err)
 		}
 		switch err := s.Store.Write(ctx, userID, string(data), ifVersion); {
 		case err == nil:
-			return fresh, nil
+			return stored, nil
 		case !errors.Is(err, ErrConflict):
 			return nil, fmt.Errorf("profile: écriture : %w", err)
 		}
@@ -119,7 +146,8 @@ func decode(object Object) (stored *Stored, reason string) {
 	if err := json.Unmarshal([]byte(object.Value), stored); err != nil {
 		return nil, "contenu illisible : " + err.Error()
 	}
-	if stored.XP < 0 || stored.BestStreak < 0 || stored.TotalKills < 0 {
+	streak := stored.Streak
+	if stored.XP < 0 || stored.BestStreak < 0 || stored.TotalKills < 0 || streak.Kills < 0 || streak.Score < 0 || streak.Groups < 0 {
 		return nil, "expérience, série ou kills négatifs"
 	}
 	return stored, ""
