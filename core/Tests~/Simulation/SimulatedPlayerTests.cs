@@ -1,0 +1,177 @@
+using System;
+using System.Linq;
+using System.Numerics;
+using Game.Core.Contracts;
+using Game.Core.Robots;
+using Game.Core.Simulation;
+using Game.Core.Testing;
+using Xunit;
+
+namespace Game.Core.Tests.GameLoop
+{
+    /// <summary>Le joueur simulé : il vise, tire, se cache d'un robot qui le vise, va chercher les
+    /// objets, et ne triche pas (vitesse de marche, sol praticable).</summary>
+    public class SimulatedPlayerTests
+    {
+        private static SimWorld Fight(FakeWorldGeometry geometry, long totalXp, params RobotType[] robots)
+        {
+            var world = new SimWorld(geometry, options: new GameSimulationOptions { TotalXp = totalXp });
+            world.Backend.QueueEncounter(robots);
+            return world;
+        }
+
+        [Fact]
+        public void Outside_combat_it_stands_still_and_only_asks_to_resume_a_pause()
+        {
+            var world = new SimWorld(FakeWorldGeometry.LivingRoom());
+            Vector3 start = world.Pose.Position;
+
+            PlayerInput scanning = world.Player.Next();
+            world.Pose.IsTracking = false;
+            world.Step();
+            PlayerInput paused = world.Player.Next();
+
+            Assert.False(scanning.Resume || scanning.TriggerHeld || scanning.HasEdges);
+            Assert.True(paused.Resume);
+            Assert.False(paused.TriggerHeld);
+            Assert.Equal(start, world.Pose.Position);
+            Assert.Equal(Vector3.Zero, world.Pose.Velocity);
+
+            world.Pose.IsTracking = true;
+            world.Play();
+            Assert.Equal(GameState.Scanning, world.Sim.State);
+        }
+
+        [Fact]
+        public void It_destroys_a_soldier_with_the_pistol_by_aiming_at_the_weak_point()
+        {
+            SimWorld world = Fight(SimWorld.OpenRoom(), 0, RobotType.Soldier);
+
+            Assert.True(world.PlayUntil(() => world.Count(GameEventKind.RobotDestroyed) == 1, 30));
+
+            // Section 2 : pistolet semi-automatique, 3 tirs par seconde au plus ; Soldat 100 de vie, 40 par tir au point faible.
+            var shots = world.Of(GameEventKind.PlayerShot);
+            Assert.InRange(shots.Count, 3, 6);
+            Assert.All(shots, shot => Assert.Equal(WeaponId.Pistol, shot.Weapon));
+            for (int i = 1; i < shots.Count; i++)
+            {
+                Assert.True(shots[i].Step - shots[i - 1].Step >= 10);
+            }
+
+            Assert.Contains(world.Of(GameEventKind.RobotHit), hit => hit.Flag);
+        }
+
+        [Fact]
+        public void It_prefers_the_assault_rifle_once_it_has_ammunition_and_holds_the_trigger()
+        {
+            // Niveau 3 : fusil d'assaut débloqué, chargeur plein (30), 9 tirs par seconde.
+            SimWorld world = Fight(SimWorld.OpenRoom(), 900, RobotType.Brute);
+
+            Assert.True(world.PlayUntil(() => world.Count(GameEventKind.RobotDestroyed) == 1, 60));
+
+            var shots = world.Of(GameEventKind.PlayerShot);
+            Assert.Equal(WeaponId.AssaultRifle, world.Sim.Weapon);
+            Assert.True(shots.Count(shot => shot.Weapon == WeaponId.AssaultRifle) >= 9);
+            Assert.Contains(Enumerable.Range(1, shots.Count - 1), i => shots[i].Step - shots[i - 1].Step <= 4);
+        }
+
+        [Fact]
+        public void It_zooms_with_the_sniper_rifle_when_the_assault_rifle_is_empty()
+        {
+            // Niveau 8 : les trois armes. Le fusil d'assaut n'a que son chargeur, puis vient le fusil de précision.
+            SimWorld world = Fight(SimWorld.OpenRoom(), 8400, RobotType.Brute, RobotType.Brute, RobotType.Brute);
+            world.PlayerOptions = new SimulatedPlayerOptions { CollectsPickups = false, TakeCoverAtAimProgress = 2f };
+
+            Assert.True(world.PlayUntil(() => world.Log.Any(e => e.Kind == GameEventKind.PlayerShot && e.Weapon == WeaponId.SniperRifle), 120));
+
+            Assert.Equal(0, world.Sim.MagazineOf(WeaponId.AssaultRifle));
+            Assert.Equal(3f, world.Sim.ZoomFactor);
+        }
+
+        [Fact]
+        public void It_takes_cover_when_a_robot_aims_at_it_and_walks_there_without_cheating()
+        {
+            SimWorld world = Fight(FakeWorldGeometry.Street(), 0, RobotType.Marksman, RobotType.Marksman);
+            world.PlayerOptions = new SimulatedPlayerOptions { AimErrorDegrees = 25f, TakeCoverAtAimProgress = 0.1f, CollectsPickups = false };
+            Vector3 previous = world.Pose.Position;
+            int hiddenSteps = 0;
+            float lowest = float.MaxValue;
+            world.AfterStep = () =>
+            {
+                Vector3 now = world.Pose.Position;
+                float horizontal = new Vector2(now.X - previous.X, now.Z - previous.Z).Length();
+                Assert.True(horizontal <= (1.4f / 30f) + 1e-4f, $"déplacement de {horizontal} m en un pas");
+                Assert.True(world.Geometry.IsWalkable(now), "joueur hors du sol praticable");
+                Assert.InRange(now.Y, 0.9f - 1e-3f, 1.6f + 1e-3f);
+                previous = now;
+                lowest = Math.Min(lowest, now.Y);
+                bool aimedAt = world.Sim.Robots.Any(r => r.State == RobotState.Aiming);
+                hiddenSteps += world.Player.IsHiding && aimedAt && world.Sim.InCover ? 1 : 0;
+            };
+
+            world.Play(SimWorld.Steps(60));
+
+            // Il s'est caché, accroupi derrière une voiture (1,5 m de haut), et la ligne des robots était coupée.
+            Assert.True(hiddenSteps > 30, $"{hiddenSteps} pas à couvert");
+            Assert.True(lowest < 1.0f);
+            Assert.Equal(GameState.Combat, world.Sim.State);
+            Assert.Equal(PauseReason.None, world.Sim.PauseReason);
+        }
+
+        [Fact]
+        public void Without_cover_it_stays_and_fights()
+        {
+            SimWorld world = Fight(SimWorld.OpenRoom(), 0, RobotType.Soldier);
+            world.PlayerOptions = new SimulatedPlayerOptions { TakeCoverAtAimProgress = 0f, AimErrorDegrees = 20f, CollectsPickups = false };
+
+            Assert.True(world.PlayUntil(() => world.Count(GameEventKind.PlayerDamaged) > 0, 120));
+
+            Assert.True(world.Player.IsHiding);
+            Assert.True(world.Count(GameEventKind.PlayerShot) > 0);
+        }
+
+        [Fact]
+        public void It_fetches_a_medkit_when_hurt()
+        {
+            // Joueur maladroit et sans prudence : il prend des coups, la trousse apparaît, il va la chercher.
+            SimWorld world = Fight(SimWorld.OpenRoom(), 0, RobotType.Soldier, RobotType.Soldier, RobotType.Soldier);
+            world.PlayerOptions = new SimulatedPlayerOptions { AimErrorDegrees = 12f, TakeCoverAtAimProgress = 2f };
+
+            Assert.True(world.PlayUntil(() => world.Count(GameEventKind.PlayerHealed) == 1, 300));
+
+            GameEvent healed = world.Of(GameEventKind.PlayerHealed)[0];
+            Assert.Equal(100, healed.Detail);
+            Assert.True(healed.Amount > 40);
+            Assert.Equal(0, world.Count(GameEventKind.PlayerDied));
+        }
+
+        [Fact]
+        public void It_fetches_ammunition_and_ignores_pickups_when_told_to()
+        {
+            SimWorld fetching = Fight(SimWorld.OpenRoom(), 900, RobotType.Scout);
+            SimWorld ignoring = Fight(SimWorld.OpenRoom(), 900, RobotType.Scout);
+            ignoring.PlayerOptions = new SimulatedPlayerOptions { CollectsPickups = false };
+
+            fetching.Play(SimWorld.Steps(20));
+            ignoring.Play(SimWorld.Steps(20));
+
+            // Annexe A : une caisse de munitions apporte 60 balles de fusil d'assaut, réserve vide sinon.
+            Assert.True(fetching.Sim.PickupsCollected >= 1);
+            Assert.True(fetching.Sim.ReserveOf(WeaponId.AssaultRifle) > 0);
+            Assert.Equal(0, ignoring.Sim.ReserveOf(WeaponId.AssaultRifle));
+            Assert.Equal(0, ignoring.Sim.PickupsCollected);
+            Assert.Single(ignoring.Sim.Pickups);
+        }
+
+        [Fact]
+        public void Constructor_refuses_missing_parts()
+        {
+            var world = new SimWorld(FakeWorldGeometry.LivingRoom());
+
+            Assert.Throws<ArgumentNullException>(() => new SimulatedPlayer(null!, world.Pose, world.Geometry, SimWorld.Config, 1));
+            Assert.Throws<ArgumentNullException>(() => new SimulatedPlayer(world.Sim, null!, world.Geometry, SimWorld.Config, 1));
+            Assert.Throws<ArgumentNullException>(() => new SimulatedPlayer(world.Sim, world.Pose, null!, SimWorld.Config, 1));
+            Assert.Throws<ArgumentNullException>(() => new SimulatedPlayer(world.Sim, world.Pose, world.Geometry, null!, 1));
+        }
+    }
+}
