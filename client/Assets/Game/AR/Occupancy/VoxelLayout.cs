@@ -31,7 +31,9 @@ namespace Game.AR.Occupancy
         const long AxisMask = (1L << AxisBits) - 1;
 
         public readonly float VoxelSize;
-        public readonly float Inverse;
+
+        /// <summary>Côté d'un voxel en double précision : le diviseur de <see cref="ToVoxels"/>.</summary>
+        public readonly double Size;
         public readonly int BlockSize;
         public readonly int Shift;
         public readonly int Mask;
@@ -46,7 +48,7 @@ namespace Game.AR.Occupancy
         public VoxelLayout(OccupancySettings settings)
         {
             VoxelSize = settings.VoxelSize;
-            Inverse = 1f / VoxelSize;
+            Size = VoxelSize;
             BlockSize = settings.BlockSize;
             Shift = 0;
             while ((1 << Shift) < BlockSize)
@@ -60,6 +62,20 @@ namespace Game.AR.Occupancy
             Limit = IndexLimit * VoxelSize;
         }
 
+        /// <summary>Coordonnée en mètres vers coordonnée en voxels, non arrondie. Seule conversion
+        /// du module : l'écriture, les lectures et le DDA passent tous par elle, donc un point
+        /// posé exactement sur une face tombe partout dans le même voxel.</summary>
+        public double ToVoxels(double metres)
+        {
+            return metres / Size;
+        }
+
+        /// <summary>Indice du voxel qui contient cette coordonnée, arrondi vers le bas.</summary>
+        public int Coord(double metres)
+        {
+            return (int)Math.Floor(ToVoxels(metres));
+        }
+
         /// <summary>Faux si la position n'est pas finie ou sort de la grille.</summary>
         public bool TryVoxel(Vector3 position, out int x, out int y, out int z)
         {
@@ -69,9 +85,9 @@ namespace Game.AR.Occupancy
                 return false;
             }
 
-            x = (int)MathF.Floor(position.X * Inverse);
-            y = (int)MathF.Floor(position.Y * Inverse);
-            z = (int)MathF.Floor(position.Z * Inverse);
+            x = Coord(position.X);
+            y = Coord(position.Y);
+            z = Coord(position.Z);
             return true;
         }
 

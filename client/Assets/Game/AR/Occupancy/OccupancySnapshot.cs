@@ -56,8 +56,8 @@ namespace Game.AR.Occupancy
         /// Sert à construire la grille de navigation.</summary>
         public int CopyFullVoxels(float minY, float maxY, List<VoxelIndex> results)
         {
-            int first = (int)MathF.Floor(MathF.Max(minY, -_layout.Limit) * _layout.Inverse);
-            int last = (int)MathF.Ceiling(MathF.Min(maxY, _layout.Limit) * _layout.Inverse) - 1;
+            int first = _layout.Coord(MathF.Max(minY, -_layout.Limit));
+            int last = (int)Math.Ceiling(_layout.ToVoxels(MathF.Min(maxY, _layout.Limit))) - 1;
             int size = _layout.BlockSize;
             int added = 0;
             foreach (KeyValuePair<long, byte[]> pair in _blocks)

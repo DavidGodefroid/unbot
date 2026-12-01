@@ -82,13 +82,13 @@ namespace Game.AR.Occupancy
 
             // Amanatides et Woo : on avance d'une face de voxel à la fois, sur l'axe dont la
             // prochaine face est la plus proche. Aucun voxel traversé n'est sauté.
-            double size = _layout.VoxelSize;
+            double size = _layout.Size;
             double px = origin.X + ((double)unit.X * from);
             double py = origin.Y + ((double)unit.Y * from);
             double pz = origin.Z + ((double)unit.Z * from);
-            int x = (int)Math.Floor(px / size);
-            int y = (int)Math.Floor(py / size);
-            int z = (int)Math.Floor(pz / size);
+            int x = _layout.Coord(px);
+            int y = _layout.Coord(py);
+            int z = _layout.Coord(pz);
             int stepX = unit.X > 0f ? 1 : -1;
             int stepY = unit.Y > 0f ? 1 : -1;
             int stepZ = unit.Z > 0f ? 1 : -1;

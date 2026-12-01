@@ -104,6 +104,29 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void FullVoxelIsEmptiedBySixRaysPassingBehindIt()
+        {
+            // Compteur au plafond 8, plein jusqu'à 3 : il faut 8 - 3 + 1 = 6 rayons traversants.
+            var grid = new OccupancyGrid();
+            for (int image = 0; image < 10; image++)
+            {
+                grid.Integrate(Pixel(2f, DepthConfidence.High, Identity));
+            }
+
+            grid.Publish();
+            Assert.AreEqual(8, grid.GetCount(OnAxis(2f)));
+            for (int ray = 1; ray <= 6; ray++)
+            {
+                Assert.IsTrue(grid.Snapshot.IsOccupied(OnAxis(2f)), "encore plein avant le rayon " + ray);
+                grid.Integrate(Pixel(3f, DepthConfidence.High, Identity));
+                grid.Publish();
+                Assert.AreEqual(8 - ray, grid.GetCount(OnAxis(2f)));
+            }
+
+            Assert.IsFalse(grid.Snapshot.IsOccupied(OnAxis(2f)));
+        }
+
+        [Test]
         public void ImageIsSampledOnAnEightyBySixtyGrid()
         {
             // Image 160 × 120 : les échantillons tombent sur les pixels impairs. Une image valide

@@ -68,10 +68,10 @@ namespace Game.AR.Tests
         }
 
         [Test]
-        public void WallIsFullAfterThreeImagesAndMatchesTheReferenceWorld()
+        public void WallIsFullAfterOneImageAndMatchesTheReferenceWorld()
         {
-            See(2);
-            Assert.IsTrue(_grid.Snapshot.IsLineClear(Eye, BehindWall), "deux images ne suffisent pas");
+            // Chaque voxel du mur reçoit une dizaine de mesures par image : une image suffit.
+            Assert.IsTrue(_grid.Snapshot.IsLineClear(Eye, BehindWall), "rien avant la première image");
             See(1);
             OccupancySnapshot snapshot = _grid.Snapshot;
 
@@ -106,14 +106,12 @@ namespace Game.AR.Tests
         }
 
         [Test]
-        public void ObstacleThatAppearsIsFullAfterThreeImagesAndCutsTheLine()
+        public void ObstacleThatAppearsIsFullAfterOneImageAndCutsTheLine()
         {
             See(8);
             Assert.IsTrue(_grid.Snapshot.IsLineClear(Eye, BeforeWall));
 
             _world.AddBox(new Vector3(-0.3f, 0f, 1.2f), new Vector3(0.3f, 1.9f, 1.5f));
-            See(2);
-            Assert.IsTrue(_grid.Snapshot.IsLineClear(Eye, BeforeWall), "deux images ne suffisent pas");
             See(1);
             Assert.IsFalse(_grid.Snapshot.IsLineClear(Eye, BeforeWall));
             Assert.IsFalse(_world.IsLineClear(Eye, BeforeWall), "référence");
@@ -123,23 +121,21 @@ namespace Game.AR.Tests
         }
 
         [Test]
-        public void ObstacleThatDisappearsIsEmptiedInSixImages()
+        public void ObstacleThatDisappearsIsEmptiedByTheNextImage()
         {
             See(8);
             int box = _world.AddBox(new Vector3(-0.3f, 0f, 1.2f), new Vector3(0.3f, 1.9f, 1.5f));
             See(8);
             Assert.IsFalse(_grid.Snapshot.IsLineClear(Eye, BeforeWall));
+            Assert.AreEqual(8, _grid.GetCount(new Vector3(0.05f, 1.55f, 1.25f)), "face de la boîte au plafond");
 
-            // Compteurs au plafond 8 ; chaque image les baisse de 1 ; plein jusqu'à 3. Il faut
-            // donc 8 - 3 + 1 = 6 images pour que la boîte disparaisse.
-            var settings = new OccupancySettings();
-            int needed = settings.CounterMax - settings.FullThreshold + 1;
-            Assert.AreEqual(6, needed);
+            // Un voxel au plafond 8 se vide avec 6 rayons (8 - 3 + 1). À 1,2 m, bien plus de 6
+            // rayons de l'image suivante traversent chaque voxel de la boîte pour atteindre le
+            // mur : une image suffit. Le décompte rayon par rayon est dans OccupancyIntegrationTests.
             Assert.IsTrue(_world.RemoveBox(box));
-            See(needed - 1);
-            Assert.IsFalse(_grid.Snapshot.IsLineClear(Eye, BeforeWall), "encore pleine après 5 images");
             See(1);
-            Assert.IsTrue(_grid.Snapshot.IsLineClear(Eye, BeforeWall), "vidée à la sixième image");
+            Assert.AreEqual(0, _grid.GetCount(new Vector3(0.05f, 1.55f, 1.25f)));
+            Assert.IsTrue(_grid.Snapshot.IsLineClear(Eye, BeforeWall), "vidée par l'image suivante");
             Assert.IsTrue(_world.IsLineClear(Eye, BeforeWall), "référence");
             Assert.IsFalse(_grid.Snapshot.IsLineClear(Eye, BehindWall), "le mur, lui, reste");
             Assert.IsTrue(_grid.Snapshot.Raycast(Eye, Vector3.UnitZ, 10f, out GeometryHit hit));

@@ -176,6 +176,41 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void PointExactlyOnAVoxelFaceIsInTheSameVoxelForWritesAndQueries()
+        {
+            // 0,7f vaut un peu moins de 0,7 et 0,1f un peu plus de 0,1 : selon la formule, le
+            // point tombe dans le voxel 6 ou 7. Écriture, IsOccupied et DDA doivent s'accorder.
+            for (int k = -30; k <= 30; k++)
+            {
+                var onFace = new Vector3(k * 0.1f, 0.05f, 0.75f);
+                var grid = new OccupancyGrid();
+                for (int measure = 0; measure < 3; measure++)
+                {
+                    grid.MarkHit(onFace);
+                }
+
+                grid.Commit(Vector3.Zero);
+                grid.Publish();
+                OccupancySnapshot snapshot = grid.Snapshot;
+                Assert.AreEqual(3, grid.GetCount(onFace), "k = " + k);
+                Assert.IsTrue(snapshot.IsOccupied(onFace), "IsOccupied, k = " + k);
+                Assert.IsTrue(snapshot.Raycast(onFace, Vector3.UnitY, 0f, out GeometryHit hit), "départ du DDA, k = " + k);
+                Assert.AreEqual(0f, hit.Distance);
+
+                // Un seul des deux voxels voisins de la face est plein, et un rayon visant son
+                // centre s'arrête sur lui : plein juste après l'impact, vide juste avant.
+                var below = new Vector3((k - 0.5f) * 0.1f, 0.05f, 0.75f);
+                var above = new Vector3((k + 0.5f) * 0.1f, 0.05f, 0.75f);
+                Assert.AreNotEqual(snapshot.IsOccupied(below), snapshot.IsOccupied(above), "k = " + k);
+                Vector3 direction = Vector3.Normalize(new Vector3(0.3f, 0f, 1f));
+                Vector3 target = snapshot.IsOccupied(below) ? below : above;
+                Assert.IsTrue(snapshot.Raycast(target - (direction * 1.5f), direction, 5f, out hit), "k = " + k);
+                Assert.IsTrue(snapshot.IsOccupied(hit.Point + (direction * 1e-3f)), "après l'impact, k = " + k);
+                Assert.IsFalse(snapshot.IsOccupied(hit.Point - (direction * 1e-3f)), "avant l'impact, k = " + k);
+            }
+        }
+
+        [Test]
         public void IsOccupiedAtAPoint()
         {
             OccupancySnapshot snapshot = Voxels(Center(3, 4, 5));

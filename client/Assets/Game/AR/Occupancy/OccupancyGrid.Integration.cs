@@ -8,10 +8,11 @@ namespace Game.AR.Occupancy
     {
         /// <summary>
         /// Intègre une image : échantillonne la grille de points des réglages, écarte les mesures
-        /// de confiance ou de profondeur hors bornes, marque « touché » le voxel de chaque point
-        /// et « traversé » ceux du rayon jusqu'à la marge d'arrêt, puis appelle
-        /// <see cref="Commit"/> avec la position de la caméra. Une image dont la pose n'est pas
-        /// finie est ignorée. Ne lit et ne garde rien d'autre que les tableaux reçus.
+        /// de confiance ou de profondeur hors bornes, ajoute 1 au voxel de chaque point et retire
+        /// 1 à chaque voxel traversé par son rayon jusqu'à la marge d'arrêt (une fois par rayon,
+        /// jamais au voxel que ce rayon touche), puis appelle <see cref="Commit"/> avec la
+        /// position de la caméra. Une image dont la pose n'est pas finie est ignorée. Ne lit et
+        /// ne garde rien d'autre que les tableaux reçus.
         /// </summary>
         /// <exception cref="ArgumentException">Tableaux, dimensions ou focales incohérents.</exception>
         public void Integrate(in DepthFrame frame)
@@ -42,9 +43,9 @@ namespace Game.AR.Occupancy
             byte minConfidence = (byte)_settings.MinConfidence;
             float step = _settings.CarveStep;
             int bias = _layout.IndexLimit;
-            double startX = ((double)camera.X * _layout.Inverse) + bias;
-            double startY = ((double)camera.Y * _layout.Inverse) + bias;
-            double startZ = ((double)camera.Z * _layout.Inverse) + bias;
+            double startX = _layout.ToVoxels(camera.X) + bias;
+            double startY = _layout.ToVoxels(camera.Y) + bias;
+            double startZ = _layout.ToVoxels(camera.Z) + bias;
             for (int j = 0; j < rows; j++)
             {
                 int v = (int)((j + 0.5f) * height / rows);
@@ -67,11 +68,12 @@ namespace Game.AR.Occupancy
                         continue;
                     }
 
-                    Mark(hitX, hitY, hitZ, Hit);
-                    // Parcours en unités de voxel, décalées pour rester positives : la troncature
-                    // vaut alors un arrondi vers le bas, bien moins coûteux dans cette boucle.
+                    Add(hitX, hitY, hitZ, 1);
+
+                    // Parcours en unités de voxel (même conversion que partout ailleurs), décalées
+                    // pour rester positives : la troncature vaut alors un arrondi vers le bas.
                     float scale = ray.Length();
-                    double stride = step / scale * _layout.Inverse;
+                    double stride = _layout.ToVoxels(step / scale);
                     int steps = (int)MathF.Floor(((d * scale) - _settings.CarveStopBeforeHit) / step);
                     int lastX = int.MinValue;
                     int lastY = 0;
@@ -81,7 +83,7 @@ namespace Game.AR.Occupancy
                         int x = (int)(startX + (ray.X * stride * n)) - bias;
                         int y = (int)(startY + (ray.Y * stride * n)) - bias;
                         int z = (int)(startZ + (ray.Z * stride * n)) - bias;
-                        if (x == lastX && y == lastY && z == lastZ)
+                        if ((x == lastX && y == lastY && z == lastZ) || (x == hitX && y == hitY && z == hitZ))
                         {
                             continue;
                         }
@@ -89,7 +91,7 @@ namespace Game.AR.Occupancy
                         lastX = x;
                         lastY = y;
                         lastZ = z;
-                        Mark(x, y, z, Free);
+                        Add(x, y, z, -1);
                     }
                 }
             }

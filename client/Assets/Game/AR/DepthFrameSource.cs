@@ -15,17 +15,15 @@ namespace Game.AR
     /// au-delà des deux tableaux réutilisés d'une image à l'autre, rien n'est écrit ni transmis.
     /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. API relue dans les sources d'AR Foundation, ARKit
     /// et ARCore 6.3.5. Restent à constater sur appareil : l'orientation de l'image par rapport
-    /// à l'écran, l'ordre des lignes, et la correspondance entre les paramètres intrinsèques de
-    /// la caméra et l'image de profondeur.</para>
+    /// à l'écran, l'ordre des lignes, la correspondance entre les paramètres intrinsèques de la
+    /// caméra et l'image de profondeur, et les valeurs de <see cref="DepthSourceSettings"/>.</para>
     /// </summary>
     public sealed class DepthFrameSource
     {
-        // ARCore donne une confiance de 0 à 255 ; la spec ne fixe pas la coupure en trois niveaux.
-        const byte ArCoreMediumConfidence = 85;
-        const byte ArCoreHighConfidence = 170;
-
         readonly AROcclusionManager _occlusion;
         readonly ARCameraManager _cameraManager;
+        readonly DepthSourceSettings _source;
+        readonly DepthFrameGate _gate = new DepthFrameGate();
         readonly int _columns;
         readonly int _rows;
         readonly float[] _depth;
@@ -33,9 +31,18 @@ namespace Game.AR
 
         /// <param name="occlusion">Gestionnaire d'occlusion de la caméra AR.</param>
         /// <param name="cameraManager">Gestionnaire de la caméra AR, sur le même objet.</param>
-        /// <param name="settings">Réglages de la grille : donnent la taille de la grille d'échantillons.</param>
-        public DepthFrameSource(AROcclusionManager occlusion, ARCameraManager cameraManager, OccupancySettings settings)
+        /// <param name="settings">Réglages de la grille, validés ici : ils donnent la taille de
+        /// la grille d'échantillons.</param>
+        /// <param name="source">Unités, confiance et orientation, validées ici ; <c>null</c> pour
+        /// les valeurs par défaut.</param>
+        public DepthFrameSource(
+            AROcclusionManager occlusion,
+            ARCameraManager cameraManager,
+            OccupancySettings settings,
+            DepthSourceSettings source = null)
         {
+            settings = settings.ValidatedCopy();
+            _source = (source ?? new DepthSourceSettings()).ValidatedCopy();
             _occlusion = occlusion;
             _cameraManager = cameraManager;
             _columns = settings.SampleColumns;
@@ -45,9 +52,11 @@ namespace Game.AR
         }
 
         /// <summary>
-        /// Lit la dernière image de profondeur brute. L'image rendue partage ses tableaux avec
-        /// cette source : elle n'est valable que jusqu'au prochain appel. Faux si la profondeur
-        /// ou les paramètres de la caméra ne sont pas disponibles, ou si le format est inconnu.
+        /// Lit la dernière image de profondeur brute, si elle est nouvelle. L'image rendue
+        /// partage ses tableaux avec cette source : elle n'est valable que jusqu'au prochain
+        /// appel. Faux si cette image a déjà été lue (même <c>XRCpuImage.timestamp</c>), si la
+        /// profondeur ou les paramètres de la caméra ne sont pas disponibles, ou si le format
+        /// est inconnu.
         /// </summary>
         public bool TryRead(out DepthFrame frame)
         {
@@ -59,14 +68,18 @@ namespace Game.AR
                 return false;
             }
 
-            // ARKit : flottants en mètres, confiance 0, 1 ou 2. ARCore : entiers en millimètres,
-            // confiance de 0 à 255, donnée pour la profondeur brute (d'où le choix de celle-ci).
-            bool metres;
-            bool hasConfidence = false;
+            // ARKit : flottants, confiance sur trois niveaux. ARCore : entiers, confiance de 0 à
+            // 255 donnée pour la profondeur brute (d'où le choix de celle-ci). Unités et seuils
+            // sont dans DepthSourceSettings.
+            bool float32;
+            double timestamp;
             try
             {
-                metres = depthImage.format == XRCpuImage.Format.DepthFloat32;
-                if ((!metres && depthImage.format != XRCpuImage.Format.DepthUint16) || !CopyDepth(depthImage, metres))
+                timestamp = depthImage.timestamp;
+                float32 = depthImage.format == XRCpuImage.Format.DepthFloat32;
+                if (!_gate.IsNew(timestamp)
+                    || (!float32 && depthImage.format != XRCpuImage.Format.DepthUint16)
+                    || !CopyDepth(depthImage, float32))
                 {
                     return false;
                 }
@@ -76,12 +89,13 @@ namespace Game.AR
                 depthImage.Dispose();
             }
 
+            bool hasConfidence = false;
             if (_occlusion.TryAcquireEnvironmentDepthConfidenceCpuImage(out XRCpuImage confidenceImage))
             {
                 try
                 {
                     hasConfidence = confidenceImage.format == XRCpuImage.Format.OneComponent8
-                        && CopyConfidence(confidenceImage, metres);
+                        && CopyConfidence(confidenceImage, float32);
                 }
                 finally
                 {
@@ -91,6 +105,7 @@ namespace Game.AR
 
             // Les paramètres intrinsèques sont ceux de l'image de la caméra ; on les ramène à la
             // grille d'échantillons en supposant que l'image de profondeur couvre le même champ.
+            _gate.Accept(timestamp);
             float scaleX = (float)_columns / intrinsics.resolution.x;
             float scaleY = (float)_rows / intrinsics.resolution.y;
             Transform camera = _cameraManager.transform;
@@ -110,29 +125,29 @@ namespace Game.AR
             return true;
         }
 
-        /// <summary>Quarts de tour horaires qui redressent l'image du capteur à l'écran. Le capteur
-        /// arrière est en paysage : en portrait, la droite de l'image est le bas de l'écran.
-        /// Hypothèse commune à ARKit et ARCore, à constater sur appareil.</summary>
-        static int ClockwiseQuarterTurns(ScreenOrientation orientation)
+        /// <summary>Quarts de tour horaires qui redressent l'image du capteur à l'écran, à partir
+        /// de la valeur réglée pour le portrait.</summary>
+        int ClockwiseQuarterTurns(ScreenOrientation orientation)
         {
+            int portrait = _source.PortraitClockwiseQuarterTurns;
             switch (orientation)
             {
                 case ScreenOrientation.LandscapeLeft:
-                    return 0;
+                    return (portrait + 3) % 4;
                 case ScreenOrientation.PortraitUpsideDown:
-                    return 3;
+                    return (portrait + 2) % 4;
                 case ScreenOrientation.LandscapeRight:
-                    return 2;
+                    return (portrait + 1) % 4;
                 default:
-                    return 1;
+                    return portrait;
             }
         }
 
-        bool CopyDepth(XRCpuImage image, bool metres)
+        bool CopyDepth(XRCpuImage image, bool float32)
         {
             XRCpuImage.Plane plane = image.GetPlane(0);
             NativeArray<byte> data = plane.data;
-            int size = metres ? 4 : 2;
+            int size = float32 ? 4 : 2;
             int stride = Math.Max(plane.pixelStride, size);
             for (int j = 0; j < _rows; j++)
             {
@@ -147,16 +162,16 @@ namespace Game.AR
 
                     // Octets en petit-boutiste, comme les deux plateformes visées.
                     int low = data[at] | (data[at + 1] << 8);
-                    _depth[(j * _columns) + i] = metres
-                        ? BitConverter.Int32BitsToSingle(low | (data[at + 2] << 16) | (data[at + 3] << 24))
-                        : low * 0.001f;
+                    _depth[(j * _columns) + i] = float32
+                        ? BitConverter.Int32BitsToSingle(low | (data[at + 2] << 16) | (data[at + 3] << 24)) * _source.Float32DepthUnit
+                        : low * _source.Uint16DepthUnit;
                 }
             }
 
             return true;
         }
 
-        bool CopyConfidence(XRCpuImage image, bool threeLevels)
+        bool CopyConfidence(XRCpuImage image, bool float32Depth)
         {
             XRCpuImage.Plane plane = image.GetPlane(0);
             NativeArray<byte> data = plane.data;
@@ -172,19 +187,7 @@ namespace Game.AR
                         return false;
                     }
 
-                    byte value = data[at];
-                    DepthConfidence level;
-                    if (threeLevels)
-                    {
-                        level = value >= 2 ? DepthConfidence.High : (DepthConfidence)value;
-                    }
-                    else
-                    {
-                        level = value >= ArCoreHighConfidence ? DepthConfidence.High
-                            : value >= ArCoreMediumConfidence ? DepthConfidence.Medium : DepthConfidence.Low;
-                    }
-
-                    _confidence[(j * _columns) + i] = (byte)level;
+                    _confidence[(j * _columns) + i] = (byte)_source.Classify(data[at], float32Depth);
                 }
             }
 

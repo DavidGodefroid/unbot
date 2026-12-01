@@ -22,55 +22,89 @@ namespace Game.AR.Tests
         }
 
         [Test]
-        public void CounterGoesUpByOnePerImageAndIsCappedAtEight()
+        public void CounterGoesUpByOnePerMeasureAndIsCappedAtEight()
         {
             var grid = new OccupancyGrid();
-            for (int image = 1; image <= 12; image++)
+            for (int measure = 1; measure <= 12; measure++)
             {
                 Hit(grid, Here, 1);
-                Assert.AreEqual(Math.Min(image, 8), grid.GetCount(Here));
+                Assert.AreEqual(Math.Min(measure, 8), grid.GetCount(Here));
             }
         }
 
         [Test]
-        public void SeveralSamplesOfOneImageCountOnce()
+        public void MeasuresOfOneImageAddUp()
         {
             var grid = new OccupancyGrid();
             grid.MarkHit(Here);
             grid.MarkHit(Here + new Vector3(0.01f, 0.02f, 0.03f));
-            Assert.AreEqual(0, grid.GetCount(Here), "les marques ne comptent qu'au Commit");
+            Assert.AreEqual(0, grid.GetCount(Here), "les mesures ne comptent qu'au Commit");
             grid.Commit(Vector3.Zero);
-            Assert.AreEqual(1, grid.GetCount(Here));
+            Assert.AreEqual(2, grid.GetCount(Here));
+
+            for (int n = 0; n < 20; n++)
+            {
+                grid.MarkHit(Here);
+            }
+
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(8, grid.GetCount(Here), "plafond");
         }
 
         [Test]
-        public void CounterGoesDownByOnePerImageWithFloorZero()
+        public void CounterGoesDownByOnePerRayWithFloorZero()
         {
             var grid = new OccupancyGrid();
             Vector3 neighbour = Here + new Vector3(0.1f, 0f, 0f);
-            Hit(grid, Here, 2);
+            Hit(grid, Here, 5);
             Hit(grid, neighbour, 8);
-            for (int image = 1; image <= 4; image++)
+            for (int ray = 1; ray <= 7; ray++)
             {
                 grid.MarkFree(Here);
-                grid.MarkFree(Here);
                 grid.Commit(Vector3.Zero);
-                Assert.AreEqual(Math.Max(2 - image, 0), grid.GetCount(Here));
+                Assert.AreEqual(Math.Max(5 - ray, 0), grid.GetCount(Here));
             }
 
             Assert.AreEqual(8, grid.GetCount(neighbour));
+            grid.MarkFree(neighbour);
+            grid.MarkFree(neighbour);
+            grid.MarkFree(neighbour);
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(5, grid.GetCount(neighbour), "trois rayons dans la même image");
         }
 
         [Test]
-        public void HitWinsOverFreeInTheSameImageWhateverTheOrder()
+        public void MeasuresOfOneImageAreSummedWhateverTheirOrder()
         {
-            var grid = new OccupancyGrid();
-            Hit(grid, Here, 1);
-            grid.MarkFree(Here);
-            grid.MarkHit(Here);
-            grid.MarkFree(Here);
-            grid.Commit(Vector3.Zero);
-            Assert.AreEqual(2, grid.GetCount(Here));
+            // Compteur au plafond, puis dans une même image cinq « touché » et cinq « traversé ».
+            // Appliqués un par un, ils donneraient 3 ou 8 selon l'ordre ; la somme (0) laisse 8.
+            var first = new OccupancyGrid();
+            var second = new OccupancyGrid();
+            Hit(first, Here, 8);
+            Hit(second, Here, 8);
+            for (int n = 0; n < 5; n++)
+            {
+                first.MarkHit(Here);
+                second.MarkFree(Here);
+            }
+
+            for (int n = 0; n < 5; n++)
+            {
+                first.MarkFree(Here);
+                second.MarkHit(Here);
+            }
+
+            first.Commit(Vector3.Zero);
+            second.Commit(Vector3.Zero);
+            Assert.AreEqual(8, first.GetCount(Here));
+            Assert.AreEqual(8, second.GetCount(Here));
+
+            // Deux « traversé » et un « touché » : -1 au total.
+            first.MarkFree(Here);
+            first.MarkHit(Here);
+            first.MarkFree(Here);
+            first.Commit(Vector3.Zero);
+            Assert.AreEqual(7, first.GetCount(Here));
         }
 
         [Test]

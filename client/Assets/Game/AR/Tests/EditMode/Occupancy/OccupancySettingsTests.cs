@@ -39,6 +39,36 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void NonFiniteValuesAreRejected()
+        {
+            float nan = float.NaN;
+            float inf = float.PositiveInfinity;
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { VoxelSize = inf }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { VoxelSize = nan }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { KeepRadius = inf }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { KeepRadius = nan }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { LineEndMargin = inf }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { LineEndMargin = nan }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { MinDepth = nan }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { MaxDepth = inf }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { MaxDepth = nan }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStep = inf }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStep = nan }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStopBeforeHit = inf }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStopBeforeHit = nan }.ValidatedCopy());
+        }
+
+        [Test]
+        public void CarveStepMustBeAtLeastAQuarterOfAVoxel()
+        {
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStep = 0f }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStep = 1e-6f }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { CarveStep = 0.024f }.ValidatedCopy());
+            Assert.AreEqual(0.025f, new OccupancySettings { CarveStep = 0.025f }.ValidatedCopy().CarveStep);
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { VoxelSize = 0.5f }.ValidatedCopy(), "0,1 < 0,5 / 4");
+        }
+
+        [Test]
         public void ValidatedCopyIsIndependentOfTheOriginal()
         {
             var settings = new OccupancySettings { VoxelSize = 0.05f, BlockSize = 8 };

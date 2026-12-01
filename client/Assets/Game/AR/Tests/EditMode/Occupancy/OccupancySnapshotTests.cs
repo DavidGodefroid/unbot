@@ -23,6 +23,18 @@ namespace Game.AR.Tests
             }
 
             Assert.IsTrue(grid.Snapshot.IsVoxelFull(2, 12, 3));
+
+            // Trois mesures d'une même image suffisent aussi ; deux, non.
+            Vector3 other = Here + new Vector3(1f, 0f, 0f);
+            grid.MarkHit(other);
+            grid.MarkHit(other);
+            grid.MarkHit(Here + new Vector3(2f, 0f, 0f));
+            grid.MarkHit(Here + new Vector3(2f, 0f, 0f));
+            grid.MarkHit(Here + new Vector3(2f, 0f, 0f));
+            grid.Commit(Vector3.Zero);
+            grid.Publish();
+            Assert.IsFalse(grid.Snapshot.IsOccupied(other));
+            Assert.IsTrue(grid.Snapshot.IsOccupied(Here + new Vector3(2f, 0f, 0f)));
             Assert.IsFalse(grid.Snapshot.IsOccupied(Here + new Vector3(0.1f, 0f, 0f)));
             Assert.IsFalse(grid.Snapshot.IsOccupied(new Vector3(float.NaN, 0f, 0f)));
         }

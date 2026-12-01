@@ -49,11 +49,16 @@ namespace Game.AR.Occupancy
         /// <summary>Confiance minimale d'une mesure retenue.</summary>
         public DepthConfidence MinConfidence { get; set; } = DepthConfidence.Medium;
 
-        /// <summary>Pas du parcours qui vide les voxels entre la caméra et la mesure, en mètres.</summary>
+        /// <summary>Pas du parcours qui vide les voxels entre la caméra et la mesure, en mètres.
+        /// Au moins un quart de <see cref="VoxelSize"/> : en dessous, le parcours coûte plus
+        /// sans vider un voxel de plus.</summary>
         public float CarveStep { get; set; } = 0.1f;
 
         /// <summary>Le parcours s'arrête à cette distance avant la mesure, en mètres.</summary>
         public float CarveStopBeforeHit { get; set; } = 0.15f;
+
+        /// <summary>Plus petit <see cref="CarveStep"/> accepté, en côtés de voxel.</summary>
+        public const float MinCarveStepInVoxels = 0.25f;
 
         /// <summary>Copie validée de ces réglages.</summary>
         /// <exception cref="ArgumentException">Une valeur est hors de son domaine.</exception>
@@ -61,8 +66,12 @@ namespace Game.AR.Occupancy
         {
             bool blockOk = BlockSize >= 2 && BlockSize <= 64 && (BlockSize & (BlockSize - 1)) == 0;
             bool countersOk = CounterMax >= 1 && CounterMax <= 255 && FullThreshold >= 1 && FullThreshold <= CounterMax;
-            bool lengthsOk = VoxelSize > 0f && KeepRadius > 0f && LineEndMargin >= 0f && CarveStep > 0f
-                && CarveStopBeforeHit >= 0f && MinDepth >= 0f && MaxDepth > MinDepth && !float.IsInfinity(MaxDepth);
+            // Une somme finie prouve que chaque terme est fini (ni NaN ni infini).
+            float sum = VoxelSize + KeepRadius + LineEndMargin + MinDepth + MaxDepth + CarveStep + CarveStopBeforeHit;
+            bool finite = !float.IsNaN(sum) && !float.IsInfinity(sum);
+            bool lengthsOk = finite && VoxelSize > 0f && KeepRadius > 0f && LineEndMargin >= 0f
+                && CarveStep >= MinCarveStepInVoxels * VoxelSize && CarveStopBeforeHit >= 0f && MinDepth >= 0f
+                && MaxDepth > MinDepth;
             if (!blockOk || !countersOk || !lengthsOk || SampleColumns < 1 || SampleRows < 1)
             {
                 throw new ArgumentException("Réglages de grille d'occupation hors domaine.");
