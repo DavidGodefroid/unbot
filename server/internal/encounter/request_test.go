@@ -74,3 +74,12 @@ func TestRequestEncounterWithoutCell(t *testing.T) {
 		}
 	}
 }
+
+// Base en panne : panne interne, sans corps ni code du contrat.
+func TestRequestEncounterStorageFailure(t *testing.T) {
+	f := newFixture(t)
+	f.store.fail["Issue"] = errBoom
+	if out, err := f.call(t, f.HandleRequestEncounter, player, `{"playable_area_m2":12,"device_tier":"A"}`); err == nil || out != nil {
+		t.Errorf("réponse %v, erreur %v ; attendu une panne interne", out, err)
+	}
+}
