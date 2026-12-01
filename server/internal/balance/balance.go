@@ -38,24 +38,33 @@ type Config struct {
 	Weapons     Weapons
 	Spawn       Spawn
 	Progression Progression
+	Robots      Robots
+	Pickups     Pickups
+	Player      Player
 	// Raw garde le texte de chaque fichier, par nom, pour les lots qui liront d'autres clés.
 	Raw map[string]json.RawMessage
 }
 
 // Weapons reprend weapons.json.
 type Weapons struct {
-	Weapons map[string]Weapon `json:"weapons"`
+	WeakPointMultiplier Decimal           `json:"weak_point_multiplier"`
+	Weapons             map[string]Weapon `json:"weapons"`
 }
 
 // Weapon est une arme du joueur.
 type Weapon struct {
-	UnlockLevel int `json:"unlock_level"`
+	UnlockLevel  int     `json:"unlock_level"`
+	Damage       int     `json:"damage"`
+	FireRatePerS Decimal `json:"fire_rate_per_s"`
 }
 
 // Spawn reprend les clés de spawn.json utiles au serveur.
 type Spawn struct {
-	Threat Threat `json:"threat"`
-	Cell   Cell   `json:"cell"`
+	AreaTiers       []AreaTier    `json:"area_tiers"`
+	BudgetFactors   BudgetFactors `json:"budget_factors"`
+	GuaranteedTypes []string      `json:"guaranteed_types"`
+	Threat          Threat        `json:"threat"`
+	Cell            Cell          `json:"cell"`
 }
 
 // Threat règle le niveau de menace par cellule (docs/spec.md, section 6).
@@ -121,6 +130,7 @@ func Load(dir string) (*Config, error) {
 	}
 	targets := map[string]any{
 		"weapons.json": &cfg.Weapons, "spawn.json": &cfg.Spawn, "progression.json": &cfg.Progression,
+		"robots.json": &cfg.Robots, "pickups.json": &cfg.Pickups, "player.json": &cfg.Player,
 	}
 	for name, target := range targets {
 		if err := json.Unmarshal(cfg.Raw[name], target); err != nil {
@@ -167,5 +177,5 @@ func (c *Config) validate() error {
 			errs = append(errs, fmt.Errorf("weapons.json : weapons.%s.unlock_level doit être >= 1", name))
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, c.validateGame()...)...)
 }
