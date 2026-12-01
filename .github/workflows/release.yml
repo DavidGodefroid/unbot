@@ -1,0 +1,185 @@
+name: release
+
+# Sur un tag vX.Y.Z : build signé, puis envoi vers TestFlight et vers la piste INTERNE de
+# Play Console par fastlane (tools/fastlane/Fastfile). Rien n'est publié au-delà : la
+# publication sur les stores reste une décision humaine (CLAUDE.md, « S'arrêter »).
+#
+# ÉTAT : NON TESTÉ. Ce workflow n'a jamais tourné avec des secrets : ni licence Unity, ni
+# comptes Apple et Google, ni certificats n'existent encore. À valider par un humain lors
+# du premier tag, étape par étape. Sans les secrets, tout est ignoré avec un message.
+#
+# Secrets attendus :
+#   Unity   : UNITY_LICENSE (ou UNITY_SERIAL), UNITY_EMAIL, UNITY_PASSWORD
+#   Android : ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASS, ANDROID_KEYALIAS_NAME,
+#             ANDROID_KEYALIAS_PASS, PLAY_SERVICE_ACCOUNT_JSON
+#   iOS     : IOS_DISTRIBUTION_P12_BASE64, IOS_DISTRIBUTION_P12_PASSWORD,
+#             IOS_PROVISIONING_PROFILE_BASE64, APPLE_TEAM_ID,
+#             APPSTORE_KEY_ID, APPSTORE_ISSUER_ID, APPSTORE_KEY_P8
+# Les jobs d'envoi passent par l'environnement GitHub « release » : y exiger une
+# approbation humaine (Settings > Environments) avant tout envoi.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UNITY_VERSION: 6000.3.29f1
+  UNITY_IMAGE_VERSION: "4"
+  BUNDLE_GEMFILE: ${{ github.workspace }}/tools/fastlane/Gemfile
+  BUNDLE_PATH: ${{ github.workspace }}/.bundle-gems
+  # Aucune statistique d'usage ni vérification de mise à jour envoyée par fastlane.
+  FASTLANE_OPT_OUT_USAGE: "1"
+  FASTLANE_SKIP_UPDATE_CHECK: "1"
+  LC_ALL: en_US.UTF-8
+
+jobs:
+  gate:
+    name: Secrets disponibles ?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      android: ${{ steps.check.outputs.android }}
+      ios: ${{ steps.check.outputs.ios }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
+          UNITY: ${{ (secrets.UNITY_LICENSE != '' || secrets.UNITY_SERIAL != '') && secrets.UNITY_EMAIL != '' && secrets.UNITY_PASSWORD != '' }}
+          ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASS != '' && secrets.ANDROID_KEYALIAS_NAME != '' && secrets.ANDROID_KEYALIAS_PASS != '' && secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+          IOS: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 != '' && secrets.IOS_DISTRIBUTION_P12_PASSWORD != '' && secrets.IOS_PROVISIONING_PROFILE_BASE64 != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPSTORE_KEY_ID != '' && secrets.APPSTORE_ISSUER_ID != '' && secrets.APPSTORE_KEY_P8 != '' }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::tag « $TAG » refusé : attendu vX.Y.Z."
+            exit 1
+          fi
+          echo "version=${TAG#v}" >>"$GITHUB_OUTPUT"
+          for platform in android ios; do
+            if [ "$platform" = android ]; then signing="$ANDROID"; else signing="$IOS"; fi
+            if [ "$UNITY" = true ] && [ "$signing" = true ]; then
+              echo "$platform=true" >>"$GITHUB_OUTPUT"
+              echo "$platform : secrets présents, envoi lancé." >>"$GITHUB_STEP_SUMMARY"
+            else
+              echo "$platform=false" >>"$GITHUB_OUTPUT"
+              msg="$platform IGNORÉ : licence Unity présente = $UNITY, secrets de signature présents = $signing. Aucun build envoyé."
+              echo "::notice title=release ignorée::$msg"
+              echo "### $msg" >>"$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+  android:
+    name: Android vers la piste interne Play
+    needs: gate
+    if: needs.gate.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: client
+          unityVersion: ${{ env.UNITY_VERSION }}
+          containerRegistryImageVersion: ${{ env.UNITY_IMAGE_VERSION }}
+          targetPlatform: Android
+          buildName: Unbot
+          buildsPath: build
+          versioning: Custom
+          version: ${{ needs.gate.outputs.version }}
+          androidVersionCode: ${{ github.run_number }}
+          androidExportType: androidAppBundle
+          androidKeystoreName: release.keystore
+          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+          allowDirtyBuild: true
+      - name: fastlane android internal
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          AAB_PATH: ${{ github.workspace }}/build/Android/Unbot.aab
+        run: |
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" >"$RUNNER_TEMP/play.json"
+          export PLAY_JSON_KEY_PATH="$RUNNER_TEMP/play.json"
+          bundle install --quiet
+          cd tools && bundle exec fastlane android internal
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/play.json"
+
+  ios-build:
+    name: iOS, projet Xcode
+    needs: gate
+    if: needs.gate.outputs.ios == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: client
+          unityVersion: ${{ env.UNITY_VERSION }}
+          containerRegistryImageVersion: ${{ env.UNITY_IMAGE_VERSION }}
+          targetPlatform: iOS
+          buildName: Unbot
+          buildsPath: build
+          versioning: Custom
+          version: ${{ needs.gate.outputs.version }}
+          allowDirtyBuild: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xcode-project
+          path: build/iOS
+          if-no-files-found: error
+          retention-days: 3
+
+  ios:
+    name: iOS vers TestFlight
+    needs: [gate, ios-build]
+    runs-on: macos-26 # Xcode 26, exigé par client/README.md
+    timeout-minutes: 90
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xcode-project
+          path: build/iOS
+      - name: fastlane ios beta
+        env:
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_KEY_P8: ${{ secrets.APPSTORE_KEY_P8 }}
+          IOS_BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          xcode_dir="$(dirname "$(find "$GITHUB_WORKSPACE/build/iOS" -maxdepth 3 -name 'Unity-iPhone.xcodeproj' | head -n 1)")"
+          [ -d "$xcode_dir" ] || { echo "::error::projet Xcode introuvable dans build/iOS"; exit 1; }
+          export XCODE_PROJECT_DIR="$xcode_dir"
+          printf '%s' "$IOS_DISTRIBUTION_P12_BASE64" | base64 --decode >"$RUNNER_TEMP/dist.p12"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode >"$RUNNER_TEMP/dist.mobileprovision"
+          export IOS_P12_PATH="$RUNNER_TEMP/dist.p12" IOS_PROFILE_PATH="$RUNNER_TEMP/dist.mobileprovision"
+          bundle install --quiet
+          cd tools && bundle exec fastlane ios beta
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/dist.mobileprovision"

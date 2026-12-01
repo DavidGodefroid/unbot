@@ -1,0 +1,144 @@
+name: client
+
+# Client Unity. Les vérifications statiques tournent toujours. Les tests et les builds
+# Unity exigent une licence (secrets UNITY_LICENSE ou UNITY_SERIAL, UNITY_EMAIL,
+# UNITY_PASSWORD) : sans elle, cas de tout fork, ils sont IGNORÉS, pas en échec.
+#
+# ÉTAT : les jobs Unity n'ont JAMAIS tourné (pas de licence en CI). Points à valider à la
+# première exécution, tous relevés dans docs/versions.md ou dans les action.yml au tag :
+# - images unityci/editor 6000.3.29f1 : version d'image 4 (le défaut des actions est 3) ;
+# - unity-test-runner v4.4.0 délègue à un binaire game-ci/cli téléchargé à l'exécution :
+#   cliVersion est fixé ici, la valeur par défaut étant « latest » ;
+# - les tests PlayMode (XR Simulation) et les builds supposent que le résultat de
+#   Game.App.Editor.ProjectSetup.Apply est commité (client/README.md, « Première ouverture »).
+on:
+  pull_request:
+    paths: &paths
+      - client/**
+      - core/**
+      - tools/**
+      - .github/workflows/client.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UNITY_VERSION: 6000.3.29f1
+  UNITY_IMAGE_VERSION: "4"
+  GAME_CI_CLI_VERSION: v0.1.77
+
+jobs:
+  static:
+    name: check.sh client
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tools/check.sh client
+
+  # Les secrets ne sont pas lisibles dans un « if: » de job : ce job les résume en une sortie.
+  license:
+    name: Licence Unity disponible ?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      has_license: ${{ steps.check.outputs.has_license }}
+    steps:
+      - id: check
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          if [ -n "$UNITY_LICENSE$UNITY_SERIAL" ] && [ -n "$UNITY_EMAIL" ] && [ -n "$UNITY_PASSWORD" ]; then
+            echo "has_license=true" >>"$GITHUB_OUTPUT"
+            echo "Licence Unity présente : tests et builds Unity lancés." >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "has_license=false" >>"$GITHUB_OUTPUT"
+            msg="Pas de licence Unity dans les secrets : compilation, tests EditMode/PlayMode et builds Unity IGNORÉS. Rien de Unity n'a été vérifié par cette exécution."
+            echo "::notice title=Unity ignoré::$msg"
+            echo "### IGNORÉ : $msg" >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+  tests:
+    name: Tests Unity ${{ matrix.mode }}
+    needs: license
+    if: needs.license.outputs.has_license == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      checks: write # rapport de tests publié par unity-test-runner
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [editmode, playmode]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: client
+          unityVersion: ${{ env.UNITY_VERSION }}
+          containerRegistryImageVersion: ${{ env.UNITY_IMAGE_VERSION }}
+          cliVersion: ${{ env.GAME_CI_CLI_VERSION }}
+          testMode: ${{ matrix.mode }}
+          artifactsPath: test-results/${{ matrix.mode }}
+          checkName: Résultats ${{ matrix.mode }}
+          githubToken: ${{ github.token }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-${{ matrix.mode }}
+          path: test-results/${{ matrix.mode }}
+          if-no-files-found: warn
+          retention-days: 14
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: [license, tests]
+    if: needs.license.outputs.has_license == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [Android, iOS] # iOS : projet Xcode, compilé et signé par release.yml sur macOS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Libère de l'espace disque pour l'image de l'éditeur
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: client
+          unityVersion: ${{ env.UNITY_VERSION }}
+          containerRegistryImageVersion: ${{ env.UNITY_IMAGE_VERSION }}
+          targetPlatform: ${{ matrix.platform }}
+          buildName: Unbot
+          buildsPath: build
+          versioning: None
+          allowDirtyBuild: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.platform }}
+          path: build/${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 7
