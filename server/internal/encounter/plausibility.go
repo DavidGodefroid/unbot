@@ -27,8 +27,9 @@ const (
 	// cadenceToleranceMs s'ajoute à la durée déclarée avant de la comparer aux cadences
 	// de tir. PlayerArsenal (Game.Core) avance par pas : une arme prête garde au plus un
 	// pas d'avance, si bien que n tirs d'une arme tiennent dans (n − 1) intervalles moins
-	// un pas, et le client arrondit ses durées à la milliseconde. 100 ms couvrent un pas
-	// de simulation jusqu'à 10 par seconde.
+	// un pas, et le client arrondit ses durées à la milliseconde. 100 ms couvrent, avec de
+	// la marge, un pas de simulation de 50 ms (20 par seconde), le plus long que le
+	// générateur de combats honnêtes des tests essaie.
 	cadenceToleranceMs = 100
 	// switchSlackMs est retiré du temps de changement d'arme : la minuterie de
 	// PlayerArsenal tolère un dix-millième de seconde à chaque bout.
