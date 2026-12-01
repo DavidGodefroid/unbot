@@ -178,3 +178,23 @@ Ces décisions tranchent les points ci-dessus qui pouvaient l'être sans l'humai
 | 11. PostgreSQL | `postgres:16.16-bookworm` | — |
 
 Restent à l'humain : le point 1 (changeset Unity, accès aux hôtes de documentation Unity depuis la session cloud). Restent au premier projet Unity : les points 2 et 10.
+
+## Compléments relevés à la mise en place de la CI (2026-12-01)
+
+| Élément | Version | SHA du tag (`git ls-remote`) | Remarque |
+|---|---|---|---|
+| `game-ci/cli` | `v0.1.77` | `e4ccf5f4663e11377f4b7c08f74b7beb7815f30c` | Binaire téléchargé à l'exécution par `unity-test-runner` v4.4.0 lui aussi (pas seulement par `unity-builder` v6), figé par `cliVersion`. Pas de somme de contrôle : il recevra les identifiants Unity |
+| `actions/upload-artifact` | `v7.0.2` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | |
+| `actions/download-artifact` | `v8.0.2` | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | |
+| `actions/checkout` | `v7.0.1` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | |
+| `actions/setup-dotnet` | `v6.1.0` | `0f4a354dd5547a28c70b7853dbd95d5b67886e73` | |
+| `actions/setup-go` | `v7.1.0` | `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` | |
+| `game-ci/unity-test-runner` | `v4.4.0` | `32e57712352b500e17974b245a6dce9e11a73213` | `unityVersion` ignoré pour un projet complet : la version vient de `ProjectVersion.txt` |
+| `game-ci/unity-builder` | `v4.8.2` | `4423ee75828dff56037d1d1cfdac6b68e3a6ba00` | |
+| NUnit (tests purs de `Game.AR`, `tools/ar-pure-tests/`) | `3.14.0`, `NUnit3TestAdapter` `4.6.0` | — | |
+| gitleaks `8.30.1`, archive `linux_x64` | — | sha256 `551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb` | `linux_arm64` : `e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080` |
+| Runner `ubuntu-24.04` | Docker 28.0.4, Compose 2.38.2 | — | .NET 11.0.100 préinstallé : la CI installe le SDK 10.0.115 à part |
+| Runner `macos-26` | Ruby 3.4.13, fastlane 2.242.0 préinstallé | — | Version de Xcode non relevée ; `release.yml` n'a jamais été exécuté |
+| `com.unity.inputsystem` | `1.19.0` retenue dans `client/Packages/manifest.json` | — | 1.20.1 n'a été vue que sur un miroir ; à relever à la première ouverture |
+
+Les SHA ont été relus par un relecteur indépendant contre les tags.
