@@ -1,0 +1,8 @@
+{
+  "name": "dev.unbot.core",
+  "version": "0.1.0",
+  "displayName": "Unbot Game.Core",
+  "description": "Simulation de jeu en C# pur, sans dépendance à UnityEngine. Les mêmes sources servent au paquet Unity et au projet .NET.",
+  "unity": "6000.3",
+  "license": "Apache-2.0"
+}

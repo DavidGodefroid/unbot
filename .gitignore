@@ -40,3 +40,8 @@ client/*.sln
 .idea/
 .vscode/
 *.swp
+
+# Sorties de build de core/ (dossier caché pour Unity)
+.build/
+coverage.json
+coverage.*.xml

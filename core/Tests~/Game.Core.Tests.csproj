@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Dossier « Tests~ » : Unity ignore les dossiers terminés par ~, xUnit n'y est donc jamais compilé. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Game.Core.Tests</RootNamespace>
+    <!-- Couverture : les propriétés automatiques des types de données ne comptent pas. -->
+    <SkipAutoProps>true</SkipAutoProps>
+    <Exclude>[Game.Core.Tests]*</Exclude>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="coverlet.msbuild" Version="10.1.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Game.Core.csproj" />
+  </ItemGroup>
+</Project>

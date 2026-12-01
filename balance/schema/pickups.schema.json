@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unbot.dev/balance/schema/pickups.schema.json",
+  "title": "Trousses de soin et caisses",
+  "description": "Contrat : docs/spec.md, section 2 et annexe A. On peut ajouter des champs, pas en retirer ni en renommer sans ADR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "pickup_radius_m",
+    "despawn_s",
+    "placement",
+    "medkit",
+    "ammo_crate",
+    "weapon_crate"
+  ],
+  "properties": {
+    "pickup_radius_m": {
+      "type": "number",
+      "minimum": 0
+    },
+    "despawn_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "indoor_m",
+        "outdoor_m",
+        "outdoor_min_playable_area_m2",
+        "max_distance_m"
+      ],
+      "properties": {
+        "indoor_m": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max"
+          ],
+          "properties": {
+            "min": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "outdoor_m": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max"
+          ],
+          "properties": {
+            "min": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "outdoor_min_playable_area_m2": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_distance_m": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "medkit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "health_below",
+        "max_active",
+        "min_interval_s",
+        "heal_fraction"
+      ],
+      "properties": {
+        "health_below": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_active": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_interval_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "heal_fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "ammo_crate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reserve_fraction_below",
+        "max_active"
+      ],
+      "properties": {
+        "reserve_fraction_below": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "max_active": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "weapon_crate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chance_per_group",
+        "min_player_level",
+        "min_guards",
+        "guard_type",
+        "loan_ammo"
+      ],
+      "properties": {
+        "chance_per_group": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "min_player_level": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_guards": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "guard_type": {
+          "enum": [
+            "SCOUT",
+            "SOLDIER",
+            "BRUTE",
+            "MARKSMAN"
+          ]
+        },
+        "loan_ammo": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ASSAULT_RIFLE",
+            "SNIPER_RIFLE"
+          ],
+          "properties": {
+            "ASSAULT_RIFLE": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "SNIPER_RIFLE": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

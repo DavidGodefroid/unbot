@@ -1,0 +1,58 @@
+{
+  "area_tiers": [
+    {
+      "max_area_m2": 20.0,
+      "base_budget": 3,
+      "min_robots": 2,
+      "max_robots": 3
+    },
+    {
+      "max_area_m2": 100.0,
+      "base_budget": 6,
+      "min_robots": 4,
+      "max_robots": 6
+    },
+    {
+      "max_area_m2": null,
+      "base_budget": 10,
+      "min_robots": 6,
+      "max_robots": 12
+    }
+  ],
+  "budget_factors": {
+    "per_threat_level": 0.15,
+    "per_player_level": 0.05,
+    "player_level_cap": 20,
+    "per_group_in_streak": 0.1,
+    "groups_in_streak_cap": 10,
+    "per_extra_player": 0.6
+  },
+  "guaranteed_types": [
+    "SCOUT",
+    "SOLDIER"
+  ],
+  "next_group_delay_s": {
+    "min": 20.0,
+    "max": 40.0
+  },
+  "spawn_point": {
+    "min_distance_m": 3.0,
+    "min_distance_if_visible_m": 4.0,
+    "obstacle_clearance_m": 0.5
+  },
+  "threat": {
+    "min": 1,
+    "max": 5,
+    "period_minutes": 30,
+    "kills_bonus_threshold": 50,
+    "default_without_location": 2
+  },
+  "cell": {
+    "h3_resolution": 9
+  },
+  "scan": {
+    "min_floor_area_m2": 4.0,
+    "min_duration_s": 3.0,
+    "hint_after_s": 15.0
+  }
+}

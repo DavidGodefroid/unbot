@@ -1,0 +1,237 @@
+// Messages de match d'escouade. Contrat : docs/spec.md, annexe D.
+//
+// Positions en mètres dans le repère de l'escouade (celui de l'hôte), axe Y vers
+// le haut. Le code d'opération Nakama de chaque message est la valeur d'OpCode
+// rappelée en commentaire. On peut ajouter des champs, jamais en retirer ni en
+// renommer sans ADR.
+syntax = "proto3";
+
+package unbot.match.v1;
+
+option csharp_namespace = "Unbot.Match.V1";
+option go_package = "github.com/davidgodefroid/unbot/server/gen/matchpb;matchpb";
+
+message Vec3 {
+  float x = 1;
+  float y = 2;
+  float z = 3;
+}
+
+message Quat {
+  float x = 1;
+  float y = 2;
+  float z = 3;
+  float w = 4;
+}
+
+enum WeaponId {
+  PISTOL = 0;
+  ASSAULT_RIFLE = 1;
+  SNIPER_RIFLE = 2;
+}
+
+enum RobotType {
+  SCOUT = 0;
+  SOLDIER = 1;
+  BRUTE = 2;
+  MARKSMAN = 3;
+}
+
+enum RobotState {
+  ARRIVING = 0;
+  ADVANCING = 1;
+  IN_COVER = 2;
+  AIMING = 3;
+  FIRING = 4;
+  REPOSITIONING = 5;
+  DESTROYED = 6;
+}
+
+enum PlayerStatus {
+  ALIVE = 0;
+  DOWNED = 1;
+  RECOVERING = 2;
+  PAUSED = 3;
+}
+
+enum PickupType {
+  MEDKIT = 0;
+  AMMO_CRATE = 1;
+  WEAPON_CRATE = 2;
+}
+
+enum MatchPhase {
+  LOBBY = 0;
+  SCANNING = 1;
+  ENCOUNTER = 2;
+  INTERMISSION = 3;
+}
+
+// Codes d'opération Nakama. Ajout par rapport à l'annexe D : mêmes numéros,
+// mis dans une énumération pour que Go et C# partagent une seule définition.
+enum OpCode {
+  OP_CODE_UNSPECIFIED = 0;
+  OP_CODE_PLAYER_STATE = 1;
+  OP_CODE_ROBOT_SNAPSHOT = 2;
+  OP_CODE_ROBOT_FIRE_INTENT = 3;
+  OP_CODE_DAMAGE_REPORT = 4;
+  OP_CODE_SHOT_CLAIM = 5;
+  OP_CODE_ROBOT_DAMAGED = 6;
+  OP_CODE_KILL_CONFIRMED = 7;
+  OP_CODE_SCORE_UPDATE = 8;
+  OP_CODE_WAVE_STATE = 9;
+  OP_CODE_PLACEMENT_REPORT = 10;
+  OP_CODE_PICKUP_CLAIM = 11;
+  OP_CODE_PICKUP_GRANTED = 12;
+  OP_CODE_DOWNED_STATE = 13;
+  OP_CODE_HOST_MIGRATION = 14;
+  OP_CODE_COLOC_SAMPLE = 15;
+  OP_CODE_MATCH_ERROR = 16;
+}
+
+// 1  client -> serveur -> tous, 10 Hz
+message PlayerState {
+  uint32 tick = 1;
+  Vec3 position = 2;
+  Quat rotation = 3;
+  WeaponId weapon = 4;
+  PlayerStatus status = 5;
+}
+
+// 2  hote -> serveur -> tous, 10 Hz
+message RobotSnapshot {
+  uint32 tick = 1;
+  repeated RobotPose robots = 2;
+}
+
+message RobotPose {
+  uint32 robot_id = 1;
+  Vec3 position = 2;
+  float yaw = 3;
+  RobotState state = 4;
+  string target_user_id = 5;
+  float aim_progress = 6;
+}
+
+// 3  hote -> serveur -> tous
+message RobotFireIntent {
+  uint32 robot_id = 1;
+  string target_user_id = 2;
+  Vec3 muzzle = 3;
+  uint32 shot_seq = 4;
+}
+
+// 4  client vise -> serveur
+message DamageReport {
+  uint32 robot_id = 1;
+  uint32 shot_seq = 2;
+  bool blocked = 3;
+}
+
+// 5  client tireur -> serveur
+message ShotClaim {
+  uint32 shot_seq = 1;
+  WeaponId weapon = 2;
+  Vec3 origin = 3;
+  Vec3 direction = 4;
+  uint32 robot_id = 5;
+  bool weak_point = 6;
+  float distance = 7;
+}
+
+// 6  serveur -> tous
+message RobotDamaged {
+  uint32 robot_id = 1;
+  int32 health = 2;
+  string by_user_id = 3;
+}
+
+// 7  serveur -> tous
+message KillConfirmed {
+  uint32 robot_id = 1;
+  string by_user_id = 2;
+  int32 points = 3;
+  repeated string assist_user_ids = 4;
+}
+
+// 8  serveur -> tous
+message ScoreUpdate {
+  string user_id = 1;
+  int64 streak_score = 2;
+  float multiplier = 3;
+  int32 health = 4;
+}
+
+// 9  serveur -> tous
+message WaveState {
+  MatchPhase phase = 1;
+  uint32 wave = 2;
+  uint64 seed = 3;
+  repeated RobotSpawn spawns = 4;
+  repeated Pickup pickups = 5;
+  uint32 next_wave_in_ms = 6;
+}
+
+message RobotSpawn {
+  uint32 robot_id = 1;
+  RobotType type = 2;
+}
+
+message Pickup {
+  uint32 pickup_id = 1;
+  PickupType type = 2;
+  Vec3 position = 3;
+  WeaponId weapon = 4;
+}
+
+// 10 hote -> serveur : position choisie pour un robot ou un objet
+message PlacementReport {
+  repeated RobotPlacement robots = 1;
+  repeated Pickup pickups = 2;
+  float playable_area_m2 = 3;
+}
+
+message RobotPlacement {
+  uint32 robot_id = 1;
+  Vec3 position = 2;
+}
+
+// 11 client -> serveur
+message PickupClaim {
+  uint32 pickup_id = 1;
+}
+
+// 12 serveur -> tous
+message PickupGranted {
+  uint32 pickup_id = 1;
+  string user_id = 2;
+}
+
+// 13 serveur -> tous, 5 Hz pendant une releve
+message DownedState {
+  string user_id = 1;
+  uint32 remaining_ms = 2;
+  string reviver_user_id = 3;
+  float revive_progress = 4;
+}
+
+// 14 serveur -> tous
+message HostMigration {
+  string new_host_user_id = 1;
+  RobotSnapshot last_snapshot = 2;
+}
+
+// 15 hote <-> nouveau joueur, via le serveur
+message ColocSample {
+  string from_user_id = 1;
+  uint64 server_time_ms = 2;
+  Vec3 qr_position = 3;
+  Quat qr_rotation = 4;
+  bool still = 5;
+}
+
+// 16 serveur -> un client
+message MatchError {
+  string code = 1;
+  string detail = 2;
+}

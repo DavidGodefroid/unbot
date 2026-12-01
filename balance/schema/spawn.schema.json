@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unbot.dev/balance/schema/spawn.schema.json",
+  "title": "Directeur d'apparition, menace et scan",
+  "description": "Contrat : docs/spec.md, section 2 et annexe A. On peut ajouter des champs, pas en retirer ni en renommer sans ADR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "area_tiers",
+    "budget_factors",
+    "guaranteed_types",
+    "next_group_delay_s",
+    "spawn_point",
+    "threat",
+    "cell",
+    "scan"
+  ],
+  "properties": {
+    "area_tiers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "max_area_m2",
+          "base_budget",
+          "min_robots",
+          "max_robots"
+        ],
+        "properties": {
+          "max_area_m2": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "number",
+                "minimum": 0
+              }
+            ]
+          },
+          "base_budget": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "min_robots": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_robots": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "budget_factors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "per_threat_level",
+        "per_player_level",
+        "player_level_cap",
+        "per_group_in_streak",
+        "groups_in_streak_cap",
+        "per_extra_player"
+      ],
+      "properties": {
+        "per_threat_level": {
+          "type": "number",
+          "minimum": 0
+        },
+        "per_player_level": {
+          "type": "number",
+          "minimum": 0
+        },
+        "player_level_cap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "per_group_in_streak": {
+          "type": "number",
+          "minimum": 0
+        },
+        "groups_in_streak_cap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "per_extra_player": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "guaranteed_types": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "SCOUT",
+          "SOLDIER",
+          "BRUTE",
+          "MARKSMAN"
+        ]
+      }
+    },
+    "next_group_delay_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "spawn_point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_distance_m",
+        "min_distance_if_visible_m",
+        "obstacle_clearance_m"
+      ],
+      "properties": {
+        "min_distance_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_distance_if_visible_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "obstacle_clearance_m": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "threat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max",
+        "period_minutes",
+        "kills_bonus_threshold",
+        "default_without_location"
+      ],
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "period_minutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kills_bonus_threshold": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "default_without_location": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "h3_resolution"
+      ],
+      "properties": {
+        "h3_resolution": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_floor_area_m2",
+        "min_duration_s",
+        "hint_after_s"
+      ],
+      "properties": {
+        "min_floor_area_m2": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_duration_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "hint_after_s": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

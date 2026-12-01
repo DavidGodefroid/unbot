@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Mêmes sources que le paquet Unity (Runtime/Game.Core.asmdef). Unity 6.3 compile
+       en C# 9 : pas de record, pas d'accesseur init, pas de fonctionnalité plus récente. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>Game.Core</AssemblyName>
+    <RootNamespace>Game.Core</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Runtime/**/*.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,64 @@
+{
+  "falloff": {
+    "end_range_factor": 2.0,
+    "min_damage_factor": 0.5
+  },
+  "weak_point_multiplier": 2.0,
+  "switch_time_s": 0.5,
+  "weapons": {
+    "PISTOL": {
+      "damage": 20,
+      "fire_rate_per_s": 3.0,
+      "fire_mode": "SEMI",
+      "magazine": 12,
+      "effective_range_m": 15.0,
+      "reload_s": 1.2,
+      "spread_deg": {
+        "base": 1.0,
+        "per_shot": 0.0,
+        "max": 1.0,
+        "zoomed": null
+      },
+      "zoom_factor": 1.0,
+      "reserve_max": null,
+      "ammo_crate_refill": 0,
+      "unlock_level": 1
+    },
+    "ASSAULT_RIFLE": {
+      "damage": 14,
+      "fire_rate_per_s": 9.0,
+      "fire_mode": "AUTO",
+      "magazine": 30,
+      "effective_range_m": 30.0,
+      "reload_s": 2.0,
+      "spread_deg": {
+        "base": 2.0,
+        "per_shot": 0.3,
+        "max": 5.0,
+        "zoomed": null
+      },
+      "zoom_factor": 1.0,
+      "reserve_max": 180,
+      "ammo_crate_refill": 60,
+      "unlock_level": 3
+    },
+    "SNIPER_RIFLE": {
+      "damage": 120,
+      "fire_rate_per_s": 0.7,
+      "fire_mode": "SEMI",
+      "magazine": 5,
+      "effective_range_m": 80.0,
+      "reload_s": 2.8,
+      "spread_deg": {
+        "base": 3.0,
+        "per_shot": 0.0,
+        "max": 3.0,
+        "zoomed": 0.1
+      },
+      "zoom_factor": 3.0,
+      "reserve_max": 30,
+      "ammo_crate_refill": 10,
+      "unlock_level": 8
+    }
+  }
+}

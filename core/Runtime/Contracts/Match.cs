@@ -1,0 +1,331 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Game.Core.Contracts
+{
+    // Messages de match vus par la simulation. Un type par message de proto/match.proto,
+    // mêmes champs. Game.Net convertit vers et depuis Protobuf ; Game.Core ne dépend
+    // d'aucune bibliothèque de sérialisation. Positions dans le repère de l'escouade.
+
+    /// <summary>Code d'opération Nakama, identique à <c>OpCode</c> dans proto/match.proto.</summary>
+    public enum MatchOpCode
+    {
+        Unspecified = 0,
+        PlayerState = 1,
+        RobotSnapshot = 2,
+        RobotFireIntent = 3,
+        DamageReport = 4,
+        ShotClaim = 5,
+        RobotDamaged = 6,
+        KillConfirmed = 7,
+        ScoreUpdate = 8,
+        WaveState = 9,
+        PlacementReport = 10,
+        PickupClaim = 11,
+        PickupGranted = 12,
+        DownedState = 13,
+        HostMigration = 14,
+        ColocSample = 15,
+        MatchError = 16,
+    }
+
+    /// <summary>Message de match.</summary>
+    public interface IMatchMessage
+    {
+        MatchOpCode OpCode { get; }
+    }
+
+    public sealed class PlayerStateMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.PlayerState;
+
+        public uint Tick { get; set; }
+
+        public Vector3 Position { get; set; }
+
+        public Quaternion Rotation { get; set; } = Quaternion.Identity;
+
+        public WeaponId Weapon { get; set; }
+
+        public PlayerStatus Status { get; set; }
+    }
+
+    public sealed class RobotPoseData
+    {
+        public uint RobotId { get; set; }
+
+        public Vector3 Position { get; set; }
+
+        /// <summary>Rotation autour de Y, en radians.</summary>
+        public float Yaw { get; set; }
+
+        public RobotState State { get; set; }
+
+        public string TargetUserId { get; set; } = string.Empty;
+
+        /// <summary>De 0 à 1 pendant la visée.</summary>
+        public float AimProgress { get; set; }
+    }
+
+    public sealed class RobotSnapshotMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.RobotSnapshot;
+
+        public uint Tick { get; set; }
+
+        public IReadOnlyList<RobotPoseData> Robots { get; set; } = Array.Empty<RobotPoseData>();
+    }
+
+    public sealed class RobotFireIntentMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.RobotFireIntent;
+
+        public uint RobotId { get; set; }
+
+        public string TargetUserId { get; set; } = string.Empty;
+
+        public Vector3 Muzzle { get; set; }
+
+        public uint ShotSeq { get; set; }
+    }
+
+    public sealed class DamageReportMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.DamageReport;
+
+        public uint RobotId { get; set; }
+
+        public uint ShotSeq { get; set; }
+
+        public bool Blocked { get; set; }
+    }
+
+    public sealed class ShotClaimMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.ShotClaim;
+
+        public uint ShotSeq { get; set; }
+
+        public WeaponId Weapon { get; set; }
+
+        public Vector3 Origin { get; set; }
+
+        public Vector3 Direction { get; set; }
+
+        public uint RobotId { get; set; }
+
+        public bool WeakPoint { get; set; }
+
+        public float Distance { get; set; }
+    }
+
+    public sealed class RobotDamagedMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.RobotDamaged;
+
+        public uint RobotId { get; set; }
+
+        public int Health { get; set; }
+
+        public string ByUserId { get; set; } = string.Empty;
+    }
+
+    public sealed class KillConfirmedMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.KillConfirmed;
+
+        public uint RobotId { get; set; }
+
+        public string ByUserId { get; set; } = string.Empty;
+
+        public int Points { get; set; }
+
+        public IReadOnlyList<string> AssistUserIds { get; set; } = Array.Empty<string>();
+    }
+
+    public sealed class ScoreUpdateMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.ScoreUpdate;
+
+        public string UserId { get; set; } = string.Empty;
+
+        public long StreakScore { get; set; }
+
+        public float Multiplier { get; set; }
+
+        public int Health { get; set; }
+    }
+
+    public sealed class RobotSpawnData
+    {
+        public uint RobotId { get; set; }
+
+        public RobotType Type { get; set; }
+    }
+
+    public sealed class PickupData
+    {
+        public uint PickupId { get; set; }
+
+        public PickupType Type { get; set; }
+
+        public Vector3 Position { get; set; }
+
+        public WeaponId Weapon { get; set; }
+    }
+
+    public sealed class WaveStateMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.WaveState;
+
+        public MatchPhase Phase { get; set; }
+
+        public uint Wave { get; set; }
+
+        /// <summary>Toujours inférieure à 2^63.</summary>
+        public ulong Seed { get; set; }
+
+        public IReadOnlyList<RobotSpawnData> Spawns { get; set; } = Array.Empty<RobotSpawnData>();
+
+        public IReadOnlyList<PickupData> Pickups { get; set; } = Array.Empty<PickupData>();
+
+        public uint NextWaveInMs { get; set; }
+    }
+
+    public sealed class RobotPlacementData
+    {
+        public uint RobotId { get; set; }
+
+        public Vector3 Position { get; set; }
+    }
+
+    public sealed class PlacementReportMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.PlacementReport;
+
+        public IReadOnlyList<RobotPlacementData> Robots { get; set; } = Array.Empty<RobotPlacementData>();
+
+        public IReadOnlyList<PickupData> Pickups { get; set; } = Array.Empty<PickupData>();
+
+        public float PlayableAreaM2 { get; set; }
+    }
+
+    public sealed class PickupClaimMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.PickupClaim;
+
+        public uint PickupId { get; set; }
+    }
+
+    public sealed class PickupGrantedMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.PickupGranted;
+
+        public uint PickupId { get; set; }
+
+        public string UserId { get; set; } = string.Empty;
+    }
+
+    public sealed class DownedStateMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.DownedState;
+
+        public string UserId { get; set; } = string.Empty;
+
+        public uint RemainingMs { get; set; }
+
+        public string ReviverUserId { get; set; } = string.Empty;
+
+        public float ReviveProgress { get; set; }
+    }
+
+    public sealed class HostMigrationMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.HostMigration;
+
+        public string NewHostUserId { get; set; } = string.Empty;
+
+        public RobotSnapshotMessage? LastSnapshot { get; set; }
+    }
+
+    public sealed class ColocSampleMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.ColocSample;
+
+        public string FromUserId { get; set; } = string.Empty;
+
+        public ulong ServerTimeMs { get; set; }
+
+        public Vector3 QrPosition { get; set; }
+
+        public Quaternion QrRotation { get; set; } = Quaternion.Identity;
+
+        public bool Still { get; set; }
+    }
+
+    public sealed class MatchErrorMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.MatchError;
+
+        public string Code { get; set; } = string.Empty;
+
+        public string Detail { get; set; } = string.Empty;
+    }
+
+    /// <summary>Message reçu, avec son émetteur.</summary>
+    public readonly struct ReceivedMatchMessage
+    {
+        public ReceivedMatchMessage(string senderUserId, IMatchMessage message)
+        {
+            SenderUserId = senderUserId;
+            Message = message;
+        }
+
+        /// <summary>Identifiant de l'émetteur, vide quand le message vient du serveur.</summary>
+        public string SenderUserId { get; }
+
+        public IMatchMessage Message { get; }
+    }
+
+    public enum MatchConnectionState
+    {
+        Disconnected = 0,
+        Connecting = 1,
+        Connected = 2,
+
+        /// <summary>Connexion perdue, reprise en cours : la place est gardée 30 s.</summary>
+        Reconnecting = 3,
+    }
+
+    /// <summary>
+    /// Envoi et réception des messages d'escouade (section 5). Implémenté par <c>Game.Net</c>
+    /// sur le socket de match Nakama, et par un transport en mémoire dans les tests.
+    /// </summary>
+    public interface IMatchTransport
+    {
+        MatchConnectionState State { get; }
+
+        /// <summary>Identifiant du joueur local, vide tant que la connexion n'est pas établie.</summary>
+        string LocalUserId { get; }
+
+        /// <summary>Identifiant de l'hôte de géométrie, vide hors match.</summary>
+        string HostUserId { get; }
+
+        /// <summary>Identifiants des membres présents, joueur local compris.</summary>
+        IReadOnlyCollection<string> MemberUserIds { get; }
+
+        Task JoinAsync(string matchId, CancellationToken cancellationToken);
+
+        Task LeaveAsync(CancellationToken cancellationToken);
+
+        /// <summary>Met le message en file d'envoi. Sans effet hors connexion.</summary>
+        void Send(IMatchMessage message);
+
+        /// <summary>Retire le plus ancien message reçu. La simulation vide la file à chaque pas,
+        /// sur son propre thread.</summary>
+        bool TryReceive(out ReceivedMatchMessage received);
+    }
+}

@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unbot.dev/balance/schema/player.schema.json",
+  "title": "Vie, mort, série et escouade du joueur",
+  "description": "Contrat : docs/spec.md, section 2 et annexe A. On peut ajouter des champs, pas en retirer ni en renommer sans ADR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "max_health",
+    "regen",
+    "solo_recovery_s",
+    "downed_duration_s",
+    "revive",
+    "streak",
+    "assist_bonus",
+    "squad"
+  ],
+  "properties": {
+    "max_health": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "regen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "delay_s",
+        "rate_per_s",
+        "cap"
+      ],
+      "properties": {
+        "delay_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rate_per_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cap": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "solo_recovery_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "downed_duration_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "revive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hold_s",
+        "radius_m"
+      ],
+      "properties": {
+        "hold_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "radius_m": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "streak": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bonus_per_kill",
+        "max_multiplier"
+      ],
+      "properties": {
+        "bonus_per_kill": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_multiplier": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "assist_bonus": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "squad": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_players",
+        "max_players",
+        "radius_m"
+      ],
+      "properties": {
+        "min_players": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_players": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "radius_m": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

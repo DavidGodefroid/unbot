@@ -1,0 +1,16 @@
+# Contrat : seul l'orchestrateur modifie ce dossier (CLAUDE.md, « Contrats »).
+version: v2
+modules:
+  - path: .
+lint:
+  use:
+    - STANDARD
+  except:
+    # L'annexe D de docs/spec.md fixe le chemin proto/match.proto et des valeurs
+    # d'énumération sans préfixe ni suffixe _UNSPECIFIED. Voir docs/adr/0001.
+    - PACKAGE_DIRECTORY_MATCH
+    - ENUM_VALUE_PREFIX
+    - ENUM_ZERO_VALUE_SUFFIX
+breaking:
+  use:
+    - FILE

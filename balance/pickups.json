@@ -1,0 +1,36 @@
+{
+  "pickup_radius_m": 1.5,
+  "despawn_s": 120.0,
+  "placement": {
+    "indoor_m": {
+      "min": 3.0,
+      "max": 8.0
+    },
+    "outdoor_m": {
+      "min": 15.0,
+      "max": 50.0
+    },
+    "outdoor_min_playable_area_m2": 100.0,
+    "max_distance_m": 50.0
+  },
+  "medkit": {
+    "health_below": 60,
+    "max_active": 1,
+    "min_interval_s": 45.0,
+    "heal_fraction": 1.0
+  },
+  "ammo_crate": {
+    "reserve_fraction_below": 0.25,
+    "max_active": 1
+  },
+  "weapon_crate": {
+    "chance_per_group": 0.1,
+    "min_player_level": 2,
+    "min_guards": 1,
+    "guard_type": "SOLDIER",
+    "loan_ammo": {
+      "ASSAULT_RIFLE": 60,
+      "SNIPER_RIFLE": 10
+    }
+  }
+}

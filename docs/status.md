@@ -16,15 +16,29 @@ Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-01.
 
 ## Lots
 
+Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les issues #1 à #26, étiquetées par jalon (`M0` à `M6`) et par zone (`area:*`).
+
 | Jalon | Lot | Issue | État |
 |---|---|---|---|
 | M0 | Amorçage : `docs/spec.md`, `CLAUDE.md`, `docs/status.md` | — | Fait |
-
 | M0 | Relais cloud : `tools/cloud-setup.sh`, `tools/orchestrator-prompt.txt` | — | Fait |
+| M0 | Labels et issues de l'annexe G | — | Fait |
+| M0 | Contrats | #2 | Fait (PR #28), relus par un `reviewer` |
+| M0 | Structure : fichiers communautaires | #1 | Fait (PR #27) |
+| M0 | Structure : `tools/check.sh` | #1 | Agent en cours (`devops/1-check-sh`) |
+| M0 | `docs/versions.md` | #3 | PR #29 ouverte, à valider |
+| M0 | Workflows CI, Docker Compose | #3 | À lancer après `check.sh` et `versions.md` |
+| M0 | Projet Unity vide | #4 | À lancer après `versions.md` |
 
-Prochaine étape : labels et issues de l'annexe G, puis contrats. Aucune issue n'existe encore.
+Les lots M1 à M6 non listés ici ne sont pas démarrés : voir leurs issues.
 
-Les autres lots sont suivis dans les issues GitHub, étiquetées par jalon et par zone.
+### Vérifications faites sur les contrats (2026-12-01, session cloud)
+
+- `core/` : `dotnet format --verify-no-changes`, build sans avertissement, 11 tests xUnit verts, couverture de lignes 100 % (propriétés automatiques exclues).
+- `proto/` : `buf lint` passe. `buf breaking` sans objet : pas encore de proto sur `main`.
+- `balance/` : les sept fichiers valident leur schéma (draft 2020-12) ; quatre fichiers falsifiés sont rejetés.
+- `server/migrations/0001_init.sql` : appliquée deux fois de suite sur PostgreSQL 16 en conteneur, sans erreur.
+- Non vérifié : compilation de `core/` par Unity (asmdef, `csc.rsp`), faute d'éditeur et de CI Unity.
 
 ## En attente d'une action humaine
 
@@ -43,6 +57,8 @@ Les autres lots sont suivis dans les issues GitHub, étiquetées par jalon et pa
 
 L'orchestration tourne en session cloud Claude Code, relancée avec `claude --cloud "$(cat tools/orchestrator-prompt.txt)"`. `tools/cloud-setup.sh` installe `dotnet`, `buf`, `golangci-lint`, `gitleaks` et `git-lfs` ; vérifié le 2026-12-01 dans un conteneur Ubuntu 24.04 neuf (.NET 10.0.404, buf 1.75.0, golangci-lint 2.15.0, gitleaks 8.30.1, git-lfs 3.4.1). Unity ne se vérifie que par la CI.
 
+Constaté le 2026-12-01 en session cloud : `https://dot.net/v1/dotnet-install.sh` redirige vers un hôte refusé par le proxy, donc `cloud-setup.sh` laisse `dotnet` manquant. Contournement : `apt-get install -y dotnet-sdk-10.0` (10.0.115). Correction du script confiée au lot `tools/check.sh`. Docker fonctionne après un `dockerd` lancé à la main.
+
 ## Décisions prises
 
-Aucune ADR pour l'instant.
+- ADR 0001, contrats initiaux : `docs/adr/0001-contrats-initiaux.md`. Trois valeurs d'équilibrage que la spec ne chiffre pas y sont posées par défaut.
