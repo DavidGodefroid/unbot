@@ -12,9 +12,12 @@
 # Tous les ports sont liés à 127.0.0.1. Les versions d'images sont figées dans docs/versions.md.
 #
 # Module Go du jeu : Nakama charge tout fichier .so présent dans ./build (ignoré par Git),
-# et démarre aussi sans module. Pour le compiler, quand server/go.mod existera :
-#   docker compose --profile module run --rm module-build
-#   docker compose restart nakama
+# et démarre aussi sans module (aucun RPC du jeu n'existe alors). Avec le module :
+#   docker compose --profile module up -d --wait   # compile ./build/unbot.so, puis démarre
+# Après une modification du code Go :
+#   docker compose --profile module run --rm module-build && docker compose restart nakama
+# Le module lit ses réglages dans ../balance, monté en lecture seule (UNBOT_BALANCE_DIR) :
+# sans ce dossier il refuse de se charger et Nakama s'arrête au démarrage.
 
 name: unbot
 
@@ -76,8 +79,15 @@ services:
     depends_on:
       migrations:
         condition: service_completed_successfully
+      # Avec le profil « module », Nakama attend la fin de la compilation : il ne lit
+      # ./build qu'au démarrage. Sans le profil, cette dépendance est ignorée.
+      module-build:
+        condition: service_completed_successfully
+        required: false
     environment:
       <<: *database-env
+      # Dossier des fichiers de réglage lus par le module Go (server/internal/balance).
+      UNBOT_BALANCE_DIR: /nakama/data/balance
       NAKAMA_SERVER_KEY: ${NAKAMA_SERVER_KEY:-dev-only-server-key}
       NAKAMA_HTTP_KEY: ${NAKAMA_HTTP_KEY:-dev-only-http-key}
       NAKAMA_SESSION_KEY: ${NAKAMA_SESSION_KEY:-dev-only-session-key}
@@ -105,6 +115,7 @@ services:
         --console.signing_key "$$NAKAMA_CONSOLE_SIGNING_KEY"
     volumes:
       - ./build:/nakama/data/modules
+      - ../balance:/nakama/data/balance:ro
     ports:
       - "127.0.0.1:${NAKAMA_GRPC_PORT:-7349}:7349"
       - "127.0.0.1:${NAKAMA_HTTP_PORT:-7350}:7350"
@@ -160,6 +171,8 @@ services:
 
   # Compile le module Go en ./build/unbot.so avec le Go et les dépendances exacts de
   # Nakama 3.42.0. Hors du démarrage normal (profil « module ») : échoue sans server/go.mod.
+  # L'image fixe GOTOOLCHAIN=local : si go.mod demande un autre Go que le sien, la
+  # compilation échoue au lieu d'en télécharger un que Nakama ne pourrait pas charger.
   module-build:
     profiles: ["module"]
     image: heroiclabs/nakama-pluginbuilder:3.42.0
