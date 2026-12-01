@@ -81,8 +81,8 @@ Le code C# généré doit l'être par `protoc` 36.x pour correspondre au runtime
 | Élément | Version | Source | Consultée le | Confiance |
 |---|---|---|---|---|
 | SDK .NET | `10.0.115` (runtime `10.0.15`), installé ici | `dotnet --version`, `dotnet --list-runtimes` ; dernière 10.0.x des paquets `Microsoft.NETCore.App.Ref` (10.0.15) et `Microsoft.Net.Sdk.Compilers.Toolset` (10.0.115) sur <https://api.nuget.org> | 2026-12-01 | confirmée |
-| xUnit | `xunit.v3` `4.0.3` (2026-11-09, Apache-2.0, cibles `net8.0` et `net472`) | <https://api.nuget.org/v3-flatcontainer/xunit.v3/index.json> et nuspec | 2026-12-01 | confirmée. La ligne v2 (`xunit` 2.9.3) n'a plus de nouvelle version |
-| `xunit.runner.visualstudio` | `4.0.1` (2026-10-09) | <https://api.nuget.org/v3-flatcontainer/xunit.runner.visualstudio/index.json> | 2026-12-01 | confirmée |
+| xUnit | **`xunit` `2.9.3`** retenue (voir « Décisions de l'orchestrateur ») ; `xunit.v3` `4.0.3` existe (2026-11-09, Apache-2.0, cibles `net8.0` et `net472`) | <https://api.nuget.org/v3-flatcontainer/xunit.v3/index.json> et nuspec | 2026-12-01 | confirmée. La ligne v2 (`xunit` 2.9.3) n'a plus de nouvelle version |
+| `xunit.runner.visualstudio` | **`3.1.5`** retenue ; `4.0.1` existe (2026-10-09) | <https://api.nuget.org/v3-flatcontainer/xunit.runner.visualstudio/index.json> | 2026-12-01 | confirmée |
 | `Microsoft.NET.Test.Sdk` | `18.12.0` (2026-11-11) | <https://api.nuget.org/v3-flatcontainer/microsoft.net.test.sdk/index.json> | 2026-12-01 | confirmée |
 | coverlet | `coverlet.collector` `10.1.1` (2026-11-15, MIT) ; `coverlet.msbuild` `10.1.1` | <https://api.nuget.org/v3-flatcontainer/coverlet.collector/index.json> | 2026-12-01 | confirmée pour la version. Combinaison avec xunit.v3 4.x : non confirmée (voir « Points à trancher ») |
 | Go | `1.27.3` | Voir Backend | 2026-12-01 | confirmée. Installé ici : 1.24.7, insuffisant |
@@ -161,3 +161,20 @@ Ces hôtes n'étaient pas joignables depuis cette session : les URL suivent le s
 9. **Test de charge.** Pas de client Go officiel. Proposition : écrire le client de charge avec les messages `api` et `rtapi` de `nakama-common` v1.49.0 sur HTTP et WebSocket, plutôt que dépendre du client tiers `ascii8/nakama-go`, inactif depuis 2024. Le choix de la bibliothèque WebSocket revient à `backend`.
 10. **`Google.Protobuf` dans Unity.** Le paquet n'a pas de cible `netstandard2.1` : Unity charge l'assembly `netstandard2.0`, qui demande `System.Memory` et `System.Runtime.CompilerServices.Unsafe`. À vérifier au premier build IL2CPP (conflits d'assemblies, stripping) ; `Game.Core` reste en `netstandard2.1` et référence le paquet NuGet normalement.
 11. **Image PostgreSQL.** `16.16-bookworm` est proposée ; le tag `16.16` sans suffixe pointe aujourd'hui sur la variante trixie (`sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a`). Sans importance fonctionnelle, à choisir une fois dans `server/docker-compose.yml`.
+
+## Décisions de l'orchestrateur (2026-12-01)
+
+Ces décisions tranchent les points ci-dessus qui pouvaient l'être sans l'humain. Elles priment sur les propositions des tableaux.
+
+| Point | Décision | Observé |
+|---|---|---|
+| 3. Go local | Go `1.27.3` par `GOTOOLCHAIN=go1.27.3` (`toolchain go1.27.3` dans `server/go.mod`) ; golangci-lint `v2.15.0`. Le `.so` se construit dans `heroiclabs/nakama-pluginbuilder:3.42.0` | `GOTOOLCHAIN=go1.27.3 go version` répond `go1.27.3` dans la session cloud ; `go.mod` de Nakama `v3.42.0` relu sur `proxy.golang.org` (`go 1.27.3`, nakama-common `v1.49.0`, protobuf `v1.36.12`) |
+| 4. h3-go | `v4.6.0`, avec le test croisé Go / C# du point 5 | Version relue sur `proxy.golang.org` |
+| 5. H3 côté C# | `pocketken.H3` `4.5.0.1` en DLL dans un dossier `Plugins`, sans NuGetForUnity. Repli si IL2CPP échoue : porter la conversion latitude/longitude vers cellule | Non observé : dépend du premier build Unity |
+| 6. xUnit et couverture | `xunit` `2.9.3`, `xunit.runner.visualstudio` `3.1.5`, `Microsoft.NET.Test.Sdk` `18.12.0`, `coverlet.msbuild` `10.1.1` | `dotnet test` avec seuil de couverture exécuté sur `core/` avec le SDK 10.0.115 |
+| 7. unity-builder | `v4.8.2` avec `containerRegistryImageVersion: 4` | Tags d'image `6000.3.29f1-android-4` relus sur Docker Hub ; build non observé (licence Unity) |
+| 8. gitleaks | CLI `8.30.1` dans un job, pas l'action | — |
+| 9. Test de charge | Client écrit avec `api` et `rtapi` de nakama-common | — |
+| 11. PostgreSQL | `postgres:16.16-bookworm` | — |
+
+Restent à l'humain : le point 1 (changeset Unity, accès aux hôtes de documentation Unity depuis la session cloud). Restent au premier projet Unity : les points 2 et 10.
