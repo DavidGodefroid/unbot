@@ -1,0 +1,198 @@
+package module
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/heroiclabs/nakama-common/api"
+	"github.com/heroiclabs/nakama-common/runtime"
+
+	"github.com/davidgodefroid/unbot/server/internal/balance"
+)
+
+type fakeRegistrar struct {
+	rpcs     map[string]RPCFunc
+	failWith error
+}
+
+func (f *fakeRegistrar) RegisterRpc(id string, fn RPCFunc) error { //nolint:revive // nom imposé par Nakama
+	f.rpcs[id] = fn
+	return f.failWith
+}
+
+// fakeLogger garde les lignes journalisées, préfixées par leur niveau.
+type fakeLogger struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *fakeLogger) log(level, format string, v ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, level+" "+fmt.Sprintf(format, v...))
+}
+func (l *fakeLogger) Debug(format string, v ...any)            { l.log("DEBUG", format, v...) }
+func (l *fakeLogger) Info(format string, v ...any)             { l.log("INFO", format, v...) }
+func (l *fakeLogger) Warn(format string, v ...any)             { l.log("WARN", format, v...) }
+func (l *fakeLogger) Error(format string, v ...any)            { l.log("ERROR", format, v...) }
+func (l *fakeLogger) WithField(string, any) runtime.Logger     { return l }
+func (l *fakeLogger) WithFields(map[string]any) runtime.Logger { return l }
+func (l *fakeLogger) Fields() map[string]any                   { return nil }
+func (l *fakeLogger) contains(part string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Contains(strings.Join(l.lines, "\n"), part)
+}
+
+// brokenDB est une base dont toute connexion échoue : les tests unitaires n'ont pas de
+// PostgreSQL, les requêtes réelles sont couvertes par les tests d'intégration.
+type brokenDB struct{}
+
+var errNoDatabase = errors.New("pas de base en test unitaire")
+
+func (brokenDB) Connect(context.Context) (driver.Conn, error) { return nil, errNoDatabase }
+func (brokenDB) Driver() driver.Driver                        { return nil }
+
+type fixture struct {
+	nk     *fakeNakama
+	reg    *fakeRegistrar
+	logger *fakeLogger
+}
+
+func initModule(t *testing.T, dir string) (fixture, error) {
+	t.Helper()
+	f := fixture{
+		nk:     &fakeNakama{objects: map[string]*runtime.StorageWrite{}, user: &api.User{Username: "généré", DisplayName: "Pseudo"}},
+		reg:    &fakeRegistrar{rpcs: map[string]RPCFunc{}},
+		logger: &fakeLogger{},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	getenv := func(key string) string { return map[string]string{balance.DirEnv: dir}[key] }
+	return f, Init(ctx, f.logger, sql.OpenDB(brokenDB{}), f.nk, f.reg, getenv)
+}
+
+func (f fixture) call(t *testing.T, id, user, payload string) (string, error) {
+	t.Helper()
+	ctx := context.Background()
+	if user != "" {
+		ctx = context.WithValue(ctx, runtime.RUNTIME_CTX_USER_ID, user) //nolint:revive,staticcheck // clé imposée par Nakama
+	}
+	fn, found := f.reg.rpcs[id]
+	if !found {
+		t.Fatalf("RPC %s non enregistré", id)
+	}
+	return fn(ctx, f.logger, nil, nil, payload)
+}
+
+func TestInitRegistersRPCs(t *testing.T) {
+	f, err := initModule(t, "../../../balance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.reg.rpcs) != 2 || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
+		t.Errorf("%d RPC enregistrés, journal %q", len(f.reg.rpcs), f.logger.lines)
+	}
+
+	body, err := f.call(t, "rpc_get_profile", userID, "")
+	want := `{"api_version":"1.0","user_id":"` + userID + `","display_name":"Pseudo","level":1,"xp":0,` +
+		`"xp_next_level":300,"unlocked_weapons":["PISTOL"],"best_streak":0,"total_kills":0,"excluded_from_leaderboards":false}`
+	if err != nil || body != want {
+		t.Errorf("rpc_get_profile : %s, %v\nattendu %s", body, err, want)
+	}
+	stored := f.nk.objects["profile/profile/"+userID]
+	if stored == nil || stored.PermissionRead != 0 || stored.PermissionWrite != 0 {
+		t.Errorf("objet de profil %+v : attendu illisible et non modifiable par les clients", stored)
+	}
+
+	for id, payload := range map[string]string{"rpc_get_profile": `{}`, "rpc_enter_cell": `{"cell":"891f1d48a37ffff"}`} {
+		if body, err := f.call(t, id, "", payload); err != nil || !strings.Contains(body, `"code":"UNAUTHENTICATED"`) {
+			t.Errorf("%s sans session : %s, %v", id, body, err)
+		}
+		if body, err := f.call(t, id, userID, `{"api_version":"3.1"}`); err != nil || !strings.Contains(body, `"code":"VERSION_MISMATCH"`) {
+			t.Errorf("%s avec un autre majeur : %s, %v", id, body, err)
+		}
+	}
+	if body, err := f.call(t, "rpc_enter_cell", userID, `{"cell":"881f1d48a3fffff"}`); err != nil || !strings.Contains(body, `"code":"INVALID_ARGUMENT"`) {
+		t.Errorf("rpc_enter_cell en résolution 8 : %s, %v", body, err)
+	}
+}
+
+func TestInternalFailureHidesDetails(t *testing.T) {
+	f, err := initModule(t, "../../../balance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := f.call(t, "rpc_enter_cell", userID, `{"cell":"891f1d48a37ffff"}`)
+	var nakamaErr *runtime.Error
+	if !errors.As(err, &nakamaErr) || nakamaErr.Code != 13 || body != "" || strings.Contains(nakamaErr.Message, "base") {
+		t.Errorf("corps %q, erreur %#v ; attendu une erreur Nakama 13 sans détail", body, err)
+	}
+	if !f.logger.contains("ERROR rpc_enter_cell : panne interne") || !f.logger.contains(errNoDatabase.Error()) {
+		t.Errorf("panne non journalisée : %q", f.logger.lines)
+	}
+	// La purge lancée au démarrage échoue elle aussi sans arrêter le module.
+	deadline := time.Now().Add(5 * time.Second)
+	for !f.logger.contains("ERROR purge de cell_state") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !f.logger.contains("ERROR purge de cell_state") {
+		t.Errorf("échec de purge non journalisé : %q", f.logger.lines)
+	}
+}
+
+func TestInitFailures(t *testing.T) {
+	if _, err := initModule(t, t.TempDir()); err == nil || !strings.Contains(err.Error(), balance.DirEnv) {
+		t.Errorf("dossier de réglages vide : %v", err)
+	}
+	f := fixture{reg: &fakeRegistrar{rpcs: map[string]RPCFunc{}, failWith: errors.New("refus")}, logger: &fakeLogger{}}
+	getenv := func(string) string { return "../../../balance" }
+	err := Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, f.reg, getenv)
+	if err == nil || !strings.Contains(err.Error(), "rpc_get_profile") {
+		t.Errorf("enregistrement refusé : %v", err)
+	}
+}
+
+func TestGetenv(t *testing.T) {
+	t.Setenv("UNBOT_TEST_A", "processus")
+	t.Setenv("UNBOT_TEST_B", "processus")
+	env := map[string]string{"UNBOT_TEST_A": "runtime"}
+	ctx := context.WithValue(context.Background(), runtime.RUNTIME_CTX_ENV, env) //nolint:revive,staticcheck // clé imposée par Nakama
+	getenv := Getenv(ctx)
+	if a, b, c := getenv("UNBOT_TEST_A"), getenv("UNBOT_TEST_B"), getenv("UNBOT_TEST_ABSENTE"); a != "runtime" || b != "processus" || c != "" {
+		t.Errorf("Getenv = %q, %q, %q", a, b, c)
+	}
+	if got := Getenv(context.Background())("UNBOT_TEST_A"); got != "processus" {
+		t.Errorf("sans environnement de runtime : %q", got)
+	}
+}
+
+func TestEveryRunsNowThenOnEachTick(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	runs := make(chan struct{}, 100)
+	done := make(chan struct{})
+	go func() {
+		every(ctx, time.Millisecond, func() { runs <- struct{}{} })
+		close(done)
+	}()
+	for range 3 {
+		select {
+		case <-runs:
+		case <-time.After(5 * time.Second):
+			t.Fatal("la tâche n'a pas été relancée")
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("la boucle ne s'arrête pas avec le contexte")
+	}
+}
