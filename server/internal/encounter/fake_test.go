@@ -1,9 +1,11 @@
 package encounter
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"sync"
@@ -29,6 +31,8 @@ var errBoom = errors.New("panne")
 type memoryStore struct {
 	mu      sync.Mutex
 	records map[string]*Record
+	results map[string][]byte
+	flags   []flag
 	fail    map[string]error // par nom de méthode
 }
 
@@ -56,7 +60,8 @@ type memoryProfiles struct {
 	mu       sync.Mutex
 	profiles map[string]*profile.Stored
 	table    *progression.Table
-	fail     error
+	// fail casse lectures et écritures, failUpdate les écritures seules.
+	fail, failUpdate error
 }
 
 func (m *memoryProfiles) Load(_ context.Context, userID string) (*profile.Stored, error) {
@@ -72,13 +77,16 @@ func (m *memoryProfiles) Load(_ context.Context, userID string) (*profile.Stored
 	return &copied, nil
 }
 
-func (m *memoryProfiles) Update(ctx context.Context, userID string, change func(*profile.Stored) error) (*profile.Stored, error) {
-	stored, err := m.Load(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
+func (m *memoryProfiles) Update(_ context.Context, userID string, change func(*profile.Stored) error) (*profile.Stored, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := cmp.Or(m.fail, m.failUpdate); err != nil {
+		return nil, err
+	}
+	stored := &profile.Stored{Level: 1}
+	if existing, found := m.profiles[userID]; found {
+		*stored = *existing
+	}
 	if err := change(stored); err != nil {
 		return nil, err
 	}
@@ -121,6 +129,8 @@ type fixture struct {
 	store    *memoryStore
 	profiles *memoryProfiles
 	cells    *fakeCells
+	boards   *fakeBoards
+	warnings []string
 	now      time.Time
 }
 
@@ -136,14 +146,16 @@ func newFixture(t *testing.T) *fixture {
 	}
 	table := progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlocks)
 	f := &fixture{
-		store:    &memoryStore{records: map[string]*Record{}, fail: map[string]error{}},
+		store:    &memoryStore{records: map[string]*Record{}, results: map[string][]byte{}, fail: map[string]error{}},
+		boards:   &fakeBoards{weekly: map[string]int64{}, best: map[string]int64{}},
 		profiles: &memoryProfiles{profiles: map[string]*profile.Stored{}, table: table},
 		cells:    &fakeCells{threat: 3, kills: map[string]int{}},
 		now:      time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC),
 	}
 	f.Service = &Service{
-		Store: f.store, Profiles: f.profiles, Cells: f.cells, Balance: cfg, Table: table, Rules: score.NewRules(cfg),
+		Store: f.store, Profiles: f.profiles, Cells: f.cells, Boards: f.boards, Balance: cfg, Table: table, Rules: score.NewRules(cfg),
 		Now: func() time.Time { return f.now }, Entropy: rand.NewChaCha8([32]byte{1}),
+		Warn: func(format string, args ...any) { f.warnings = append(f.warnings, fmt.Sprintf(format, args...)) },
 	}
 	return f
 }
@@ -169,4 +181,94 @@ func code(out map[string]any) string {
 	envelope, _ := out["error"].(map[string]any)
 	value, _ := envelope["code"].(string)
 	return value
+}
+
+func (m *memoryStore) Get(_ context.Context, id string) (Record, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	record, found := m.records[id]
+	if !found || m.fail["Get"] != nil {
+		return Record{}, false, m.fail["Get"]
+	}
+	return *record, true, nil
+}
+
+func (m *memoryStore) Close(_ context.Context, id, status string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	record := m.records[id]
+	if m.fail["Close"] != nil || record == nil || record.Status != StatusIssued {
+		return false, m.fail["Close"]
+	}
+	record.Status = status
+	return true, nil
+}
+
+func (m *memoryStore) Reopen(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if record := m.records[id]; m.fail["Reopen"] == nil && record.Status == StatusCompleted && m.results[id] == nil {
+		record.Status = StatusIssued
+	}
+	return m.fail["Reopen"]
+}
+
+func (m *memoryStore) SetResult(_ context.Context, id string, result []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail["SetResult"] == nil {
+		m.results[id] = result
+	}
+	return m.fail["SetResult"]
+}
+
+func (m *memoryStore) Flag(_ context.Context, userID, rule string, detail []byte, at, since time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail["Flag"]; err != nil {
+		return 0, err
+	}
+	m.flags = append(m.flags, flag{userID, rule, string(detail), at})
+	failures := 0
+	for _, existing := range m.flags {
+		if existing.userID == userID && existing.at.After(since) {
+			failures++
+		}
+	}
+	return failures, nil
+}
+
+// flag est une ligne de plausibility_flags.
+type flag struct {
+	userID, rule, detail string
+	at                   time.Time
+}
+
+// fakeBoards note ce qui est écrit dans les classements.
+type fakeBoards struct {
+	mu      sync.Mutex
+	weekly  map[string]int64
+	best    map[string]int64
+	removed []string
+	fail    error
+}
+
+func (f *fakeBoards) Submit(_ context.Context, userID string, weeklyPoints, bestStreak int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return f.fail
+	}
+	f.weekly[userID] += weeklyPoints
+	f.best[userID] = max(f.best[userID], bestStreak)
+	return nil
+}
+
+func (f *fakeBoards) Remove(_ context.Context, userID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removed = append(f.removed, userID)
+	delete(f.weekly, userID)
+	delete(f.best, userID)
+	return f.fail
 }

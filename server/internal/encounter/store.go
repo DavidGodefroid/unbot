@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -14,6 +15,19 @@ type Store interface {
 	// since : issued est alors faux et rien n'est écrit. Le compte et l'insertion sont
 	// atomiques pour un même joueur.
 	Issue(ctx context.Context, record Record, since time.Time, limit int) (issued bool, err error)
+	// Get rend la rencontre ; found est faux si elle n'existe pas.
+	Get(ctx context.Context, id string) (record Record, found bool, err error)
+	// Close fait passer la rencontre de « issued » à status. closed est faux, et rien ne
+	// change, si elle n'est plus « issued » : de deux appels simultanés, un seul réussit.
+	Close(ctx context.Context, id, status string) (closed bool, err error)
+	// Reopen remet à « issued » une rencontre « completed » dont le résultat n'a pas été
+	// écrit : le crédit a échoué après la fermeture.
+	Reopen(ctx context.Context, id string) error
+	// SetResult écrit le résultat (JSON) d'une rencontre fermée.
+	SetResult(ctx context.Context, id string, result []byte) error
+	// Flag ajoute une ligne à plausibility_flags, datée de at, et rend le nombre de
+	// lignes du joueur créées après since, celle-ci comprise.
+	Flag(ctx context.Context, userID, rule string, detail []byte, at, since time.Time) (failures int, err error)
 }
 
 // SQLStore lit et écrit les tables de server/migrations/.
@@ -58,4 +72,65 @@ func (s SQLStore) Issue(ctx context.Context, record Record, since time.Time, lim
 		return false, fmt.Errorf("insertion : %w", err)
 	}
 	return true, tx.Commit()
+}
+
+// Get implémente Store.
+func (s SQLStore) Get(ctx context.Context, id string) (Record, bool, error) {
+	record := Record{ID: id}
+	var seed int64
+	var composition string
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT COALESCE(user_id::text, ''), COALESCE(cell, ''), seed, wave, composition::text, issued_at, expires_at, status
+		 FROM encounters WHERE id = $1::uuid`, id).
+		Scan(&record.UserID, &record.Cell, &seed, &record.Wave, &composition, &record.IssuedAt, &record.ExpiresAt, &record.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Record{}, false, nil
+	}
+	if err != nil {
+		return Record{}, false, err
+	}
+	record.Seed = uint64(seed) //nolint:gosec // graine inférieure à 2^63
+	if err := json.Unmarshal([]byte(composition), &record.Composition); err != nil {
+		return Record{}, false, fmt.Errorf("composition de %s illisible : %w", id, err)
+	}
+	return record, true, nil
+}
+
+// Close implémente Store : la clause « status = 'issued' » fait de la fermeture une mise
+// à jour conditionnelle, que PostgreSQL n'accorde qu'à un seul de deux appels simultanés.
+func (s SQLStore) Close(ctx context.Context, id, status string) (bool, error) {
+	result, err := s.DB.ExecContext(ctx,
+		`UPDATE encounters SET status = $2 WHERE id = $1::uuid AND status = 'issued'`, id, status)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows == 1, err
+}
+
+// Reopen implémente Store.
+func (s SQLStore) Reopen(ctx context.Context, id string) error {
+	_, err := s.DB.ExecContext(ctx,
+		`UPDATE encounters SET status = 'issued' WHERE id = $1::uuid AND status = 'completed' AND result IS NULL`, id)
+	return err
+}
+
+// SetResult implémente Store.
+func (s SQLStore) SetResult(ctx context.Context, id string, result []byte) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE encounters SET result = $2::jsonb WHERE id = $1::uuid`, id, string(result))
+	return err
+}
+
+// Flag implémente Store.
+func (s SQLStore) Flag(ctx context.Context, userID, rule string, detail []byte, at, since time.Time) (int, error) {
+	if _, err := s.DB.ExecContext(ctx,
+		`INSERT INTO plausibility_flags (user_id, rule, detail, created_at) VALUES ($1::uuid, $2, $3::jsonb, $4)`,
+		userID, rule, string(detail), at.UTC()); err != nil {
+		return 0, err
+	}
+	var failures int
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT count(*) FROM plausibility_flags WHERE user_id = $1::uuid AND created_at > $2`,
+		userID, since.UTC()).Scan(&failures)
+	return failures, err
 }

@@ -33,17 +33,30 @@ type Cells interface {
 	RecordKills(ctx context.Context, cell string, kills int, killedAt time.Time) error
 }
 
+// Boards écrit les classements (hebdomadaire et meilleure série).
+type Boards interface {
+	// Submit ajoute weeklyPoints au classement de la semaine et propose bestStreak au
+	// classement de la meilleure série, qui ne garde que le plus haut.
+	Submit(ctx context.Context, userID string, weeklyPoints, bestStreak int64) error
+	// Remove retire le joueur des deux classements.
+	Remove(ctx context.Context, userID string) error
+}
+
 // Service délivre et termine les rencontres en solo.
 type Service struct {
 	Store    Store
 	Profiles Profiles
 	Cells    Cells
+	Boards   Boards
 	Balance  *balance.Config
 	Table    *progression.Table
 	Rules    score.Rules
 	// Now est l'horloge du serveur ; Entropy une source cryptographique (crypto/rand.Reader).
 	Now     func() time.Time
 	Entropy io.Reader
+	// Warn journalise ce qui demande l'attention de l'exploitant : compte exclu des
+	// classements, écriture dérivée en échec.
+	Warn func(format string, args ...any)
 }
 
 // requestInput est l'entrée de rpc_request_encounter.
