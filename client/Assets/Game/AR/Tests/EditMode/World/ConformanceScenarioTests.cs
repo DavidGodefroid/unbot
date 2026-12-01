@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
+using System.Threading;
 using Game.AR.World;
 using Game.Core.Contracts;
 using NUnit.Framework;
@@ -124,39 +125,52 @@ namespace Game.AR.Tests
             world.Rebuild(planes);
             world.FindSpawnPoints(in query, points);
 
-            var watch = Stopwatch.StartNew();
-            for (int n = 0; n < 10; n++)
-            {
-                world.Rebuild(planes);
-            }
-
-            double rebuild = watch.Elapsed.TotalMilliseconds / 10;
-            watch.Restart();
-            for (int n = 0; n < 10; n++)
-            {
-                points.Clear();
-                world.FindSpawnPoints(in query, points);
-            }
-
-            double spawn = watch.Elapsed.TotalMilliseconds / 10;
-            uint seed = 5u;
+            // Huit tours, le meilleur de chaque mesure : les premiers laissent le code se
+            // compiler puis s'optimiser (.NET n'optimise une méthode qu'après un délai).
+            double rebuild = double.MaxValue;
+            double spawn = double.MaxValue;
+            double walk = double.MaxValue;
+            double lines = double.MaxValue;
             int walkable = 0;
             int clear = 0;
-            watch.Restart();
-            for (int n = 0; n < 10000; n++)
+            for (int pass = 0; pass < 8; pass++)
             {
-                walkable += world.IsWalkable(room.RandomPoint(ref seed, 0f, 0f)) ? 1 : 0;
+                Thread.Sleep(pass < 3 ? 150 : 0);
+                var watch = Stopwatch.StartNew();
+                for (int n = 0; n < 10; n++)
+                {
+                    world.Rebuild(planes);
+                }
+
+                rebuild = Math.Min(rebuild, watch.Elapsed.TotalMilliseconds / 10);
+                watch.Restart();
+                for (int n = 0; n < 10; n++)
+                {
+                    points.Clear();
+                    world.FindSpawnPoints(in query, points);
+                }
+
+                spawn = Math.Min(spawn, watch.Elapsed.TotalMilliseconds / 10);
+                uint seed = 5u;
+                walkable = 0;
+                clear = 0;
+                watch.Restart();
+                for (int n = 0; n < 10000; n++)
+                {
+                    walkable += world.IsWalkable(room.RandomPoint(ref seed, 0f, 0f)) ? 1 : 0;
+                }
+
+                walk = Math.Min(walk, watch.Elapsed.TotalMilliseconds);
+                watch.Restart();
+                for (int n = 0; n < 1000; n++)
+                {
+                    clear += world.IsLineClear(room.RandomPoint(ref seed, 0.3f, 1.9f), room.RandomPoint(ref seed, 0.3f, 1.9f)) ? 1 : 0;
+                }
+
+                lines = Math.Min(lines, watch.Elapsed.TotalMilliseconds);
             }
 
-            double walk = watch.Elapsed.TotalMilliseconds;
-            watch.Restart();
-            for (int n = 0; n < 1000; n++)
-            {
-                clear += world.IsLineClear(room.RandomPoint(ref seed, 0.3f, 1.9f), room.RandomPoint(ref seed, 0.3f, 1.9f)) ? 1 : 0;
-            }
-
-            double lines = watch.Elapsed.TotalMilliseconds;
-            Console.WriteLine($"rue : reconstruction {rebuild:F2} ms, FindSpawnPoints (256 points à 12 m) {spawn:F2} ms, 10 000 IsWalkable {walk:F2} ms, 1 000 IsLineClear {lines:F2} ms");
+            Console.WriteLine($"rue : reconstruction {rebuild:F2} ms, FindSpawnPoints (256 points à 12 m) {spawn:F2} ms, 10 000 IsWalkable {walk:F3} ms, 1 000 IsLineClear {lines:F2} ms");
             Assert.AreEqual(256, points.Count);
             Assert.That(walkable, Is.InRange(7000, 9500));
             Assert.That(clear, Is.InRange(600, 1000));
