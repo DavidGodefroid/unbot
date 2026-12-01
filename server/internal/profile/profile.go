@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"slices"
+	"time"
 
 	"github.com/davidgodefroid/unbot/server/internal/progression"
 	"github.com/davidgodefroid/unbot/server/internal/score"
@@ -56,6 +59,43 @@ type Stored struct {
 	// LoanedWeapons liste les armes prêtées par les caisses d'arme de la série en cours :
 	// le prêt dure jusqu'à la mort du joueur (annexe A) et finit avec la série.
 	LoanedWeapons []string `json:"loaned_weapons,omitempty"`
+	// Settled liste les dernières rencontres réglées du joueur, de la plus ancienne à la
+	// plus récente, MaxSettled au plus. Une rencontre est réglée dans la même écriture
+	// que son effet sur l'expérience et la série : c'est le marqueur d'idempotence des
+	// rencontres. Une requête rejouée, ou la tâche de rétention, y lit ce qui a déjà été
+	// fait et n'a plus qu'à mettre la table encounters d'accord.
+	Settled []Settlement `json:"settled,omitempty"`
+	// LeaderboardRemovalPending est vrai tant que les lignes de classement d'un compte
+	// exclu n'ont pas été retirées : le retrait est retenté jusqu'à ce qu'il aboutisse.
+	LeaderboardRemovalPending bool `json:"leaderboard_removal_pending,omitempty"`
+}
+
+// MaxSettled borne Stored.Settled. Un joueur n'a qu'une rencontre en cours à la fois :
+// seule la dernière peut rester à mettre d'accord avec la table, le reste est une marge.
+const MaxSettled = 8
+
+// Settlement est une rencontre réglée. Result est le résultat crédité (colonne
+// encounters.result) ; vide, la rencontre a été abandonnée ou rejetée, sans crédit.
+type Settlement struct {
+	EncounterID string          `json:"encounter_id"`
+	Result      json.RawMessage `json:"result,omitempty"`
+}
+
+// Settlement rend le règlement de la rencontre, s'il est encore dans la liste.
+func (p *Stored) Settlement(encounterID string) (Settlement, bool) {
+	for _, settlement := range p.Settled {
+		if settlement.EncounterID == encounterID {
+			return settlement, true
+		}
+	}
+	return Settlement{}, false
+}
+
+// Settle note la rencontre comme réglée ; result est vide pour un abandon ou un rejet.
+// La liste est recopiée : l'ancienne n'est jamais modifiée.
+func (p *Stored) Settle(encounterID string, result json.RawMessage) {
+	settled := append(slices.Clone(p.Settled), Settlement{EncounterID: encounterID, Result: result})
+	p.Settled = settled[max(0, len(settled)-MaxSettled):]
 }
 
 // EndStreak termine la série en cours : robots, score, groupes détruits et armes prêtées.
@@ -98,8 +138,16 @@ func (s *Service) Load(ctx context.Context, userID string) (*Stored, error) {
 }
 
 // updateAttempts borne les reprises d'une écriture quand le profil change entre la
-// lecture et l'écriture.
-const updateAttempts = 8
+// lecture et l'écriture. Chaque reprise attend un délai tiré au hasard, qui s'allonge
+// (retryDelay) : des écritures simultanées du même profil se dispersent au lieu de se
+// heurter à nouveau. Trente écritures simultanées passent toutes, en moins d'une seconde.
+const updateAttempts = 40
+
+// retryDelay rend l'attente avant la reprise n° attempt (à partir de 1) : de 0 à
+// 2 × attempt millisecondes, 40 au plus.
+func retryDelay(attempt int) time.Duration {
+	return time.Duration(rand.Int64N(int64(min(attempt, 20))*2*int64(time.Millisecond) + 1)) //nolint:gosec // dispersion, pas un secret
+}
 
 // Update lit le profil (créé au besoin, comme Load), lui applique change, puis l'écrit à
 // condition qu'il n'ait pas changé depuis la lecture ; sinon il relit et recommence :
@@ -107,7 +155,14 @@ const updateAttempts = 8
 // doit avoir aucun autre effet. Une erreur de change annule l'écriture et est rendue telle
 // quelle. Le niveau et les armes stockés sont recalculés à partir de l'expérience.
 func (s *Service) Update(ctx context.Context, userID string, change func(*Stored) error) (*Stored, error) {
-	for range updateAttempts {
+	for attempt := range updateAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("profile: écriture : %w", ctx.Err())
+			case <-time.After(retryDelay(attempt)):
+			}
+		}
 		object, found, err := s.Store.Read(ctx, userID)
 		if err != nil {
 			return nil, fmt.Errorf("profile: lecture : %w", err)
