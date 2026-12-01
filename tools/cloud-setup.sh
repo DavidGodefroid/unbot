@@ -12,12 +12,18 @@
 #   PREFIX          dossier d'installation (défaut : /usr/local en root, ~/.local sinon)
 #   DOTNET_CHANNEL  canal du SDK .NET (défaut : 10.0)
 #
-# Les versions exactes sont figées dans docs/versions.md au jalon M0 ; ce script
-# prend la dernière version stable tant que ce fichier n'existe pas.
+# Les versions ci-dessous recopient docs/versions.md (section Outils), qui fait foi :
+# toute montée de version passe par une PR sur ce fichier, puis ici. golangci-lint est
+# remplacé s'il est plus ancien que la version figée (il doit être construit avec un Go
+# au moins aussi récent que celui du module server/). Go 1.27.3 n'est pas installé ici :
+# la ligne toolchain de server/go.mod le fait télécharger par GOTOOLCHAIN.
 
 set -uo pipefail
 
 DOTNET_CHANNEL="${DOTNET_CHANNEL:-10.0}"
+BUF_VERSION=1.75.0
+GOLANGCI_LINT_VERSION=2.15.0
+GITLEAKS_VERSION=8.30.1
 if [ "$(id -u)" -eq 0 ]; then
   PREFIX="${PREFIX:-/usr/local}"
 else
@@ -29,8 +35,8 @@ ORIGINAL_PATH="$PATH"
 export PATH="$BIN:$PATH"
 
 case "$(uname -m)" in
-  x86_64 | amd64) BUF_ARCH="x86_64" ;;
-  aarch64 | arm64) BUF_ARCH="aarch64" ;;
+  x86_64 | amd64) BUF_ARCH="x86_64" GO_ARCH="amd64" ;;
+  aarch64 | arm64) BUF_ARCH="aarch64" GO_ARCH="arm64" ;;
   *) echo "architecture non gérée : $(uname -m)" >&2; exit 64 ;;
 esac
 
@@ -72,25 +78,49 @@ install_dotnet() {
 
 install_buf() {
   have buf && return 0
-  log "Installation de buf"
-  fetch "https://github.com/bufbuild/buf/releases/latest/download/buf-Linux-$BUF_ARCH" \
+  log "Installation de buf $BUF_VERSION"
+  fetch "https://github.com/bufbuild/buf/releases/download/v$BUF_VERSION/buf-Linux-$BUF_ARCH" \
     -o "$BIN/buf" || return 1
   chmod +x "$BIN/buf"
 }
 
+golangci_lint_version() { golangci-lint version --short 2>/dev/null | sed 's/^v//'; }
+
+# Vrai si la version $1 est au moins la version $2.
+version_at_least() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$2" ]; }
+
 install_golangci_lint() {
-  have golangci-lint && return 0
-  log "Installation de golangci-lint"
-  fetch https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
-    | sh -s -- -b "$BIN" || return 1
+  if have golangci-lint; then
+    version_at_least "$(golangci_lint_version)" "$GOLANGCI_LINT_VERSION" && return 0
+    log "Remplacement de golangci-lint $(golangci_lint_version) par $GOLANGCI_LINT_VERSION"
+  else
+    log "Installation de golangci-lint $GOLANGCI_LINT_VERSION"
+  fi
+  # Archive de la release, vérifiée par sa somme : le script install.sh officiel interroge
+  # l'API GitHub, que certains proxys refusent.
+  local name="golangci-lint-$GOLANGCI_LINT_VERSION-linux-$GO_ARCH" dir rc=0
+  local url="https://github.com/golangci/golangci-lint/releases/download/v$GOLANGCI_LINT_VERSION"
+  dir="$(mktemp -d)"
+  fetch "$url/$name.tar.gz" -o "$dir/$name.tar.gz" &&
+    fetch "$url/golangci-lint-$GOLANGCI_LINT_VERSION-checksums.txt" -o "$dir/sums" &&
+    (cd "$dir" && grep " $name.tar.gz\$" sums | sha256sum -c --quiet -) &&
+    tar -xzf "$dir/$name.tar.gz" -C "$dir" &&
+    install -m 0755 "$dir/$name/golangci-lint" "$BIN/golangci-lint" || rc=1
+  rm -rf "$dir"
+  [ "$rc" -eq 0 ] || return 1
+  # Une copie plus ancienne ailleurs dans le PATH garderait la main : le signaler.
+  version_at_least "$(golangci_lint_version)" "$GOLANGCI_LINT_VERSION" || {
+    echo "golangci-lint $(golangci_lint_version) reste devant $BIN dans le PATH" >&2
+    return 1
+  }
 }
 
 install_gitleaks() {
   have gitleaks && return 0
   have go || { echo "go absent : gitleaks ne peut pas être compilé" >&2; return 1; }
-  log "Installation de gitleaks"
+  log "Installation de gitleaks $GITLEAKS_VERSION"
   GOBIN="$BIN" GOTOOLCHAIN=auto GOFLAGS=-buildvcs=false \
-    go install github.com/zricethezav/gitleaks/v8@latest || return 1
+    go install "github.com/zricethezav/gitleaks/v8@v$GITLEAKS_VERSION" || return 1
 }
 
 install_git_lfs() {
@@ -135,6 +165,10 @@ report() {
 report dotnet dotnet --version
 report buf buf --version
 report golangci-lint golangci-lint --version
+if have golangci-lint && ! version_at_least "$(golangci_lint_version)" "$GOLANGCI_LINT_VERSION"; then
+  printf '  MANQUE   %s\n' "golangci-lint >= $GOLANGCI_LINT_VERSION"
+  missing=$((missing + 1))
+fi
 report gitleaks gitleaks version
 report git-lfs git-lfs version
 report shellcheck shellcheck --version

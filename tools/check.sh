@@ -8,8 +8,12 @@
 #   UNBOT_INTEGRATION  1 = lance aussi les tests Go marqués `integration` (Docker requis)
 #   UNBOT_BASE_REF     référence Git de comparaison pour buf breaking (défaut : origin/main)
 #
-# Codes de sortie : 0 tout passe, 64 usage, 66 dossier de zone absent,
-# 127 outil manquant, autre valeur non nulle = vérification en échec.
+# Codes de sortie : 0 tout passe, 64 usage, 66 zone absente (dossier inexistant, ou
+# server/ sans go.mod), 127 outil manquant, autre valeur non nulle = vérification en échec.
+#
+# Les versions d'outils attendues sont figées dans docs/versions.md et installées par
+# tools/cloud-setup.sh. Pour le build, tools/app-config.json fait foi (identifiant et
+# versions minimales d'OS) ; docs/versions.md documente et justifie ces valeurs.
 
 set -euo pipefail
 
@@ -46,8 +50,20 @@ need() {
 
 zone_dir() { [ "$1" = repo ] && echo "$ROOT" || echo "$ROOT/$1"; }
 
+# Une zone est absente sans son dossier ; server/ l'est aussi tant qu'il n'a que des
+# migrations, sans module Go.
+zone_absent_reason() {
+  if [ ! -d "$(zone_dir "$1")" ]; then
+    echo "le dossier $(zone_dir "$1") n'existe pas"
+  elif [ "$1" = server ] && [ ! -f "$ROOT/server/go.mod" ]; then
+    echo "$ROOT/server/go.mod n'existe pas encore (migrations seules), rien à vérifier"
+  fi
+}
+
 need_dir() {
-  [ -d "$(zone_dir "$1")" ] || FAIL_CODE=66 fail "zone $1 : le dossier $(zone_dir "$1") n'existe pas."
+  local reason
+  reason="$(zone_absent_reason "$1")"
+  [ -z "$reason" ] || FAIL_CODE=66 fail "zone $1 absente : $reason."
 }
 
 check_core() {
@@ -75,7 +91,7 @@ check_core() {
 check_server() {
   need_dir server
   need go gofmt golangci-lint
-  [ -f "$ROOT/server/go.mod" ] || fail "module Go absent : $ROOT/server/go.mod"
+  # La version de Go vient de la ligne toolchain de go.mod : ne pas forcer GOTOOLCHAIN ici.
   cd "$ROOT/server"
 
   step "server : gofmt"
@@ -106,6 +122,8 @@ check_server() {
   if [ "${#tags[@]}" -eq 0 ]; then
     note "SAUTÉ : tests d'intégration (-tags integration). Ils exigent Docker ;"
     note "la CI les lance, ou en local : UNBOT_INTEGRATION=1 tools/check.sh server"
+    note "La couverture ci-dessus ne compte donc que les tests unitaires : celle de la CI,"
+    note "mesurée avec les tests d'intégration, fait foi."
   fi
 }
 
@@ -154,6 +172,32 @@ check_client() {
   note "Ils ne passent que par la CI (.github/workflows/client.yml) ; dis-le dans ton compte rendu."
 }
 
+# Vrai si docs/assets-licenses.md cite le chemin exact de l'asset, ou un dossier qui le
+# contient (chemin terminé par « / », strictement sous client/Assets/).
+declare -A DIR_CITED=()
+asset_cited() {
+  local file="$1" licenses="$2" dir
+  [ -f "$licenses" ] || return 1
+  grep -qF -- "$file" "$licenses" && return 0
+  dir="${file%/*}"
+  while [ "$dir" != client/Assets ]; do
+    if [ -z "${DIR_CITED[$dir]:-}" ]; then
+      # Le « / » final doit clore le chemin cité : fin de ligne, espace ou ponctuation.
+      if P="$dir/" awk '
+        { s = $0
+          while ((i = index(s, ENVIRON["P"])) > 0) {
+            c = substr(s, i + length(ENVIRON["P"]), 1)
+            if (c == "" || c ~ /[[:space:]`|)\]"\047,;:*<]/) { found = 1; exit }
+            s = substr(s, i + 1)
+          } }
+        END { exit !found }' "$licenses"; then DIR_CITED[$dir]=oui; else DIR_CITED[$dir]=non; fi
+    fi
+    [ "${DIR_CITED[$dir]}" = oui ] && return 0
+    dir="${dir%/*}"
+  done
+  return 1
+}
+
 check_repo() {
   need gitleaks git
   git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || fail "$ROOT n'est pas un dépôt Git."
@@ -179,20 +223,20 @@ check_repo() {
   fi
   while IFS= read -r -d '' file; do
     count=$((count + 1))
-    if [ ! -f "$licenses" ] || ! grep -qF -- "${file#"$ROOT/"}" "$licenses"; then
+    if ! asset_cited "${file#"$ROOT/"}" "$licenses"; then
       echo "    sans licence consignée : ${file#"$ROOT/"}" >&2
       missing=$((missing + 1))
     fi
   done < <(find "$assets" -type f -regextype posix-extended -iregex ".*\.($ASSET_EXTENSIONS)" -print0 | sort -z)
   [ "$missing" -eq 0 ] ||
-    fail "$missing asset(s) sans ligne citant leur chemin dans docs/assets-licenses.md."
-  note "$count asset(s), tous cités dans docs/assets-licenses.md."
+    fail "$missing asset(s) sans ligne citant leur chemin ou leur dossier dans docs/assets-licenses.md."
+  note "$count asset(s), tous couverts par docs/assets-licenses.md."
 }
 
 check_all() {
   local zone rc passed=() failed=() absent=()
   for zone in "${ZONES[@]}"; do
-    if [ ! -d "$(zone_dir "$zone")" ]; then
+    if [ -n "$(zone_absent_reason "$zone")" ]; then
       absent+=("$zone")
       continue
     fi
@@ -203,7 +247,7 @@ check_all() {
   done
   step "Bilan"
   note "réussies : ${passed[*]:-aucune}"
-  note "absentes (dossier inexistant, non vérifiées) : ${absent[*]:-aucune}"
+  note "absentes (non vérifiées) : ${absent[*]:-aucune}"
   note "en échec : ${failed[*]:-aucune}"
   [ "${#failed[@]}" -eq 0 ] || fail "${#failed[@]} zone(s) en échec."
 }
