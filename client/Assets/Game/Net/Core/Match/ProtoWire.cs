@@ -58,6 +58,21 @@ namespace Game.Net.Match
 
         public void Bool(int field, bool value) => UInt(field, value ? 1UL : 0UL);
 
+        /// <summary>Écrit sauf si les 64 bits sont nuls : -0 est écrit, comme en Go.</summary>
+        public void Double(int field, double value)
+        {
+            ulong bits = unchecked((ulong)BitConverter.DoubleToInt64Bits(value));
+            if (bits != 0)
+            {
+                Tag(field, WireType.Fixed64);
+                Ensure(8);
+                for (int i = 0; i < 8; i++)
+                {
+                    _buffer[Length++] = (byte)(bits >> (8 * i));
+                }
+            }
+        }
+
         /// <summary>Écrit sauf si les 32 bits sont nuls : -0 est écrit, comme en Go.</summary>
         public void Float(int field, float value)
         {
@@ -233,6 +248,22 @@ namespace Game.Net.Match
             for (int i = 0; i < 4; i++)
             {
                 value |= (uint)_bytes[_position++] << (8 * i);
+            }
+
+            return true;
+        }
+
+        public bool Fixed64(out ulong value)
+        {
+            value = 0;
+            if (_end - _position < 8)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < 8; i++)
+            {
+                value |= (ulong)_bytes[_position++] << (8 * i);
             }
 
             return true;

@@ -115,6 +115,54 @@ namespace Game.Net.Tests.EndToEnd
             Wait(hostTransport.LeaveAsync(CancellationToken.None));
         }
 
+        /// <summary>ADR 0012 : l'instant de capture part dans l'horloge du match et revient tel quel au nouveau joueur.</summary>
+        [Test]
+        public void ColocSampleKeepsItsMatchTimeThroughTheServer()
+        {
+            (HttpRpcTransport host, string matchId, string joinToken) = CreateSquad();
+            HttpRpcTransport guest = Player();
+            Call(guest, "rpc_join_squad", "{\"join_token\":\"" + joinToken + "\"}");
+            var clock = new StopwatchClock();
+            var hostTransport = new MatchTransport(Socket(host), clock);
+            var guestTransport = new MatchTransport(Socket(guest), clock);
+            Wait(hostTransport.JoinAsync(matchId, true, CancellationToken.None));
+            Wait(guestTransport.JoinAsync(matchId, CancellationToken.None));
+            var send = new ColocChannel(hostTransport, clock, hostTransport.MatchClock);
+            var receive = new ColocChannel(guestTransport, clock, guestTransport.MatchClock);
+
+            double sentMatchTime = double.NaN;
+            bool received = false;
+            for (int i = 0; i < 100 && !received; i++)
+            {
+                hostTransport.Send(new PlayerStateMessage { Tick = (uint)(i + 1) }); // le serveur envoie des trames
+                hostTransport.Update();
+                guestTransport.Update();
+                double capture = clock.ElapsedSeconds - 0.03; // image AR capturée 30 ms avant l'envoi
+                if (double.IsNaN(sentMatchTime) && send.SendHostSample(System.Numerics.Vector3.One, System.Numerics.Quaternion.Identity, true, 0.12f, capture))
+                {
+                    sentMatchTime = hostTransport.MatchClock.ToMatchSeconds(capture);
+                }
+
+                while (guestTransport.TryReceive(out ReceivedMatchMessage m))
+                {
+                    receive.Receive(m.Message);
+                }
+
+                received = receive.TryTakeHostSample(out ColocSampleMessage sample, out double local) && Check(sample, local);
+                Thread.Sleep(50);
+            }
+
+            Assert.IsTrue(received, "ColocSample reçu en 5 s");
+
+            bool Check(ColocSampleMessage sample, double local)
+            {
+                Assert.AreEqual(sentMatchTime, sample.MatchTimeS, "match_time_s recopié tel quel");
+                Assert.Greater(sample.ServerTimeMs, 0UL, "server_time_ms rempli par le serveur");
+                Assert.AreEqual(clock.ElapsedSeconds, local, 1.0, "converti en heure locale par l'horloge du match du nouveau joueur");
+                return true;
+            }
+        }
+
         [Test]
         public void JoinWithoutSeatIsRefusedAndUnknownMatchIsNotFound()
         {

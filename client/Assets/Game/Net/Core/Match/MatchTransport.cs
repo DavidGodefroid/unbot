@@ -84,6 +84,12 @@ namespace Game.Net.Match
             }
         }
 
+        /// <summary>Horloge du match (ADR 0012), estimée à partir des <c>ServerFrame</c> reçues.</summary>
+        public MatchClock MatchClock { get; } = new MatchClock();
+
+        /// <summary>Heure du match maintenant (secondes, <c>tick</c> / 15) ; NaN avant la première trame.</summary>
+        public double MatchTimeSeconds => MatchClock.ToMatchSeconds(_clock.ElapsedSeconds);
+
         /// <summary>Messages reçus jetés parce qu'inconnus ou mal formés.</summary>
         public int RejectedMessages => Volatile.Read(ref _rejected);
 
@@ -254,6 +260,11 @@ namespace Game.Net.Match
             {
                 Interlocked.Increment(ref _rejected);
                 return;
+            }
+
+            if (message is ServerFrameMessage frame)
+            {
+                MatchClock.AddFrame(frame.Tick, _clock.ElapsedSeconds); // à la réception, avant tout traitement
             }
 
             Deliver(new ReceivedMatchMessage(data.SenderUserId, Incoming(message)));

@@ -371,6 +371,7 @@ namespace Game.Net.Match
             (4, WireType.LengthDelimited) => Quat(ref r, m.QrRotation, v => m.QrRotation = v),
             (5, WireType.Varint) => Bool(ref r, v => m.Still = v),
             (6, WireType.Fixed32) => F32(ref r, v => m.QrSideM = v),
+            (7, WireType.Fixed64) => F64(ref r, v => m.MatchTimeS = v),
             _ => r.Skip(f, t),
         };
 
@@ -436,6 +437,24 @@ namespace Game.Net.Match
         {
             _ = last; // dernière valeur du contrat, pour la lecture ; voir Enum.IsDefined côté appelant
             return U64(ref r, v => set((TEnum)(object)unchecked((int)v)));
+        }
+
+        /// <summary>Réel double ; non fini : message hors contrat, comme pour les réels simples.</summary>
+        private static bool F64(ref ProtoReader r, Action<double> set)
+        {
+            if (!r.Fixed64(out ulong bits))
+            {
+                return false;
+            }
+
+            double v = BitConverter.Int64BitsToDouble(unchecked((long)bits));
+            if (double.IsNaN(v) || double.IsInfinity(v))
+            {
+                return false;
+            }
+
+            set(v);
+            return true;
         }
 
         private static bool F32(ref ProtoReader r, Action<float> set)

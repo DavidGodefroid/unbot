@@ -151,6 +151,18 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
+        public void ColocSampleCarriesItsMatchTimeAsADouble()
+        {
+            // ADR 0012 : double match_time_s = 7, après qr_side_m (6), étiquette 0x39 et 8 octets petit-boutistes.
+            byte[] bytes = MatchCodec.Encode(new ColocSampleMessage { QrSideM = 0.12f, MatchTimeS = 12.345 });
+            StringAssert.EndsWith("358fc2f53d39713d0ad7a3b02840", HexBytes.Hex(bytes));
+            Assert.IsTrue(MatchCodec.TryDecode((long)MatchOpCode.ColocSample, bytes, out IMatchMessage decoded));
+            Assert.AreEqual(12.345, ((ColocSampleMessage)decoded).MatchTimeS);
+            Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.ColocSample, HexBytes.FromHex("39000000000000f07f"), out _), "infini refusé");
+            Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.ColocSample, HexBytes.FromHex("39713d0ad7"), out _), "tronqué");
+        }
+
+        [Test]
         public void InfiniteFloatsAreRejected()
         {
             Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.ShotClaim, HexBytes.FromHex("3d0000807f"), out _), "distance +inf");

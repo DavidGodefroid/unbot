@@ -149,6 +149,7 @@ namespace Game.Net.Match
                     w.Message(4, m.QrRotation, WriteQuat);
                     w.Bool(5, m.Still);
                     w.Float(6, m.QrSideM);
+                    w.Double(7, m.MatchTimeS);
                     break;
                 case MatchErrorMessage m:
                     w.String(1, m.Code);
