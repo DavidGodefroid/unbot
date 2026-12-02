@@ -17,7 +17,7 @@ Texte joint par l'orchestrateur à chaque brief de sous-agent. Il complète `CLA
   `dotnet test core/Game.Core.sln /p:CollectCoverage=true /p:Threshold=80 /p:ThresholdType=line`
   (et `tools/check.sh core` s'il existe sur ta branche). Ne commite pas de `coverage.json`. Lance `tools/gen-meta.sh` et commite les `.meta` créés pour tes nouveaux fichiers de `core/Runtime` (`tools/check.sh core` échoue s'il en manque).
 - Git : pars de `origin/main` à jour (`git fetch origin main && git checkout -b <branche> origin/main`). PR de moins de 400 lignes modifiées : découpe en PR empilées (`<branche>`, `<branche>-2`, … chacune basée sur la précédente, `base` de la PR = branche précédente) plutôt que de bâcler les tests. Commits Conventional Commits terminés par ces deux lignes :
-  `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
   `Claude-Session: https://claude.ai/code/session_01YF8fKudh13ThMc987qb59w`
   Pousse dès qu'un commit est utile (`git push -u origin <branche>`, jusqu'à 4 essais sur erreur réseau). Ouvre les PR par REST (`gh pr` et `gh issue` sont bloqués) : `gh api -X POST repos/davidgodefroid/unbot/pulls -f title=... -f head=<branche> -f base=<base> -f body=...` ; le corps référence l'issue (`Refs #N`), résume, liste les commandes lancées et leur résultat, et se termine par
   `🤖 Generated with [Claude Code](https://claude.com/claude-code)` puis une ligne vide puis `https://claude.ai/code/session_01YF8fKudh13ThMc987qb59w`.

@@ -10,6 +10,18 @@
 4. Les piles de PR empilées sont fusionnées en un seul squash depuis leur sommet : on change la base de la PR du sommet vers `main`, puis les PR inférieures sont fermées avec un renvoi.
 5. Toute règle fixée là où la spec est muette, et tout écart à la spec, passe par une ADR.
 
+## Choix du modèle des sous-agents
+
+Le 2026-12-02, la session a atteint la limite d'usage du modèle Fable : quatre agents se sont arrêtés en même temps. Depuis, l'orchestrateur tourne sur Opus et passe toujours le modèle explicitement à chaque sous-agent (paramètre `model` de l'outil Agent), au lieu d'hériter du sien.
+
+| Travail | Modèle |
+|---|---|
+| Lots d'implémentation (`core/`, `server/`, `client/`) et reprises de lots | Opus |
+| Relectures `reviewer` : bancs indépendants, scénarios d'attaque, vérification contre la spec | Opus |
+| Tâches mécaniques bornées (recopier des versions, renommer, mettre en forme un document) | Sonnet |
+
+Un agent arrêté par une limite garde son worktree : commiter et pousser ce qui s'y trouve, puis relancer un agent sur le même dossier avec un autre modèle et la consigne d'origine (récupérable dans la transcription de l'agent).
+
 ## Pièges rencontrés
 
 - **Le conteneur redémarre.** Les sous-agents en cours sont arrêtés ; leurs worktrees sous `.claude/worktrees/` survivent en général. Après un redémarrage : commiter et pousser ce qui s'y trouve, puis relancer un agent sur le même dossier avec la consigne d'origine. Demander à chaque agent de pousser après chaque étape.
