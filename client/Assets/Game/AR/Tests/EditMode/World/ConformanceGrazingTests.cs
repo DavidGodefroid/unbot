@@ -66,9 +66,9 @@ namespace Game.AR.Tests
             return scan;
         }
 
-        // Mesuré : un rayon sur 1 700 environ à travers le mur de gauche du couloir décalé
-        // (0,06 %), aucun ailleurs ; surface jouable 1,000 fois celle de la référence (0,988
-        // dans le couloir aligné avec un bruit de ± 1 cm) ; 20 ou 21 points d'apparition.
+        // Mesuré : aucun rayon à travers un mur latéral ; surface jouable 1,000 fois celle de
+        // la référence (0,996 dans le couloir aligné avec un bruit de ± 1 cm) ; 20 ou 21
+        // points d'apparition.
         [TestCase(false, 0f)]
         [TestCase(true, 0f)]
         [TestCase(false, 0.01f)]
@@ -92,7 +92,7 @@ namespace Game.AR.Tests
         }
 
         // Mesuré, rayons à travers le mur de gauche : 57,9 % à la lettre, 17,1 % quand le touché
-        // protège (0,06 % avec la règle par défaut) ; aucun à travers celui
+        // protège (aucun avec la règle par défaut) ; aucun à travers celui
         // de droite. Ce test garde la preuve que la mesure ci-dessus voit le défaut, que la
         // lecture littérale reste disponible par le réglage, et que protéger les voxels touchés
         // ne suffit pas.

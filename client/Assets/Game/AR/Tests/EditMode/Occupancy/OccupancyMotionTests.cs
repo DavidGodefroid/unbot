@@ -206,7 +206,6 @@ namespace Game.AR.Tests
                     {
                         if (_grid.Snapshot.IsOccupied(new Vector3(x, y, z)))
                         {
-                            Console.WriteLine($"diag plein {x:F2} {y:F2} {z:F2} compteur {_grid.GetCount(new Vector3(x, y, z))}");
                             return true;
                         }
                     }
@@ -216,11 +215,15 @@ namespace Game.AR.Tests
             return false;
         }
 
-        // Mesuré, images pour vider la caisse retirée : MEASURED
-        [TestCase(IntegrationRule.SurfaceAware, 3f, 99)]
-        [TestCase(IntegrationRule.Literal, 3f, 99)]
-        [TestCase(IntegrationRule.SurfaceAware, 5f, 99)]
-        [TestCase(IntegrationRule.Literal, 5f, 99)]
+        // Mesuré, images pour vider la caisse retirée : 3 à 3 m, 6 à 5 m, pour les deux règles.
+        // Avec une marge d'arrêt de 15 cm comptée depuis le plan de la surface, la règle par
+        // défaut ne vidait jamais, à 5 m, un voxel du bas de la caisse (10 à 20 cm du sol) :
+        // seuls les rayons qui touchent le sol derrière elle le traversent, et ils s'arrêtaient
+        // à 15 cm du sol.
+        [TestCase(IntegrationRule.SurfaceAware, 3f, 3)]
+        [TestCase(IntegrationRule.Literal, 3f, 3)]
+        [TestCase(IntegrationRule.SurfaceAware, 5f, 6)]
+        [TestCase(IntegrationRule.Literal, 5f, 6)]
         public void RemovedCrateIsEmptiedWithinAFewImages(IntegrationRule rule, float distance, int maxImages)
         {
             int images = ImagesToEmptyARemovedCrate(rule, distance);

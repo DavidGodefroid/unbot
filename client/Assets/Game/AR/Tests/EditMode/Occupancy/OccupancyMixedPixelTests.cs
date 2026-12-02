@@ -165,10 +165,11 @@ namespace Game.AR.Tests
         // la boîte, de ses bords et du poteau :
         //   Literal       14 / 22 / 40    100 %   50 %    0 %
         //   HitProtects   19 / 29 / 50    100 %   83 %  100 %
-        //   SurfaceAware  18 / 20 / 37    100 %   83 %   83 %
+        //   SurfaceAware  14 / 14 / 30    100 %   83 %   83 %
         // Avant le traitement des discontinuités, SurfaceAware donnait 96 / 180 / 275 : la
         // normale estimée à travers le saut de profondeur allongeait la marge d'arrêt jusqu'à
-        // ne plus rien vider derrière le bord. La lecture littérale a moins de fantômes parce
+        // ne plus rien vider derrière le bord. Après, 18 / 20 / 37 tant que la marge comptée
+        // depuis le plan de la surface était de 15 cm au lieu d'un voxel. La lecture littérale a moins de fantômes parce
         // qu'elle vide tout ce qui est mince : le poteau n'existe pas pour elle, et les bords de
         // la boîte à moitié.
         [Test]

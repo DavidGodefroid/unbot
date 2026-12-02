@@ -85,24 +85,24 @@ namespace Game.AR.Tests
 
         // Mesuré sur dix décalages (surface jouable par rapport à la référence, minimum et
         // moyenne ; points d'apparition, minimum ; rayons à travers un mur latéral, maximum).
-        // Avant le tri du bruit devant les faces (SettleNoisyHits), puis maintenant :
-        //   σ = 0,5 cm : 0,996 / 1,007, 20 pts, 0,36 %  ->  1,000 / 1,015, 20 pts, 0,24 %
-        //   σ = 1 cm   : 0,733 / 0,965,  0 pt, 0,18 %  ->  0,775 / 0,981,  3 pts, 0,06 %
-        //   σ = 2 cm   : 0,654 / 0,925,  0 pt, 0,06 %  ->  0,671 / 0,940,  0 pt, 0,06 %
+        // Avant le tri du bruit devant les faces (SettleNoisyHits) et la marge d'arrêt d'un
+        // voxel depuis le plan de la surface, puis maintenant :
+        //   σ = 0,5 cm : 0,996 / 1,007, 20 pts, 0,36 %  ->  1,000 / 1,016, 20 pts, 0,24 %
+        //   σ = 1 cm   : 0,733 / 0,965,  0 pt, 0,18 %  ->  0,904 / 0,998, 11 pts, 0,06 %
+        //   σ = 2 cm   : 0,654 / 0,925,  0 pt, 0,06 %  ->  0,842 / 0,977,  5 pts, 0,06 %
         // Le pire cas est le couloir aligné (décalage 0) : ses murs sont posés sur une limite
-        // de voxel, la queue du bruit remplit le voxel libre devant eux, et aucun rayon du mur
-        // ne le vide (la marge d'arrêt de 15 cm le protège). À σ = 2 cm, seuls les décalages de
-        // 4 cm et plus gardent leurs 20 points d'apparition. Une surface au-dessus de 1 vient
-        // des cases que le mur n'entame que d'un ou deux centimètres : la référence les bloque,
-        // la grille non (même tolérance que la conformité de la navigation).
-        // Essayé sans retenir : enfoncer la mesure de 3 ou 4 cm au lieu de 2 (σ = 1 cm : 0,921
-        // puis 0,992 au pire) fait échouer 4 puis 13 autres tests (fantômes des pixels mixtes,
-        // passant à 15 Hz, mur rasant, conformité du couloir décalé). Risque à confirmer sur
-        // appareil : au-delà d'un centimètre de bruit réel, un mur posé sur une limite de voxel
-        // s'épaissit d'un voxel.
+        // de voxel et la queue du bruit remplit encore, parfois, le voxel libre devant eux. À
+        // σ = 2 cm, huit décalages sur dix gardent leurs 20 points d'apparition. Une surface
+        // au-dessus de 1 vient des cases que le mur n'entame que d'un ou deux centimètres : la
+        // référence les bloque, la grille non (même tolérance que la conformité de la
+        // navigation). Essayé sans retenir : enfoncer la mesure de 3 ou 4 cm au lieu de 2 fait
+        // échouer 4 puis 13 autres tests (fantômes des pixels mixtes, passant à 15 Hz, mur
+        // rasant, conformité du couloir décalé). Risque à confirmer sur appareil : au-delà d'un
+        // centimètre de bruit réel, un mur posé sur une limite de voxel peut s'épaissir d'un
+        // voxel par endroits.
         [TestCase(0.005f, 0.99f, 1.0f, 20, 10, 0.005)]
-        [TestCase(0.01f, 0.77f, 0.975f, 3, 9, 0.005)]
-        [TestCase(0.02f, 0.66f, 0.93f, 0, 6, 0.005)]
+        [TestCase(0.01f, 0.9f, 0.99f, 11, 9, 0.005)]
+        [TestCase(0.02f, 0.84f, 0.97f, 5, 8, 0.005)]
         public void GaussianDepthNoiseThickensTheCorridorWallsOnlyThatMuch(
             float sigma, float minArea, float minMeanArea, int minSpawns, int shiftsWithAllSpawns, double maxThrough)
         {
@@ -131,7 +131,7 @@ namespace Game.AR.Tests
 
         // Mesuré, rayons à travers un mur latéral avec le second motif (pas de 1,1 m, 10 caps,
         // 4 inclinaisons, 560 images) : couloir aligné 0,00 % ; couloir décalé 3,16 % avant le
-        // traitement des pixels mixtes et du bruit, 1,87 % maintenant (premier motif : 0,06 %).
+        // traitement des pixels mixtes et du bruit, 1,93 % maintenant (premier motif : 0,00 %).
         // Surface jouable 1,000 et 20 ou 21 points d'apparition dans les deux cas. Les trous
         // restants sont presque tous dans le dernier mètre du mur de gauche (z de 3 à 4 m), à
         // toutes les hauteurs : vu de près au premier arrêt, il est ensuite vidé par les rayons
