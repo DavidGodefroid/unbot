@@ -73,6 +73,7 @@ namespace Game.App.Editor
             PlayerSettings.iOS.targetOSVersionString = MinimumIosVersion;
             PlayerSettings.iOS.cameraUsageDescription = CameraUsage;
             PlayerSettings.iOS.locationUsageDescription = LocationUsage;
+            DeepLinkSetup.ApplyIos();
         }
 
         static void ApplyRenderPipeline()
