@@ -16,7 +16,7 @@ import (
 	"github.com/davidgodefroid/unbot/server/internal/leaderboard"
 )
 
-// fakeBoard imite un classement Nakama : opérateurs « incr » et « best », ordre
+// fakeBoard imite un classement Nakama : opérateurs « incr », « best » et « set », ordre
 // décroissant, curseur opaque (ici le rang de départ).
 type fakeBoard struct {
 	operator, cron string
@@ -43,7 +43,9 @@ func (f *fakeNakama) LeaderboardCreate(_ context.Context, id string, authoritati
 	return nil
 }
 
-func (f *fakeNakama) LeaderboardRecordWrite(_ context.Context, id, ownerID, _ string, score, _ int64, _ map[string]any, _ *int) (*api.LeaderboardRecord, error) {
+// LeaderboardRecordWrite applique l'opérateur du classement, ou celui de override s'il
+// est donné (api.Operator), comme Nakama 3.42.0 (server/core_leaderboard.go).
+func (f *fakeNakama) LeaderboardRecordWrite(_ context.Context, id, ownerID, _ string, score, _ int64, _ map[string]any, override *int) (*api.LeaderboardRecord, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	board := f.boards[id]
@@ -52,8 +54,16 @@ func (f *fakeNakama) LeaderboardRecordWrite(_ context.Context, id, ownerID, _ st
 		return nil, f.failBoards
 	case board == nil:
 		return nil, runtime.ErrLeaderboardNotFound
-	case board.operator == "incr":
+	}
+	operator := board.operator
+	if override != nil {
+		operator = map[api.Operator]string{api.Operator_BEST: "best", api.Operator_SET: "set", api.Operator_INCREMENT: "incr"}[api.Operator(*override)] //nolint:gosec // énumération
+	}
+	switch operator {
+	case "incr":
 		board.scores[ownerID] += score
+	case "set":
+		board.scores[ownerID] = score
 	default:
 		board.scores[ownerID] = max(board.scores[ownerID], score)
 	}
@@ -122,8 +132,8 @@ func TestCreateLeaderboards(t *testing.T) {
 		}
 	}
 	weekly, best := nk.boards["weekly"], nk.boards["best_streak"]
-	if len(nk.boards) != 2 || weekly.operator != "incr" || weekly.cron != "0 0 * * 1" || !weekly.authoritative || !weekly.ranks ||
-		best.operator != "best" || best.cron != "" || !best.authoritative || !best.ranks {
+	if len(nk.boards) != 2 || weekly.operator != "set" || weekly.cron != "0 0 * * 1" || !weekly.authoritative || !weekly.ranks ||
+		best.operator != "set" || best.cron != "" || !best.authoritative || !best.ranks {
 		t.Errorf("classements créés : %+v, %+v", weekly, best)
 	}
 	nk.failBoards = errors.New("refus")
@@ -132,21 +142,34 @@ func TestCreateLeaderboards(t *testing.T) {
 	}
 }
 
-func TestBoardsSubmitRemoveAndPage(t *testing.T) {
+func TestBoardsWriteAndPage(t *testing.T) {
 	ctx := context.Background()
 	nk := &fakeNakama{named: []string{"b"}}
-	if err := createLeaderboards(ctx, nk, "0 0 * * 1"); err != nil {
+	// Un classement « weekly » créé avant ce lot avec l'opérateur « incr » : Nakama ne le
+	// modifie pas, l'écriture impose « set » quand même.
+	if err := nk.LeaderboardCreate(ctx, weeklyBoard, true, boardSortOrder, "incr", "0 0 * * 1", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := createLeaderboards(ctx, nk, "0 0 * * 1"); err != nil || nk.boards["weekly"].operator != "incr" {
 		t.Fatal(err)
 	}
 	b := boards{nk}
-	// Hebdomadaire : les points s'ajoutent. Meilleure série : seul le plus haut reste.
-	for _, submit := range [][3]any{{"a", 41, 51}, {"a", 30, 40}, {"b", 100, 300}, {"c", 0, 0}} {
-		if err := b.Submit(ctx, submit[0].(string), int64(submit[1].(int)), int64(submit[2].(int))); err != nil {
+	// Projection : chaque écriture remplace le score, écrire deux fois ne double rien, un
+	// score plus bas remplace un plus haut, un score nul retire la ligne.
+	for _, write := range [][3]any{
+		{leaderboard.Weekly, "a", 41}, {leaderboard.Weekly, "a", 41}, {leaderboard.Weekly, "a", 71}, {leaderboard.BestStreak, "a", 60},
+		{leaderboard.BestStreak, "a", 51}, {leaderboard.Weekly, "b", 100}, {leaderboard.BestStreak, "b", 300},
+		{leaderboard.Weekly, "c", 5}, {leaderboard.Weekly, "c", 0}, {leaderboard.BestStreak, "c", 0},
+	} {
+		if err := b.Write(ctx, write[0].(string), write[1].(string), int64(write[2].(int))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if w, s := nk.boards["weekly"].scores, nk.boards["best_streak"].scores; w["a"] != 71 || s["a"] != 51 || w["b"] != 100 || len(w) != 2 || len(s) != 2 {
 		t.Errorf("scores hebdomadaires %v, meilleures séries %v", w, s)
+	}
+	if err := b.Write(ctx, "DAILY", "a", 1); err == nil {
+		t.Error("classement inconnu accepté")
 	}
 	entries, own, next, err := b.Page(ctx, leaderboard.Weekly, "", "a", 50)
 	want := "[{1 b Pseudo de b 100} {2 a joueur-a 71}]"
@@ -164,9 +187,16 @@ func TestBoardsSubmitRemoveAndPage(t *testing.T) {
 	if _, _, _, err := b.Page(ctx, leaderboard.Weekly, "n'importe quoi", "a", 50); !errors.Is(err, leaderboard.ErrInvalidCursor) {
 		t.Errorf("curseur invalide : %v", err)
 	}
-	// Retrait d'un joueur exclu : plus aucune ligne.
-	if err := b.Remove(ctx, "a"); err != nil || len(nk.boards["weekly"].scores) != 1 || len(nk.boards["best_streak"].scores) != 1 {
-		t.Errorf("retrait : %v, %v", err, nk.boards["weekly"].scores)
+	// Retrait d'un joueur exclu : plus aucune ligne, et le refaire ne change rien.
+	for range 2 {
+		for _, kind := range []string{leaderboard.Weekly, leaderboard.BestStreak} {
+			if err := b.Write(ctx, kind, "a", 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if len(nk.boards["weekly"].scores) != 1 || len(nk.boards["best_streak"].scores) != 1 {
+		t.Errorf("retrait : %v", nk.boards["weekly"].scores)
 	}
 	// Pannes : comptes, puis classements.
 	nk.failWith = errors.New("panne des comptes")
@@ -177,7 +207,7 @@ func TestBoardsSubmitRemoveAndPage(t *testing.T) {
 	if _, _, _, err := b.Page(ctx, leaderboard.Weekly, "", "a", 50); err == nil || errors.Is(err, leaderboard.ErrInvalidCursor) {
 		t.Errorf("classements en panne : %v", err)
 	}
-	if b.Submit(ctx, "a", 1, 1) == nil || b.Remove(ctx, "a") == nil {
+	if b.Write(ctx, leaderboard.Weekly, "a", 1) == nil || b.Write(ctx, leaderboard.Weekly, "a", 0) == nil {
 		t.Error("pannes d'écriture avalées")
 	}
 }

@@ -32,6 +32,11 @@ const purgeInterval = 24 * time.Hour
 // rencontre est donc effacée au plus tard 24 h et dix minutes après son émission.
 const sweepInterval = 10 * time.Minute
 
+// drainInterval espace le rattrapage des projections restées dans derived_pending
+// (classements, copie du profil) : celles qu'un RPC n'a pas pu appliquer juste après sa
+// transaction. La file est vide en temps normal, la passe ne coûte alors qu'une lecture.
+const drainInterval = 15 * time.Second
+
 // RPCFunc est la signature d'un RPC Nakama (runtime.Initializer.RegisterRpc).
 type RPCFunc = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, payload string) (string, error)
 
@@ -66,10 +71,8 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		unlockLevels[name] = weapon.UnlockLevel
 	}
 	table := progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlockLevels)
-	profiles := &profile.Service{
-		Store: profileStore{nk}, Accounts: accounts{nk}, Table: table,
-		Warn: func(format string, args ...any) { logger.Warn(format, args...) },
-	}
+	warn := func(format string, args ...any) { logger.Warn(format, args...) }
+	profiles := &profile.Service{Store: profileStore{nk}, Accounts: accounts{nk}, Table: table, Warn: warn}
 	// Avant tout RPC : aucun client ne doit pouvoir écrire un profil à la place du serveur.
 	if err := registerStorageGuards(reg); err != nil {
 		return fmt.Errorf("module: protection du stockage : %w", err)
@@ -80,10 +83,11 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	}
 	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg)}
 	encounters := &encounter.Service{
-		Store: encounter.SQLStore{DB: db}, Profiles: profiles, Cells: cells, Boards: boards{nk},
-		Warn:    func(format string, args ...any) { logger.Warn(format, args...) },
+		Store: encounter.SQLStore{DB: db}, Cells: cells, Boards: boards{nk}, Mirror: profiles, Warn: warn,
 		Balance: cfg, Table: table, Rules: score.NewRules(cfg), Now: time.Now, Entropy: rand.Reader,
 	}
+	// L'état du joueur qui fait foi est en SQL (player_state), tenu par les rencontres.
+	profiles.States = encounters
 	handlers := []struct {
 		id      string
 		handler rpc.Handler
@@ -113,6 +117,11 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		}
 		if expired > 0 || cleared > 0 {
 			logger.Info("rétention des rencontres : %d expirée(s), %d cellule(s) effacée(s)", expired, cleared)
+		}
+	})
+	go every(ctx, drainInterval, func() {
+		if _, err := encounters.Drain(ctx); err != nil {
+			logger.Error("rattrapage des projections : %v", err)
 		}
 	})
 	logger.Info("module Unbot chargé : API %s, réglages lus dans %s, %d RPC", rpc.APIVersion, dir, len(handlers))

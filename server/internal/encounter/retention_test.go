@@ -2,7 +2,8 @@ package encounter
 
 import (
 	"context"
-	"strings"
+	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -10,122 +11,112 @@ import (
 	"github.com/davidgodefroid/unbot/server/internal/score"
 )
 
+// La tâche de rétention constate l'échéance : la rencontre passe à « expired » et la
+// série de son joueur se termine, d'un bloc. La cellule et la composition sont effacées
+// après 24 h.
 func TestSweepExpiresEncountersAndClearsCells(t *testing.T) {
 	f := newFixture(t)
-	done := f.issue(player)
-	f.complete(t, player, summaryJSON(done, ""))
-	old := f.issue(player)
-	sweep := func(wantExpired, wantCleared int64) {
-		t.Helper()
-		expired, cleared, err := f.Sweep(context.Background())
-		if err != nil || expired != wantExpired || cleared != wantCleared {
-			t.Errorf("à %s : %d expirée(s), %d cellule(s) effacée(s), %v ; attendu %d et %d",
-				f.now.Format(time.TimeOnly), expired, cleared, err, wantExpired, wantCleared)
+	streak := profile.State{XP: 700, BestStreak: 150, Streak: score.Streak{Kills: 6, Score: 120, Groups: 2}, LoanedWeapons: []string{"SNIPER_RIFLE"}}
+	for _, userID := range []string{player, otherUser} {
+		state := streak
+		state.UserID = userID
+		f.store.players[userID] = &state
+	}
+	old, done := f.issue(player), f.issue(player) // 25 h : échue, cellule à effacer ; terminée : intacte
+	f.store.records[done].Status = StatusCompleted
+	f.now = f.now.Add(23*time.Hour + 30*time.Minute)
+	recent := f.issue(otherUser) // 1 h 30 : échue, cellule gardée
+	squad := f.issue("")         // rencontre d'escouade échue : pas de joueur
+	f.now = f.now.Add(time.Hour)
+	fresh := f.issue("9f8b6c1e-0d2a-4c3b-8e7f-1a2b3c4d5e6f") // 30 min : intacte
+	f.now = f.now.Add(30 * time.Minute)
+
+	expired, cleared, err := f.Sweep(context.Background())
+	if err != nil || expired != 3 || cleared != 2 {
+		t.Fatalf("passe : %d expirée(s), %d cellule(s) effacée(s), %v ; attendu 3, 2", expired, cleared, err)
+	}
+	for id, want := range map[string]string{old: "expired  0", done: "completed  0", recent: "expired " + sampleCell + " 2", squad: "expired " + sampleCell + " 2", fresh: "issued " + sampleCell + " 2"} {
+		record := f.store.records[id]
+		if got := show(record.Status, record.Cell, len(record.Composition.Robots)); got != want {
+			t.Errorf("rencontre %s : %q, attendu %q", id, got, want)
 		}
 	}
-	// Une heure juste après l'émission : rien. Passé l'heure : la rencontre jamais terminée
-	// expire, celle qui est terminée garde son état.
-	f.now = f.store.records[old].ExpiresAt
-	sweep(0, 0)
-	if f.profiles.profiles[player].Streak.Kills != 2 {
-		t.Fatalf("série avant l'expiration : %+v", f.profiles.profiles[player].Streak)
+	// Abandon : la série des deux joueurs est terminée, le reste est gardé, la copie suit.
+	for _, userID := range []string{player, otherUser} {
+		want := profile.State{UserID: userID, XP: 700, BestStreak: 150}
+		if !reflect.DeepEqual(f.state(userID), want) || !reflect.DeepEqual(f.mirror.objects[userID], want) {
+			t.Errorf("état de %s après l'échéance : %+v, copie %+v", userID, f.state(userID), f.mirror.objects[userID])
+		}
 	}
-	f.now = f.now.Add(time.Second)
-	sweep(1, 0)
-	if f.store.records[old].Status != StatusExpired || f.store.records[done].Status != StatusCompleted {
-		t.Errorf("états %s et %s", f.store.records[old].Status, f.store.records[done].Status)
+	if len(f.store.pending) != 0 || len(f.boards.weekly) != 0 {
+		t.Errorf("file %v, classements %v", f.store.pending, f.boards.weekly)
 	}
-	// B4 : une rencontre délivrée qui n'est pas complétée termine la série, comme une mort.
-	if stored := f.profiles.profiles[player]; stored.Streak != (score.Streak{}) || stored.XP != 38 || stored.BestStreak != 38 {
-		t.Errorf("profil après l'expiration : %+v ; attendu une série à zéro, l'expérience et le record gardés", stored)
+	// Une seconde passe ne trouve plus rien, et une rencontre expirée le reste.
+	if expired, cleared, err := f.Sweep(context.Background()); err != nil || expired != 0 || cleared != 0 {
+		t.Errorf("seconde passe : %d, %d, %v", expired, cleared, err)
 	}
-	if out, _ := f.call(t, f.HandleCompleteEncounter, player, summaryJSON(old, "")); code(out) != "EXPIRED" {
+	if out := f.complete(t, otherUser, summaryJSON(recent, "")); code(out) != "EXPIRED" {
 		t.Errorf("complétion d'une rencontre expirée par la tâche : %v", out)
 	}
-	sweep(0, 0)
-	// 24 h juste après l'émission : les cellules restent. Passé 24 h : effacées, quel que
-	// soit l'état de la rencontre, avec la composition qui en dérive (point 9) ; une
-	// rencontre plus récente garde les siennes.
-	f.now = f.store.records[done].IssuedAt.Add(24 * time.Hour)
-	recent := f.issue(player)
-	sweep(0, 0)
-	f.now = f.store.records[old].IssuedAt.Add(24*time.Hour + time.Second)
-	sweep(0, 2)
-	for _, id := range []string{old, done} {
-		if record := f.store.records[id]; record.Cell != "" || len(record.Composition.Robots) != 0 {
-			t.Errorf("après 24 h : cellule %q, composition %+v", record.Cell, record.Composition)
+}
+
+// Une rencontre réglée entre la liste des échues et son verrou n'est pas touchée.
+func TestExpireRechecksUnderTheLock(t *testing.T) {
+	f := newFixture(t)
+	before := profile.State{UserID: player, XP: 38, Streak: score.Streak{Kills: 2, Score: 38, Groups: 1}}
+	f.store.players[player] = cloneState(&before)
+	id := f.issue(player)
+	late := f.now.Add(2 * time.Hour)
+	for _, status := range []string{StatusCompleted, StatusRejected, StatusExpired} {
+		f.store.records[id].Status = status
+		if expired, err := f.expire(context.Background(), id, late); expired || err != nil || f.store.records[id].Status != status || !reflect.DeepEqual(f.state(player), before) {
+			t.Errorf("rencontre %s : expirée %v, %v, état %+v", status, expired, err, f.state(player))
 		}
 	}
-	if record := f.store.records[recent]; record.Cell != sampleCell || len(record.Composition.Robots) != 2 {
-		t.Errorf("rencontre récente : cellule %q, composition %+v", record.Cell, record.Composition)
-	}
-	sweep(0, 0)
-}
-
-// Une rencontre échue que le profil a déjà créditée (fermeture restée en suspens) n'est
-// pas abandonnée : la tâche finit de la fermer, la série continue.
-func TestSweepFinishesACreditedEncounter(t *testing.T) {
-	f := newFixture(t)
-	id := f.issue(player)
-	f.store.fail["Close"] = errBoom
-	if out := f.complete(t, player, summaryJSON(id, "")); code(out) != "" || f.store.records[id].Status != StatusIssued {
-		t.Fatalf("crédit sans fermeture : %v, état %s", out, f.store.records[id].Status)
-	}
-	f.store.fail["Close"] = nil
-	f.now = f.now.Add(2 * time.Hour)
-	if expired, _, err := f.Sweep(context.Background()); err != nil || expired != 0 {
-		t.Fatalf("Sweep : %d expirée(s), %v", expired, err)
-	}
-	stored := f.profiles.profiles[player]
-	if f.store.records[id].Status != StatusCompleted || stored.Streak.Kills != 2 || stored.XP != 38 ||
-		f.boards.weekly[player] != 38 || f.cells.kills[sampleCell] != 2 {
-		t.Errorf("état %s, profil %+v, classement %v, kills de cellule %v", f.store.records[id].Status, stored, f.boards.weekly, f.cells.kills)
+	// Pas encore échue, ou inconnue : rien non plus.
+	f.store.records[id].Status = StatusIssued
+	for _, target := range []string{id, "7c9e6679-7425-40de-944b-e07fc1f90ae7"} {
+		if expired, err := f.expire(context.Background(), target, f.now); expired || err != nil || len(f.store.pending) != 0 {
+			t.Errorf("rencontre %s : expirée %v, %v", target, expired, err)
+		}
 	}
 }
 
+// Les passes sont indépendantes, et une expiration en panne n'écrit rien à moitié : elle
+// est refaite à la passe suivante.
 func TestSweepFailuresAreIndependent(t *testing.T) {
-	passes := map[string]string{"Overdue": "expiration", "ExpireStale": "expiration", "Pending": "dérivées", "ClearCells": "cellules", "Flagged": "signalés"}
-	for method, label := range passes {
+	for _, method := range []string{"Overdue", "ClearCells", "PendingUsers", "Encounter", "Player", "SavePlayer", "Enqueue", "Close", "Commit"} {
 		f := newFixture(t)
+		before := profile.State{UserID: player, Streak: score.Streak{Kills: 2, Score: 38, Groups: 1}}
+		f.store.players[player] = cloneState(&before)
 		id := f.issue(player)
+		f.store.pending = []pendingRow{{player, KindProfile}}
 		f.now = f.now.Add(25 * time.Hour)
 		f.store.fail[method] = errBoom
 		expired, cleared, err := f.Sweep(context.Background())
-		if err == nil || !strings.Contains(err.Error(), label) || (expired == 1) == (method == "Overdue") || (cleared == 1) == (method == "ClearCells") {
-			t.Errorf("%s en panne : %d expirée(s), %d cellule(s) effacée(s), %v", method, expired, cleared, err)
+		if !errors.Is(err, errBoom) {
+			t.Errorf("panne de %s : erreur %v", method, err)
 		}
-		if want := map[bool]string{true: StatusIssued, false: StatusExpired}[method == "Overdue"]; f.store.records[id].Status != want {
-			t.Errorf("%s en panne : état %s", method, f.store.records[id].Status)
+		// Seules les pannes de ClearCells et de PendingUsers laissent l'expiration se faire.
+		wantExpired := int64(0)
+		if method == "ClearCells" || method == "PendingUsers" {
+			wantExpired = 1
 		}
-	}
-	// Profil ou fermeture en panne : la rencontre reste à régler, la passe continue.
-	f := newFixture(t)
-	f.profiles.profiles[player] = &profile.Stored{Streak: score.Streak{Kills: 5}}
-	id := f.issue(player)
-	f.now = f.now.Add(2 * time.Hour)
-	f.profiles.failUpdate = errBoom
-	if expired, _, err := f.Sweep(context.Background()); err != nil || expired != 0 || f.store.records[id].Status != StatusIssued || len(f.warnings) != 1 {
-		t.Errorf("profil en panne : %d expirée(s), %v, avertissements %q", expired, err, f.warnings)
-	}
-	f.profiles.failUpdate, f.store.fail["Close"] = nil, errBoom
-	if expired, _, err := f.Sweep(context.Background()); err != nil || expired != 0 || f.profiles.profiles[player].Streak.Kills != 0 {
-		t.Errorf("fermeture en panne : %d expirée(s), %v", expired, err)
-	}
-	// Profil injoignable pendant 24 h (compte supprimé) : la rencontre est fermée d'office.
-	gone := newFixture(t)
-	stuck := gone.issue(player)
-	gone.profiles.failUpdate = errBoom
-	for i, want := range []string{StatusIssued, StatusExpired} {
-		hours := 24 + 2*i
-		gone.now = gone.store.records[stuck].IssuedAt.Add(time.Duration(hours) * time.Hour)
-		if _, _, err := gone.Sweep(context.Background()); err != nil || gone.store.records[stuck].Status != want {
-			t.Errorf("profil injoignable depuis %d h : %v, état %s, attendu %s", hours, err, gone.store.records[stuck].Status, want)
+		if expired != wantExpired || (f.store.records[id].Status == StatusExpired) != (wantExpired == 1) ||
+			reflect.DeepEqual(f.state(player), before) != (wantExpired == 0) {
+			t.Errorf("panne de %s : %d expirée(s), rencontre %s, état %+v", method, expired, f.store.records[id].Status, f.state(player))
 		}
-	}
-	// La série n'est remise à zéro qu'une fois : la passe suivante ferme seulement.
-	f.store.fail["Close"] = nil
-	f.profiles.profiles[player].Streak.Kills = 3
-	if expired, _, err := f.Sweep(context.Background()); err != nil || expired != 1 || f.profiles.profiles[player].Streak.Kills != 3 {
-		t.Errorf("fermeture reprise : %d expirée(s), %v, série %+v", expired, err, f.profiles.profiles[player].Streak)
+		if (method == "ClearCells") != (cleared == 0) {
+			t.Errorf("panne de %s : %d cellule(s) effacée(s)", method, cleared)
+		}
+		if (method == "PendingUsers") != (len(f.mirror.objects) == 0) {
+			t.Errorf("panne de %s : copies %v, file %v", method, f.mirror.objects, f.store.pending)
+		}
+		// La passe suivante, sans panne, finit le travail.
+		delete(f.store.fail, method)
+		if _, _, err := f.Sweep(context.Background()); err != nil || f.store.records[id].Status != StatusExpired || f.state(player).Streak != (score.Streak{}) ||
+			f.store.records[id].Cell != "" || len(f.store.pending) != 0 {
+			t.Errorf("passe après une panne de %s : %v, rencontre %+v, état %+v", method, err, f.store.records[id], f.state(player))
+		}
 	}
 }

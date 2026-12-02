@@ -25,7 +25,7 @@ type honestFight struct {
 	f       *fixture
 	random  *rand.Rand
 	dt      float64 // pas de simulation, en secondes
-	profile profile.Stored
+	profile profile.State
 	loaned  []string
 	// Politique du joueur : chance de toucher, de toucher le point faible, de changer
 	// d'arme sans raison à chaque pas, et attente au-delà de laquelle il préfère changer

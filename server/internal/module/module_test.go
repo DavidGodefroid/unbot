@@ -15,6 +15,9 @@ import (
 	"github.com/heroiclabs/nakama-common/runtime"
 
 	"github.com/davidgodefroid/unbot/server/internal/balance"
+	"github.com/davidgodefroid/unbot/server/internal/leaderboard"
+	"github.com/davidgodefroid/unbot/server/internal/profile"
+	"github.com/davidgodefroid/unbot/server/internal/progression"
 )
 
 type (
@@ -119,15 +122,12 @@ func TestInitRegistersRPCs(t *testing.T) {
 		t.Errorf("%d RPC enregistrés, journal %q", len(f.reg.rpcs), f.logger.lines)
 	}
 
-	body, err := f.call(t, "rpc_get_profile", userID, "")
-	want := `{"api_version":"1.0","user_id":"` + userID + `","display_name":"Pseudo","level":1,"xp":0,` +
-		`"xp_next_level":300,"unlocked_weapons":["PISTOL"],"best_streak":0,"total_kills":0,"excluded_from_leaderboards":false}`
-	if err != nil || body != want {
-		t.Errorf("rpc_get_profile : %s, %v\nattendu %s", body, err, want)
-	}
-	stored := f.nk.objects["profile/profile/"+userID]
-	if stored == nil || stored.PermissionRead != 0 || stored.PermissionWrite != 0 {
-		t.Errorf("objet de profil %+v : attendu illisible et non modifiable par les clients", stored)
+	// Le profil qui fait foi est en SQL (player_state) : sans base, en test unitaire,
+	// rpc_get_profile est une panne interne. Sa réponse est vérifiée dans le paquet profile
+	// et de bout en bout (itest).
+	if body, err := f.call(t, "rpc_get_profile", userID, ""); err == nil || body != "" ||
+		!f.logger.contains("ERROR rpc_get_profile : panne interne : encounter: état du joueur") {
+		t.Errorf("rpc_get_profile sans base : %s, %v, journal %q", body, err, f.logger.lines)
 	}
 
 	for id, payload := range map[string]string{"rpc_get_profile": `{}`, "rpc_enter_cell": `{"cell":"891f1d48a37ffff"}`, "rpc_request_encounter": `{"playable_area_m2":12,"device_tier":"A"}`,
@@ -147,18 +147,18 @@ func TestInitRegistersRPCs(t *testing.T) {
 	}
 	// Entrée valide : la demande va jusqu'à la base, absente en test unitaire.
 	if body, err := f.call(t, "rpc_request_encounter", userID, `{"playable_area_m2":12,"device_tier":"A"}`); err == nil || body != "" ||
-		!f.logger.contains("ERROR rpc_request_encounter : panne interne : encounter: enregistrement") {
+		!f.logger.contains("ERROR rpc_request_encounter : panne interne : encounter: demande") {
 		t.Errorf("rpc_request_encounter sans base : %s, %v, journal %q", body, err, f.logger.lines)
 	}
 	if body, err := f.call(t, "rpc_complete_encounter", userID, `{"encounter_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","duration_ms":1,"shots_fired":1}`); err == nil || body != "" ||
-		!f.logger.contains("ERROR rpc_complete_encounter : panne interne : encounter: lecture") {
+		!f.logger.contains("ERROR rpc_complete_encounter : panne interne : encounter: complétion") {
 		t.Errorf("rpc_complete_encounter sans base : %s, %v", body, err)
 	}
 	// Les classements sont créés au chargement et lus par rpc_get_leaderboard.
-	if err := (boards{f.nk}).Submit(context.Background(), userID, 41, 51); err != nil {
+	if err := (boards{f.nk}).Write(context.Background(), leaderboard.BestStreak, userID, 51); err != nil {
 		t.Fatal(err)
 	}
-	want = `{"api_version":"1.0","kind":"BEST_STREAK","entries":[{"rank":1,"user_id":"` + userID + `","display_name":"joueur-` + userID + `","score":51}],` +
+	want := `{"api_version":"1.0","kind":"BEST_STREAK","entries":[{"rank":1,"user_id":"` + userID + `","display_name":"joueur-` + userID + `","score":51}],` +
 		`"own":{"rank":1,"user_id":"` + userID + `","display_name":"joueur-` + userID + `","score":51},"next_cursor":""}`
 	if body, err := f.call(t, "rpc_get_leaderboard", userID, `{"kind":"BEST_STREAK"}`); err != nil || body != want {
 		t.Errorf("rpc_get_leaderboard : %s, %v\nattendu %s", body, err, want)
@@ -168,20 +168,25 @@ func TestInitRegistersRPCs(t *testing.T) {
 	}
 }
 
-// Un profil posé par un client avant la mise en place des hooks n'est pas cru.
+// Un profil posé par un client avant la mise en place des hooks n'est pas cru : la copie
+// de player_state le remplace, réservée au serveur, sans rien en reprendre.
 func TestForgedProfileIsReplacedAndLogged(t *testing.T) {
-	f, err := initModule(t, "../../../balance")
-	if err != nil {
+	nk := &fakeNakama{objects: map[string]*runtime.StorageWrite{}}
+	logger := &fakeLogger{}
+	nk.objects["profile/profile/"+userID] = &runtime.StorageWrite{
+		Value: `{"xp":130500,"settings":{"triche":true}}`, Version: "client", PermissionRead: 1, PermissionWrite: 1,
+	}
+	profiles := &profile.Service{
+		Store: profileStore{nk}, Table: progression.New(300, 30, map[string]int{"PISTOL": 1}),
+		Warn: func(format string, args ...any) { logger.Warn(format, args...) },
+	}
+	if err := profiles.WriteProfile(context.Background(), &profile.State{UserID: userID, XP: 40}); err != nil {
 		t.Fatal(err)
 	}
-	f.nk.objects["profile/profile/"+userID] = &runtime.StorageWrite{Value: `{"xp":130500}`, Version: "client", PermissionRead: 1, PermissionWrite: 1}
-	body, err := f.call(t, "rpc_get_profile", userID, "")
-	if err != nil || !strings.Contains(body, `"level":1,"xp":0,`) {
-		t.Errorf("profil falsifié accepté : %s, %v", body, err)
-	}
-	stored := f.nk.objects["profile/profile/"+userID]
-	if stored.PermissionRead != 0 || stored.PermissionWrite != 0 || !f.logger.contains("WARN profil de "+userID+" rejeté et recréé") {
-		t.Errorf("objet après l'appel %+v, journal %q", stored, f.logger.lines)
+	stored := nk.objects["profile/profile/"+userID]
+	if stored.PermissionRead != 0 || stored.PermissionWrite != 0 || !strings.Contains(stored.Value, `"xp":40,"level":1,`) ||
+		strings.Contains(stored.Value, "triche") || !logger.contains("WARN profil de "+userID+" rejeté et recréé") {
+		t.Errorf("objet après la copie %+v, journal %q", stored, logger.lines)
 	}
 }
 
@@ -199,7 +204,10 @@ func TestInternalFailureHidesDetails(t *testing.T) {
 		t.Errorf("panne non journalisée : %q", f.logger.lines)
 	}
 	// La purge et la rétention lancées au démarrage échouent elles aussi sans arrêter le module.
-	for _, want := range []string{"ERROR purge de cell_state", "ERROR rétention des rencontres : encounter: expiration", "encounter: effacement des cellules"} {
+	for _, want := range []string{
+		"ERROR purge de cell_state", "ERROR rétention des rencontres : encounter: expiration", "encounter: effacement des cellules",
+		"ERROR rattrapage des projections : encounter: file des projections",
+	} {
 		deadline := time.Now().Add(5 * time.Second)
 		for !f.logger.contains(want) && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)

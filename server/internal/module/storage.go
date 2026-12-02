@@ -5,7 +5,6 @@ package module
 import (
 	"context"
 	"database/sql"
-	"errors"
 
 	"github.com/heroiclabs/nakama-common/api"
 	"github.com/heroiclabs/nakama-common/runtime"
@@ -32,7 +31,7 @@ const (
 )
 
 // serverOnlyCollections liste les collections de stockage réservées au serveur. Toute
-// collection que le module écrit pour faire foi (profil, plus tard d'autres) doit y
+// collection que le module est seul à écrire (profil, plus tard d'autres) doit y
 // figurer : les hooks ci-dessous refusent aux clients d'y écrire ou d'y supprimer quoi
 // que ce soit, y compris un objet qui n'existe pas encore.
 var serverOnlyCollections = map[string]bool{
@@ -80,8 +79,8 @@ func guardCollection(collection string) error {
 	return nil
 }
 
-// profileStore range les profils dans le stockage Nakama. Les objets ne sont ni lisibles
-// ni modifiables par les clients : seul le module y accède.
+// profileStore range la copie des profils dans le stockage Nakama. Les objets ne sont ni
+// lisibles ni modifiables par les clients : seul le module y accède.
 type profileStore struct{ nk Nakama }
 
 func (s profileStore) Read(ctx context.Context, userID string) (profile.Object, bool, error) {
@@ -93,24 +92,20 @@ func (s profileStore) Read(ctx context.Context, userID string) (profile.Object, 
 	}
 	object := objects[0]
 	return profile.Object{
-		Value: object.GetValue(), Version: object.GetVersion(),
+		Value: object.GetValue(),
 		ServerOnly: object.GetPermissionRead() == runtime.STORAGE_PERMISSION_NO_READ &&
 			object.GetPermissionWrite() == runtime.STORAGE_PERMISSION_NO_WRITE,
 	}, true, nil
 }
 
-func (s profileStore) Write(ctx context.Context, userID, value, ifVersion string) error {
-	if ifVersion == "" {
-		ifVersion = "*" // version « * » : l'écriture n'aboutit que si l'objet n'existe pas
-	}
+// Write remplace l'objet, sans condition de version : c'est une copie de player_state,
+// et les écritures d'un même joueur sont mises en file par encounter.Store.Derive.
+func (s profileStore) Write(ctx context.Context, userID, value string) error {
 	_, err := s.nk.StorageWrite(ctx, []*runtime.StorageWrite{{
-		Collection: profileCollection, Key: profileKey, UserID: userID, Value: value, Version: ifVersion,
+		Collection: profileCollection, Key: profileKey, UserID: userID, Value: value,
 		PermissionRead:  runtime.STORAGE_PERMISSION_NO_READ,
 		PermissionWrite: runtime.STORAGE_PERMISSION_NO_WRITE,
 	}})
-	if errors.Is(err, runtime.ErrStorageRejectedVersion) {
-		return profile.ErrConflict
-	}
 	return err
 }
 

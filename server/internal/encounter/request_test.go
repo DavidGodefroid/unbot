@@ -16,7 +16,7 @@ import (
 func TestRequestEncounterNominal(t *testing.T) {
 	f := newFixture(t)
 	// Niveau 5, deux groupes déjà détruits dans la série.
-	f.profiles.profiles[player] = &profile.Stored{XP: 3000, Streak: score.Streak{Kills: 7, Score: 200, Groups: 2}}
+	f.store.players[player] = &profile.State{XP: 3000, Streak: score.Streak{Kills: 7, Score: 200, Groups: 2}}
 	out, err := f.call(t, f.HandleRequestEncounter, player, `{"cell":"`+sampleCell+`","playable_area_m2":34.5,"device_tier":"A","inconnu":1}`)
 	if err != nil || code(out) != "" {
 		t.Fatalf("réponse %v, %v", out, err)
@@ -79,7 +79,7 @@ func TestRequestEncounterWithoutCell(t *testing.T) {
 // Base en panne : panne interne, sans corps ni code du contrat.
 func TestRequestEncounterStorageFailure(t *testing.T) {
 	f := newFixture(t)
-	f.store.fail["Issue"] = errBoom
+	f.store.fail["Tx"] = errBoom
 	if out, err := f.call(t, f.HandleRequestEncounter, player, `{"playable_area_m2":12,"device_tier":"A"}`); err == nil || out != nil {
 		t.Errorf("réponse %v, erreur %v ; attendu une panne interne", out, err)
 	}

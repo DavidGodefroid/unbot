@@ -17,12 +17,16 @@ type Completed struct {
 	Unlocked    []string `json:"unlocked"`     // armes débloquées par cette rencontre
 }
 
-// credit applique une rencontre validée au profil et rend la sortie du RPC. Le score est
-// recalculé à partir de la composition délivrée et de l'ordre des kills, avec les règles
-// de StreakScore et de Progression (Game.Core) : chaque robot rapporte ses points
-// multipliés par la série en cours, et autant d'expérience que xp_per_point le veut.
-// Le groupe compte pour la série s'il est entièrement détruit sans que le joueur meure ;
-// à la mort, le score de la série est gardé dans best_streak puis la série retombe à zéro.
+// credit applique une rencontre validée à l'état du joueur et rend la sortie du RPC. Le
+// score est recalculé à partir de la composition délivrée et de l'ordre des kills, avec
+// les règles de StreakScore et de Progression (Game.Core) : chaque robot rapporte ses
+// points multipliés par la série en cours, et autant d'expérience que xp_per_point le veut.
+//
+// Le groupe compte pour la série s'il est entièrement détruit sans que le joueur meure.
+// Un résumé partiel ou vide est accepté et crédité (limite assumée de la v1, voir la
+// documentation du paquet), mais « groupes détruits » n'avance pas : le budget du groupe
+// suivant ne monte pas. À la mort, le score de la série est gardé dans best_streak puis
+// la série retombe à zéro.
 //
 // Sortie après une mort (docs/rpc.md ne le précise pas) : streak_score est le score que la
 // série a atteint avant la remise à zéro, celui que le client affiche à l'écran de mort et
@@ -32,7 +36,7 @@ type Completed struct {
 // Armes prêtées : la caisse d'arme d'une rencontre prête son arme jusqu'à la mort du
 // joueur (annexe A). Le serveur ne sait pas si la caisse a été ramassée : dès qu'elle est
 // délivrée, l'arme est admise, et elle le reste pour les rencontres suivantes de la série.
-func (s *Service) credit(p *profile.Stored, composition Composition, summary Summary) Completed {
+func (s *Service) credit(p *profile.State, composition Composition, summary Summary) Completed {
 	types := make(map[int64]string, len(composition.Robots))
 	for _, robot := range composition.Robots {
 		types[int64(robot.RobotID)] = robot.Type
@@ -84,7 +88,7 @@ func lent(loaned []string, composition Composition) []string {
 // comme Progression.AddPoints (Game.Core), et armes prêtées. Une arme débloquée par un
 // kill sert donc dès le kill suivant de la même rencontre. Un élément de plus que les
 // kills ferme la liste : les armes disponibles après le dernier, donc à la fin du combat.
-func (s *Service) arsenals(p *profile.Stored, composition Composition, kills []Kill) [][]string {
+func (s *Service) arsenals(p *profile.State, composition Composition, kills []Kill) [][]string {
 	types := make(map[int64]string, len(composition.Robots))
 	for _, robot := range composition.Robots {
 		types[int64(robot.RobotID)] = robot.Type

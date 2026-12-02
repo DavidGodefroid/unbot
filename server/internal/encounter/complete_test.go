@@ -2,7 +2,6 @@ package encounter
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -47,7 +46,7 @@ func (f *fixture) complete(t *testing.T, userID, payload string) map[string]any 
 func TestCompleteEncounterNominal(t *testing.T) {
 	f := newFixture(t)
 	// Niveau 2 à 10 points du niveau 3 ; un robot déjà détruit dans la série.
-	f.profiles.profiles[player] = &profile.Stored{XP: 890, BestStreak: 30, TotalKills: 57, Streak: score.Streak{Kills: 1, Score: 10}}
+	f.store.players[player] = &profile.State{XP: 890, BestStreak: 30, TotalKills: 57, Streak: score.Streak{Kills: 1, Score: 10}}
 	id := f.issue(player)
 	f.now = f.now.Add(2 * time.Second)
 	body, err := rpc.Call(context.Background(), f.HandleCompleteEncounter, player, summaryJSON(id, `,"died":false,"points":99999`))
@@ -57,18 +56,20 @@ func TestCompleteEncounterNominal(t *testing.T) {
 	if err != nil || body != want {
 		t.Fatalf("corps %s, %v\nattendu %s", body, err, want)
 	}
-	stored := f.profiles.profiles[player]
-	if stored.XP != 931 || stored.Level != 3 || stored.BestStreak != 51 || stored.TotalKills != 59 ||
-		stored.Streak != (score.Streak{Kills: 3, Score: 51, Groups: 1}) {
-		t.Errorf("profil après la rencontre : %+v", stored)
+	state := f.state(player)
+	if state.XP != 931 || state.BestStreak != 51 || state.TotalKills != 59 || state.Streak != (score.Streak{Kills: 3, Score: 51, Groups: 1}) {
+		t.Errorf("état du joueur après la rencontre : %+v", state)
 	}
-	var result map[string]any
-	if f.store.records[id].Status != StatusCompleted || json.Unmarshal(f.store.results[id], &result) != nil ||
-		show(result["kills"], result["duration_ms"], result["shots_fired"], result["damage_taken"], result["died"]) != "2 1167 4 38 false" {
-		t.Errorf("rencontre %+v, résultat %s", f.store.records[id], f.store.results[id])
+	record, result := f.store.records[id], decodeOutcome(f.store.records[id].Result)
+	if record.Status != StatusCompleted || !f.store.completedAt[id].Equal(f.now) || f.store.cellKills[id] != 2 || len(result.SummarySHA256) != 64 ||
+		show(result.Output.Points, result.Kills, result.DurationMs, result.ShotsFired, result.DamageTaken, result.Died) != "41 2 1167 4 38 false" {
+		t.Errorf("rencontre %+v, résultat %s", record, record.Result)
 	}
-	if f.boards.weekly[player] != 41 || f.boards.best[player] != 51 || f.cells.kills[sampleCell] != 2 || len(f.warnings) != 0 {
-		t.Errorf("classements %v / %v, kills de cellule %v, avertissements %q", f.boards.weekly, f.boards.best, f.cells.kills, f.warnings)
+	// Une seule transaction, puis les projections : classements et copie du profil.
+	if f.store.commits != 1 || len(f.store.pending) != 0 || f.boards.weekly[player] != 41 || f.boards.best[player] != 51 ||
+		f.store.kills[sampleCell] != 2 || f.mirror.objects[player].XP != 931 || len(f.warnings) != 0 {
+		t.Errorf("%d transaction(s), file %v, classements %v / %v, kills de cellule %v, copie %+v, avertissements %q",
+			f.store.commits, f.store.pending, f.boards.weekly, f.boards.best, f.store.kills, f.mirror.objects[player], f.warnings)
 	}
 	// Le groupe suivant est le deuxième de la série.
 	out, _ := f.call(t, f.HandleRequestEncounter, player, `{"playable_area_m2":12,"device_tier":"A"}`)
@@ -77,30 +78,36 @@ func TestCompleteEncounterNominal(t *testing.T) {
 	}
 }
 
+// Fin de série : la mort la termine ; un résumé partiel ou vide, non.
 func TestCompleteEncounterDeathAndPartialGroup(t *testing.T) {
 	f := newFixture(t)
-	f.profiles.profiles[player] = &profile.Stored{BestStreak: 500, Streak: score.Streak{Kills: 20, Score: 400, Groups: 4}}
+	f.store.players[player] = &profile.State{BestStreak: 500, Streak: score.Streak{Kills: 20, Score: 400, Groups: 4}, LoanedWeapons: []string{"SNIPER_RIFLE"}}
 	// Mort après avoir détruit l'Éclaireur seul, à ×3 : 30 points. La série est enregistrée
-	// puis retombe à zéro ; l'expérience reste.
+	// puis retombe à zéro, les armes prêtées avec elle ; l'expérience reste.
 	died := `{"encounter_id":"%s","duration_ms":334,"shots_fired":1,"kills":[{"robot_id":2,"weapon":"PISTOL","weak_point":true,"at_ms":334}],"damage_taken":100,"died":true}`
 	out := f.complete(t, player, fmt.Sprintf(died, f.issue(player)))
 	if show(out["points"], out["xp_total"], out["streak_score"], out["multiplier"], out["unlocked"]) != "30 30 430 1 []" {
 		t.Errorf("réponse à la mort : %v", out)
 	}
-	stored := f.profiles.profiles[player]
-	if stored.Streak != (score.Streak{}) || stored.BestStreak != 500 || stored.XP != 30 || f.boards.best[player] != 500 {
-		t.Errorf("profil après la mort : %+v, classement %v", stored, f.boards.best)
+	state := f.state(player)
+	if state.Streak != (score.Streak{}) || len(state.LoanedWeapons) != 0 || state.BestStreak != 500 || state.XP != 30 || f.boards.best[player] != 500 {
+		t.Errorf("état après la mort : %+v, classement %v", state, f.boards.best)
 	}
-	// Groupe abandonné sans mourir ni tuer : rien ne change, pas même la cellule.
-	out = f.complete(t, player, fmt.Sprintf(`{"encounter_id":"%s","duration_ms":10,"shots_fired":0}`, f.issue(player)))
-	if code(out) != "" || show(out["points"], out["streak_score"], out["multiplier"]) != "0 0 1" || f.cells.kills[sampleCell] != 1 {
-		t.Errorf("groupe abandonné : %v, kills de cellule %v", out, f.cells.kills)
-	}
-	// Un robot sur deux, sans mourir : la série continue, le groupe ne compte pas.
+	// Un robot sur deux, sans mourir : la série continue, le groupe ne compte pas, et le
+	// budget du groupe suivant ne monte pas (« wave » reste à 1).
 	partial := `{"encounter_id":"%s","duration_ms":334,"shots_fired":3,"kills":[{"robot_id":2,"weapon":"PISTOL","at_ms":1}]}`
 	f.complete(t, player, fmt.Sprintf(partial, f.issue(player)))
-	if stored := f.profiles.profiles[player]; stored.Streak != (score.Streak{Kills: 1, Score: 10, Groups: 0}) {
-		t.Errorf("série après un groupe partiel : %+v", stored.Streak)
+	if state := f.state(player); state.Streak != (score.Streak{Kills: 1, Score: 10, Groups: 0}) {
+		t.Errorf("série après un groupe partiel : %+v", state.Streak)
+	}
+	// Résumé vide sans mourir : accepté (limite assumée de la v1), rien ne change, pas même
+	// la cellule ; la série continue.
+	out = f.complete(t, player, fmt.Sprintf(`{"encounter_id":"%s","duration_ms":10,"shots_fired":0}`, f.issue(player)))
+	if code(out) != "" || show(out["points"], out["streak_score"], out["multiplier"]) != "0 10 1.1" || f.store.kills[sampleCell] != 2 {
+		t.Errorf("résumé vide : %v, kills de cellule %v", out, f.store.kills)
+	}
+	if _, wave := f.request(t, player); wave != "1" || f.state(player).Streak != (score.Streak{Kills: 1, Score: 10}) {
+		t.Errorf("après deux résumés incomplets : vague %s, série %+v", wave, f.state(player).Streak)
 	}
 }
 
@@ -138,7 +145,7 @@ func TestCompleteEncounterInvalidArgument(t *testing.T) {
 			t.Errorf("entrée %s : %v, attendu INVALID_ARGUMENT", payload, out)
 		}
 	}
-	if f.store.records[id].Status != StatusIssued || len(f.store.flags) != 0 {
+	if f.store.records[id].Status != StatusIssued || len(f.store.flags) != 0 || f.store.commits != 0 {
 		t.Errorf("une entrée mal formée a changé la rencontre (%s) ou ajouté un signalement", f.store.records[id].Status)
 	}
 	// La rencontre reste jouable ; l'identifiant est accepté en majuscules.
@@ -160,33 +167,42 @@ func TestCompleteEncounterNotFoundAlreadyCompletedExpired(t *testing.T) {
 		t.Errorf("rencontre inconnue : %v", out)
 	}
 	theirs := f.issue(otherUser)
-	if out := f.complete(t, player, summaryJSON(theirs, "")); code(out) != "NOT_FOUND" || f.store.records[theirs].Status != StatusIssued {
+	if out := f.complete(t, player, summaryJSON(theirs, "")); code(out) != "NOT_FOUND" || f.store.records[theirs].Status != StatusIssued || len(f.store.players) != 0 {
 		t.Errorf("rencontre d'un autre joueur : %v, état %s", out, f.store.records[theirs].Status)
 	}
 	if out := f.complete(t, otherUser, summaryJSON(theirs, "")); code(out) != "" {
 		t.Errorf("le destinataire ne peut plus terminer sa rencontre : %v", out)
 	}
-	// ALREADY_COMPLETED : une seule fois, sans second crédit.
+	// ALREADY_COMPLETED : une seule fois, sans second crédit. Un autre résumé de la même
+	// rencontre est refusé (le rejeu du même résumé est dans replay_test.go).
 	mine := f.issue(player)
 	first := f.complete(t, player, summaryJSON(mine, ""))
-	second := f.complete(t, player, summaryJSON(mine, ""))
-	if code(first) != "" || code(second) != "ALREADY_COMPLETED" || f.profiles.profiles[player].XP != 38 || f.boards.weekly[player] != 38 {
-		t.Errorf("double complétion : %v puis %v, profil %+v", first, second, f.profiles.profiles[player])
+	second := f.complete(t, player, summaryJSON(mine, `,"died":true`))
+	if code(first) != "" || code(second) != "ALREADY_COMPLETED" || f.state(player).XP != 38 || f.boards.weekly[player] != 38 || f.state(player).Streak.Kills != 2 {
+		t.Errorf("double complétion : %v puis %v, état %+v", first, second, f.state(player))
 	}
 	// EXPIRED : dans l'heure, pas après. À l'heure juste, la rencontre vaut encore.
 	onTime, late, swept := f.issue(player), f.issue(player), f.issue(player)
 	f.store.records[swept].Status = StatusExpired // marquée par la tâche de rétention
 	f.now = f.now.Add(time.Hour - 2*time.Second)
-	if out := f.complete(t, player, summaryJSON(onTime, "")); code(out) != "" {
+	if out := f.complete(t, player, summaryJSON(onTime, "")); code(out) != "" || f.state(player).Streak.Kills != 4 {
 		t.Errorf("complétion à une heure juste : %v", out)
 	}
 	f.now = f.now.Add(-time.Second)
-	for _, id := range []string{late, swept} {
-		if out := f.complete(t, player, summaryJSON(id, "")); code(out) != "EXPIRED" {
-			t.Errorf("complétion après une heure : %v", out)
-		}
+	if out := f.complete(t, player, summaryJSON(swept, "")); code(out) != "EXPIRED" || f.state(player).Streak.Kills != 4 {
+		t.Errorf("complétion d'une rencontre expirée par la tâche : %v, série %+v", out, f.state(player).Streak)
 	}
-	if f.store.records[late].Status != StatusIssued || f.profiles.profiles[player].TotalKills != 4 || len(f.store.flags) != 0 {
-		t.Errorf("une complétion tardive a eu un effet : %+v", f.profiles.profiles[player])
+	// Échue et encore « issued » : la complétion tardive constate l'échéance. La rencontre
+	// passe à « expired » et la série se termine, sans crédit ni signalement.
+	if out := f.complete(t, player, summaryJSON(late, "")); code(out) != "EXPIRED" {
+		t.Errorf("complétion après une heure : %v", out)
+	}
+	state := f.state(player)
+	if f.store.records[late].Status != StatusExpired || f.store.records[late].Result != nil || state.TotalKills != 4 || state.XP != 38+45 ||
+		state.Streak != (score.Streak{}) || len(f.store.flags) != 0 || f.mirror.objects[player].Streak != (score.Streak{}) {
+		t.Errorf("complétion tardive : rencontre %+v, état %+v", f.store.records[late], state)
+	}
+	if out := f.complete(t, player, summaryJSON(late, "")); code(out) != "EXPIRED" {
+		t.Errorf("rejeu d'une complétion tardive : %v", out)
 	}
 }

@@ -50,6 +50,8 @@ func TestRequestEncounterRateLimited(t *testing.T) {
 			t.Fatalf("demande n° %d : %v, %v", i+1, out, err)
 		}
 		seeds[fmt.Sprint(out["seed"])] = true
+		// Terminée : la demande suivante en crée une autre au lieu de redélivrer celle-ci.
+		f.store.records[out["encounter_id"].(string)].Status = StatusCompleted
 		f.now = f.now.Add(time.Minute)
 	}
 	if len(seeds) != 30 {
@@ -62,9 +64,17 @@ func TestRequestEncounterRateLimited(t *testing.T) {
 		t.Errorf("autre compte : %v", out)
 	}
 	f.now = f.now.Add(30*time.Minute + time.Second) // la première demande a plus d'une heure
-	if out, _ := f.call(t, f.HandleRequestEncounter, player, payload); code(out) != "" {
+	out, _ := f.call(t, f.HandleRequestEncounter, player, payload)
+	if code(out) != "" {
 		t.Errorf("après une heure : %v", out)
 	}
+	// Redemander la rencontre en cours ne compte pas : elle est redélivrée, même à la limite.
+	for range 5 {
+		if again, _ := f.call(t, f.HandleRequestEncounter, player, payload); again["encounter_id"] != out["encounter_id"] {
+			t.Errorf("redemande à la limite : %v", again)
+		}
+	}
+	f.store.records[out["encounter_id"].(string)].Status = StatusCompleted
 	if out, _ := f.call(t, f.HandleRequestEncounter, player, payload); code(out) != "RATE_LIMITED" {
 		t.Errorf("fenêtre glissante : une seule place libérée, réponse %v", out)
 	}
@@ -80,9 +90,13 @@ func TestRequestEncounterCommonErrorsAndFailures(t *testing.T) {
 		t.Errorf("autre majeur : %v", out)
 	}
 	breakers := map[string]func(*fixture){
-		"profil":      func(f *fixture) { f.profiles.fail = errBoom },
+		"joueur":      func(f *fixture) { f.store.fail["Player"] = errBoom },
+		"en cours":    func(f *fixture) { f.store.fail["Issued"] = errBoom },
+		"compte":      func(f *fixture) { f.store.fail["IssuedSince"] = errBoom },
+		"insertion":   func(f *fixture) { f.store.fail["Insert"] = errBoom },
+		"validation":  func(f *fixture) { f.store.fail["Commit"] = errBoom },
 		"cellule":     func(f *fixture) { f.cells.fail = errBoom },
-		"stockage":    func(f *fixture) { f.store.fail["Issue"] = errBoom },
+		"stockage":    func(f *fixture) { f.store.fail["Tx"] = errBoom },
 		"graine":      func(f *fixture) { f.Entropy = strings.NewReader("") },
 		"identifiant": func(f *fixture) { f.Entropy = strings.NewReader("12345678") },
 		"réglages":    func(f *fixture) { f.Balance.Spawn.Threat.DefaultWithoutLocation, f.cells.threat = 0, 0 },
@@ -90,8 +104,8 @@ func TestRequestEncounterCommonErrorsAndFailures(t *testing.T) {
 	for label, breakIt := range breakers {
 		f := newFixture(t)
 		breakIt(f)
-		if out, err := f.call(t, f.HandleRequestEncounter, player, payload); err == nil {
-			t.Errorf("%s en panne : réponse %v, attendu une panne interne", label, out)
+		if out, err := f.call(t, f.HandleRequestEncounter, player, payload); err == nil || len(f.store.records) != 0 || len(f.store.players) != 0 {
+			t.Errorf("%s en panne : réponse %v, %d rencontre(s) ; attendu une panne interne sans rien d'écrit", label, out, len(f.store.records))
 		}
 	}
 }

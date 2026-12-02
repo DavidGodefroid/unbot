@@ -1,0 +1,277 @@
+package encounter
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"sync"
+	"time"
+
+	"github.com/davidgodefroid/unbot/server/internal/balance"
+	"github.com/davidgodefroid/unbot/server/internal/cell"
+	"github.com/davidgodefroid/unbot/server/internal/profile"
+	"github.com/davidgodefroid/unbot/server/internal/progression"
+	"github.com/davidgodefroid/unbot/server/internal/rpc"
+	"github.com/davidgodefroid/unbot/server/internal/score"
+	"github.com/davidgodefroid/unbot/server/internal/spawn"
+)
+
+// requestWindow est la fenêtre de la limite de demandes : max_requests_per_hour compte par heure.
+const requestWindow = time.Hour
+
+// soloPlayers est le nombre de joueurs d'une rencontre en solo.
+const soloPlayers = 1
+
+// settleTimeout borne le travail d'un RPC une fois son entrée validée. Ce travail ne
+// suit plus la connexion du client (voir detach) : il lui faut son propre délai.
+const settleTimeout = 20 * time.Second
+
+// requestAttempts borne les reprises d'une demande dont la transaction a croisé celle
+// d'une autre demande du même joueur (voir HandleRequestEncounter).
+const requestAttempts = 3
+
+// detach rend un contexte qui garde les valeurs de ctx mais pas son annulation : Nakama
+// annule le contexte d'un RPC quand le client coupe la connexion, et la transaction en
+// cours serait annulée avec lui. Elle va à son terme, que le client l'attende ou non.
+func detach(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+}
+
+// Cells est la partie de cell.Service dont les rencontres ont besoin.
+type Cells interface {
+	Threat(ctx context.Context, cell string) (level int, periodEnd time.Time, err error)
+	ThreatAt(ctx context.Context, cell string, at time.Time) (level int, err error)
+	RecordKillsIn(ctx context.Context, store cell.Store, cell string, kills int, killedAt time.Time) error
+}
+
+// Boards écrit les classements Nakama.
+type Boards interface {
+	// Write fait valoir score à la ligne du joueur dans le classement kind
+	// (leaderboard.Weekly ou leaderboard.BestStreak), pour la période en cours ; un score
+	// nul retire la ligne. Deux écritures du même score laissent le même classement.
+	Write(ctx context.Context, kind, userID string, score int64) error
+}
+
+// Mirror recopie l'état d'un joueur dans son objet de profil (profile.Service).
+type Mirror interface {
+	WriteProfile(ctx context.Context, state *profile.State) error
+}
+
+// Service délivre et termine les rencontres en solo.
+type Service struct {
+	Store   Store
+	Cells   Cells
+	Boards  Boards
+	Mirror  Mirror
+	Balance *balance.Config
+	Table   *progression.Table
+	Rules   score.Rules
+	// Now est l'horloge du serveur ; Entropy une source cryptographique (crypto/rand.Reader).
+	Now     func() time.Time
+	Entropy io.Reader
+	// Warn journalise ce qui demande l'attention de l'exploitant : compte exclu des
+	// classements, projection en échec.
+	Warn func(format string, args ...any)
+
+	slotsOnce sync.Once
+	slots     chan struct{}
+}
+
+// requestInput est l'entrée de rpc_request_encounter.
+type requestInput struct {
+	Cell           string   `json:"cell"`
+	PlayableAreaM2 *float64 `json:"playable_area_m2"`
+	DeviceTier     string   `json:"device_tier"`
+}
+
+// Issued est la sortie de rpc_request_encounter, sans « api_version ».
+type Issued struct {
+	EncounterID string         `json:"encounter_id"`
+	Seed        uint64         `json:"seed"`
+	ThreatLevel int            `json:"threat_level"`
+	Wave        int            `json:"wave"`
+	Robots      []spawn.Robot  `json:"robots"`
+	Pickups     []spawn.Pickup `json:"pickups"`
+	ExpiresAt   string         `json:"expires_at"`
+}
+
+// errRetry annule une transaction de demande qui doit repartir du début.
+var errRetry = errors.New("encounter: demande à reprendre")
+
+// HandleRequestEncounter est le handler de rpc_request_encounter.
+//
+// La demande est idempotente. Un joueur n'a qu'une rencontre en cours : s'il en a une
+// « issued » qui n'est pas échue, elle lui est redélivrée telle quelle (même identifiant,
+// même graine, même composition, même échéance), quelle que soit l'entrée de ce nouvel
+// appel, sans rien abandonner et sans compter dans la limite horaire. Un client dont la
+// réponse s'est perdue redemande donc sans conséquence : ni sa série ni ses armes prêtées
+// ne bougent. Une nouvelle rencontre n'est créée que s'il n'en a aucune en cours ; une
+// rencontre en cours mais échue est un abandon, qui termine la série avant d'en créer une.
+//
+// Tout se fait dans une transaction, dans l'ordre des verrous du paquet :
+//
+//  1. la rencontre « issued » du joueur est verrouillée. Si une complétion est en train
+//     de la régler, la demande attend sa validation et voit son effet : wave, série ;
+//  2. l'état du joueur est verrouillé (créé au premier appel) : deux demandes simultanées
+//     passent l'une après l'autre ;
+//  3. la seconde relit la rencontre en cours : celle que la première vient de créer lui
+//     est redélivrée. Deux demandes simultanées rendent donc la même rencontre ;
+//  4. limite horaire (rencontres créées dans l'heure, lues dans encounters), composition,
+//     insertion.
+func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, payload []byte) (any, error) {
+	var input requestInput
+	if err := rpc.Decode(payload, &input); err != nil {
+		return nil, err
+	}
+	if input.PlayableAreaM2 == nil {
+		return nil, rpc.Errorf(rpc.InvalidArgument, "playable_area_m2 est absent")
+	}
+	// La surface est ramenée en simple précision, celle de Game.Core, avant tout contrôle.
+	area := float32(*input.PlayableAreaM2)
+	if !(area > 0) || math.IsInf(float64(area), 0) {
+		return nil, rpc.Errorf(rpc.InvalidArgument, "playable_area_m2 doit être un nombre fini strictement positif")
+	}
+	if input.DeviceTier != "A" && input.DeviceTier != "B" && input.DeviceTier != "C" {
+		return nil, rpc.Errorf(rpc.InvalidArgument, "device_tier doit valoir A, B ou C")
+	}
+	// L'entrée est valide : la suite ne dépend plus de la connexion du client.
+	ctx, cancel := detach(ctx)
+	defer cancel()
+	// Sans cellule (localisation refusée) : menace par défaut, aucune cellule enregistrée.
+	threatLevel := s.Balance.Spawn.Threat.DefaultWithoutLocation
+	if input.Cell != "" {
+		level, _, err := s.Cells.Threat(ctx, input.Cell)
+		if err != nil {
+			return nil, err
+		}
+		threatLevel = level
+	}
+	seed, err := newSeed(s.Entropy)
+	if err != nil {
+		return nil, err
+	}
+	id, err := newID(s.Entropy)
+	if err != nil {
+		return nil, err
+	}
+	now := s.Now().UTC().Truncate(time.Microsecond) // précision de TIMESTAMPTZ
+	limits := s.Balance.Progression.Plausibility
+	var record Record
+	var redelivered, limited, changed bool
+	issue := func(tx Tx) error {
+		redelivered, limited, changed = false, false, false
+		current, found, err := tx.Issued(userID, true)
+		if err != nil {
+			return fmt.Errorf("rencontre en cours : %w", err)
+		}
+		state, created, err := tx.Player(userID)
+		if err != nil {
+			return fmt.Errorf("état du joueur : %w", err)
+		}
+		changed = created
+		if !found {
+			// Une autre demande a pu en créer une pendant l'attente du verrou du joueur.
+			if current, found, err = tx.Issued(userID, false); err != nil {
+				return fmt.Errorf("rencontre en cours : %w", err)
+			}
+			if found && now.After(current.ExpiresAt) {
+				return errRetry // échue et pas verrouillée : repartir du début, dans l'ordre
+			}
+		}
+		switch {
+		case found && !now.After(current.ExpiresAt):
+			record, redelivered = current, true
+		case found:
+			// Échue sans avoir été complétée : abandon, la série se termine.
+			state.EndStreak()
+			if err := tx.Close(current.ID, StatusExpired, nil, now, 0); err != nil {
+				return fmt.Errorf("expiration de %s : %w", current.ID, err)
+			}
+			if err := tx.SavePlayer(state); err != nil {
+				return fmt.Errorf("état du joueur : %w", err)
+			}
+			changed = true
+		}
+		if changed {
+			if err := tx.Enqueue(userID, KindProfile); err != nil {
+				return fmt.Errorf("file des projections : %w", err)
+			}
+		}
+		if redelivered {
+			return nil
+		}
+		count, err := tx.IssuedSince(userID, now.Add(-requestWindow))
+		if err != nil {
+			return fmt.Errorf("compte des demandes : %w", err)
+		}
+		if limited = count >= limits.MaxRequestsPerHour; limited {
+			return nil
+		}
+		level := s.Table.Level(state.XP)
+		group, err := spawn.Generate(s.Balance, seed, area, threatLevel, level, state.Streak.Groups, soloPlayers, s.Table.UnlockedWeapons(level))
+		if err != nil {
+			return err
+		}
+		record = Record{
+			ID: id, UserID: userID, Cell: input.Cell, Seed: seed, Wave: state.Streak.Groups + 1,
+			Composition: Composition{Robots: group.Robots, Pickups: group.Pickups},
+			IssuedAt:    now, ExpiresAt: now.Add(time.Duration(limits.EncounterTTLMinutes) * time.Minute),
+			Status: StatusIssued,
+		}
+		if err := tx.Insert(record); err != nil {
+			return fmt.Errorf("insertion : %w", err)
+		}
+		return nil
+	}
+	for attempt := 1; ; attempt++ {
+		if err = s.Store.Tx(ctx, issue); !errors.Is(err, errRetry) || attempt == requestAttempts {
+			break
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("encounter: demande : %w", err)
+	}
+	if changed {
+		s.project(ctx, userID)
+	}
+	if limited {
+		return nil, rpc.Errorf(rpc.RateLimited, "plus de %d demandes de rencontre dans l'heure", limits.MaxRequestsPerHour)
+	}
+	if redelivered {
+		// La menace n'est pas gardée avec la rencontre : c'est celle de sa cellule à
+		// l'instant de l'émission, relue dans cell_state.
+		threatLevel = s.Balance.Spawn.Threat.DefaultWithoutLocation
+		if record.Cell != "" {
+			if threatLevel, err = s.Cells.ThreatAt(ctx, record.Cell, record.IssuedAt); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return Issued{
+		EncounterID: record.ID, Seed: record.Seed, ThreatLevel: threatLevel, Wave: record.Wave,
+		Robots: record.Composition.Robots, Pickups: record.Composition.Pickups, ExpiresAt: record.ExpiresAt.UTC().Format(time.RFC3339),
+	}, nil
+}
+
+// LoadState implémente profile.States : l'état du joueur, créé au premier appel, avec
+// sa copie dans le stockage Nakama.
+func (s *Service) LoadState(ctx context.Context, userID string) (*profile.State, error) {
+	var state *profile.State
+	var created bool
+	err := s.Store.Tx(ctx, func(tx Tx) error {
+		var err error
+		if state, created, err = tx.Player(userID); err != nil || !created {
+			return err
+		}
+		return tx.Enqueue(userID, KindProfile)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encounter: état du joueur : %w", err)
+	}
+	if created {
+		s.project(ctx, userID)
+	}
+	return state, nil
+}

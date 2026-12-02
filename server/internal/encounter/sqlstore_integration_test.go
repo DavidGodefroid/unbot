@@ -8,7 +8,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"slices"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +16,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib" // pilote « pgx », celui de Nakama
 
+	"github.com/davidgodefroid/unbot/server/internal/cell"
 	"github.com/davidgodefroid/unbot/server/internal/itest"
 	"github.com/davidgodefroid/unbot/server/internal/profile"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
@@ -45,15 +46,23 @@ func run(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "migrations : %q, %v\n", out, err)
 		return 1
 	}
+	// Une seconde application ne refait rien : les migrations sont idempotentes.
+	if out, err := pg.ApplyMigrations(); err != nil || !strings.Contains(out, "0 appliquée(s), 3 déjà en place") {
+		fmt.Fprintf(os.Stderr, "migrations rejouées : %q, %v\n", out, err)
+		return 1
+	}
 	if db, err = sql.Open("pgx", pg.HostDSN); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	defer func() { _ = db.Close() }()
+	// Sous le max_connections par défaut de PostgreSQL (100), comme le fait Nakama.
+	db.SetMaxOpenConns(40)
 	return m.Run()
 }
 
-// onPostgres rend une fixture dont le stockage est la vraie table. Sauté sans Docker.
+// onPostgres rend une fixture dont le stockage est la vraie base : rencontres, état des
+// joueurs, file des projections et cell_state. Sauté sans Docker.
 func onPostgres(t *testing.T) (*fixture, SQLStore) {
 	t.Helper()
 	if db == nil {
@@ -63,6 +72,7 @@ func onPostgres(t *testing.T) (*fixture, SQLStore) {
 	store := SQLStore{DB: db}
 	f.Entropy = rand.Reader // identifiants uniques dans la base partagée, tirages simultanés
 	f.Store = store
+	f.Cells = &cell.Service{Store: cell.SQLStore{DB: db}, Now: f.Now, Config: cell.ConfigFrom(f.Balance)}
 	return f, store
 }
 
@@ -85,7 +95,39 @@ func query(t *testing.T, sqlText string, args ...any) string {
 	return out.String
 }
 
-func TestSQLStoreIssueAndGet(t *testing.T) {
+func exec(t *testing.T, sqlText string, args ...any) {
+	t.Helper()
+	if _, err := db.ExecContext(context.Background(), sqlText, args...); err != nil {
+		t.Fatalf("%s : %v", sqlText, err)
+	}
+}
+
+// stateRow lit player_state : expérience, série, armes prêtées, records, exclusion.
+func stateRow(t *testing.T, userID string) string {
+	t.Helper()
+	return query(t, `SELECT concat_ws(' ', xp, streak_kills, streak_score, streak_groups, loaned_weapons::text, best_streak, total_kills, excluded_from_leaderboards::text)
+		FROM player_state WHERE user_id = $1::uuid`, userID)
+}
+
+// fightOnPostgres rend un résumé honnête de la rencontre lue en base.
+func (f *fixture) fightOnPostgres(t *testing.T, id string) string {
+	t.Helper()
+	var record Record
+	err := f.Store.Tx(context.Background(), func(tx Tx) (err error) {
+		record, _, err = tx.Encounter(id)
+		return err
+	})
+	if err != nil || len(record.Composition.Robots) == 0 {
+		t.Fatalf("rencontre %q : %+v, %v", id, record, err)
+	}
+	f.store.mu.Lock()
+	f.store.records[id] = &record
+	f.store.mu.Unlock()
+	return f.fight(id)
+}
+
+// Les opérations d'une transaction, une à une, contre la vraie table.
+func TestSQLStoreTransaction(t *testing.T) {
 	f, store := onPostgres(t)
 	ctx, user := context.Background(), newUser(t, f)
 	issued := time.Date(2026, 12, 1, 11, 0, 0, 123456000, time.UTC)
@@ -95,298 +137,428 @@ func TestSQLStoreIssueAndGet(t *testing.T) {
 		Composition: Composition{Robots: []spawn.Robot{{RobotID: 1, Type: "SOLDIER"}},
 			Pickups: []spawn.Pickup{{PickupID: 1, Type: "WEAPON_CRATE", Weapon: "SNIPER_RIFLE"}}},
 	}
-	var sawAbandoned []bool
-	build := func(abandoned bool) (Record, error) {
-		sawAbandoned = append(sawAbandoned, abandoned)
-		return record, nil
+	tx := func(fn func(tx Tx) error) error { return store.Tx(ctx, fn) }
+	// Création du joueur à la demande, insertion, relecture à l'identique.
+	err := tx(func(tx Tx) error {
+		if _, found, err := tx.Issued(user, true); found || err != nil {
+			t.Errorf("rencontre en cours d'un joueur neuf : %v, %v", found, err)
+		}
+		state, created, err := tx.Player(user)
+		if err != nil || !created || !reflect.DeepEqual(*state, profile.State{UserID: user}) {
+			t.Errorf("premier état : %+v, créé %v, %v", state, created, err)
+		}
+		if _, created, _ := tx.Player(user); created {
+			t.Error("état créé deux fois")
+		}
+		return tx.Insert(record)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if ok, abandoned, err := store.Issue(ctx, user, issued.Add(-time.Hour), 30, nil, build); !ok || err != nil || len(abandoned) != 0 {
-		t.Fatalf("Issue : %v, %v, %v", ok, abandoned, err)
+	read := func(lock bool) Record {
+		var got Record
+		if err := tx(func(tx Tx) error {
+			byID, found, err := tx.Encounter(record.ID)
+			open, foundOpen, errOpen := tx.Issued(user, lock)
+			if err != nil || errOpen != nil || !found || !foundOpen || !reflect.DeepEqual(byID, open) {
+				t.Errorf("lecture par identifiant %+v (%v, %v), par joueur %+v (%v, %v)", byID, found, err, open, foundOpen, errOpen)
+			}
+			got = byID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
 	}
-	got, found, err := store.Get(ctx, record.ID)
-	if err != nil || !found || fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", record) {
-		t.Errorf("relecture %+v (%v, %v)\nattendu   %+v", got, found, err, record)
+	if got := read(true); fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", record) {
+		t.Errorf("relecture %+v\nattendu   %+v", got, record)
 	}
-	if _, found, err := store.Get(ctx, newUser(t, f)); found || err != nil {
-		t.Errorf("rencontre inconnue : %v, %v", found, err)
-	}
-	// Point 9 : pas de niveau de menace dans ce qui est gardé.
+	// Vie privée : pas de niveau de menace dans ce qui est gardé.
 	if got := query(t, `SELECT composition::text FROM encounters WHERE id = $1::uuid`, record.ID); strings.Contains(got, "threat") {
 		t.Errorf("composition enregistrée : %s", got)
 	}
-	// B4 : la demande suivante ferme la rencontre en cours dans la même transaction, et
-	// build l'apprend. Sans cellule : la colonne reste NULL, aucune chaîne vide.
-	first := record.ID
-	record.ID, record.Cell = newUser(t, f), ""
-	if ok, abandoned, err := store.Issue(ctx, user, issued.Add(-time.Hour), 30, nil, build); !ok || err != nil || fmt.Sprint(abandoned) != "["+first+"]" {
-		t.Fatalf("deuxième demande : %v, %v, %v", ok, abandoned, err)
+	// Une seule rencontre « issued » par joueur : la base le garantit, et la transaction
+	// qui a tenté d'en insérer une seconde est annulée en entier.
+	second := record
+	second.ID, second.Cell = newUser(t, f), ""
+	err = tx(func(tx Tx) error {
+		state, _, _ := tx.Player(user)
+		state.XP = 999
+		if err := tx.SavePlayer(state); err != nil {
+			return err
+		}
+		return tx.Insert(second)
+	})
+	if err == nil || !strings.Contains(err.Error(), "encounters_one_issued_per_user") || stateRow(t, user) != "0 0 0 0 [] 0 0 false" {
+		t.Fatalf("seconde rencontre en cours : %v, état %q", err, stateRow(t, user))
 	}
-	if got := query(t, `SELECT (cell IS NULL)::text FROM encounters WHERE id = $1::uuid`, record.ID); got != "true" || fmt.Sprint(sawAbandoned) != "[false true]" {
-		t.Errorf("cell IS NULL = %s pour une rencontre sans cellule ; build a vu %v", got, sawAbandoned)
+	// Une erreur de fn annule tout ce qu'elle a écrit.
+	err = tx(func(tx Tx) error {
+		state, _, _ := tx.Player(user)
+		state.XP = 999
+		_ = tx.SavePlayer(state)
+		_ = tx.Enqueue(user, KindProfile, KindWeekly)
+		_, _ = tx.Flag(user, RuleShotsFired, []byte(`{}`), issued, issued.Add(-time.Hour))
+		_ = tx.Close(record.ID, StatusRejected, nil, issued, 0)
+		return errBoom
+	})
+	leftovers := query(t, `SELECT (SELECT count(*) FROM derived_pending WHERE user_id = $1::uuid) + (SELECT count(*) FROM plausibility_flags WHERE user_id = $1::uuid)`, user)
+	if err != errBoom || stateRow(t, user) != "0 0 0 0 [] 0 0 false" || leftovers != "0" || read(false).Status != StatusIssued { //nolint:errorlint // l'erreur de fn, telle quelle
+		t.Fatalf("transaction annulée : %v, état %q, %s ligne(s) restée(s)", err, stateRow(t, user), leftovers)
 	}
-	// Une rencontre déjà créditée dans le profil est fermée « completed », pas abandonnée.
-	second := record.ID
-	record.ID = newUser(t, f)
-	credited := map[string][]byte{second: []byte(`{"output":{"points":38}}`)}
-	if ok, abandoned, err := store.Issue(ctx, user, issued.Add(-time.Hour), 30, credited, build); !ok || err != nil || len(abandoned) != 0 {
-		t.Fatalf("troisième demande : %v, %v, %v", ok, abandoned, err)
+	// Règlement : état du joueur, fermeture gardée par l'état, signalements glissants, file.
+	at := issued.Add(30 * time.Minute)
+	err = tx(func(tx Tx) error {
+		state, _, _ := tx.Player(user)
+		*state = profile.State{UserID: user, XP: 931, Streak: score.Streak{Kills: 3, Score: 51, Groups: 1}, LoanedWeapons: []string{"SNIPER_RIFLE"},
+			BestStreak: 51, TotalKills: 59, ExcludedFromLeaderboards: true}
+		if err := tx.SavePlayer(state); err != nil {
+			return err
+		}
+		for i, want := range []int{1, 2, 2} { // le premier sort de la fenêtre de 24 h au troisième
+			when := issued.Add(time.Duration(i) * 13 * time.Hour)
+			if failures, err := tx.Flag(user, RuleShotsFired, []byte(`{"n":1}`), when, when.Add(-24*time.Hour)); err != nil || failures != want {
+				t.Errorf("signalement n° %d : %d dans la fenêtre (%v), attendu %d", i+1, failures, err, want)
+			}
+		}
+		if count, err := tx.IssuedSince(user, issued.Add(-time.Second)); err != nil || count != 1 {
+			t.Errorf("rencontres délivrées depuis une seconde avant : %d, %v", count, err)
+		}
+		if count, err := tx.IssuedSince(user, issued); err != nil || count != 0 {
+			t.Errorf("rencontres délivrées strictement après l'émission : %d, %v", count, err)
+		}
+		if err := tx.Enqueue(user, KindProfile, KindWeekly, KindWeekly); err != nil {
+			return err
+		}
+		return tx.Close(record.ID, StatusCompleted, []byte(`{"output":{"points":41}}`), at, 2)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	states := query(t, `SELECT string_agg(status || COALESCE(' ' || (result->'output'->>'points'), ''), ', ' ORDER BY issued_at, status)
-		FROM encounters WHERE user_id = $1::uuid`, user)
-	if states != "completed 38, expired, issued" {
-		t.Errorf("états du joueur : %q", states)
+	if got := stateRow(t, user); got != `931 3 51 1 ["SNIPER_RIFLE"] 51 59 true` {
+		t.Errorf("état écrit : %q", got)
 	}
-	// Identifiant en double, ou composition refusée : rien n'est écrit ni fermé.
-	if _, _, err := store.Issue(ctx, user, issued, 30, nil, build); err == nil {
-		t.Error("identifiant en double accepté")
+	row := query(t, `SELECT concat_ws(' ', status, result->'output'->>'points', (completed_at = $2)::text, cell_kills_applied) FROM encounters WHERE id = $1::uuid`, record.ID, at)
+	if row != "completed 41 true 2" {
+		t.Errorf("rencontre terminée : %q", row)
 	}
-	if _, _, err := store.Issue(ctx, user, issued, 30, nil, func(bool) (Record, error) { return Record{}, errBoom }); err == nil {
-		t.Error("erreur de composition avalée")
+	// Garde d'état : une rencontre réglée ne change plus, quelle que soit l'écriture.
+	for _, status := range []string{StatusExpired, StatusRejected, StatusCompleted} {
+		if err := tx(func(tx Tx) error { return tx.Close(record.ID, status, []byte(`{}`), at, 0) }); err == nil {
+			t.Errorf("rencontre terminée passée à %q", status)
+		}
 	}
-	if left := query(t, `SELECT count(*)::text FROM encounters WHERE user_id = $1::uuid AND status = 'issued'`, user); left != "1" {
-		t.Errorf("%s rencontre(s) en cours après deux demandes en échec, attendu 1", left)
+	if got := read0(t, store, record.ID); got.Status != StatusCompleted || string(got.Result) != `{"output": {"points": 41}}` {
+		t.Errorf("rencontre après les écritures refusées : %+v", got)
+	}
+	if _, found, _ := issuedOf(t, store, user); found {
+		t.Error("une rencontre terminée est encore rendue comme rencontre en cours")
+	}
+	// Projections : lues une fois, retirées seulement si l'application réussit.
+	var kinds []string
+	apply := func(fail error) error {
+		return store.Derive(ctx, user, func(d Derivation) error {
+			kinds = d.Kinds()
+			state, weekly, err := d.Read(at)
+			if err != nil || state.XP != 931 || weekly != 41 {
+				t.Errorf("lecture d'une projection : %+v, %d points, %v", state, weekly, err)
+			}
+			if _, weekly, _ := d.Read(at.Add(time.Microsecond)); weekly != 0 {
+				t.Errorf("points d'après la complétion : %d", weekly)
+			}
+			return fail
+		})
+	}
+	if err := apply(errBoom); err != errBoom || fmt.Sprint(kinds) != "[profile weekly]" { //nolint:errorlint // l'erreur de fn, telle quelle
+		t.Fatalf("application en échec : %v, %v", err, kinds)
+	}
+	if users, err := store.PendingUsers(ctx, 1000); err != nil || !strings.Contains(fmt.Sprint(users), user) {
+		t.Errorf("file après un échec : %v, %v", users, err)
+	}
+	kinds = nil
+	if err := apply(nil); err != nil || fmt.Sprint(kinds) != "[profile weekly]" {
+		t.Fatalf("application : %v, %v", err, kinds)
+	}
+	kinds = nil
+	if err := apply(nil); err != nil || kinds != nil || query(t, `SELECT count(*)::text FROM derived_pending WHERE user_id = $1::uuid`, user) != "0" {
+		t.Errorf("file vide : %v, %v", err, kinds)
+	}
+	// Un joueur sans état : rien à lire, pas d'erreur.
+	ghost := newUser(t, f)
+	exec(t, `INSERT INTO derived_pending (user_id, kind) VALUES ($1::uuid, 'weekly')`, ghost)
+	if err := store.Derive(ctx, ghost, func(d Derivation) error {
+		if state, weekly, err := d.Read(at); state != nil || weekly != 0 || err != nil {
+			t.Errorf("joueur sans état : %+v, %d, %v", state, weekly, err)
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+	// Rencontre inconnue.
+	if _, found, err := read0f(store, newUser(t, f)); found || err != nil {
+		t.Errorf("rencontre inconnue : %v, %v", found, err)
 	}
 }
 
-// 30 demandes par heure : le compte se fait en SQL sur encounters, et 60 demandes
-// simultanées du même joueur n'en laissent passer que 30, sans panne interne. B4 : une
-// seule reste « issued », les autres ont été abandonnées par la suivante.
-func TestRateLimitOnPostgres(t *testing.T) {
+func read0f(store SQLStore, id string) (record Record, found bool, err error) {
+	err = store.Tx(context.Background(), func(tx Tx) (err error) {
+		record, found, err = tx.Encounter(id)
+		return err
+	})
+	return record, found, err
+}
+
+func read0(t *testing.T, store SQLStore, id string) Record {
+	t.Helper()
+	record, found, err := read0f(store, id)
+	if err != nil || !found {
+		t.Fatalf("rencontre %s : %v, %v", id, found, err)
+	}
+	return record
+}
+
+func issuedOf(t *testing.T, store SQLStore, userID string) (record Record, found bool, err error) {
+	t.Helper()
+	err = store.Tx(context.Background(), func(tx Tx) (err error) {
+		record, found, err = tx.Issued(userID, false)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record, found, err
+}
+
+// 60 demandes simultanées d'un même joueur, contre PostgreSQL : une seule rencontre
+// « issued », la même pour toutes, sans panne ni interblocage. Puis la limite de 30 par
+// heure : elle compte les rencontres créées, pas les redemandes.
+func TestConcurrentRequestsAndRateLimitOnPostgres(t *testing.T) {
 	f, _ := onPostgres(t)
 	user, other := newUser(t, f), newUser(t, f)
 	const payload = `{"playable_area_m2":12,"device_tier":"A"}`
-	results := make([]string, 60)
+	bodies := make([]string, 60)
 	var wg sync.WaitGroup
-	for i := range results {
+	for i := range bodies {
 		wg.Go(func() {
 			body, err := rpc.Call(context.Background(), f.HandleRequestEncounter, user, payload)
-			results[i] = fmt.Sprint(strings.Contains(body, "RATE_LIMITED"), err)
+			bodies[i] = fmt.Sprint(body, err)
 		})
 	}
 	wg.Wait()
-	limited := 0
-	for _, result := range results {
-		switch result {
-		case "true <nil>":
-			limited++
-		case "false <nil>":
-		default:
-			t.Fatalf("réponse inattendue : %s", result)
+	for i, body := range bodies {
+		if body != bodies[0] || !strings.Contains(body, `"encounter_id"`) {
+			t.Fatalf("demande n° %d : %s\nla première a reçu : %s", i, body, bodies[0])
 		}
 	}
-	counts := query(t, `SELECT count(*) || ' ' || count(*) FILTER (WHERE status = 'issued') || ' ' || count(*) FILTER (WHERE status = 'expired')
-		FROM encounters WHERE user_id = $1::uuid AND cell IS NULL`, user)
-	if limited != 30 || counts != "30 1 29" {
-		t.Errorf("%d demandes refusées, lignes %q ; attendu 30 refus et 30 lignes dont 1 en cours et 29 abandonnées", limited, counts)
+	if counts := query(t, `SELECT count(*) || ' ' || count(*) FILTER (WHERE status = 'issued') FROM encounters WHERE user_id = $1::uuid`, user); counts != "1 1" {
+		t.Fatalf("lignes après 60 demandes simultanées : %q, attendu une seule, en cours", counts)
+	}
+	// 29 rencontres de plus, chacune terminée avant la suivante : 30 dans l'heure.
+	for i := range 29 {
+		exec(t, `UPDATE encounters SET status = 'completed' WHERE user_id = $1::uuid AND status = 'issued'`, user)
+		if out, err := f.call(t, f.HandleRequestEncounter, user, payload); err != nil || code(out) != "" {
+			t.Fatalf("demande n° %d : %v, %v", i+2, out, err)
+		}
+	}
+	// À la limite : la rencontre en cours est encore redélivrée ; une fois terminée, la
+	// suivante est refusée.
+	current, _, _ := issuedOf(t, SQLStore{DB: db}, user)
+	if out, _ := f.call(t, f.HandleRequestEncounter, user, payload); out["encounter_id"] != current.ID {
+		t.Errorf("redemande à la limite : %v, attendu la rencontre %s", out, current.ID)
+	}
+	exec(t, `UPDATE encounters SET status = 'completed' WHERE user_id = $1::uuid AND status = 'issued'`, user)
+	if out, _ := f.call(t, f.HandleRequestEncounter, user, payload); code(out) != "RATE_LIMITED" {
+		t.Errorf("31e rencontre de l'heure : %v", out)
 	}
 	if out, _ := f.call(t, f.HandleRequestEncounter, other, payload); code(out) != "" {
 		t.Errorf("autre compte : %v", out)
 	}
-	// La fenêtre glisse : une demande vieille de plus d'une heure ne compte plus.
-	if _, err := db.ExecContext(context.Background(),
-		`UPDATE encounters SET issued_at = issued_at - interval '61 minutes' WHERE id = (SELECT id FROM encounters WHERE user_id = $1::uuid LIMIT 1)`, user); err != nil {
-		t.Fatal(err)
-	}
+	// La fenêtre glisse : une rencontre vieille de plus d'une heure ne compte plus.
+	exec(t, `UPDATE encounters SET issued_at = issued_at - interval '61 minutes' WHERE id = (SELECT id FROM encounters WHERE user_id = $1::uuid LIMIT 1)`, user)
 	first, _ := f.call(t, f.HandleRequestEncounter, user, payload)
+	exec(t, `UPDATE encounters SET status = 'completed' WHERE user_id = $1::uuid AND status = 'issued'`, user)
 	second, _ := f.call(t, f.HandleRequestEncounter, user, payload)
 	if code(first) != "" || code(second) != "RATE_LIMITED" {
 		t.Errorf("après le glissement de la fenêtre : %v puis %v", first, second)
 	}
 }
 
-// Deux rpc_complete_encounter simultanés pour la même rencontre, contre PostgreSQL : un
-// seul crédite et ferme la rencontre.
+// 100 rpc_complete_encounter simultanés pour la même rencontre, contre PostgreSQL : un
+// seul crédit, dans l'état du joueur, la cellule, la file et les classements.
 func TestConcurrentCompletionsCreditOnceOnPostgres(t *testing.T) {
 	f, _ := onPostgres(t)
-	for round := range 20 {
+	for round := range 5 {
 		user := newUser(t, f)
 		id, wave := f.request(t, user)
 		if wave != "1" {
 			t.Fatalf("tour %d : première rencontre d'un joueur en vague %s", round, wave)
 		}
 		payload := f.fightOnPostgres(t, id)
+		other := strings.Replace(payload, `"shots_fired":`, `"damage_taken":7,"shots_fired":`, 1)
+		kills := strings.Count(payload, "robot_id")
+		before := query(t, `SELECT COALESCE(sum(kills_in_period), 0)::text FROM cell_state WHERE cell = $1`, sampleCell)
 		f.now = f.now.Add(time.Minute)
-		bodies := make([]string, 12)
+		bodies := make([]string, 100)
 		var wg sync.WaitGroup
 		for i := range bodies {
 			wg.Go(func() {
-				body, err := rpc.Call(context.Background(), f.HandleCompleteEncounter, user, payload)
+				body, err := rpc.Call(context.Background(), f.HandleCompleteEncounter, user, []string{payload, other}[i%2])
 				bodies[i] = body + fmt.Sprint(err)
 			})
 		}
 		wg.Wait()
-		credited, already := 0, 0
+		outputs, already := 0, 0
 		for _, body := range bodies {
 			switch {
 			case strings.Contains(body, `"points":`) && strings.HasSuffix(body, "<nil>"):
-				credited++
+				outputs++
 			case strings.Contains(body, "ALREADY_COMPLETED"):
 				already++
 			}
 		}
-		// Le crédit est unique ; plusieurs appels peuvent rendre la sortie d'origine, celui
-		// qui a crédité et celui qui a fini de fermer la rencontre.
-		stored := f.profiles.profiles[user]
-		if credited < 1 || credited+already != len(bodies) || stored.XP == 0 || f.boards.weekly[user] != stored.XP || len(stored.Settled) != 1 {
-			t.Fatalf("tour %d : %d sortie(s), %d refus, profil %+v, classement %d\n%s", round, credited, already, stored, f.boards.weekly[user], strings.Join(bodies, "\n"))
+		xp := query(t, `SELECT xp::text FROM player_state WHERE user_id = $1::uuid`, user)
+		after := query(t, `SELECT (sum(kills_in_period) - $2::int)::text FROM cell_state WHERE cell = $1`, sampleCell, before)
+		row := query(t, `SELECT concat_ws(' ', status, result->'output'->>'points', cell_kills_applied) FROM encounters WHERE id = $1::uuid`, id)
+		// Le gagnant et les 49 rejeux du même résumé reçoivent la sortie ; les 50 autres, non.
+		if outputs != 50 || already != 50 || xp == "0" || row != fmt.Sprintf("completed %s %d", xp, kills) || after != fmt.Sprint(kills) ||
+			stateRow(t, user) != fmt.Sprintf("%s %d %s 1 [] %s %d false", xp, kills, xp, xp, kills) || fmt.Sprint(f.boards.weekly[user]) != xp || fmt.Sprint(f.boards.best[user]) != xp {
+			t.Fatalf("tour %d : %d sortie(s), %d refus, état %q, rencontre %q, %s kill(s) de cellule, classement %d\n%s",
+				round, outputs, already, stateRow(t, user), row, after, f.boards.weekly[user], bodies[0])
 		}
-		if got := query(t, `SELECT status || ' ' || (result->'output'->>'points') || ' ' || (result ? 'boards_pending')::text FROM encounters WHERE id = $1::uuid`, id); got != fmt.Sprintf("completed %d false", stored.XP) {
-			t.Fatalf("tour %d : ligne %q, attendu completed %d false", round, got, stored.XP)
+		if left := query(t, `SELECT count(*)::text FROM derived_pending WHERE user_id = $1::uuid`, user); left != "0" {
+			t.Fatalf("tour %d : %s projection(s) restée(s) dans la file", round, left)
 		}
 	}
 }
 
-// fightOnPostgres rend un résumé honnête de la rencontre lue en base.
-func (f *fixture) fightOnPostgres(t *testing.T, id string) string {
-	t.Helper()
-	record, found, err := f.Store.Get(context.Background(), id)
-	if err != nil || !found || len(record.Composition.Robots) == 0 {
-		t.Fatalf("rencontre %q : %+v, %v", id, record, err)
+// Complétions, demandes, projections et rétention mêlées sur les mêmes joueurs : les
+// verrous sont toujours pris dans le même ordre, PostgreSQL ne voit aucun interblocage,
+// et chaque rencontre est créditée une fois.
+func TestMixedLoadTakesLocksInOneOrder(t *testing.T) {
+	f, _ := onPostgres(t)
+	const players, rounds = 24, 6
+	users := make([]string, players)
+	for i := range users {
+		users[i] = newUser(t, f)
 	}
+	var failures sync.Map
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	var sweeper sync.WaitGroup
+	sweeper.Go(func() { // la rétention et le rattrapage tournent pendant tout le test
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if _, _, err := f.Sweep(context.Background()); err != nil {
+					failures.Store("rétention", err)
+				}
+			}
+		}
+	})
+	for _, user := range users {
+		wg.Go(func() {
+			for round := range rounds {
+				out, err := rpc.Call(context.Background(), f.HandleRequestEncounter, user, smallRoom)
+				if err != nil || !strings.Contains(out, `"encounter_id":"`) {
+					failures.Store(user, fmt.Sprint("demande ", round, " : ", out, err))
+					return
+				}
+				id := out[strings.Index(out, `"encounter_id":"`)+16:][:36]
+				// Dix minutes de plus au compteur : le temps écoulé depuis l'émission ne gêne pas.
+				if _, err := db.ExecContext(context.Background(), `UPDATE encounters SET issued_at = issued_at - interval '10 minutes' WHERE id = $1::uuid`, id); err != nil {
+					failures.Store(user, err)
+				}
+				payload := f.fightOnPostgresQuiet(id)
+				var inner sync.WaitGroup
+				for range 3 { // la complétion, son rejeu et une redemande se croisent
+					inner.Go(func() {
+						if body, err := rpc.Call(context.Background(), f.HandleCompleteEncounter, user, payload); err != nil || !strings.Contains(body, `"points"`) {
+							failures.Store(user, fmt.Sprint("complétion ", round, " : ", body, err))
+						}
+					})
+					inner.Go(func() {
+						if body, err := rpc.Call(context.Background(), f.HandleRequestEncounter, user, smallRoom); err != nil || strings.Contains(body, `"error"`) {
+							failures.Store(user, fmt.Sprint("redemande ", round, " : ", body, err))
+						}
+					})
+				}
+				inner.Wait()
+				// Le client attend la réponse de complétion avant de redemander : s'il reste
+				// une rencontre en cours, c'est la suivante, créée par une redemande.
+			}
+		})
+	}
+	wg.Wait()
+	close(stop)
+	sweeper.Wait()
+	failures.Range(func(key, value any) bool {
+		t.Errorf("%v : %v", key, value)
+		return true
+	})
+	if _, err := f.Drain(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range users {
+		sums := query(t, `SELECT concat_ws(' ', count(*), COALESCE(sum((result->'output'->>'points')::bigint), 0),
+			COALESCE(sum((result->>'kills')::int), 0)) FROM encounters WHERE user_id = $1::uuid AND status = 'completed'`, user)
+		state := query(t, `SELECT concat_ws(' ', xp, total_kills) FROM player_state WHERE user_id = $1::uuid`, user)
+		if !strings.HasPrefix(sums, fmt.Sprint(rounds, " ")) || strings.TrimPrefix(sums, fmt.Sprint(rounds, " ")) != state ||
+			fmt.Sprint(f.boards.weekly[user], " ", f.mirror.objects[user].TotalKills) != state {
+			t.Errorf("joueur %s : rencontres terminées %q, état %q, classement %d, copie %+v", user, sums, state, f.boards.weekly[user], f.mirror.objects[user])
+		}
+	}
+}
+
+// fightOnPostgresQuiet fait comme fightOnPostgres sans testing.T, pour les goroutines.
+func (f *fixture) fightOnPostgresQuiet(id string) string {
+	record, _, _ := read0f(SQLStore{DB: db}, id)
+	f.store.mu.Lock()
 	f.store.records[id] = &record
-	defer delete(f.store.records, id)
+	f.store.mu.Unlock()
 	return f.fight(id)
 }
 
-func TestSQLStoreCloseRejectAndDerivedMarks(t *testing.T) {
-	f, store := onPostgres(t)
-	ctx, user := context.Background(), newUser(t, f)
-	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	status := func(id string) string {
-		return query(t, `SELECT status || ' ' || COALESCE(result::text, 'NULL') FROM encounters WHERE id = $1::uuid`, id)
-	}
-	// Fermeture et rejet conditionnels : seize appels simultanés, un seul gagne ; le rejet
-	// et son signalement vont ensemble.
-	for round := range 8 {
-		id, _ := f.request(t, user)
-		wins := make([]string, 16)
-		var wg sync.WaitGroup
-		for i := range wins {
-			wg.Go(func() {
-				var won bool
-				var err error
-				if i%2 == 0 {
-					won, err = store.Close(ctx, id, StatusCompleted, []byte(`{"kills":2}`))
-				} else {
-					won, _, err = store.Reject(ctx, Ref{id, user}, RuleShotsFired, []byte(`{"encounter_id":"`+id+`"}`), now, now.Add(-time.Hour))
-				}
-				if err != nil {
-					t.Error(err)
-				}
-				wins[i] = map[bool]string{true: []string{StatusCompleted, StatusRejected}[i%2]}[won]
-			})
-		}
-		wg.Wait()
-		winner := strings.Join(wins, "")
-		flags := query(t, `SELECT count(*)::text FROM plausibility_flags WHERE detail->>'encounter_id' = $1`, id)
-		switch {
-		case winner == StatusCompleted && status(id) == `completed {"kills": 2}` && flags == "0":
-		case winner == StatusRejected && status(id) == "rejected NULL" && flags == "1":
-		default:
-			t.Fatalf("tour %d : gagnant(s) %q, ligne %q, %s signalement(s)", round, winner, status(id), flags)
-		}
-	}
-	// Une rencontre abandonnée dont le crédit était déjà dans le profil redevient « completed ».
-	id, _ := f.request(t, user)
-	if closed, err := store.Close(ctx, id, StatusExpired, nil); !closed || err != nil || status(id) != "expired NULL" {
-		t.Fatal(closed, err, status(id))
-	}
-	if closed, err := store.Close(ctx, id, StatusRejected, nil); closed || err != nil {
-		t.Errorf("une rencontre expirée a été rejetée (%v)", err)
-	}
-	result := []byte(`{"output":{"points":38},"boards_pending":true,"cell_pending":true}`)
-	if closed, err := store.Close(ctx, id, StatusCompleted, result); !closed || err != nil {
-		t.Fatal(closed, err)
-	}
-	if closed, err := store.Close(ctx, id, StatusCompleted, []byte(`{}`)); closed || err != nil {
-		t.Errorf("rencontre terminée fermée une seconde fois (%v)", err)
-	}
-	// Marques des écritures dérivées : listées, réclamées une seule fois, remises.
-	pending, err := store.Pending(ctx, user, 10)
-	if err != nil || len(pending) != 1 || pending[0].ID != id || pending[0].UserID != user || !strings.Contains(string(pending[0].Result), "boards_pending") {
-		t.Fatalf("en attente : %+v, %v", pending, err)
-	}
-	if all, err := store.Pending(ctx, "", 1000); err != nil || len(all) < 1 {
-		t.Errorf("en attente, tous joueurs : %d, %v", len(all), err)
-	}
-	claims := make([]bool, 16)
-	var wg sync.WaitGroup
-	for i := range claims {
-		wg.Go(func() { claims[i], _ = store.Claim(ctx, id, taskBoards) })
-	}
-	wg.Wait()
-	if won := strings.Count(fmt.Sprint(claims), "true"); won != 1 {
-		t.Errorf("%d réclamations réussies sur 16, attendu 1", won)
-	}
-	if claimed, err := store.Claim(ctx, id, taskCell); !claimed || err != nil {
-		t.Error(claimed, err)
-	}
-	if pending, err := store.Pending(ctx, user, 10); err != nil || len(pending) != 0 {
-		t.Errorf("en attente après réclamation : %+v, %v", pending, err)
-	}
-	if err := store.Restore(ctx, id, taskCell); err != nil || status(id) != `completed {"output": {"points": 38}, "cell_pending": true}` {
-		t.Errorf("marque remise : %v, %s", err, status(id))
-	}
-	// Signalements : compte glissant par joueur.
-	user = newUser(t, f)
-	for i, want := range []int{1, 2, 2} {
-		id, _ := f.request(t, user)
-		at := now.Add(time.Duration(i) * 12 * time.Hour)
-		rejected, failures, err := store.Reject(ctx, Ref{id, user}, RuleShotsFired, []byte(`{}`), at, at.Add(-24*time.Hour))
-		if err != nil || !rejected || failures != want {
-			t.Errorf("échec n° %d : %v, %d dans la fenêtre (%v), attendu %d", i+1, rejected, failures, err, want)
-		}
-	}
-	flagged, err := store.Flagged(ctx, now.Add(-time.Minute), 3)
-	if err != nil || !slices.Contains(flagged, user) || slices.Contains(flagged, newUser(t, f)) {
-		t.Errorf("comptes à trois échecs : %v, %v", flagged, err)
-	}
-	if flagged, err := store.Flagged(ctx, now.Add(12*time.Hour), 3); err != nil || slices.Contains(flagged, user) {
-		t.Errorf("fenêtre glissante : %v, %v", flagged, err)
-	}
-}
-
-// Les rencontres échues passent à « expired » et terminent la série ; la cellule et la
-// composition sont vidées après 24 h : dates posées à la main dans la table.
+// Les rencontres échues passent à « expired » et terminent la série de leur joueur ; la
+// cellule et la composition sont vidées après 24 h : dates posées à la main dans la table.
+// Dernier test du fichier : l'horloge avancée fait expirer les rencontres des autres.
 func TestSweepOnPostgres(t *testing.T) {
 	f, _ := onPostgres(t)
-	ctx, user := context.Background(), newUser(t, f)
+	ctx := context.Background()
 	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
 	f.now = now
-	f.profiles.profiles[user] = &profile.Stored{Streak: score.Streak{Kills: 9, Score: 300, Groups: 2}}
 	rows := []struct {
 		label, status string
 		age           time.Duration
 		wantStatus    string
 		wantCell      bool
+		wantStreak    bool // la série du joueur est-elle gardée ?
 	}{
-		{"émise il y a 59 min", StatusIssued, 59 * time.Minute, StatusIssued, true},
-		{"émise il y a 1 h juste", StatusIssued, time.Hour, StatusIssued, true},
-		{"émise il y a 1 h et 1 s", StatusIssued, time.Hour + time.Second, StatusExpired, true},
-		{"terminée il y a 2 h", StatusCompleted, 2 * time.Hour, StatusCompleted, true},
-		{"rejetée il y a 24 h juste", StatusRejected, 24 * time.Hour, StatusRejected, true},
-		{"terminée il y a 24 h et 1 s", StatusCompleted, 24*time.Hour + time.Second, StatusCompleted, false},
-		{"jamais terminée, 3 jours", StatusIssued, 72 * time.Hour, StatusExpired, false},
+		{"émise il y a 59 min", StatusIssued, 59 * time.Minute, StatusIssued, true, true},
+		{"émise il y a 1 h juste", StatusIssued, time.Hour, StatusIssued, true, true},
+		{"émise il y a 1 h et 1 s", StatusIssued, time.Hour + time.Second, StatusExpired, true, false},
+		{"terminée il y a 2 h", StatusCompleted, 2 * time.Hour, StatusCompleted, true, true},
+		{"rejetée il y a 24 h juste", StatusRejected, 24 * time.Hour, StatusRejected, true, true},
+		{"terminée il y a 24 h et 1 s", StatusCompleted, 24*time.Hour + time.Second, StatusCompleted, false, true},
+		{"jamais terminée, 3 jours", StatusIssued, 72 * time.Hour, StatusExpired, false, false},
 	}
-	ids := make([]string, len(rows))
+	ids, users := make([]string, len(rows)), make([]string, len(rows))
 	for i, row := range rows {
-		ids[i] = newUser(t, f)
+		ids[i], users[i] = newUser(t, f), newUser(t, f)
 		issued := now.Add(-row.age)
-		if _, err := db.ExecContext(ctx,
-			`INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at, status)
+		exec(t, `INSERT INTO player_state (user_id, xp, streak_kills, streak_score, streak_groups, loaned_weapons, best_streak)
+			VALUES ($1::uuid, 700, 9, 300, 2, '["SNIPER_RIFLE"]', 300)`, users[i])
+		exec(t, `INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at, status)
 			 VALUES ($1::uuid, $2::uuid, $3, 1, 1, '{"robots":[{"robot_id":1,"type":"SCOUT"}],"pickups":[]}', $4, $5, $6)`,
-			ids[i], user, sampleCell, issued, issued.Add(time.Hour), row.status); err != nil {
-			t.Fatal(err)
-		}
+			ids[i], users[i], sampleCell, issued, issued.Add(time.Hour), row.status)
 	}
 	// Une rencontre d'escouade échue, sans joueur : elle expire aussi.
 	squad := newUser(t, f)
-	if _, err := db.ExecContext(ctx, `INSERT INTO encounters (id, match_id, seed, wave, composition, issued_at, expires_at)
-		VALUES ($1::uuid, 'match', 1, 1, '{}', $2, $3)`, squad, now.Add(-2*time.Hour), now.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	exec(t, `INSERT INTO encounters (id, match_id, seed, wave, composition, issued_at, expires_at)
+		VALUES ($1::uuid, 'match', 1, 1, '{}', $2, $3)`, squad, now.Add(-2*time.Hour), now.Add(-time.Hour))
 	expired, cleared, err := f.Sweep(ctx)
-	if err != nil || expired < 2 || cleared < 2 {
+	if err != nil || expired < 3 || cleared < 2 {
 		t.Fatalf("Sweep : %d expirée(s), %d cellule(s) effacée(s), %v", expired, cleared, err)
 	}
 	for i, row := range rows {
@@ -394,17 +566,25 @@ func TestSweepOnPostgres(t *testing.T) {
 		if want := fmt.Sprintf("%s %v %v", row.wantStatus, row.wantCell, row.wantCell); got != want {
 			t.Errorf("%s : %q, attendu %q", row.label, got, want)
 		}
+		// Échéance : la série et les armes prêtées finissent, l'expérience et le record restent.
+		wantState, wantCopy := `700 9 300 2 ["SNIPER_RIFLE"] 300 0 false`, false
+		if !row.wantStreak {
+			wantState, wantCopy = "700 0 0 0 [] 300 0 false", true
+		}
+		_, copied := f.mirror.objects[users[i]]
+		if got := stateRow(t, users[i]); got != wantState || copied != wantCopy {
+			t.Errorf("%s : état %q (copie %v), attendu %q (copie %v)", row.label, got, copied, wantState, wantCopy)
+		}
 	}
 	if got := query(t, `SELECT status FROM encounters WHERE id = $1::uuid`, squad); got != StatusExpired {
 		t.Errorf("rencontre d'escouade échue : %s", got)
 	}
-	// B4 : les rencontres échues ont terminé la série du joueur.
-	if stored := f.profiles.profiles[user]; stored.Streak != (score.Streak{}) || len(stored.Settled) != 2 {
-		t.Errorf("profil après la passe : %+v", stored)
-	}
 	// Aucune coordonnée nulle part : la table ne porte que la cellule, et plus rien après 24 h.
 	if left := query(t, `SELECT count(*)::text FROM encounters WHERE cell IS NOT NULL AND issued_at < $1`, now.Add(-24*time.Hour)); left != "0" {
 		t.Errorf("%s cellule(s) de plus de 24 h encore en base", left)
+	}
+	if left := query(t, `SELECT count(*)::text FROM derived_pending`); left != "0" {
+		t.Errorf("%s projection(s) restée(s) dans la file après la passe", left)
 	}
 	if expired, cleared, err := f.Sweep(ctx); err != nil || expired != 0 || cleared != 0 {
 		t.Errorf("seconde passe : %d, %d, %v ; attendu aucune ligne", expired, cleared, err)

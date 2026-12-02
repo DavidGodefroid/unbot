@@ -9,13 +9,11 @@ import (
 
 	"github.com/heroiclabs/nakama-common/api"
 	"github.com/heroiclabs/nakama-common/runtime"
-
-	"github.com/davidgodefroid/unbot/server/internal/profile"
 )
 
 const userID = "0b0f7a3e-5a51-4c2b-9d0e-2f6f3c1a9e77"
 
-// fakeNakama imite le stockage (écriture « si absent » par la version « * ») et les comptes.
+// fakeNakama imite le stockage et les comptes.
 type fakeNakama struct {
 	mu       sync.Mutex
 	objects  map[string]*runtime.StorageWrite
@@ -72,21 +70,21 @@ func TestProfileStoreAndAccounts(t *testing.T) {
 	if _, found, err := store.Read(ctx, userID); found || err != nil {
 		t.Errorf("lecture d'un profil absent : %v, %v", found, err)
 	}
-	if err := store.Write(ctx, userID, `{"xp":1}`, ""); err != nil {
-		t.Fatal(err)
+	// L'objet est une copie : chaque écriture remplace la précédente, sans condition de
+	// version, et le rend au serveur seul.
+	for _, value := range []string{`{"xp":1}`, `{"xp":2}`} {
+		if err := store.Write(ctx, userID, value); err != nil {
+			t.Fatal(err)
+		}
+		object, found, err := store.Read(ctx, userID)
+		if object.Value != value || !object.ServerOnly || !found || err != nil {
+			t.Errorf("relecture : %+v, %v, %v", object, found, err)
+		}
 	}
-	if err := store.Write(ctx, userID, `{"xp":2}`, ""); !errors.Is(err, profile.ErrConflict) {
-		t.Errorf("seconde création : %v, attendu ErrConflict", err)
-	}
-	object, found, err := store.Read(ctx, userID)
-	if object.Value != `{"xp":1}` || !object.ServerOnly || object.Version == "" || !found || err != nil {
-		t.Errorf("relecture : %+v, %v, %v", object, found, err)
-	}
-	if err := store.Write(ctx, userID, `{"xp":3}`, "périmée"); !errors.Is(err, profile.ErrConflict) {
-		t.Errorf("écriture sur une version périmée : %v, attendu ErrConflict", err)
-	}
-	if err := store.Write(ctx, userID, `{"xp":3}`, object.Version); err != nil {
-		t.Errorf("écriture sur la version lue : %v", err)
+	// Un objet posé avec les permissions d'un client est repris par le serveur.
+	nk.objects["profile/profile/"+userID].PermissionRead = 2
+	if err := store.Write(ctx, userID, `{"xp":3}`); err != nil || nk.objects["profile/profile/"+userID].PermissionRead != 0 || nk.objects["profile/profile/"+userID].Version == "*" {
+		t.Errorf("écriture sur un objet lisible par tous : %v, %+v", err, nk.objects["profile/profile/"+userID])
 	}
 	// Un objet lisible ou modifiable par son propriétaire n'est pas réservé au serveur.
 	for _, permissions := range [][2]int{{1, 0}, {0, 1}, {2, 1}} {
@@ -102,6 +100,9 @@ func TestProfileStoreAndAccounts(t *testing.T) {
 	nk.failWith = errors.New("panne")
 	if _, _, err := store.Read(ctx, userID); err == nil {
 		t.Error("erreur de lecture avalée")
+	}
+	if err := store.Write(ctx, userID, `{}`); err == nil {
+		t.Error("erreur d'écriture avalée")
 	}
 	if _, err := (accounts{nk}).DisplayName(ctx, userID); err == nil {
 		t.Error("erreur de compte avalée")
