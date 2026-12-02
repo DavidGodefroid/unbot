@@ -127,10 +127,22 @@ func errAccountGone() *rpc.Error { return rpc.Errorf(rpc.Unauthenticated, "compt
 // ne bougent. Une nouvelle rencontre n'est créée que s'il n'en a aucune en cours ; une
 // rencontre en cours mais échue est un abandon, qui termine la série avant d'en créer une.
 //
-// « streak_ended » (ADR 0006) : le client déclare une mort que le serveur n'a pas vue, dans
-// un groupe joué hors connexion. Si aucune rencontre en cours n'est redélivrée, la série
-// se termine dans la transaction, avant la composition ; si une rencontre est redélivrée,
-// le champ est sans effet et le client le renverra à la demande suivante.
+// « streak_ended » (ADR 0006, ADR 0007) : le client déclare une mort que le serveur n'a pas
+// vue, dans un groupe joué hors connexion. La série se termine dans la transaction de la
+// demande (série, groupes et armes prêtées à zéro ; record et expérience gardés), que la
+// rencontre soit nouvelle ou redélivrée :
+//
+//   - nouvelle : composée après la fin de série, elle repart en vague 1 ;
+//   - redélivrée : elle garde tous ses champs (identifiant, graine, composition, vague,
+//     échéance), mais sa complétion est créditée dans la nouvelle série. Sa vague reste
+//     celle de l'émission, même si la série repart de zéro : après sa complétion, la série
+//     vaut ses seuls robots et points (multiplicateur 1 au premier robot), un groupe détruit
+//     s'il l'est en entier, et la demande suivante est en vague 2. best_streak ne prend que
+//     le plus grand de l'ancien record et de la nouvelle série : l'ancienne série n'y
+//     ajoute rien.
+//
+// Renvoyer le champ alors que la série est déjà à zéro ne change rien (réponse perdue).
+// Sans le champ, une redélivrance ne touche pas à la série.
 //
 // Tout se fait dans une transaction, dans l'ordre des verrous du paquet :
 //
@@ -235,10 +247,11 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 				return fmt.Errorf("état du joueur : %w", err)
 			}
 			changed = true
-		case streakEnded && (state.Streak != (score.Streak{}) || len(state.LoanedWeapons) > 0):
-			// Mort hors connexion déclarée par le client (ADR 0006) et aucune rencontre en
-			// cours : la série se termine comme pour une mort, avant de composer la
-			// rencontre, qui repart en vague 1. Le record et l'expérience restent.
+		}
+		if streakEnded && (state.Streak != (score.Streak{}) || len(state.LoanedWeapons) > 0) {
+			// Mort hors connexion déclarée par le client (ADR 0006, ADR 0007) : la série se
+			// termine comme pour une mort, que la rencontre soit redélivrée ou à composer
+			// (elle repart alors en vague 1). Le record et l'expérience restent.
 			state.EndStreak()
 			if err := tx.SavePlayer(state); err != nil {
 				return fmt.Errorf("état du joueur : %w", err)
