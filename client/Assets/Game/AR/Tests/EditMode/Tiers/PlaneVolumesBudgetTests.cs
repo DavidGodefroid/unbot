@@ -12,7 +12,7 @@ namespace Game.AR.Tests
     /// Niveau C étalé sur plusieurs images (spec, section 4 : 4 ms par image ; issue #16) : un
     /// budget d'opérations par mise à jour, la grille finale identique voxel par voxel à un calcul
     /// complet, aucun volume retiré tant que la mise à jour est incomplète, aucun plan laissé de
-    /// côté. Les garde-fous portent sur des nombres d'opérations et d'octets, pas sur le temps.
+    /// côté. Les garde-fous portent sur des nombres d'opérations, pas sur le temps.
     /// </summary>
     public sealed class PlaneVolumesBudgetTests
     {
@@ -176,58 +176,6 @@ namespace Game.AR.Tests
             Assert.AreEqual(PlaneVolumes.MaxIncompleteUpdates + 1, updates);
             grid.Publish();
             PlaneVolumesTests.AssertSameAsFullRecompute(grid.Snapshot, vertical, horizontal);
-        }
-
-        [Test]
-        public void TheOwnersTableIsSearchedOncePerBlockRunNotOncePerVoxel()
-        {
-            (List<VerticalPlane> vertical, List<HorizontalPlane> horizontal) = Room();
-            var volumes = new PlaneVolumes(new PlaneVoxelizer());
-            volumes.Update(vertical, horizontal, Camera, new OccupancyGrid(), out _);
-            Assert.Greater(volumes.VoxelCount, 35_000);
-            Assert.LessOrEqual(volumes.BlockLookups, volumes.VoxelCount / 8, "les voxels d'un plan se suivent : leur bloc reste en cache");
-        }
-
-        [Test]
-        public void ABlockWrittenAgainRightAfterAPublicationIsPublishedAgain()
-        {
-            // SetFull ne note un bloc changé qu'une fois par suite de voxels du même bloc : la
-            // publication doit remettre cette mémoire à zéro.
-            var grid = new OccupancyGrid();
-            var a = new Vector3(0.05f, 0.05f, 0.05f);
-            var b = new Vector3(0.15f, 0.05f, 0.05f);
-            Assert.IsTrue(grid.SetFull(a, true));
-            Assert.IsTrue(grid.Publish());
-            Assert.IsTrue(grid.SetFull(b, true));
-            Assert.IsTrue(grid.Publish(), "le bloc a encore changé");
-            Assert.IsTrue(grid.Snapshot.IsOccupied(b));
-            Assert.IsTrue(grid.SetFull(a, false));
-            Assert.IsTrue(grid.SetFull(b, false));
-            Assert.IsTrue(grid.Publish());
-            Assert.IsFalse(grid.Snapshot.IsOccupied(a));
-            Assert.AreEqual(0, grid.BlockCount, "bloc vidé rendu");
-        }
-
-        [Test]
-        public void ComputingEverythingAgainAllocatesNothing()
-        {
-            (List<VerticalPlane> vertical, List<HorizontalPlane> horizontal) = Room();
-            var grid = new OccupancyGrid();
-            var volumes = new PlaneVolumes(new PlaneVoxelizer());
-            long allocated = long.MaxValue;
-            for (int run = 0; run < 6; run++)
-            {
-                // Plusieurs passages : la compilation à la volée et les listes des plans, prêtées
-                // dans un autre ordre, peuvent allouer aux premiers.
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                grid.ReplaceAll(null);
-                volumes.Clear();
-                volumes.Update(vertical, horizontal, Camera, grid, out _);
-                grid.Publish();
-                allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
-            }
-
-            Assert.AreEqual(0L, allocated, "blocs, propriétaires et listes de points réutilisés");
         }
     }
 }

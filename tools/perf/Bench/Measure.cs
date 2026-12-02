@@ -56,8 +56,9 @@ namespace Game.Perf
     /// Banc maison : <see cref="Stopwatch"/>, échauffement, répétitions. Chaque échantillon est UN
     /// appel de l'action (une image, un pas, une requête groupée), joué à l'identique à chaque
     /// passage, et garde son meilleur temps : la médiane, le p95 et le maximum portent sur ces
-    /// appels, ce qui garde la variation d'une image à l'autre et retire l'essentiel du bruit. Les octets sont ceux alloués par le thread appelant
-    /// pendant l'appel (<see cref="GC.GetAllocatedBytesForCurrentThread"/>).
+    /// appels, ce qui garde la variation d'une image à l'autre et retire l'essentiel du bruit. Les
+    /// octets sont ceux alloués par le thread appelant pendant l'appel
+    /// (<see cref="GC.GetAllocatedBytesForCurrentThread"/>).
     /// </summary>
     internal sealed class Bench
     {
@@ -70,8 +71,6 @@ namespace Game.Perf
 
         /// <summary>Facteur appliqué au nombre d'échantillons (0,2 pour un passage rapide).</summary>
         public double Scale { get; }
-
-        public IReadOnlyList<Result> Results => _results;
 
         /// <summary>Nombre de passages : chaque échantillon garde le plus petit temps (et le plus
         /// petit nombre d'octets) de ses passages. La machine de mesure est partagée : un passage

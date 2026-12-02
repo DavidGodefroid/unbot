@@ -99,7 +99,8 @@ namespace Game.Perf
                 }
             }
 
-            // Le niveau C de la salle est la scène de référence du lot #15 (9 à 11 ms par calcul complet).
+            // Niveau C : la scène de référence du coût du niveau C (client/README.md), murs compris.
+            scene.Vertical.Clear();
             ReferencePlanes(scene.Vertical, scene.Horizontal);
             return scene;
         }
