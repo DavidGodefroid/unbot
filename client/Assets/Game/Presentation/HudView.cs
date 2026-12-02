@@ -24,7 +24,11 @@ namespace Game.Presentation
         public event Action AcceptWarning;
         public event Action ContinueCamera;
         public event Action OpenSettings;
+        /// <summary>Bouton pause du HUD de combat.</summary>
         public event Action PauseToggled;
+
+        /// <summary>Bouton « Reprendre » de l'écran de pause : un appui, quelle que soit la pause.</summary>
+        public event Action ResumeRequested;
 
         public InputView Input { get; private set; }
 
@@ -159,7 +163,7 @@ namespace Game.Presentation
             _scan.pickingMode = PickingMode.Ignore;
             _scan.style.justifyContent = Justify.FlexEnd;
             _pause = Modal(root, out _pauseText);
-            _resume = new Button(() => { Input.PressResume(); PauseToggled?.Invoke(); }) { text = _texts.Get(TextKey.PauseResume) };
+            _resume = new Button(() => ResumeRequested?.Invoke()) { text = _texts.Get(TextKey.PauseResume) };
             _pause.Add(_resume);
             _recovery = Modal(root, out _recoveryText);
             _warning = Modal(root, out Label warning);

@@ -45,7 +45,7 @@ namespace Game.App
             }
 
             Settings = settings ?? new PresentationSettings();
-            options = options ?? new GameSimulationOptions();
+            options = CopyOptions(options ?? new GameSimulationOptions());
             options.DeviceTier = world.Tier;
             if (!consent.LocationGranted)
             {
@@ -77,7 +77,52 @@ namespace Game.App
         public float Alpha => _clock.Alpha;
 
         /// <summary>Pause demandée par le joueur (bouton pause) : la simulation ne reçoit plus de temps.</summary>
-        public bool UserPaused { get; set; }
+        public bool UserPaused { get; private set; }
+
+        /// <summary>Copie des options : celles reçues par le constructeur ne sont jamais modifiées.
+        /// Toutes les propriétés publiques sont recopiées (un test le vérifie par réflexion).</summary>
+        public static GameSimulationOptions CopyOptions(GameSimulationOptions options)
+        {
+            _ = options ?? throw new ArgumentNullException(nameof(options));
+            return new GameSimulationOptions
+            {
+                LocalPlayerId = options.LocalPlayerId,
+                Cell = options.Cell,
+                DeviceTier = options.DeviceTier,
+                TotalXp = options.TotalXp,
+                BestStreakScore = options.BestStreakScore,
+                MaxStepsPerAdvance = options.MaxStepsPerAdvance,
+                BackendTimeoutSeconds = options.BackendTimeoutSeconds,
+                SpawnRetrySeconds = options.SpawnRetrySeconds,
+                Robots = options.Robots,
+                CancellationToken = options.CancellationToken,
+            };
+        }
+
+        /// <summary>Bouton pause du HUD de combat : met en pause, ou reprend si le joueur l'avait fait.</summary>
+        public void TogglePause()
+        {
+            if (UserPaused)
+            {
+                Resume();
+            }
+            else
+            {
+                UserPaused = true;
+            }
+        }
+
+        /// <summary>
+        /// Bouton « Reprendre » de l'écran de pause : UN appui suffit, quelle que soit la pause. Il
+        /// lève la pause du joueur et remet un front de reprise au prochain pas, que la simulation
+        /// applique à une pause de sécurité dont la cause a cessé (et ignore sinon). Les deux pauses
+        /// sont distinctes : la reprise ne passe jamais par le bouton pause.
+        /// </summary>
+        public void Resume()
+        {
+            UserPaused = false;
+            _input.PressResume();
+        }
 
         public void AddListener(IGameEventListener listener)
         {
@@ -120,7 +165,8 @@ namespace Game.App
 
             if (steps == 0)
             {
-                // Les flèches suivent la caméra à chaque image, même sans pas.
+                // Le HUD (sortie de pause) et les flèches (suivent la caméra) à chaque image, même sans pas.
+                Hud.Update(null, 0f, false, frustum.VerticalFovDegrees);
                 Threats.Update(Simulation.Robots, null, pose.Position, pose.Rotation, frustum, 0f);
             }
 

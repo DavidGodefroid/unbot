@@ -51,13 +51,8 @@ namespace Game.App
                 CameraPermission.Request(this, _flow.OnCameraPermission);
             };
             _hud.OpenSettings += CameraPermission.OpenSettings;
-            _hud.PauseToggled += () =>
-            {
-                if (_session != null)
-                {
-                    _session.UserPaused = !_session.UserPaused;
-                }
-            };
+            _hud.PauseToggled += () => _session?.TogglePause();
+            _hud.ResumeRequested += () => _session?.Resume();
             _flow.Start(CameraPermission.IsGranted());
             OnStage(_flow.Stage);
         }

@@ -15,7 +15,6 @@ namespace Game.Presentation
         private bool _fireDown;
         private bool _firePressed;
         private bool _reloadPressed;
-        private bool _resumePressed;
 
         public InputView(VisualElement fire, VisualElement reload)
         {
@@ -34,16 +33,13 @@ namespace Game.Presentation
             reload.RegisterCallback<PointerDownEvent>(_ => _reloadPressed = true);
         }
 
-        /// <summary>Bouton « Reprendre » d'une pause de sécurité.</summary>
-        public void PressResume() => _resumePressed = true;
-
         /// <summary>Lit l'image écoulée et remet à zéro les appuis de l'image.</summary>
         public RawInput Read()
         {
-            var raw = new RawInput(_fireDown, _firePressed, _reloadPressed, null, false, _resumePressed);
+            // La reprise ne passe pas par ici : GameSession.Resume (bouton « Reprendre »).
+            var raw = new RawInput(_fireDown, _firePressed, _reloadPressed);
             _firePressed = false;
             _reloadPressed = false;
-            _resumePressed = false;
             return raw;
         }
     }

@@ -67,6 +67,10 @@ namespace Game.Presentation
             _zoomDown = raw.ZoomDown;
         }
 
+        /// <summary>Front de reprise venu d'ailleurs que les boutons lus par image (bouton
+        /// « Reprendre » de l'écran de pause) : remis au prochain pas, comme les autres.</summary>
+        public void PressResume() => _resume = true;
+
         /// <summary>Entrée du prochain pas : états tenus, plus les fronts en attente, qui sont consommés.</summary>
         public PlayerInput TakeStep()
         {
