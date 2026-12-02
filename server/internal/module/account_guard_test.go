@@ -43,17 +43,19 @@ func TestAccountUpdateGuard(t *testing.T) {
 		t.Fatal("hook de mise à jour du compte non enregistré par Init")
 	}
 	s := wrapperspb.String
-	// Admis : pseudonyme normalisé ; champ absent ; champs étrangers vidés.
+	// Admis : pseudonyme normalisé ; retiré, il reprend le nom d'utilisateur ; champ
+	// absent ; champs étrangers vidés.
+	ctx := context.WithValue(context.Background(), runtime.RUNTIME_CTX_USERNAME, "généré") //nolint:revive,staticcheck // clé imposée par Nakama
 	for _, c := range []struct {
 		in   *api.UpdateAccountRequest
 		want string // pseudonyme rendu, "-" : absent
 	}{
 		{&api.UpdateAccountRequest{DisplayName: s("  Zoé  la Rouge ")}, "Zoé la Rouge"},
-		{&api.UpdateAccountRequest{DisplayName: s("")}, ""},
+		{&api.UpdateAccountRequest{DisplayName: s("  ")}, "généré"},
 		{&api.UpdateAccountRequest{AvatarUrl: s(""), LangTag: s(""), Location: s(""), Timezone: s("")}, "-"},
 		{&api.UpdateAccountRequest{}, "-"},
 	} {
-		out, err := update(context.Background(), f.logger, nil, nil, c.in)
+		out, err := update(ctx, f.logger, nil, nil, c.in)
 		got := "-"
 		if out.GetDisplayName() != nil {
 			got = out.GetDisplayName().GetValue()

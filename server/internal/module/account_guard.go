@@ -29,8 +29,9 @@ type AccountGuardHooks interface {
 // section 6, « Comptes » ; section 7, « Vie privée ») :
 //
 //   - PUT /v2/account ne change que le pseudonyme (display_name), filtré par
-//     pseudonym.Check et enregistré normalisé ; vide, il est retiré et le nom
-//     d'utilisateur généré s'affiche. Le nom d'utilisateur, la photo, la langue, le lieu et
+//     pseudonym.Check et enregistré normalisé ; vide, il est retiré : il reprend la valeur
+//     du nom d'utilisateur généré, jamais vide (registerProviderGuards). Le nom
+//     d'utilisateur, la photo, la langue, le lieu et
 //     le fuseau horaire ne sont pas des données du jeu : une valeur non vide est refusée en
 //     entier (ACCOUNT_FIELD_READ_ONLY), une valeur vide les efface ;
 //   - à la création d'un compte par identifiant d'appareil, le nom d'utilisateur demandé
@@ -41,8 +42,9 @@ type AccountGuardHooks interface {
 // raison : PSEUDONYM_LENGTH, PSEUDONYM_CHARACTERS, PSEUDONYM_FORBIDDEN ou
 // ACCOUNT_FIELD_READ_ONLY.
 func registerAccountGuards(hooks AccountGuardHooks) error {
-	err := hooks.RegisterBeforeUpdateAccount(func(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, in *api.UpdateAccountRequest) (*api.UpdateAccountRequest, error) {
-		return guardAccountUpdate(in)
+	err := hooks.RegisterBeforeUpdateAccount(func(ctx context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, in *api.UpdateAccountRequest) (*api.UpdateAccountRequest, error) {
+		username, _ := ctx.Value(runtime.RUNTIME_CTX_USERNAME).(string)
+		return guardAccountUpdate(in, username)
 	})
 	if err != nil {
 		return err
@@ -53,7 +55,7 @@ func registerAccountGuards(hooks AccountGuardHooks) error {
 	})
 }
 
-func guardAccountUpdate(in *api.UpdateAccountRequest) (*api.UpdateAccountRequest, error) {
+func guardAccountUpdate(in *api.UpdateAccountRequest, username string) (*api.UpdateAccountRequest, error) {
 	for _, field := range []*wrapperspb.StringValue{in.GetUsername(), in.GetAvatarUrl(), in.GetLangTag(), in.GetLocation(), in.GetTimezone()} {
 		if field.GetValue() != "" {
 			return nil, runtime.NewError(errReadOnlyField, codeInvalidArgument)
@@ -68,6 +70,9 @@ func guardAccountUpdate(in *api.UpdateAccountRequest) (*api.UpdateAccountRequest
 	name, err := pseudonym.Check(in.GetDisplayName().GetValue())
 	if err != nil {
 		return nil, runtime.NewError(err.Error(), codeInvalidArgument)
+	}
+	if name == "" {
+		name = username
 	}
 	in.DisplayName = wrapperspb.String(name)
 	return in, nil

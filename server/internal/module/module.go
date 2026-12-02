@@ -65,6 +65,7 @@ type Registrar interface {
 	StorageHooks
 	AccountHooks
 	AccountGuardHooks
+	ProviderHooks
 	RegisterRpc(id string, fn RPCFunc) error
 	RegisterMatch(name string, fn MatchFactory) error
 	RegisterShutdown(fn func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule)) error
@@ -104,6 +105,10 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	// Avant tout RPC : le pseudonyme affiché aux classements est filtré.
 	if err := registerAccountGuards(reg); err != nil {
 		return fmt.Errorf("module: filtre du compte : %w", err)
+	}
+	// Ni adresse, ni nom, ni photo des comptes Apple et Google (section 7).
+	if err := registerProviderGuards(reg, db); err != nil {
+		return fmt.Errorf("module: comptes Apple et Google : %w", err)
 	}
 	// Avant les RPC : une rencontre validée écrit dans les classements.
 	if err := createLeaderboards(ctx, nk, cfg.Progression.Leaderboards.WeeklyResetCronUTC); err != nil {

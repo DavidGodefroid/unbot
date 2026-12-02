@@ -80,12 +80,13 @@ func TestPseudonymFilterEndToEnd(t *testing.T) {
 	if row != "" {
 		t.Errorf("champs refusés écrits quand même : %q", row)
 	}
-	// Vide : le pseudonyme est retiré, le nom d'utilisateur généré s'affiche.
+	// Vide : le pseudonyme est retiré, il reprend le nom d'utilisateur généré (issue #423 :
+	// jamais vide, Nakama n'y recopie pas le nom d'un compte Google).
 	if status, body := update(map[string]any{"display_name": ""}); status != http.StatusOK {
 		t.Fatalf("retrait du pseudonyme : statut %d, %s", status, body)
 	}
-	if _, name := accountNames(t, session); name != "" {
-		t.Errorf("pseudonyme après retrait : %q", name)
+	if _, name := accountNames(t, session); name != username {
+		t.Errorf("pseudonyme après retrait : %q, attendu %q", name, username)
 	}
 	if out := call(t, session, "rpc_get_profile", ""); out["display_name"] != username {
 		t.Errorf("rpc_get_profile après retrait : %v, attendu %s", out["display_name"], username)
@@ -105,7 +106,30 @@ func TestDeviceAuthenticationIgnoresTheUsernameEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if username, _ := accountNames(t, session); strings.EqualFold(username, "Connard") || username == "" {
+	username, name := accountNames(t, session)
+	if strings.EqualFold(username, "Connard") || username == "" {
 		t.Errorf("nom d'utilisateur %q : celui demandé par le client a été gardé", username)
 	}
+	// Issue #423 : dès la création, le pseudonyme vaut le nom d'utilisateur.
+	if name != username {
+		t.Errorf("pseudonyme du compte créé : %q, attendu %q", name, username)
+	}
+	// Une simple connexion ne le touche pas.
+	if status, body := updateDisplayName(t, session, "Zoé"); status != http.StatusOK {
+		t.Fatalf("choix du pseudonyme : %d, %s", status, body)
+	}
+	if again, err := nakama.Authenticate(device); err != nil {
+		t.Fatal(err)
+	} else if _, name := accountNames(t, again); name != "Zoé" {
+		t.Errorf("pseudonyme après une nouvelle connexion : %q", name)
+	}
+}
+
+func updateDisplayName(t *testing.T, session *Session, name string) (int, string) {
+	t.Helper()
+	status, data, err := nakama.Do(http.MethodPut, "/v2/account", session.bearer, map[string]any{"display_name": name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status, string(data)
 }
