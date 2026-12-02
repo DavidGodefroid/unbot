@@ -1,6 +1,7 @@
 package squad
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -126,7 +127,7 @@ func TestLegacySnapshotAndMigration(t *testing.T) {
 	h := combat(t)
 	ids := sortedKeys(h.s.robots)
 	h.send("host", matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT, &matchpb.RobotSnapshot{Tick: 42, Robots: []*matchpb.RobotPose{
-		{RobotId: ids[0], Position: vec(1.234, 0.5, -2), Yaw: 370.5, State: matchpb.RobotState_FIRING, TargetUserId: "p3", AimProgress: 0.5},
+		{RobotId: ids[0], Position: vec(1.234, 0.5, -2), Yaw: float32(370.5 * math.Pi / 180), State: matchpb.RobotState_FIRING, TargetUserId: "p3", AimProgress: 0.5},
 	}})
 	h.advance(100 * time.Millisecond)
 	pose := h.s.robots[ids[0]].pose
@@ -146,12 +147,33 @@ func TestLegacySnapshotAndMigration(t *testing.T) {
 		t.Fatalf("migration : %v", migrations)
 	}
 	first := migrations[0].LastSnapshot.Robots[0]
-	if first.TargetUserId != "" || first.TargetSeat != 3 || first.Yaw != 10.5 || first.State != matchpb.RobotState_DESTROYED {
+	if first.TargetUserId != "" || first.TargetSeat != 3 || math.Abs(float64(first.Yaw)-10.5*math.Pi/180) > 1e-6 || first.State != matchpb.RobotState_DESTROYED {
 		t.Errorf("pose rendue : %v", first)
 	}
 	h.send("p3", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{})
 	if codes := errorsTo(h, "p3", h.drain()); len(codes) != 1 || codes[0] != ErrNotHost {
 		t.Errorf("robots compacts d'un autre que l'hôte : %v", codes)
+	}
+}
+
+// RobotPose.yaw est en radians (contrat C#, RobotPoseData.Yaw), la pose compacte en
+// centièmes de degré : aller-retour par compactOf et poseOf, au centième de degré près,
+// l'angle ramené dans ]-360°, 360°[ comme avant.
+func TestRobotYawRadiansRoundTrip(t *testing.T) {
+	h := combat(t)
+	for _, c := range []struct {
+		radians float64
+		cdeg    int32
+		backDeg float64
+	}{
+		{0, 0, 0}, {math.Pi / 2, 9000, 90}, {-math.Pi / 2, -9000, -90}, {math.Pi, 18000, 180},
+		{1, 5730, 57.30}, {-3, -17189, -171.89}, {2*math.Pi + 0.1, 573, 5.73},
+	} {
+		compact := h.s.compactOf(&matchpb.RobotPose{RobotId: 1, Position: vec(0, 0, 0), Yaw: float32(c.radians)})
+		back := h.s.poseOf(compact)
+		if compact.YawCdeg != c.cdeg || math.Abs(float64(back.Yaw)-c.backDeg*math.Pi/180) > 1e-6 {
+			t.Errorf("%g rad : %d cdeg puis %g rad ; attendu %d cdeg puis %g rad", c.radians, compact.YawCdeg, back.Yaw, c.cdeg, c.backDeg*math.Pi/180)
+		}
 	}
 }
 

@@ -45,7 +45,9 @@ func compactVec(v *matchpb.Vec3) *matchpb.CompactVec3 {
 	return &matchpb.CompactVec3{XCm: cm(v.X), YCm: cm(v.Y), ZCm: cm(v.Z)}
 }
 
-// compactOf rend la forme compacte d'une pose du message 2, cible par son siège.
+// compactOf rend la forme compacte d'une pose du message 2, cible par son siège. Le lacet
+// du message 2 est en radians (RobotPoseData.Yaw du contrat C#), celui de la forme
+// compacte en centièmes de degré, ramené dans ]-360°, 360°[.
 func (s *Squad) compactOf(pose *matchpb.RobotPose) *matchpb.CompactRobotPose {
 	target := pose.GetTargetSeat()
 	if target == 0 {
@@ -53,15 +55,15 @@ func (s *Squad) compactOf(pose *matchpb.RobotPose) *matchpb.CompactRobotPose {
 	}
 	return &matchpb.CompactRobotPose{
 		RobotId: pose.GetRobotId(), Position: compactVec(pose.GetPosition()), State: pose.GetState(), TargetSeat: target,
-		YawCdeg:     int32(math.Round(math.Mod(float64(pose.GetYaw()), 360) * 100)),
+		YawCdeg:     int32(math.Round(math.Mod(float64(pose.GetYaw())*180/math.Pi, 360) * 100)),
 		AimProgress: uint32(math.Round(math.Max(0, math.Min(1, float64(pose.GetAimProgress()))) * 255)),
 	}
 }
 
-// poseOf rend la pose du message 2 d'un robot, pour HostMigration.
+// poseOf rend la pose du message 2 d'un robot, pour HostMigration : lacet en radians.
 func (s *Squad) poseOf(c *matchpb.CompactRobotPose) *matchpb.RobotPose {
 	return &matchpb.RobotPose{
-		RobotId: c.GetRobotId(), Position: meters(c.GetPosition()), Yaw: float32(c.GetYawCdeg()) / 100, State: c.GetState(),
+		RobotId: c.GetRobotId(), Position: meters(c.GetPosition()), Yaw: float32(float64(c.GetYawCdeg()) / 100 * math.Pi / 180), State: c.GetState(),
 		AimProgress: float32(c.GetAimProgress()) / 255, TargetSeat: c.GetTargetSeat(),
 	}
 }
