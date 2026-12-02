@@ -127,10 +127,26 @@ func openSquadWith(t *testing.T, label string, setup func(i int, s *Session)) (s
 		rt.Close()
 	}
 	await(t, "scan du premier groupe", func() bool { return lastWave(t, players[0], matchpb.MatchPhase_SCANNING) != nil })
+	// SquadRoster (ADR 0010, point 2) : chacun connaît les quatre sièges et l'hôte.
+	for i, p := range players {
+		await(t, "sièges de l'escouade", func() bool {
+			roster := lastRoster(t, p)
+			return len(roster.GetSeats()) == 4 && roster.GetHostSeat() == 1 && roster.GetSeats()[i].GetUserId() == p.session.UserID
+		})
+	}
 	for _, p := range players {
 		p.send(t, matchID, matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Tick: 1, Position: p.pos})
 	}
 	return matchID, players
+}
+
+// lastRoster rend le dernier SquadRoster reçu par p, nil sans annonce.
+func lastRoster(t *testing.T, p *squadPlayer) *matchpb.SquadRoster {
+	all := received(t, p, matchpb.OpCode_OP_CODE_SQUAD_ROSTER, func() *matchpb.SquadRoster { return &matchpb.SquadRoster{} })
+	if len(all) == 0 {
+		return nil
+	}
+	return all[len(all)-1]
 }
 
 var robotTarget = &matchpb.Vec3{Z: 5}
@@ -286,9 +302,13 @@ func TestSquadHostMigrationEndToEnd(t *testing.T) {
 		}
 		return migration != nil
 	})
-	if migration.NewHostUserId != players[1].session.UserID || migration.LastSnapshot.GetTick() != 42 || len(migration.LastSnapshot.GetRobots()) != len(spawns) {
+	if migration.NewHostUserId != players[1].session.UserID || migration.NewHostSeat != 2 || migration.LastSnapshot.GetTick() != 42 || len(migration.LastSnapshot.GetRobots()) != len(spawns) {
 		t.Fatalf("migration : %v", migration)
 	}
+	await(t, "sièges après la migration", func() bool {
+		roster := lastRoster(t, players[2])
+		return roster.GetHostSeat() == 2 && len(roster.GetSeats()) == 4 && !roster.GetSeats()[0].GetConnected()
+	})
 	players[1].send(t, matchID, matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT, &matchpb.RobotSnapshot{Tick: 43, Robots: migration.LastSnapshot.GetRobots()})
 	players[2].send(t, matchID, matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT, &matchpb.RobotSnapshot{Tick: 44})
 	for i, spawn := range spawns[1:] {

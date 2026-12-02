@@ -120,7 +120,10 @@ type Squad struct {
 	// ServerFrame : rang de la trame, dernier tick de l'hôte, échéances.
 	frame, hostTick     uint32
 	nextFrame, nextFull time.Time
-	threat              atomic.Int64 // menace de la cellule, relue hors de la boucle
+	// rosterDirty : les sièges, leur connexion ou l'hôte ont changé ; SquadRoster part avec
+	// les prochains messages (Drain), à tous (ADR 0010, point 2).
+	rosterDirty bool
+	threat      atomic.Int64 // menace de la cellule, relue hors de la boucle
 	*encounterState
 }
 
@@ -153,6 +156,10 @@ func (s *Squad) Host() string { return s.host }
 
 // Drain rend et vide les messages à envoyer.
 func (s *Squad) Drain() []Outgoing {
+	if s.rosterDirty {
+		s.rosterDirty = false
+		s.broadcast(matchpb.OpCode_OP_CODE_SQUAD_ROSTER, s.roster())
+	}
 	out := s.out
 	s.out = nil
 	return out
@@ -280,6 +287,11 @@ func (s *Squad) Connect(userID string, now time.Time) {
 	m.lastShotSeq, m.shot = 0, false
 	s.emptySince = time.Time{}
 	s.electHost()
+	// Sièges et hôte : d'abord au nouveau venu, puis aux autres (ADR 0010, point 2).
+	roster := s.roster()
+	s.send(matchpb.OpCode_OP_CODE_SQUAD_ROSTER, roster, []string{userID}, "")
+	s.send(matchpb.OpCode_OP_CODE_SQUAD_ROSTER, roster, nil, userID)
+	s.rosterDirty = false
 	// Le nouveau venu reçoit l'état du match ; les autres, son score.
 	s.send(matchpb.OpCode_OP_CODE_WAVE_STATE, s.waveState(now), []string{userID}, "")
 	for _, id := range s.order {
@@ -310,7 +322,7 @@ func (s *Squad) Disconnect(userID string, now time.Time) {
 	if m == nil || !m.connected {
 		return
 	}
-	m.connected, m.leftAt = false, now
+	m.connected, m.leftAt, s.rosterDirty = false, now, true
 	s.dropShotsAt(userID)
 	if s.connected() == 0 {
 		s.emptySince = now
@@ -363,7 +375,10 @@ func (s *Squad) passHost() {
 func (s *Squad) setHost(id string) {
 	s.host = id
 	if s.hosted {
-		s.broadcast(matchpb.OpCode_OP_CODE_HOST_MIGRATION, &matchpb.HostMigration{NewHostUserId: s.host, LastSnapshot: s.lastSnapshot()})
+		s.broadcast(matchpb.OpCode_OP_CODE_HOST_MIGRATION, &matchpb.HostMigration{
+			NewHostUserId: s.host, NewHostSeat: s.seatOf(s.host), LastSnapshot: s.lastSnapshot(),
+		})
+		s.rosterDirty = true
 		for _, m := range s.members {
 			m.needFull = true
 		}
@@ -397,7 +412,7 @@ func (s *Squad) Step(now time.Time) bool {
 			continue
 		}
 		if m.life != nil && m.life.status == matchpb.PlayerStatus_DOWNED {
-			m.departed = true // place libérée, mise à terre en cours (ADR 0008, point 7)
+			m.departed, s.rosterDirty = true, true // place libérée, mise à terre en cours (ADR 0008, point 7)
 		} else {
 			s.remove(id)
 		}
@@ -420,16 +435,29 @@ func (s *Squad) Step(now time.Time) bool {
 func (s *Squad) remove(id string) {
 	s.deps.Left(s.id, id)
 	delete(s.members, id)
+	s.rosterDirty = true
 	s.order = slices.DeleteFunc(s.order, func(other string) bool { return other == id })
 }
 
 func (s *Squad) scoreOf(m *member) *matchpb.ScoreUpdate {
 	return &matchpb.ScoreUpdate{
-		UserId: m.userID, StreakScore: m.streak.Score, Multiplier: float32(s.deps.Rules.Multiplier(m.streak.Kills)), Health: m.life.points(),
+		UserId: m.userID, Seat: m.seat, StreakScore: m.streak.Score, Multiplier: float32(s.deps.Rules.Multiplier(m.streak.Kills)), Health: m.life.points(),
 	}
 }
 
 func (s *Squad) sendScore(m *member, now time.Time) {
 	m.shownHealth, m.lastScore = m.life.points(), now
 	s.broadcast(matchpb.OpCode_OP_CODE_SCORE_UPDATE, s.scoreOf(m))
+}
+
+// roster rend les sièges occupés, de la place la plus ancienne à la plus récente, et le
+// siège de l'hôte (0 sans hôte).
+func (s *Squad) roster() *matchpb.SquadRoster {
+	roster := &matchpb.SquadRoster{HostSeat: s.seatOf(s.host)}
+	for _, id := range s.order {
+		if m := s.members[id]; !m.departed {
+			roster.Seats = append(roster.Seats, &matchpb.SeatAssignment{Seat: m.seat, UserId: id, Connected: m.connected})
+		}
+	}
+	return roster
 }

@@ -54,7 +54,7 @@ func (s *Squad) shotClaim(m *member, claim *matchpb.ShotClaim, now time.Time) {
 	}
 	weapon := s.deps.Config.Weapons.Weapons[claim.GetWeapon().String()]
 	r.health = max(0, r.health-shotDamage(s.deps.Config.Weapons, weapon, claim.GetDistance(), claim.GetWeakPoint()))
-	s.broadcast(matchpb.OpCode_OP_CODE_ROBOT_DAMAGED, &matchpb.RobotDamaged{RobotId: r.id, Health: int32(r.health), ByUserId: m.userID}) //nolint:gosec // vie bornée par robots.json
+	s.broadcast(matchpb.OpCode_OP_CODE_ROBOT_DAMAGED, &matchpb.RobotDamaged{RobotId: r.id, Health: int32(r.health), ByUserId: m.userID, BySeat: m.seat}) //nolint:gosec // vie bornée par robots.json
 	if r.health == 0 {
 		s.kill(m, r, now)
 	}
@@ -82,7 +82,7 @@ func (s *Squad) kill(shooter *member, r *robot, now time.Time) {
 	points := shooter.streak.RegisterKill(s.deps.Rules, r.kind)
 	s.addXP(shooter, points)
 	s.record(shooter.userID, encounter.SquadEvent{Kind: encounter.SquadKill, RobotType: r.kind})
-	confirmed := &matchpb.KillConfirmed{RobotId: r.id, ByUserId: shooter.userID, Points: int32(points)} //nolint:gosec // borné par KillPoints
+	confirmed := &matchpb.KillConfirmed{RobotId: r.id, ByUserId: shooter.userID, BySeat: shooter.seat, Points: int32(points)} //nolint:gosec // borné par KillPoints
 	var assisted []*member
 	for _, id := range s.order {
 		m := s.members[id]
@@ -92,6 +92,7 @@ func (s *Squad) kill(shooter *member, r *robot, now time.Time) {
 		s.addXP(m, m.streak.RegisterAssist(s.deps.Rules, points))
 		s.record(id, encounter.SquadEvent{Kind: encounter.SquadAssist, ShooterPoints: points})
 		confirmed.AssistUserIds = append(confirmed.AssistUserIds, id)
+		confirmed.AssistSeats = append(confirmed.AssistSeats, m.seat)
 		assisted = append(assisted, m)
 	}
 	s.broadcast(matchpb.OpCode_OP_CODE_KILL_CONFIRMED, confirmed)
@@ -141,7 +142,7 @@ func (s *Squad) pickupClaim(m *member, claim *matchpb.PickupClaim, now time.Time
 		return
 	}
 	delete(s.pickups, claim.GetPickupId())
-	s.broadcast(matchpb.OpCode_OP_CODE_PICKUP_GRANTED, &matchpb.PickupGranted{PickupId: claim.GetPickupId(), UserId: m.userID})
+	s.broadcast(matchpb.OpCode_OP_CODE_PICKUP_GRANTED, &matchpb.PickupGranted{PickupId: claim.GetPickupId(), UserId: m.userID, Seat: m.seat})
 	s.sendScore(m, now)
 }
 
