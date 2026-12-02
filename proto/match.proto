@@ -266,6 +266,9 @@ message ColocSample {
   bool still = 5;
   // ADR 0011 : cote du QR affiche par l'hote, en metres.
   float qr_side_m = 6;
+  // ADR 0012 : instant de la capture dans l'horloge du match (secondes), estime
+  // par l'emetteur ; le serveur le recopie.
+  double match_time_s = 7;
 }
 
 // 16 serveur -> un client. Codes : docs/rpc.md, section « Erreurs de match ».
