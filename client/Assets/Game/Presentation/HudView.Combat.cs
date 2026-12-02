@@ -15,7 +15,7 @@ namespace Game.Presentation
     /// </content>
     public sealed partial class HudView
     {
-        private static readonly Color Accent = new Color(1f, 0.55f, 0.1f);
+        private static readonly Color Accent = ToColor(HudPalette.Accent);
         private static readonly ScreenId[] PauseMenus = { ScreenId.Profile, ScreenId.Leaderboards, ScreenId.Zone, ScreenId.Squad, ScreenId.Settings };
         private readonly Button[] _weaponButtons = new Button[3];
         private readonly WeaponSlot[] _weaponShown = new WeaponSlot[3];
@@ -201,11 +201,13 @@ namespace Game.Presentation
             Input.AddZoomToggle(_zoom);
 
             _wave = Text(score.parent, string.Empty);
-            _toast = Text(_combat, string.Empty);
+            // Texte blanc sur plaque : l'orange sur une image claire n'atteint pas 4,5:1.
+            _toast = Plate(Text(_combat, string.Empty));
             _toast.style.position = Position.Absolute;
             _toast.style.top = Length.Percent(20f);
             _toast.style.alignSelf = Align.Center;
-            _toast.style.color = Accent;
+            _toast.style.borderBottomColor = Accent;
+            _toast.style.borderBottomWidth = 3f;
             _recoveryKills = Text(_recovery, string.Empty);
 
             foreach (ScreenId screen in PauseMenus)

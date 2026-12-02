@@ -13,8 +13,9 @@ namespace Game.Presentation
     /// </summary>
     public sealed partial class HudView : MonoBehaviour
     {
-        private static readonly Color Panel = new Color(0f, 0f, 0f, 0.55f);
-        private static readonly Color Red = new Color(1f, 0.2f, 0.15f);
+        // Couleurs de HudPalette, vérifiées pour le contraste et les daltonismes (ColorVisionTests).
+        private static readonly Color Panel = ToColor(HudPalette.Panel);
+        private static readonly Color Red = ToColor(HudPalette.AimArrow);
         private readonly List<VisualElement> _arrows = new List<VisualElement>();
         private TextTable _texts;
         private VisualElement _root, _combat, _reticle, _healthFill, _cover, _warning, _permission, _denied, _scan, _pause, _recovery;
@@ -190,8 +191,11 @@ namespace Game.Presentation
                     e.style.translate = new Translate(-17f, -6f);
                     // Angle trigonométrique ; l'axe y de l'interface descend.
                     e.style.rotate = new Rotate(Angle.Degrees(-a.Arrow.AngleDegrees));
-                    e.style.backgroundColor = a.Kind == ThreatArrowKind.Aiming ? Red : Color.white;
-                    e.style.opacity = a.Kind == ThreatArrowKind.Aiming ? 0.5f + (0.5f * a.Strength) : a.Strength;
+                    bool aiming = a.Kind != ThreatArrowKind.Damage;
+                    e.style.backgroundColor = aiming ? Red : Color.white;
+                    // Dans le cadre, le laser se voit : la marque du bord reste discrète.
+                    e.style.opacity = a.Kind == ThreatArrowKind.Aiming ? 0.5f + (0.5f * a.Strength)
+                        : a.Kind == ThreatArrowKind.AimingInView ? 0.3f + (0.4f * a.Strength) : a.Strength;
                 }
             }
         }
@@ -211,7 +215,7 @@ namespace Game.Presentation
             var bar = Box(health, Panel);
             bar.style.width = 160f;
             bar.style.height = 14f;
-            _healthFill = Box(bar, new Color(0.2f, 0.85f, 1f));
+            _healthFill = Box(bar, ToColor(HudPalette.HealthFill));
             _healthFill.style.height = Length.Percent(100f);
             _cover = Text(health, TextKey.HudInCover);
             _score = Text(Corner(_combat, top: true, left: false), string.Empty);
@@ -227,14 +231,16 @@ namespace Game.Presentation
             _ammo = Text(thumb, string.Empty);
             // Rechargement : bouton à action ; tir : élément simple, pas un Button (voir InputView).
             thumb.Add(new Button(() => Input.PressReload()) { text = _texts.Get(TextKey.HudReload) });
-            var fire = Box(thumb, new Color(1f, 0.55f, 0.1f, 0.85f));
+            var fire = Box(thumb, ToColor(HudPalette.Accent));
             fire.style.width = 120f;
             fire.style.height = 120f;
             Border(fire, Color.white, 3f, 60f);
-            Text(fire, TextKey.HudFire).pickingMode = PickingMode.Ignore;
+            Label fireLabel = Text(fire, TextKey.HudFire);
+            fireLabel.pickingMode = PickingMode.Ignore;
+            fireLabel.style.color = ToColor(HudPalette.TextOnAccent);
             Input = new InputView(fire);
 
-            _message = Text(_combat, string.Empty);
+            _message = Plate(Text(_combat, string.Empty));
             _message.style.position = Position.Absolute;
             _message.style.top = Length.Percent(30f);
 
@@ -307,6 +313,9 @@ namespace Game.Presentation
             corner.style.alignItems = left ? Align.FlexStart : Align.FlexEnd;
             if (top) { corner.style.top = 24f; } else { corner.style.bottom = 32f; }
             if (left) { corner.style.left = 16f; } else { corner.style.right = 16f; }
+            // Plaque sombre : le texte blanc reste lisible devant un mur blanc (HudPalette.Panel).
+            corner.style.backgroundColor = Panel;
+            corner.style.paddingLeft = corner.style.paddingRight = corner.style.paddingTop = corner.style.paddingBottom = 6f;
             parent.Add(corner);
             return corner;
         }
@@ -323,6 +332,17 @@ namespace Game.Presentation
             return label;
         }
 
+        private static Color ToColor(Rgba c) => new Color(c.R, c.G, c.B, c.A);
+
+        /// <summary>Fond sombre sous un texte posé directement sur l'image de la caméra.</summary>
+        private static Label Plate(Label label)
+        {
+            label.style.backgroundColor = Panel;
+            label.style.paddingLeft = label.style.paddingRight = 8f;
+            label.style.paddingTop = label.style.paddingBottom = 4f;
+            return label;
+        }
+
         private VisualElement Modal(VisualElement root, out Label text)
         {
             VisualElement modal = Layer(root);
@@ -330,7 +350,7 @@ namespace Game.Presentation
             modal.style.backgroundColor = Panel;
             modal.style.justifyContent = Justify.Center;
             modal.style.alignItems = Align.Center;
-            text = Text(modal, string.Empty);
+            text = Plate(Text(modal, string.Empty));
             text.style.unityTextAlign = TextAnchor.MiddleCenter;
             Show(modal, false);
             return modal;
