@@ -3,7 +3,6 @@ using System.Linq;
 using System.Numerics;
 using Game.Core.Contracts;
 using Game.Core.Simulation;
-using Game.Core.Testing;
 using Xunit;
 
 namespace Game.Core.Tests.Squad
