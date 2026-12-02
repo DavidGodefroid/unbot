@@ -22,7 +22,8 @@ namespace Game.App.Tests
 
         public Vector3 Translation { get; }
 
-        public ColocalizationState State => ColocalizationState.Aligned;
+        /// <summary>Aligné par défaut ; un test d'invité pas encore aligné le change.</summary>
+        public ColocalizationState State { get; set; } = ColocalizationState.Aligned;
 
         public static YawFrame Identity => new YawFrame(0, Vector3.Zero);
 

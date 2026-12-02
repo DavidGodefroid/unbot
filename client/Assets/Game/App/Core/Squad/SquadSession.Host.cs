@@ -23,6 +23,9 @@ namespace Game.App
 
         public bool IsHost => _host != null;
 
+        /// <summary>Sièges donnés à la simulation des robots au dernier pas de l'hôte, repère de l'escouade.</summary>
+        public IReadOnlyList<SquadSeatState> HostSeats => _seats;
+
         /// <summary>Robots repris du dernier instantané à la prise d'hôte.</summary>
         public int Resumed { get; private set; }
 
@@ -148,8 +151,9 @@ namespace Game.App
                     continue;
                 }
 
-                var position = mine ? _frame.LocalToSquad(camera.Position) : State.Cameras[seat];
-                _seats.Add(new SquadSeatState(seat, user, mine || _match.IsSeatConnected(seat), State.StatusOf(seat), position));
+                // L'hôte qui ne joue pas (pause, repère perdu) n'est pas visé : statut envoyé, dernière position jouée.
+                var position = mine ? (Playing ? _frame.LocalToSquad(camera.Position) : _lastPlayed) : State.Cameras[seat];
+                _seats.Add(new SquadSeatState(seat, user, mine || _match.IsSeatConnected(seat), mine ? SentStatus : State.StatusOf(seat), position));
             }
         }
 

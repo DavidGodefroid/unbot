@@ -92,6 +92,8 @@ namespace Game.App
         private readonly ulong _seed;
         private readonly Action<string, bool> _onHostChanged;
         private uint _tick;
+        private Vector3 _lastPlayed;
+        private Quaternion _lastRotation = Quaternion.Identity;
 
         /// <param name="config">Réglages.</param>
         /// <param name="match">Transport de match, déjà entré.</param>
@@ -139,6 +141,17 @@ namespace Game.App
 
         public int Health => State.HealthOf(_match.LocalSeat, _config.Player.MaxHealth);
 
+        /// <summary>Pause du joueur ou de sécurité (section 7), posée avant chaque pas par <c>Game.App</c>.</summary>
+        public bool Paused { get; set; }
+
+        /// <summary>Le joueur joue : ni en pause, ni dans un repère non aligné (section 5, étape 6). Sinon il
+        /// ne tire pas, et sa pose part avec le statut <c>PAUSED</c> à la dernière position jouée : le
+        /// serveur ne lui inflige alors aucun dégât et refuse ses tirs.</summary>
+        public bool Playing => !Paused && _frame.State == ColocalizationState.Aligned;
+
+        /// <summary>Statut envoyé au serveur : <c>PAUSED</c> pour un joueur en vie qui ne joue pas.</summary>
+        public PlayerStatus SentStatus => !Playing && OwnStatus == PlayerStatus.Alive ? PlayerStatus.Paused : OwnStatus;
+
         /// <summary>Un pas de simulation (1/30 s) : réception, hôte, robots, couverture, tirs, envoi.</summary>
         /// <param name="dt">Durée du pas, en secondes.</param>
         /// <param name="now">Heure locale (celle de l'interpolation et de l'horloge du match), en secondes.</param>
@@ -168,11 +181,21 @@ namespace Game.App
             }
 
             AnswerFire(eye);
-            Shoot(dt, camera, input);
+            bool playing = Playing;
+            if (playing)
+            {
+                Shoot(dt, camera, input);
+                (_lastPlayed, _lastRotation) = (_frame.LocalToSquad(eye), _frame.LocalToSquad(camera).Rotation);
+            }
+            else
+            {
+                LastShot = null; // armes figées : ni tir, ni rechargement
+            }
+
             _match.Send(new PlayerStateMessage
             {
-                Tick = ++_tick, Position = _frame.LocalToSquad(eye), Rotation = _frame.LocalToSquad(camera).Rotation,
-                Weapon = Arsenal.Equipped, Status = OwnStatus, InCover = InCover,
+                Tick = ++_tick, Position = _lastPlayed, Rotation = _lastRotation,
+                Weapon = Arsenal.Equipped, Status = SentStatus, InCover = InCover || !playing,
             });
 
             // Ordre du README de Game.Net : Send, puis Update (envoi, HostChanged), puis TryReceive au pas
