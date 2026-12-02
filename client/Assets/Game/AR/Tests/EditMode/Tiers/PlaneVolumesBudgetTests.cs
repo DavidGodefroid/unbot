@@ -242,15 +242,22 @@ namespace Game.AR.Tests
             var grid = new OccupancyGrid();
             var volumes = new PlaneVolumes(new PlaneVoxelizer());
             volumes.Update(vertical, horizontal, Camera, grid, out _);
-            int old = volumes.VoxelCount;
+            var voxelizer = new PlaneVoxelizer();
+            var points = new List<Vector3>();
+            voxelizer.Voxelize(vertical, horizontal, Camera, points, out _);
+            long released = points.Count; // voxels des anciens volumes, un voxel partagé une fois par plan
             ReplaceAll(vertical, horizontal, 0.3f);
+            voxelizer.Voxelize(vertical, horizontal, Camera, points, out _);
+            long computed = voxelizer.Visited;
             volumes.OperationBudget = budget;
             bool removedAlone = false;
             int updates = 0;
+            long total = 0;
             do
             {
                 volumes.Update(vertical, horizontal, Camera, grid, out _);
                 updates++;
+                total += volumes.Visited;
                 if (volumes.Complete && volumes.Recomputed > 0)
                 {
                     Assert.LessOrEqual(volumes.Visited, budget, "plans et retrait d'une même mise à jour tiennent dans le budget");
@@ -259,13 +266,14 @@ namespace Game.AR.Tests
                 if (volumes.Complete && volumes.Recomputed == 0)
                 {
                     removedAlone = true;
-                    Assert.GreaterOrEqual(volumes.Visited, old, "le retrait compte un par voxel retiré");
+                    Assert.Less(volumes.Visited, released, "retrait découpé (#531) : des anciens volumes sont rendus dans ce qui reste du budget du dernier plan");
                 }
             }
             while (!volumes.Complete && updates < 20);
 
             Assert.IsTrue(volumes.Complete);
-            Assert.IsTrue(removedAlone, "75 000 voxels à retirer ne tiennent pas avec le dernier plan : le retrait ouvre la mise à jour suivante");
+            Assert.IsTrue(removedAlone, "75 000 voxels à retirer ne tiennent pas avec le dernier plan : le reste du retrait ouvre la mise à jour suivante");
+            Assert.AreEqual(computed + released, total, "le retrait compte un par voxel de chaque ancien volume, une seule fois");
             grid.Publish();
             PlaneVolumesTests.AssertSameAsFullRecompute(grid.Snapshot, vertical, horizontal);
         }
