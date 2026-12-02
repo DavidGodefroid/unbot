@@ -91,10 +91,18 @@ namespace Game.Net.Tests.Squad
                     {
                         bench.Phones[1].Cut();
                     }
+
+                    // Le premier hôte revient dans ses 30 s, une fois le troisième membre devenu hôte : il
+                    // reprend sa place sans reprendre l'hôte (le serveur garde un hôte connecté).
+                    if (bench.Phones[0].IsOffline && bench.Hosts[2] != null)
+                    {
+                        bench.Phones[0].Restore();
+                    }
                 }, () => bench.Phones[1].IsOffline);
                 Assert.IsNotNull(bench.Hosts[2], "deuxième migration : le troisième membre est l'hôte");
                 Assert.Greater(bench.Hosts[2].Resumed, 0, "robots repris du dernier instantané du deuxième hôte");
                 Assert.GreaterOrEqual(bench.Phones[3].Migrations, 2);
+                Assert.IsTrue(bench.Phones[0].Reconnections > 0 && bench.Hosts[0] == null, "le premier hôte revenu est un simple membre");
             }
         }
 
@@ -139,11 +147,12 @@ namespace Game.Net.Tests.Squad
 
         private static string Report(SquadBench bench, int composed, int placed, double seconds, (long In, long Out)[] start)
         {
-            string Pct(double q) => Percentile(bench.ErrorsCm, q).ToString("F1", CultureInfo.InvariantCulture);
+            string Pct(List<double> values) => string.Join(" / ", new[] { 0.5, 0.95, 0.99, 1 }.Select(q => Percentile(values, q).ToString("F1", CultureInfo.InvariantCulture)));
             var lines = new List<string>
             {
                 $"MESURÉ contre Nakama : {placed} robots placés et détruits ({composed} composés) en {seconds:F1} s",
-                $"  écart robot affiché / hôte à t − 150 ms, en cm, sur {bench.ErrorsCm.Count} mesures : médiane {Pct(0.5)}, p95 {Pct(0.95)}, p99 {Pct(0.99)}, max {Pct(1)}",
+                $"  écart robot affiché / hôte, en cm, médiane / p95 / p99 / max : à t − 150 ms {Pct(bench.ErrorsCm)} ({bench.ErrorsCm.Count} mesures) ; " +
+                $"au pas de l'hôte rendu {Pct(bench.ReconstructionCm)} ({bench.ReconstructionCm.Count})",
             };
             foreach (SquadPhone phone in bench.Phones)
             {

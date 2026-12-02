@@ -31,7 +31,8 @@ namespace Game.Net.Tests.Squad
 
         private readonly StopwatchClock _clock = new StopwatchClock();
         private readonly bool[] _becameHost = new bool[Players];
-        private readonly Queue<(double Time, Dictionary<uint, Vector3> Robots)> _history = new Queue<(double, Dictionary<uint, Vector3>)>();
+        private readonly List<(double Time, uint Tick, Dictionary<uint, Vector3> Robots)> _history = new List<(double, uint, Dictionary<uint, Vector3>)>();
+        private int _historyHost = -1;
         private double _lastMigration = double.NegativeInfinity;
         private long _steps;
 
@@ -55,13 +56,17 @@ namespace Game.Net.Tests.Squad
 
         public double Now => _clock.ElapsedSeconds;
 
-        /// <summary>Écarts mesurés, en centimètres, entre robot affiché par un non-hôte et robot de l'hôte.</summary>
+        /// <summary>Écarts mesurés, en centimètres, entre robot affiché par un non-hôte et robot de l'hôte 150 ms plus tôt.</summary>
         public List<double> ErrorsCm { get; } = new List<double>();
+
+        /// <summary>Écarts mesurés, en centimètres, au pas de l'hôte que l'interpolateur dit rendre.</summary>
+        public List<double> ReconstructionCm { get; } = new List<double>();
 
         public List<SquadHost> FormerHosts { get; } = new List<SquadHost>();
 
         /// <summary>Crée quatre comptes, l'escouade (le premier en est le créateur et l'hôte) et y fait
-        /// entrer les quatre téléphones par la pile réelle, puis attend le scan du premier groupe.</summary>
+        /// entrer les quatre téléphones par la pile réelle, puis attend que chacun connaisse son siège et
+        /// le premier groupe.</summary>
         public static SquadBench Open()
         {
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("UNBOT_SQUAD_PG")))
@@ -96,7 +101,7 @@ namespace Game.Net.Tests.Squad
                 bench.Bots.Add(new SquadBot(phone, bench.Config, bench.World, SquadArena.Homes[i], 1000UL + (ulong)i));
             }
 
-            bench.RunUntil(() => bench.Phones.All(p => p.Seat != 0 && p.Wave?.Phase == MatchPhase.Scanning), 15, "scan du premier groupe");
+            bench.RunUntil(() => bench.Phones.All(p => p.Seat != 0 && p.Wave?.Wave == 1), 15, "sièges et premier groupe connus de chacun");
             return bench;
         }
 
@@ -234,8 +239,11 @@ namespace Game.Net.Tests.Squad
         /// <summary>
         /// Cohérence : chaque non-hôte affiche ses robots dans son repère local ; ramenés dans le repère
         /// de l'escouade par la VRAIE transformation de colocalisation, ils sont comparés aux robots de
-        /// l'hôte 150 ms plus tôt (retard d'interpolation de la section 5). Mesure tous les 10 pas, hors
-        /// des 2 s qui suivent une migration ou la reprise de ce téléphone.
+        /// l'hôte (1) 150 ms plus tôt, retard d'interpolation de la section 5 (<see cref="ErrorsCm"/>),
+        /// et (2) au pas de l'hôte que l'interpolateur dit rendre, d'après son horloge estimée
+        /// (<see cref="ReconstructionCm"/>) : (1) compte en plus le retard de transport que l'horloge
+        /// estimée ajoute aux 150 ms. Tous les 10 pas, hors des 2 s qui suivent une migration ou la
+        /// reprise de ce téléphone.
         /// </summary>
         private void Measure(double now)
         {
@@ -244,40 +252,55 @@ namespace Game.Net.Tests.Squad
                 return;
             }
 
-            _history.Enqueue((now, Hosts[host].Robots.Robots.Where(r => r.State != RobotState.Destroyed).ToDictionary(r => r.Id, r => Hosts[host].SquadPosition(r))));
-            while (_history.Count > 0 && _history.Peek().Time < now - 1)
+            if (host != _historyHost)
             {
-                _history.Dequeue();
+                _history.Clear();
+                _historyHost = host;
             }
 
+            _history.Add((now, Hosts[host].Tick, Hosts[host].Robots.Robots.Where(r => r.State != RobotState.Destroyed).ToDictionary(r => r.Id, r => Hosts[host].SquadPosition(r))));
+            _history.RemoveAll(h => h.Time < now - 1);
             if (_steps % 10 != 0 || now - _lastMigration < SettleAfterMigrationSeconds)
             {
                 return;
             }
 
-            // Pose de l'hôte à t − 150 ms, interpolée entre les deux pas qui l'encadrent.
-            double at = now - Interpolation.DelaySeconds;
-            var before = _history.LastOrDefault(h => h.Time <= at);
-            var after = _history.FirstOrDefault(h => h.Time > at);
-            if (before.Robots == null || after.Robots == null)
-            {
-                return;
-            }
-
-            float f = (float)((at - before.Time) / (after.Time - before.Time));
             for (int i = 0; i < Players; i++)
             {
-                if (i == host || Phones[i].Transport.State != MatchConnectionState.Connected || now - Phones[i].ReconnectedAt < SettleAfterMigrationSeconds)
+                RemoteClock clock = Phones[i].Remote.Robots.Clock;
+                if (i == host || Phones[i].Transport.State != MatchConnectionState.Connected || now - Phones[i].ReconnectedAt < SettleAfterMigrationSeconds || !clock.HasEstimate)
                 {
                     continue;
                 }
 
-                foreach (SeenRobot seen in Seen(i, now).Where(s => s.State != RobotState.Destroyed && before.Robots.ContainsKey(s.Id) && after.Robots.ContainsKey(s.Id)))
+                double tick = (clock.ToRemote(now) - Interpolation.DelaySeconds) * Interpolation.TicksPerSecond;
+                foreach (SeenRobot seen in Seen(i, now).Where(s => s.State != RobotState.Destroyed))
                 {
-                    Vector3 truth = Vector3.Lerp(before.Robots[seen.Id], after.Robots[seen.Id], f);
-                    ErrorsCm.Add(Vector3.Distance(SquadArena.LocalToSquad[i].Apply(seen.Position), truth) * 100);
+                    Vector3 shown = SquadArena.LocalToSquad[i].Apply(seen.Position);
+                    if (HostAt(h => h.Time, now - Interpolation.DelaySeconds, seen.Id) is Vector3 then)
+                    {
+                        ErrorsCm.Add(Vector3.Distance(shown, then) * 100);
+                    }
+
+                    if (HostAt(h => h.Tick, tick, seen.Id) is Vector3 rendered)
+                    {
+                        ReconstructionCm.Add(Vector3.Distance(shown, rendered) * 100);
+                    }
                 }
             }
+        }
+
+        /// <summary>Position d'un robot chez l'hôte, interpolée entre les deux pas qui encadrent <paramref name="at"/>.</summary>
+        private Vector3? HostAt(Func<(double Time, uint Tick, Dictionary<uint, Vector3> Robots), double> key, double at, uint robot)
+        {
+            int after = _history.FindIndex(h => key(h) > at);
+            if (after < 1 || !_history[after - 1].Robots.TryGetValue(robot, out Vector3 a) || !_history[after].Robots.TryGetValue(robot, out Vector3 b))
+            {
+                return null;
+            }
+
+            double from = key(_history[after - 1]);
+            return Vector3.Lerp(a, b, (float)((at - from) / (key(_history[after]) - from)));
         }
 
         private sealed class StopwatchClock : IClock

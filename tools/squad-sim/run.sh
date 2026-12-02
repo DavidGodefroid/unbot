@@ -2,7 +2,8 @@
 # Banc d'escouade de M5 (issue #23) : quatre clients C# hors Unity, construits sur Game.Core et
 # Game.Net réels, jouent contre un VRAI Nakama 3.42.0 chargé du module Go de ce dépôt.
 #
-# Usage :  tools/squad-sim/run.sh [répétitions]      (défaut : 1)
+# Usage :  tools/squad-sim/run.sh [répétitions] [nom de test]
+#   répétitions : défaut 1 ; nom de test : un seul scénario (par exemple TwoHostsLostInARow).
 #
 # Ce que fait le script, dans des conteneurs jetables préfixés « unbot-squadsim-<pid> » (Docker est
 # partagé : rien d'autre n'est touché) :
@@ -21,7 +22,9 @@
 set -euo pipefail
 
 RUNS="${1:-1}"
-case "$RUNS" in '' | *[!0-9]* | 0) echo "Usage : tools/squad-sim/run.sh [répétitions]" >&2; exit 64 ;; esac
+ONLY="${2:-}"
+case "$RUNS" in '' | *[!0-9]* | 0) echo "Usage : tools/squad-sim/run.sh [répétitions] [nom de test]" >&2; exit 64 ;; esac
+case "$ONLY" in *[!A-Za-z]*) echo "nom de test invalide : $ONLY" >&2; exit 64 ;; esac
 for tool in docker go dotnet; do
   command -v "$tool" >/dev/null 2>&1 || { echo "outil manquant : $tool" >&2; exit 127; }
 done
@@ -31,6 +34,7 @@ COMPOSE="$ROOT/server/docker-compose.yml"
 PREFIX="unbot-squadsim-$$"
 KEY="squadsim-server-key" # clé de ce serveur jetable seulement
 TMP="$(mktemp -d)"
+# shellcheck disable=SC2317 # appelée par trap
 cleanup() {
   docker rm -f -v "$PREFIX-nakama" "$PREFIX-pg" >/dev/null 2>&1 || true
   docker network rm "$PREFIX" >/dev/null 2>&1 || true
@@ -46,8 +50,10 @@ PG_IMAGE="$(image postgres)"
 NAKAMA_IMAGE="$(image nakama)"
 BUILDER_IMAGE="$(sed -n 's/^ *image: \(heroiclabs\/nakama-pluginbuilder:.*\)$/\1/p' "$COMPOSE")"
 NODE="$(sed -n 's/.*--name \([^ ]*\)$/\1/p' "$COMPOSE")"
-[ -n "$PG_IMAGE" ] && [ -n "$NAKAMA_IMAGE" ] && [ -n "$BUILDER_IMAGE" ] && [ -n "$NODE" ] ||
-  { echo "docker-compose.yml : image ou nom de nœud introuvable" >&2; exit 1; }
+if [ -z "$PG_IMAGE" ] || [ -z "$NAKAMA_IMAGE" ] || [ -z "$BUILDER_IMAGE" ] || [ -z "$NODE" ]; then
+  echo "docker-compose.yml : image ou nom de nœud introuvable" >&2
+  exit 1
+fi
 
 step() { printf '\n==> %s\n' "$*"; }
 wait_for() { # wait_for <secondes> <commande...>
@@ -100,7 +106,7 @@ for run in $(seq 1 "$RUNS"); do
   step "banc d'escouade, répétition $run/$RUNS"
   if ! UNBOT_E2E_URL="$URL" UNBOT_E2E_SERVER_KEY="$KEY" UNBOT_SQUAD_PG="$PREFIX-pg" UNBOT_ROOT="$ROOT" \
     dotnet test "$ROOT/tools/net-pure-tests/Tests/Game.Net.Pure.Tests.csproj" --nologo \
-    "-p:UnbotRoot=$ROOT" "-p:UnbotNetOut=$TMP/build/" --filter "FullyQualifiedName~Game.Net.Tests.Squad" \
+    "-p:UnbotRoot=$ROOT" "-p:UnbotNetOut=$TMP/build/" --filter "FullyQualifiedName~Game.Net.Tests.Squad.SquadEncounterTests.$ONLY" \
     --logger "console;verbosity=normal"; then
     failed=$((failed + 1))
     docker logs "$PREFIX-nakama" 2>&1 | grep -iE 'error|panic' | tail -n 20 || true

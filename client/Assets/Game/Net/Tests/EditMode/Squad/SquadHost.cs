@@ -31,7 +31,6 @@ namespace Game.Net.Tests.Squad
         private readonly SeededRandom _random;
         private readonly HashSet<uint> _placed = new HashSet<uint>();
         private uint _scannedWave;
-        private uint _tick;
 
         /// <param name="resumeFrom">Instantané de reprise (migration), null pour un hôte qui commence.</param>
         public SquadHost(BalanceConfig config, SquadBot bot, SquadPhone phone, ulong seed, RobotSnapshotMessage resumeFrom)
@@ -59,6 +58,9 @@ namespace Game.Net.Tests.Squad
         public List<(float Radians, float Degrees)> ResumeYawErrors { get; } = new List<(float, float)>();
 
         public int FireIntents { get; private set; }
+
+        /// <summary>Pas de simulation de l'hôte (30 par seconde), envoyé dans chaque instantané (ADR 0010, point 7).</summary>
+        public uint Tick { get; private set; }
 
         /// <summary>Position d'un robot de la simulation dans le repère de l'escouade.</summary>
         public Vector3 SquadPosition(Robot robot) => _toSquad.Apply(robot.Position);
@@ -100,7 +102,7 @@ namespace Game.Net.Tests.Squad
                 }
             }
 
-            _phone.Transport.Send(new RobotSnapshotMessage { Tick = ++_tick, Robots = Robots.Robots.Select(SquadPose).ToArray() });
+            _phone.Transport.Send(new RobotSnapshotMessage { Tick = ++Tick, Robots = Robots.Robots.Select(SquadPose).ToArray() });
         }
 
         private RobotPoseData SquadPose(Robot r) => new RobotPoseData
