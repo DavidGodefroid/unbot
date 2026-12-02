@@ -167,6 +167,67 @@ namespace Game.Core.Tests.Player
             Assert.Equal(1.0f, teammate.Multiplier);
         }
 
+        // Annexe A : « Seules les rencontres en solo et en escouade validées par le serveur comptent. »
+        [Fact]
+        public void Unrecorded_points_are_shown_and_raise_the_multiplier_but_never_reach_the_best_score()
+        {
+            StreakScore streak = NewStreak(best: 15);
+
+            Assert.Equal(10, streak.RegisterKill(RobotType.Scout, recorded: false));
+            Assert.Equal(28, streak.RegisterKill(RobotType.Soldier, recorded: false));
+            Assert.Equal(3, streak.RegisterAssist(10, recorded: false));
+
+            Assert.Equal(41L, streak.Score);
+            Assert.Equal(2, streak.Kills);
+            Assert.Equal(1.2f, streak.Multiplier);
+            Assert.Equal(0L, streak.RecordedScore);
+            Assert.Equal(15L, streak.BestScore);
+
+            // Un robot d'une rencontre créditée : ses points (10 × 1,2) sont les seuls enregistrés.
+            Assert.Equal(12, streak.RegisterKill(RobotType.Scout));
+            Assert.Equal(53L, streak.Score);
+            Assert.Equal(12L, streak.RecordedScore);
+            Assert.Equal(15L, streak.BestScore);
+
+            Assert.Equal(53L, streak.End());
+            Assert.Equal(12L, streak.LastEndedRecordedScore);
+            Assert.Equal(0L, streak.RecordedScore);
+            Assert.Equal(15L, streak.BestScore);
+            Assert.Equal(1, streak.Generation);
+        }
+
+        [Fact]
+        public void Unrecord_takes_refused_points_out_of_the_current_streak_or_of_the_one_that_just_ended()
+        {
+            StreakScore streak = NewStreak(best: 5);
+            streak.RegisterKill(RobotType.Scout);
+            streak.RegisterKill(RobotType.Scout);
+            Assert.Equal(21L, streak.BestScore);
+
+            // Série en cours : le score affiché reste, la part enregistrée et le meilleur score baissent.
+            streak.Unrecord(0, 11);
+            Assert.Equal(21L, streak.Score);
+            Assert.Equal(10L, streak.RecordedScore);
+            Assert.Equal(10L, streak.BestScore);
+
+            // Série qui vient de finir : son score enregistré est corrigé, le meilleur score retombe à celui d'avant.
+            streak.End();
+            Assert.Equal(10L, streak.BestScore);
+            streak.Unrecord(0, 10);
+            Assert.Equal(0L, streak.LastEndedRecordedScore);
+            Assert.Equal(5L, streak.BestScore);
+
+            // Jamais sous zéro, et une série plus ancienne n'est pas corrigée.
+            streak.RegisterKill(RobotType.Scout);
+            streak.Unrecord(1, 50);
+            Assert.Equal(0L, streak.RecordedScore);
+            streak.End();
+            streak.End();
+            streak.Unrecord(0, 10);
+            Assert.Equal(5L, streak.BestScore);
+            Assert.Throws<ArgumentOutOfRangeException>(() => streak.Unrecord(3, -1));
+        }
+
         [Fact]
         public void Invalid_arguments_are_rejected()
         {

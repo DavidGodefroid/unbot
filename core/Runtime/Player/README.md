@@ -41,7 +41,12 @@ reprises à l'identique par le serveur de match (`server/`). Toutes les valeurs 
 - Assistance : `(points du tireur × 3000 + 5000) / 10000`, sur les points du tireur multiplicateur
   compris. Elle entre dans le score de série du coéquipier sans faire monter son multiplicateur.
 - Un joueur à terre, en récupération ou en pause ne marque ni points ni assistance.
-- Le meilleur score de série suit le score en cours et ne redescend jamais.
+- Score affiché et score enregistré : `Score` et le multiplicateur comptent tous les robots détruits de
+  la série, hors connexion compris. `RecordedScore` n'en garde que les points marqués dans des rencontres
+  créditées par le serveur (annexe A : « seules les rencontres validées par le serveur comptent »).
+- Le meilleur score de série suit le score ENREGISTRÉ de la série en cours. Il ne redescend que si le
+  serveur refuse une rencontre dont les points avaient été comptés d'avance (`Unrecord`).
+- Hors connexion, rien n'est enregistré : ni meilleur score, ni expérience, ni niveau.
 
 ## Progression (`Progression`)
 

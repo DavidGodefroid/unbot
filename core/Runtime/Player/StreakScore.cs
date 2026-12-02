@@ -18,6 +18,11 @@ namespace Game.Core.Player
     /// <para>Assistance : chaque coéquipier reçoit la part d'assistance des points marqués par le tireur,
     /// multiplicateur du tireur compris. Ces points comptent dans le score de sa série mais ne font pas
     /// monter son multiplicateur : seuls ses propres robots détruits le font.</para>
+    /// <para>Score enregistré : seuls les points d'une rencontre validée par le serveur comptent pour les
+    /// classements (annexe A). <see cref="Score"/> et <see cref="Multiplier"/> sont ce que le joueur voit
+    /// pendant sa partie, hors connexion compris ; <see cref="RecordedScore"/> en est la part marquée dans
+    /// des rencontres créditées, et <see cref="BestScore"/> ne suit que celle-ci. Si le serveur refuse une
+    /// rencontre ou ne peut pas la recevoir, <see cref="Unrecord"/> retire ses points de la part enregistrée.</para>
     /// </remarks>
     public sealed class StreakScore
     {
@@ -28,6 +33,8 @@ namespace Game.Core.Player
         private readonly long _bonusScaled;
         private readonly long _maxScaled;
         private readonly long _assistScaled;
+        private long _bestSettled;
+        private long _bestBeforeLastEnd;
 
         /// <param name="player">Réglages de <c>balance/player.json</c> (série, assistance).</param>
         /// <param name="robots">Réglages de <c>balance/robots.json</c> (points par robot).</param>
@@ -48,7 +55,8 @@ namespace Game.Core.Player
             _bonusScaled = ToScaled(player.StreakBonusPerKill);
             _maxScaled = ToScaled(player.StreakMaxMultiplier);
             _assistScaled = ToScaled(player.AssistBonus);
-            BestScore = bestScore;
+            _bestSettled = bestScore;
+            _bestBeforeLastEnd = bestScore;
         }
 
         /// <summary>Fin d'une série, avec son score à enregistrer (zéro compris).</summary>
@@ -57,11 +65,20 @@ namespace Game.Core.Player
         /// <summary>Robots détruits par ce joueur depuis le début de la série.</summary>
         public int Kills { get; private set; }
 
-        /// <summary>Score de la série en cours.</summary>
+        /// <summary>Score de la série en cours, tel qu'il est affiché : points enregistrés ou non.</summary>
         public long Score { get; private set; }
 
-        /// <summary>Plus haut score atteint en une seule série, série en cours comprise.</summary>
-        public long BestScore { get; private set; }
+        /// <summary>Part de <see cref="Score"/> marquée dans des rencontres créditées par le serveur.</summary>
+        public long RecordedScore { get; private set; }
+
+        /// <summary>Plus haut score ENREGISTRÉ atteint en une seule série, série en cours comprise.</summary>
+        public long BestScore => Math.Max(_bestSettled, RecordedScore);
+
+        /// <summary>Numéro de la série en cours : il augmente de un à chaque <see cref="End"/>.</summary>
+        public int Generation { get; private set; }
+
+        /// <summary>Part enregistrée du score de la dernière série terminée.</summary>
+        public long LastEndedRecordedScore { get; private set; }
 
         /// <summary>Multiplicateur appliqué au prochain robot détruit.</summary>
         public float Multiplier => MultiplierScaled / (float)Scale;
@@ -69,12 +86,14 @@ namespace Game.Core.Player
         private long MultiplierScaled => Math.Min(_maxScaled, Scale + (_bonusScaled * Kills));
 
         /// <summary>Ce joueur détruit un robot : ses points, multipliés par la série, puis la série avance.</summary>
+        /// <param name="type">Type du robot détruit.</param>
+        /// <param name="recorded">Faux pour une rencontre que le serveur ne créditera pas (hors connexion).</param>
         /// <returns>Points marqués.</returns>
-        public int RegisterKill(RobotType type)
+        public int RegisterKill(RobotType type, bool recorded = true)
         {
             int points = RoundedProduct(_robots[type].Points, MultiplierScaled);
             Kills++;
-            Add(points);
+            Add(points, recorded);
             return points;
         }
 
@@ -91,22 +110,55 @@ namespace Game.Core.Player
         }
 
         /// <summary>Un coéquipier détruit un robot : ce joueur reçoit le bonus d'assistance.</summary>
+        /// <param name="killPoints">Points rendus par <see cref="RegisterKill"/> chez le tireur.</param>
+        /// <param name="recorded">Faux pour une rencontre que le serveur ne créditera pas.</param>
         /// <returns>Points marqués.</returns>
-        public int RegisterAssist(int killPoints)
+        public int RegisterAssist(int killPoints, bool recorded = true)
         {
             int points = AssistPoints(killPoints);
-            Add(points);
+            Add(points, recorded);
             return points;
         }
 
-        /// <summary>Mort du joueur : rend le score de la série pour enregistrement et remet la série à zéro.</summary>
+        /// <summary>Mort du joueur : rend le score affiché de la série et remet la série à zéro. La part
+        /// à enregistrer est dans <see cref="LastEndedRecordedScore"/>.</summary>
         public long End()
         {
             long score = Score;
+            LastEndedRecordedScore = RecordedScore;
+            _bestBeforeLastEnd = _bestSettled;
+            _bestSettled = Math.Max(_bestSettled, RecordedScore);
             Score = 0;
+            RecordedScore = 0;
             Kills = 0;
+            Generation++;
             Ended?.Invoke(score);
             return score;
+        }
+
+        /// <summary>
+        /// Le serveur a refusé une rencontre, ou n'a pas pu la recevoir : ses points ne sont pas
+        /// enregistrés. Le score affiché ne change pas.
+        /// </summary>
+        /// <param name="generation"><see cref="Generation"/> de la série où ces points ont été marqués :
+        /// la série en cours ou celle qui vient de finir. Une série plus ancienne n'est pas corrigée.</param>
+        /// <param name="points">Points marqués comme enregistrés pendant cette rencontre.</param>
+        public void Unrecord(int generation, long points)
+        {
+            if (points < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(points), points, "Points négatifs.");
+            }
+
+            if (generation == Generation)
+            {
+                RecordedScore = Math.Max(0, RecordedScore - points);
+            }
+            else if (generation == Generation - 1)
+            {
+                LastEndedRecordedScore = Math.Max(0, LastEndedRecordedScore - points);
+                _bestSettled = Math.Max(_bestBeforeLastEnd, LastEndedRecordedScore);
+            }
         }
 
         private static long ToScaled(float rate) => (long)Math.Round(rate * (double)Scale, MidpointRounding.AwayFromZero);
@@ -115,10 +167,10 @@ namespace Game.Core.Player
         private static int RoundedProduct(int points, long rateScaled) =>
             (int)Math.Min(int.MaxValue, ((points * rateScaled) + (Scale / 2)) / Scale);
 
-        private void Add(int points)
+        private void Add(int points, bool recorded)
         {
             Score += points;
-            BestScore = Math.Max(BestScore, Score);
+            RecordedScore += recorded ? points : 0;
         }
     }
 }
