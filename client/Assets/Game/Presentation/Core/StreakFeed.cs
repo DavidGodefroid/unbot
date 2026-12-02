@@ -36,13 +36,11 @@ namespace Game.Presentation
     /// l'autre, et suivi de la série pour l'écran de fin de série (annexe C, « À terre, Récupération » :
     /// score de la série, meilleurs kills, record). Tableaux alloués une fois : une image n'alloue rien.
     /// <para>
-    /// Record : la prédiction du client ne suffit pas. À la mort, un record prédit est
-    /// <see cref="StreakRecord.Pending"/> ; il devient <see cref="StreakRecord.Confirmed"/> quand
-    /// toutes les réponses attendues à la mort, dont celle au résumé qui la porte, sont des
-    /// acceptations et que la part enregistrée de la série bat toujours l'ancien record ; un refus le
-    /// retire, une réponse absente (hors ligne) le laisse « à confirmer ». <c>RewardReceived</c> ne dit
-    /// pas à quel résumé il répond (issue #328) : chaque groupe crédité terminé envoie un résumé qui
-    /// reçoit exactement une réponse, d'où le compte des réponses attendues.
+    /// Record : celui que juge le cœur (<c>GameSimulation.LastStreakRecord</c>, issue #328), relu à
+    /// chaque image. <see cref="StreakRecord.Confirmed"/> : la part de la série acceptée par le serveur
+    /// bat le meilleur score confirmé d'avant elle ; <see cref="StreakRecord.Pending"/> : seule sa
+    /// prédiction le bat, et une réponse du serveur est encore attendue ou perdue ; sinon
+    /// <see cref="StreakRecord.None"/>. Une réponse arrivée après la mort peut le faire changer.
     /// </para>
     /// </summary>
     public sealed class StreakFeed
@@ -62,15 +60,11 @@ namespace Game.Presentation
         private readonly string[] _queuedWeapons = new string[QueuedToasts];
         private int _queueHead, _queueCount;
         private float _toastLeft;
-        private long _bestBeforeStreak, _recordToBeat;
-        private bool _groupCredited, _deathSummarySent, _recordUnanswered;
-        private int _summariesInFlight, _answersAwaited;
 
         public StreakFeed(PresentationSettings settings, GameSimulation simulation)
         {
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _sim = simulation ?? throw new ArgumentNullException(nameof(simulation));
-            _bestBeforeStreak = simulation.BestStreakScore;
         }
 
         /// <summary>Message bref : clé, avec un nombre (niveau, munitions) et une clé d'arme en
@@ -126,6 +120,20 @@ namespace Game.Presentation
             {
                 OnEvent(events[i]);
             }
+
+            StreakRecord record = RecordOf(_sim.LastStreakRecord);
+            if (record != LastStreakRecord)
+            {
+                LastStreakRecord = record;
+                LastStreakVersion++;
+            }
+        }
+
+        private static StreakRecord RecordOf(StreakRecordState state)
+        {
+            return state == StreakRecordState.Confirmed ? StreakRecord.Confirmed
+                : state == StreakRecordState.Pending ? StreakRecord.Pending
+                : StreakRecord.None;
         }
 
         private void OnEvent(in GameEvent e)
@@ -135,28 +143,9 @@ namespace Game.Presentation
                 case GameEventKind.RobotDestroyed:
                     Rank(new KillEntry((RobotType)e.Detail, e.Amount, e.Flag));
                     break;
-                case GameEventKind.GroupStarted:
-                    _groupCredited = e.Flag;
-                    break;
-                case GameEventKind.GroupEnded:
-                    // Groupe crédité terminé : un résumé envoyé, donc une réponse à venir.
-                    _summariesInFlight += _groupCredited ? 1 : 0;
-                    _deathSummarySent |= _groupCredited && !e.Flag;
-                    _groupCredited = false;
-                    break;
-                case GameEventKind.RewardReceived:
-                    OnReward(e.Flag, (BackendErrorCode)e.Detail);
-                    break;
                 case GameEventKind.PlayerDied:
                     Array.Copy(_kills, _lastKills, TopKills);
                     Array.Clear(_kills, 0, TopKills);
-                    // Record prédit : la part enregistrée de la série dépasse le meilleur score d'avant elle.
-                    _recordToBeat = _bestBeforeStreak;
-                    LastStreakRecord = _sim.LastStreakRecordedScore > _recordToBeat ? StreakRecord.Pending : StreakRecord.None;
-                    // Sans résumé portant la mort (mort entre deux groupes), aucune réponse ne la valide.
-                    _answersAwaited = _deathSummarySent ? _summariesInFlight : 0;
-                    (_deathSummarySent, _recordUnanswered) = (false, false);
-                    _bestBeforeStreak = Math.Max(_bestBeforeStreak, _sim.BestStreakScore);
                     LastStreakVersion++;
                     break;
                 case GameEventKind.LevelUp:
@@ -170,31 +159,6 @@ namespace Game.Presentation
                     Toast(type == PickupType.Medkit ? TextKey.ToastMedkit : type == PickupType.AmmoCrate ? TextKey.ToastAmmo : TextKey.ToastWeaponLoaned,
                         e.Amount, type == PickupType.WeaponCrate ? HudModel.WeaponKeyOf(e.Weapon) : null);
                     break;
-            }
-        }
-
-        private void OnReward(bool accepted, BackendErrorCode error)
-        {
-            _summariesInFlight = Math.Max(0, _summariesInFlight - 1);
-            if (LastStreakRecord != StreakRecord.Pending || _answersAwaited <= 0)
-            {
-                return;
-            }
-
-            if (!accepted && error != BackendErrorCode.Offline)
-            {
-                // Un résumé refusé, peut-être celui de la mort : le record n'est pas validé.
-                (LastStreakRecord, _answersAwaited) = (StreakRecord.None, 0);
-                LastStreakVersion++;
-                return;
-            }
-
-            _recordUnanswered |= !accepted;
-            if (--_answersAwaited == 0 && !_recordUnanswered)
-            {
-                // Toutes les réponses sont des acceptations ; le serveur a pu corriger le score.
-                LastStreakRecord = _sim.LastStreakRecordedScore > _recordToBeat ? StreakRecord.Confirmed : StreakRecord.None;
-                LastStreakVersion++;
             }
         }
 
