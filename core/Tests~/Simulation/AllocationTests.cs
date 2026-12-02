@@ -19,6 +19,13 @@ namespace Game.Core.Tests.GameLoop
     /// du joueur) et chaque arrivée de groupe 0,2 à 0,6 Mo (un énumérateur par lecture de
     /// <c>RobotsConfig[type]</c>, lu des milliers de fois par placement).
     /// </summary>
+    /// <remarks>
+    /// Mesure : <c>GC.GetAllocatedBytesForCurrentThread</c>. Quand un ramasse-miettes passe (les autres
+    /// classes de tests tournent en parallèle), le reste du tampon d'allocation du fil, jusqu'à 8 ko,
+    /// est compté comme alloué. Ce bruit ne tombe jamais deux fois au même endroit : chaque mesure est
+    /// donc faite plusieurs fois et le minimum retenu, et les parties, déterministes, sont jouées deux
+    /// fois et comparées pas à pas.
+    /// </remarks>
     public class AllocationTests
     {
         /// <summary>« Quelques ko » : plafond par pas en régime établi. Le pire mesuré est de 3,9 ko, à
@@ -32,28 +39,30 @@ namespace Game.Core.Tests.GameLoop
             _output = output;
         }
 
-        private static long Allocated(Action action)
+        private static long AllocatedOnce(Action action)
         {
             long before = GC.GetAllocatedBytesForCurrentThread();
             action();
             return GC.GetAllocatedBytesForCurrentThread() - before;
         }
 
-        [Theory]
-        [InlineData(FakeBackendMode.Online)]
-        [InlineData(FakeBackendMode.Offline)]
-        public void Five_minutes_in_the_street_after_the_first_group_never_allocate_more_than_a_few_kilobytes_in_a_step(FakeBackendMode mode)
+        /// <summary>Plus petite de trois mesures de la même action, qui doit pouvoir être répétée.</summary>
+        private static long Allocated(Action action)
+        {
+            return Math.Min(AllocatedOnce(action), Math.Min(AllocatedOnce(action), AllocatedOnce(action)));
+        }
+
+        /// <summary>Octets alloués par chaque pas mesuré d'une partie dans la rue : à partir de l'arrivée
+        /// du deuxième groupe, pendant 5 minutes.</summary>
+        private static List<long> StreetGame(FakeBackendMode mode, out int groups, out int deaths)
         {
             // Rue en ligne, graine 163 : la partie où la relecture a mesuré 1,8 Mo aux pas 137, 1965 et 5571.
             var world = new SimWorld(FakeWorldGeometry.Street(), 163, mode, start: new Vector3(0.1f, 1.6f, -8.1f));
             GameSimulation sim = world.Sim;
-            int groups = 0;
-            int measured = 0;
-            int deaths = 0;
-            long worst = 0;
-            long total = 0;
-            uint worstStep = 0;
-            while (measured < SimWorld.Steps(300))
+            var bytes = new List<long>(SimWorld.Steps(300));
+            groups = 0;
+            deaths = 0;
+            while (bytes.Count < SimWorld.Steps(300))
             {
                 PlayerInput input = world.Player.Next();
                 world.Backend.AdvanceStep();
@@ -67,30 +76,61 @@ namespace Game.Core.Tests.GameLoop
                 }
 
                 sim.ClearEvents();
-
-                // Régime établi : à partir de l'arrivée du deuxième groupe, ce pas compris.
                 if (groups >= 2)
                 {
-                    measured++;
-                    total += allocated;
-                    if (allocated > worst)
-                    {
-                        worst = allocated;
-                        worstStep = sim.StepCount;
-                    }
+                    bytes.Add(allocated);
+                }
+            }
+
+            return bytes;
+        }
+
+        [Theory]
+        [InlineData(FakeBackendMode.Online)]
+        [InlineData(FakeBackendMode.Offline)]
+        public void Five_minutes_in_the_street_after_the_first_group_never_allocate_more_than_a_few_kilobytes_in_a_step(FakeBackendMode mode)
+        {
+            List<long> first = StreetGame(mode, out int groups, out int deaths);
+            List<long> second = StreetGame(mode, out _, out _);
+            long worst = 0;
+            long total = 0;
+            int worstStep = 0;
+            for (int i = 0; i < first.Count; i++)
+            {
+                long allocated = Math.Min(first[i], second[i]);
+                total += allocated;
+                if (allocated > worst)
+                {
+                    worst = allocated;
+                    worstStep = i;
                 }
             }
 
             _output.WriteLine(
-                $"{mode} : {groups} groupes, {deaths} morts, pire pas {worst} octets (pas {worstStep}), moyenne {total / (double)measured:F1} octets par pas");
+                $"{mode} : {groups} groupes, {deaths} morts, pire pas {worst} octets (pas mesuré {worstStep}), moyenne {total / (double)first.Count:F1} octets par pas");
             Assert.True(groups >= 4, $"{groups} groupes seulement");
-            Assert.True(worst <= MaxBytesPerStep, $"{worst} octets alloués au pas {worstStep}");
+            Assert.True(worst <= MaxBytesPerStep, $"{worst} octets alloués au pas mesuré {worstStep}");
         }
 
         [Fact]
         public void A_player_death_empties_the_robot_system_and_the_next_group_reuses_its_buffers()
         {
-            // Douze robots contre un joueur qui ne se défend pas : il meurt, récupère 60 s, rescanne.
+            List<long> first = SecondLife();
+            List<long> second = SecondLife();
+            long worst = 0;
+            for (int i = 0; i < first.Count; i++)
+            {
+                worst = Math.Max(worst, Math.Min(first[i], second[i]));
+            }
+
+            Assert.Equal(first.Count, second.Count);
+            Assert.True(worst <= MaxBytesPerStep, $"{worst} octets alloués en un pas après la première mort");
+        }
+
+        /// <summary>Six robots contre un joueur qui ne se défend pas : il meurt, récupère 60 s, rescanne,
+        /// reçoit un nouveau groupe et meurt encore. Rend les octets alloués par chaque pas de cette deuxième vie.</summary>
+        private static List<long> SecondLife()
+        {
             var world = new SimWorld(FakeWorldGeometry.Street(), start: new Vector3(0.1f, 1.6f, -8.1f));
             for (int group = 0; group < 3; group++)
             {
@@ -102,20 +142,19 @@ namespace Game.Core.Tests.GameLoop
 
             Assert.True(world.StepUntil(() => world.Count(GameEventKind.PlayerDied) == 1, 120));
             Assert.Empty(world.Sim.Robots);
-
-            long worst = 0;
+            var bytes = new List<long>();
             while (world.Count(GameEventKind.PlayerDied) < 2 && world.Sim.StepCount < SimWorld.Steps(400))
             {
                 world.Backend.AdvanceStep();
-                worst = Math.Max(worst, Allocated(() => world.Sim.Step(default)));
+                bytes.Add(AllocatedOnce(() => world.Sim.Step(default)));
                 world.Log.AddRange(world.Sim.Events);
                 world.Sim.ClearEvents();
             }
 
-            // Deuxième vie : nouveau scan, nouveau groupe, recherches de chemin, sans rien réallouer de gros.
+            // Deuxième vie : nouveau scan, nouveau groupe, recherches de chemin.
             Assert.Equal(2, world.Count(GameEventKind.PlayerDied));
             Assert.Equal(2, world.Count(GameEventKind.GroupStarted));
-            Assert.True(worst <= MaxBytesPerStep, $"{worst} octets alloués en un pas après la première mort");
+            return bytes;
         }
 
         [Fact]
@@ -129,8 +168,8 @@ namespace Game.Core.Tests.GameLoop
             var to = new Vector3(3.9f, 0f, 11.9f);
 
             // Cinq tableaux de 301 × 301 entiers (rayon de 30 m, cases de 20 cm) et le tas : plus de 1,8 Mo chacun.
-            Assert.True(Allocated(() => grid.Reserve(street)) > 1_800_000);
-            Assert.True(Allocated(() => range.Reserve(street)) > 1_800_000);
+            Assert.True(AllocatedOnce(() => grid.Reserve(street)) > 1_800_000);
+            Assert.True(AllocatedOnce(() => range.Reserve(street)) > 1_800_000);
             Assert.Equal(0, Allocated(() => grid.Reserve(street)));
 
             Assert.Equal(0, Allocated(() => Assert.True(grid.FindPath(street, from, to, path))));
