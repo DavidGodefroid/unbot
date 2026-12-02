@@ -51,6 +51,7 @@ namespace Game.Perf
             }
 
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            BalanceConfig config = BalanceLoader.LoadFromDirectory(Path.Combine(Root(), "balance"));
             var bench = new Bench(scale);
             Scene[] scenes = { Scene.Room(), Scene.Hall(), Scene.Outdoor() };
             bool Wanted(string part) => only == null || part.Contains(only, StringComparison.OrdinalIgnoreCase);
@@ -58,14 +59,25 @@ namespace Game.Perf
             foreach (Scene scene in scenes)
             {
                 Console.Error.WriteLine($"== {scene.Name}");
-                if (Wanted("A"))
+                OccupancyGrid gridA = null;
+                if (Wanted("A") || Wanted("requêtes"))
                 {
-                    GridBench.Depth(bench, scene, "A", 8f, 0.005f, 240);
+                    gridA = GridBench.Depth(bench, scene, "A", 8f, 0.005f, 240);
                 }
 
                 if (Wanted("B"))
                 {
                     GridBench.Depth(bench, scene, "B", 5f, 0.015f, 240);
+                }
+
+                if (Wanted("C"))
+                {
+                    GridBench.Planes(bench, scene, 40);
+                }
+
+                if (gridA != null && Wanted("requêtes"))
+                {
+                    WorldBench.Run(bench, scene, gridA, config, 100);
                 }
             }
 
@@ -99,6 +111,22 @@ namespace Game.Perf
             }
 
             return null;
+        }
+
+        static string Root()
+        {
+            foreach (string start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+            {
+                for (string dir = start; dir != null; dir = Path.GetDirectoryName(dir))
+                {
+                    if (Directory.Exists(Path.Combine(dir, "balance")) && Directory.Exists(Path.Combine(dir, "client")))
+                    {
+                        return dir;
+                    }
+                }
+            }
+
+            throw new DirectoryNotFoundException("balance/ introuvable : lancer depuis le dépôt.");
         }
 
         static string Header(double scale)
