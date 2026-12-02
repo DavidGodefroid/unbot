@@ -97,6 +97,8 @@ L'orchestration tourne en session cloud Claude Code, relancée avec `claude --cl
 
 Constaté le 2026-12-01 en session cloud : `https://dot.net/v1/dotnet-install.sh` redirige vers un hôte refusé par le proxy, donc `cloud-setup.sh` laisse `dotnet` manquant. Contournement : `apt-get install -y dotnet-sdk-10.0` (10.0.115). Correction du script confiée au lot `tools/check.sh`. Docker fonctionne après un `dockerd` lancé à la main.
 
+Méthode de travail, cadre commun des briefs et pièges de l'environnement : `docs/orchestration/`. Le conteneur a redémarré une fois le 2026-12-02 pendant quatre lots ; leur travail en cours a été sauvé depuis les worktrees et les agents relancés.
+
 ## Décisions prises
 
 - ADR 0006, mort hors connexion (`streak_ended`) et règles fixées à la clôture de M1 : `docs/adr/0006-mort-hors-connexion-et-cloture-de-m1.md`.
