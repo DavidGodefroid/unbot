@@ -122,6 +122,18 @@ func TestNakamaAdapter(t *testing.T) {
 	if frames != 2 {
 		t.Errorf("%d ServerFrame, un par joueur attendu", frames)
 	}
+	// Au plus maxSendsPerStep messages par joueur et par pas ; le reste suit, dans l'ordre.
+	d.sent = nil
+	for i := 0; i < 2*maxSendsPerStep+5; i++ {
+		h.s.send(matchpb.OpCode_OP_CODE_COLOC_SAMPLE, &matchpb.ColocSample{ServerTimeMs: uint64(i)}, []string{"host"}, "")
+	}
+	for step, want := range []int{maxSendsPerStep, maxSendsPerStep, 5} {
+		before := len(d.sent)
+		state.(*matchState).flush(d)
+		if got := len(d.sent) - before; got != want {
+			t.Errorf("pas %d : %d messages envoyés, attendu %d", step, got, want)
+		}
+	}
 	// Départ d'une ancienne session : sans effet ; de la session courante : déconnexion.
 	m.MatchLeave(ctx, nil, nil, nil, d, 2, state, []runtime.Presence{presence{"p2", "s2"}})
 	m.MatchLeave(ctx, nil, nil, nil, d, 2, state, []runtime.Presence{presence{"host", "s1"}})

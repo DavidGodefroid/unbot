@@ -122,10 +122,27 @@ func TestRateLimitAndRelays(t *testing.T) {
 	if codes := errorsTo(h, "p2", h.drain()); !slices.Equal(codes, []string{ErrInvalidMessage, ErrInvalidMessage}) {
 		t.Errorf("messages refusés : %v", codes)
 	}
+	// Messages d'état : jamais relayés un par un, hors de la limite de débit ; refus signalés
+	// une fois par seconde (ADR 0008, point 10).
+	h.advance(time.Second)
+	h.drain()
 	for i := 0; i < 200; i++ {
 		h.stand("p2", 1, 0)
+		h.send("p2", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{})
 	}
-	if codes := errorsTo(h, "p2", h.drain()); !slices.Equal(codes, []string{ErrRateLimited}) {
-		t.Errorf("200 messages d'un coup : %v", codes)
+	out := h.drain()
+	if codes := errorsTo(h, "p2", out); !slices.Equal(codes, []string{ErrNotHost}) || len(find(h, matchpb.OpCode_OP_CODE_PLAYER_STATE, "", out, func() *matchpb.PlayerState { return &matchpb.PlayerState{} })) != 0 {
+		t.Errorf("400 messages d'état d'un coup : %v", codes)
+	}
+	// Messages d'événement : msgBurst relayés, puis un seul RATE_LIMITED.
+	h.advance(time.Second)
+	h.drain()
+	for i := 0; i < 200; i++ {
+		h.send("p2", matchpb.OpCode_OP_CODE_COLOC_SAMPLE, &matchpb.ColocSample{})
+	}
+	out = h.drain()
+	relayed := find(h, matchpb.OpCode_OP_CODE_COLOC_SAMPLE, "host", out, func() *matchpb.ColocSample { return &matchpb.ColocSample{} })
+	if codes := errorsTo(h, "p2", out); !slices.Equal(codes, []string{ErrRateLimited}) || len(relayed) != msgBurst {
+		t.Errorf("200 événements d'un coup : %d relayés, %v", len(relayed), codes)
 	}
 }

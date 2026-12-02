@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/heroiclabs/nakama-common/runtime"
-
-	"github.com/davidgodefroid/unbot/server/gen/matchpb"
 )
 
 // matchLabel est le libellé du match dans Nakama : rien de personnel, il est listable.
@@ -30,13 +28,14 @@ type match struct {
 type matchState struct {
 	squad     *Squad
 	presences map[string]runtime.Presence // présence courante de chaque joueur connecté
+	queues    map[string][]Outgoing       // messages pas encore envoyés, par joueur
 }
 
 func (m *match) MatchInit(ctx context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, params map[string]any) (any, int, string) {
 	id, _ := ctx.Value(runtime.RUNTIME_CTX_MATCH_ID).(string)
 	creator, _ := params["creator"].(string)
 	cellID, _ := params["cell"].(string)
-	return &matchState{squad: New(m.deps, id, creator, cellID, m.now()), presences: map[string]runtime.Presence{}}, TickRate, matchLabel
+	return &matchState{squad: New(m.deps, id, creator, cellID, m.now()), presences: map[string]runtime.Presence{}, queues: map[string][]Outgoing{}}, TickRate, matchLabel
 }
 
 func (m *match) MatchJoinAttempt(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, _ runtime.MatchDispatcher, _ int64, state any, presence runtime.Presence, _ map[string]string) (any, bool, string) {
@@ -105,30 +104,45 @@ func (m *match) MatchSignal(_ context.Context, _ runtime.Logger, _ *sql.DB, _ ru
 	return st, st.squad.Signal(data, m.now())
 }
 
-// flush envoie les messages du match à leurs destinataires connectés. Les états à 10 Hz
-// (PlayerState, RobotSnapshot) partent sans garantie de livraison : le suivant les remplace.
+// maxSendsPerStep borne les messages envoyés à un joueur par pas du match : Nakama ferme
+// le socket d'une session dont la file sortante dépasse socket.outgoing_queue_size (64 par
+// défaut). Le surplus attend le pas suivant, dans l'ordre (ADR 0008, point 10).
+const maxSendsPerStep = 32
+
+// flush met les messages du match dans la file de chaque destinataire connecté, puis envoie
+// au plus maxSendsPerStep messages de chaque file. Tout part en mode fiable : les
+// ServerFrame portent des différences (ADR 0008, point 9).
 func (st *matchState) flush(dispatcher runtime.MatchDispatcher) {
 	for _, out := range st.squad.Drain() {
-		var to []runtime.Presence
-		if out.To != nil {
-			for _, id := range out.To {
-				if p := st.presences[id]; p != nil {
-					to = append(to, p)
-				}
-			}
-		} else {
+		to := out.To
+		if to == nil {
 			for _, id := range sortedKeys(st.presences) {
 				if id != out.Except {
-					to = append(to, st.presences[id])
+					to = append(to, id)
 				}
 			}
 		}
-		if len(to) == 0 {
-			continue
+		for _, id := range to {
+			if st.presences[id] != nil {
+				st.queues[id] = append(st.queues[id], out)
+			}
 		}
-		reliable := out.Op != matchpb.OpCode_OP_CODE_PLAYER_STATE && out.Op != matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT
-		if err := dispatcher.BroadcastMessage(int64(out.Op), out.Data, to, nil, reliable); err != nil {
-			st.squad.deps.Warn("match %s : envoi du code %d : %v", st.squad.id, out.Op, err)
+	}
+	for _, id := range sortedKeys(st.queues) {
+		p, queue := st.presences[id], st.queues[id]
+		n := min(len(queue), maxSendsPerStep)
+		for _, out := range queue[:n] {
+			if p == nil {
+				break
+			}
+			if err := dispatcher.BroadcastMessage(int64(out.Op), out.Data, []runtime.Presence{p}, nil, true); err != nil {
+				st.squad.deps.Warn("match %s : envoi du code %d : %v", st.squad.id, out.Op, err)
+			}
+		}
+		if p == nil || n == len(queue) {
+			delete(st.queues, id)
+		} else {
+			st.queues[id] = queue[n:]
 		}
 	}
 }

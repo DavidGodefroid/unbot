@@ -270,3 +270,34 @@ func TestSquadSilentHostIsReplacedEndToEnd(t *testing.T) {
 	players[1].send(t, matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 30})
 	await(t, "composition par le nouvel hôte", func() bool { return lastWave(t, players[3], matchpb.MatchPhase_ENCOUNTER) != nil })
 }
+
+// B3 : une rafale de 400 messages d'un client ne ferme le socket d'aucun autre (ADR 0008,
+// point 10).
+func TestSquadBurstClosesNoOtherSocketEndToEnd(t *testing.T) {
+	t.Parallel()
+	matchID, players := openSquad(t, "burst")
+	sender := players[2]
+	for i := 0; i < 400; i++ {
+		switch {
+		case i < 200:
+			sender.send(t, matchID, matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Tick: uint32(i), Position: sender.pos})
+		case i < 300:
+			sender.send(t, matchID, matchpb.OpCode_OP_CODE_COLOC_SAMPLE, &matchpb.ColocSample{Still: true})
+		case i < 350:
+			sender.send(t, matchID, matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT, &matchpb.RobotSnapshot{Tick: uint32(i)})
+		default:
+			sender.send(t, matchID, matchpb.OpCode_OP_CODE_PICKUP_CLAIM, &matchpb.PickupClaim{PickupId: 99})
+		}
+	}
+	time.Sleep(3 * time.Second)
+	for i, p := range players {
+		if i != 2 && p.rt.Closed() {
+			t.Errorf("socket du joueur %d fermé par la rafale du joueur 2", i)
+		}
+	}
+	before := len(received(t, players[3], matchpb.OpCode_OP_CODE_COLOC_SAMPLE, func() *matchpb.ColocSample { return &matchpb.ColocSample{} }))
+	players[0].send(t, matchID, matchpb.OpCode_OP_CODE_COLOC_SAMPLE, &matchpb.ColocSample{})
+	await(t, "relais après la rafale", func() bool {
+		return len(received(t, players[3], matchpb.OpCode_OP_CODE_COLOC_SAMPLE, func() *matchpb.ColocSample { return &matchpb.ColocSample{} })) > before
+	})
+}

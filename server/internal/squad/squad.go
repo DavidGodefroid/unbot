@@ -27,11 +27,12 @@ const (
 	expiredTokenMemory = time.Hour // durée pendant laquelle un jeton échu est reconnu
 )
 
-// Limite de débit par joueur, tous messages confondus : l'hôte envoie PlayerState et
-// RobotSnapshot à 10 Hz, plus ses tirs, ceux de ses robots et la colocalisation.
+// Limite de débit des messages d'événement d'un joueur (ADR 0008, point 10) : l'hôte tire
+// au fusil d'assaut (9 tirs/s) et fait tirer ses robots ; une rafale relayée tient dans la
+// moitié de la file sortante d'un coéquipier (maxSendsPerStep).
 const (
-	msgRatePerS = 60.0
-	msgBurst    = 120.0
+	msgRatePerS = 30.0
+	msgBurst    = 30.0
 )
 
 // Deps porte ce dont le match a besoin hors de lui-même.
@@ -78,6 +79,7 @@ type member struct {
 	tokens        float64
 	refilled      time.Time
 	warned        time.Time // dernier MatchError RATE_LIMITED envoyé
+	stateWarned   time.Time // dernier MatchError d'un message d'état
 	lastScore     time.Time // dernier ScoreUpdate de régénération
 	shownHealth   int32
 	// ServerFrame (ADR 0008, point 9) : siège stable, dernier PlayerState reçu et changé

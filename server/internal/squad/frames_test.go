@@ -50,6 +50,9 @@ func TestServerFrameCadenceAndDeltas(t *testing.T) {
 	// Reconnexion : trame complète au premier pas de 10 Hz, pour ce seul joueur.
 	h.s.Disconnect("p3", h.now)
 	h.s.Connect("p3", h.now)
+	if !h.s.members["p3"].needFull || h.s.members["p2"].needFull {
+		t.Error("trame complète demandée pour le seul joueur reconnecté")
+	}
 	h.drain()
 	h.advance(100 * time.Millisecond)
 	if f := frames(h, "p3", h.drain()); len(f) != 1 || !f[0].Robots.GetFull() || len(f[0].Players) != 2 {
@@ -89,5 +92,23 @@ func TestLegacySnapshotAndMigration(t *testing.T) {
 	h.advance(100 * time.Millisecond)
 	if f := frames(h, "p2", h.drain()); len(f) != 1 || !f[0].Robots.GetFull() {
 		t.Errorf("trame complète après la migration : %v", f)
+	}
+	h.send("p3", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{})
+	if codes := errorsTo(h, "p3", h.drain()); len(codes) != 1 || codes[0] != ErrNotHost {
+		t.Errorf("robots compacts d'un autre que l'hôte : %v", codes)
+	}
+}
+
+// Sièges : stables, le plus petit libre à l'entrée.
+func TestSeats(t *testing.T) {
+	h := combat(t)
+	if h.s.seatOf("host") != 1 || h.s.seatOf("p2") != 2 || h.s.seatOf("p3") != 3 || h.s.userAt(2) != "p2" || h.s.userAt(0) != "" {
+		t.Fatalf("sièges : %d %d %d", h.s.seatOf("host"), h.s.seatOf("p2"), h.s.seatOf("p3"))
+	}
+	h.s.Disconnect("p2", h.now)
+	h.advance(31 * time.Second)
+	h.join("p4")
+	if h.s.seatOf("p4") != 2 || h.s.seatOf("p3") != 3 {
+		t.Errorf("siège libéré repris : p4 au siège %d", h.s.seatOf("p4"))
 	}
 }

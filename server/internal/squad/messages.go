@@ -8,62 +8,71 @@ import (
 	"github.com/davidgodefroid/unbot/server/gen/matchpb"
 )
 
+// decoders donne le message de chaque code d'opération accepté d'un client.
+var decoders = map[matchpb.OpCode]func() proto.Message{
+	matchpb.OpCode_OP_CODE_PLAYER_STATE:           func() proto.Message { return &matchpb.PlayerState{} },
+	matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT:         func() proto.Message { return &matchpb.RobotSnapshot{} },
+	matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT: func() proto.Message { return &matchpb.CompactRobotSnapshot{} },
+	matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT:      func() proto.Message { return &matchpb.RobotFireIntent{} },
+	matchpb.OpCode_OP_CODE_DAMAGE_REPORT:          func() proto.Message { return &matchpb.DamageReport{} },
+	matchpb.OpCode_OP_CODE_SHOT_CLAIM:             func() proto.Message { return &matchpb.ShotClaim{} },
+	matchpb.OpCode_OP_CODE_PLACEMENT_REPORT:       func() proto.Message { return &matchpb.PlacementReport{} },
+	matchpb.OpCode_OP_CODE_PICKUP_CLAIM:           func() proto.Message { return &matchpb.PickupClaim{} },
+	matchpb.OpCode_OP_CODE_COLOC_SAMPLE:           func() proto.Message { return &matchpb.ColocSample{} },
+}
+
+// isState dit si op est un message d'état (1, 2, 18) : jamais relayé tel quel, seul le
+// dernier compte (ADR 0008, points 9 et 10).
+func isState(op matchpb.OpCode) bool {
+	return op == matchpb.OpCode_OP_CODE_PLAYER_STATE || op == matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT ||
+		op == matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT
+}
+
 // Handle traite un message reçu de userID. Un message refusé vaut à son émetteur un
-// MatchError ; au-delà de la limite de débit, les messages sont ignorés et l'émetteur en
-// est averti au plus une fois par seconde.
+// MatchError. Les messages d'événement passent par la limite de débit de l'émetteur : au-
+// delà, ils sont ignorés et l'émetteur en est averti au plus une fois par seconde. Les
+// messages d'état n'y passent pas ; leurs refus sont signalés au plus une fois par seconde.
 func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 	m := s.members[userID]
 	if m == nil || !m.connected || m.life == nil {
 		return
 	}
-	if !m.allow(now) {
-		if now.Sub(m.warned) >= time.Second {
-			m.warned = now
-			s.fail(userID, ErrRateLimited, "trop de messages")
-		}
+	code := matchpb.OpCode_OP_CODE_UNSPECIFIED
+	if op > 0 && op <= int64(matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT) {
+		code = matchpb.OpCode(op)
+	}
+	if !isState(code) && !m.allow(now) {
+		s.failOnce(m, &m.warned, ErrRateLimited, "trop de messages", now)
 		return
 	}
-	var msg proto.Message
-	if op < 0 || op > int64(matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT) {
-		op = 0
-	}
-	switch matchpb.OpCode(op) {
-	case matchpb.OpCode_OP_CODE_PLAYER_STATE:
-		msg = &matchpb.PlayerState{}
-	case matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT:
-		msg = &matchpb.RobotSnapshot{}
-	case matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT:
-		msg = &matchpb.CompactRobotSnapshot{}
-	case matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT:
-		msg = &matchpb.RobotFireIntent{}
-	case matchpb.OpCode_OP_CODE_DAMAGE_REPORT:
-		msg = &matchpb.DamageReport{}
-	case matchpb.OpCode_OP_CODE_SHOT_CLAIM:
-		msg = &matchpb.ShotClaim{}
-	case matchpb.OpCode_OP_CODE_PLACEMENT_REPORT:
-		msg = &matchpb.PlacementReport{}
-	case matchpb.OpCode_OP_CODE_PICKUP_CLAIM:
-		msg = &matchpb.PickupClaim{}
-	case matchpb.OpCode_OP_CODE_COLOC_SAMPLE:
-		msg = &matchpb.ColocSample{}
-	default:
+	decoder := decoders[code]
+	if decoder == nil {
 		s.fail(userID, ErrInvalidMessage, "code d'opération non accepté du client")
 		return
 	}
+	msg := decoder()
 	if err := proto.Unmarshal(data, msg); err != nil {
-		s.fail(userID, ErrInvalidMessage, "message illisible")
+		if isState(code) {
+			s.failOnce(m, &m.stateWarned, ErrInvalidMessage, "message illisible", now)
+		} else {
+			s.fail(userID, ErrInvalidMessage, "message illisible")
+		}
 		return
 	}
 	switch msg := msg.(type) {
 	case *matchpb.PlayerState:
 		s.playerState(m, msg)
-	case *matchpb.RobotSnapshot, *matchpb.CompactRobotSnapshot:
+	case *matchpb.RobotSnapshot:
 		if userID != s.host {
-			s.fail(userID, ErrNotHost, "seul l'hôte déplace les robots")
-		} else if legacy, ok := msg.(*matchpb.RobotSnapshot); ok {
-			s.robotSnapshot(legacy, now)
+			s.failOnce(m, &m.stateWarned, ErrNotHost, "seul l'hôte déplace les robots", now)
 		} else {
-			s.compactSnapshot(msg.(*matchpb.CompactRobotSnapshot), now)
+			s.robotSnapshot(msg, now)
+		}
+	case *matchpb.CompactRobotSnapshot:
+		if userID != s.host {
+			s.failOnce(m, &m.stateWarned, ErrNotHost, "seul l'hôte déplace les robots", now)
+		} else {
+			s.compactSnapshot(msg, now)
 		}
 	case *matchpb.RobotFireIntent:
 		s.robotFire(userID, msg, now)
@@ -81,10 +90,18 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 	}
 }
 
-// playerState garde la pose et l'arme du joueur, et relaie son état aux autres avec le
-// statut tenu par le serveur : un client ne se déclare pas en vie quand il est à terre.
-// Il peut seulement se mettre en pause. Le dernier PlayerState part dans les ServerFrame,
-// avec le siège du joueur (ADR 0008, point 9).
+// failOnce envoie un MatchError à m au plus une fois par seconde (last : date du précédent).
+func (s *Squad) failOnce(m *member, last *time.Time, code, detail string, now time.Time) {
+	if now.Sub(*last) >= time.Second {
+		*last = now
+		s.fail(m.userID, code, detail)
+	}
+}
+
+// playerState garde la pose, l'arme et la couverture déclarées, et le dernier PlayerState,
+// envoyé aux autres dans les ServerFrame avec le siège du joueur et le statut tenu par le
+// serveur : un client ne se déclare pas en vie quand il est à terre. Il peut seulement se
+// mettre en pause.
 func (s *Squad) playerState(m *member, state *matchpb.PlayerState) {
 	if finite(state.GetPosition()) {
 		m.pos = state.GetPosition()
