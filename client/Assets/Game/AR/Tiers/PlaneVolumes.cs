@@ -19,13 +19,14 @@ namespace Game.AR.Tiers
     /// <para>Coût (spec, section 4 : 4 ms par image) : le nombre de plans par voxel est rangé par
     /// bloc de la grille, et le bloc courant reste en cache, côté propriétaires comme côté grille
     /// (<see cref="BlockLookups"/>) ; <see cref="OperationBudget"/> étale un gros calcul sur
-    /// plusieurs mises à jour.</para>
+    /// plusieurs mises à jour, retrait des anciens volumes compris.</para>
     /// Sans Unity ; un seul thread à la fois, celui de la grille.
     /// </summary>
     public sealed class PlaneVolumes
     {
-        /// <summary>Au-delà de ce nombre de mises à jour incomplètes de suite, la suivante va au
-        /// bout sans budget : les volumes remplacés ne s'accumulent pas.</summary>
+        /// <summary>Au-delà de ce nombre de mises à jour incomplètes de suite, la suivante (la
+        /// 9ᵉ) va au bout sans budget : les volumes remplacés ne s'accumulent pas. Son coût n'est
+        /// pas borné par le budget (docs/device-tests/M3.md, « mise à jour forcée »).</summary>
         public const int MaxIncompleteUpdates = 8;
 
         readonly PlaneVoxelizer _voxelizer;
@@ -39,6 +40,8 @@ namespace Game.AR.Tiers
         int _voxelCount;
         int _cursor;
         int _incomplete;
+        long _removedOperations;
+        bool _rebuilding;
 
         /// <param name="voxelizer">Règles de voxélisation.</param>
         /// <param name="settings">Réglages de la grille alimentée ; <c>null</c> pour l'annexe E.</param>
@@ -48,22 +51,33 @@ namespace Game.AR.Tiers
             _layout = new VoxelLayout((settings ?? new OccupancySettings()).ValidatedCopy());
         }
 
-        /// <summary>Budget d'une mise à jour, en opérations du voxéliseur (<see cref="Visited"/>) ;
-        /// 0 (défaut) : aucun. Une fois le budget atteint, les plans nouveaux ou changés qui restent
-        /// attendent la mise à jour suivante, qui commence par eux : le calcul est étalé sur
-        /// plusieurs images. Tant qu'une mise à jour est incomplète, aucun volume n'est retiré : un
-        /// mur remplacé reste dans la grille jusqu'à ce que tous les plans aient leur volume.</summary>
+        /// <summary>Budget d'une mise à jour, en opérations (<see cref="Visited"/>) ; 0 (défaut) :
+        /// aucun. Une fois le budget atteint, les plans nouveaux ou changés qui restent attendent la
+        /// mise à jour suivante, qui commence par eux : le calcul est étalé sur plusieurs images.
+        /// Tant qu'une mise à jour est incomplète, aucun volume n'est retiré : un mur remplacé reste
+        /// dans la grille jusqu'à ce que tous les plans aient leur volume. Le retrait des anciens
+        /// volumes compte aussi : s'il ne tient pas dans ce qui reste du budget après les plans
+        /// calculés, il attend la mise à jour suivante, dont il est alors la première opération.
+        /// Ni un plan ni le retrait ne sont coupés : une mise à jour dépasse le budget d'au plus
+        /// une de ces deux unités, sauf la mise à jour forcée (<see cref="MaxIncompleteUpdates"/>).</summary>
         public long OperationBudget { get; set; }
 
         /// <summary>Faux si la dernière mise à jour a laissé des plans à calculer : il faut en
         /// relancer une, même sans changement des plans.</summary>
         public bool Complete { get; private set; } = true;
 
+        /// <summary>Faux tant que la grille, repartie de zéro (<see cref="Clear"/>), n'a pas
+        /// reçu tous les volumes : à ne pas publier, sans quoi l'instantané perdrait les volumes
+        /// pas encore recalculés. Vrai sinon, même pendant une mise à jour étalée, qui ne retire
+        /// rien avant d'être complète.</summary>
+        public bool ReadyToPublish => Complete || !_rebuilding;
+
         /// <summary>Plans voxélisés par la dernière mise à jour.</summary>
         public int Recomputed { get; private set; }
 
-        /// <summary>Colonnes et voxels examinés par la dernière mise à jour.</summary>
-        public long Visited => _voxelizer.Visited;
+        /// <summary>Opérations de la dernière mise à jour : colonnes et voxels examinés par le
+        /// voxéliseur, plus un par voxel d'ancien volume retiré.</summary>
+        public long Visited => _voxelizer.Visited + _removedOperations;
 
         /// <summary>Recherches dans la table des propriétaires pendant la dernière mise à jour :
         /// une par changement de bloc de la grille, pas une par voxel.</summary>
@@ -99,6 +113,7 @@ namespace Game.AR.Tiers
             _cursor = 0;
             _incomplete = 0;
             Complete = true;
+            _rebuilding = true;
         }
 
         /// <summary>Met la grille à jour d'après la liste complète des plans connus.</summary>
@@ -117,6 +132,7 @@ namespace Game.AR.Tiers
 
             Recomputed = 0;
             BlockLookups = 0;
+            _removedOperations = 0;
             _voxelizer.ResetVisited();
             for (int n = 0; n < _entries.Count; n++)
             {
@@ -156,14 +172,20 @@ namespace Game.AR.Tiers
                 }
             }
 
-            Complete = next < 0;
-            _cursor = Complete ? 0 : next;
+            // Le retrait des volumes qui ne sont plus dans la liste compte dans le budget : s'il
+            // n'y tient pas après les plans calculés, il ouvre la mise à jour suivante.
+            long removal = next < 0 ? Unseen() : 0;
+            bool deferred = limited && removal > 0 && _voxelizer.Visited > 0 && _voxelizer.Visited + removal > OperationBudget;
+            Complete = next < 0 && !deferred;
+            _cursor = next < 0 ? 0 : next;
             _incomplete = Complete ? 0 : _incomplete + 1;
+            _rebuilding &= !Complete;
             for (int n = _entries.Count - 1; Complete && n >= 0; n--)
             {
                 Entry entry = _entries[n];
                 if (!entry.Seen)
                 {
+                    _removedOperations += entry.Voxels.Count;
                     Disown(entry, grid);
                     _entries[n] = _entries[_entries.Count - 1];
                     _entries.RemoveAt(_entries.Count - 1);
@@ -174,11 +196,23 @@ namespace Game.AR.Tiers
             return known;
         }
 
+        /// <summary>Voxels des volumes qui ne sont plus dans la liste : coût de leur retrait.</summary>
+        long Unseen()
+        {
+            long voxels = 0;
+            for (int n = 0; n < _entries.Count; n++)
+            {
+                voxels += _entries[n].Seen ? 0 : _entries[n].Voxels.Count;
+            }
+
+            return voxels;
+        }
+
         /// <summary>Vrai si le budget est atteint : le plan <paramref name="n"/> attend, et la
         /// mise à jour suivante commencera par le premier plan laissé ainsi.</summary>
         bool OverBudget(bool limited, int n, ref int next)
         {
-            if (!limited || _voxelizer.Visited < OperationBudget)
+            if (!limited || Visited < OperationBudget)
             {
                 return false;
             }

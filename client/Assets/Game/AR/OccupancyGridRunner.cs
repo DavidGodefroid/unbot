@@ -25,8 +25,11 @@ namespace Game.AR
     /// des plans, la grille est mise à jour plan par plan (<see cref="PlaneVolumes"/> : seuls les
     /// plans nouveaux ou changés sont voxélisés, seuls leurs blocs sont publiés) dans la même
     /// tâche, sur des copies des listes faites sur le thread principal. Une tâche ne dépasse pas
-    /// <see cref="PlanesOperationBudget"/> (plus un plan) : la suite part à l'image suivante, et la
-    /// grille garde les volumes remplacés tant que tout n'est pas recalculé.</para>
+    /// <see cref="PlanesOperationBudget"/>, retrait des anciens volumes compris (plus un plan ou
+    /// le retrait, jamais coupés) : la suite part à l'image suivante, et la grille garde les
+    /// volumes remplacés tant que tout n'est pas recalculé. La 9ᵉ tâche incomplète de suite va au
+    /// bout sans budget (<see cref="PlaneVolumes.MaxIncompleteUpdates"/>). Une grille repartie de
+    /// zéro n'est publiée qu'une fois complète (<see cref="PlaneVolumes.ReadyToPublish"/>).</para>
     /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. La spec demande un job Burst ; ce lot utilise un
     /// <see cref="Task"/>, à remplacer si le budget de 4 ms n'est pas tenu sur appareil. Le
     /// délégué est créé une fois ; il reste l'objet <see cref="Task"/> alloué par intégration.</para>
@@ -119,9 +122,15 @@ namespace Game.AR
                 }
                 else
                 {
-                    using (ArMarkers.Publish.Auto())
+                    if (_volumes.ReadyToPublish)
                     {
-                        _grid.Publish();
+                        // Niveau C : une grille repartie de zéro (changement de source, tâche en
+                        // échec) n'est publiée qu'une fois complète ; jusque-là l'instantané garde
+                        // les volumes d'avant, au lieu de les perdre tâche après tâche.
+                        using (ArMarkers.Publish.Auto())
+                        {
+                            _grid.Publish();
+                        }
                     }
 
                     _failures.Succeeded();

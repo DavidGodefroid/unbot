@@ -177,5 +177,138 @@ namespace Game.AR.Tests
             grid.Publish();
             PlaneVolumesTests.AssertSameAsFullRecompute(grid.Snapshot, vertical, horizontal);
         }
+
+        /// <summary>Tous les plans de la pièce remplacés par de nouveaux tableaux (cloisons
+        /// décalées de 30 cm) : leurs anciens volumes sont à retirer.</summary>
+        static void ReplaceAll(List<VerticalPlane> vertical, List<HorizontalPlane> horizontal, float shift)
+        {
+            for (int n = 0; n < vertical.Count; n++)
+            {
+                var boundary = (Vector3[])vertical[n].Boundary.Clone();
+                for (int i = 0; n >= 4 && i < boundary.Length; i++)
+                {
+                    boundary[i].X += shift;
+                }
+
+                vertical[n] = VerticalPlane.FromBoundary(vertical[n].Normal, boundary);
+            }
+
+            for (int n = 0; n < horizontal.Count; n++)
+            {
+                horizontal[n] = HorizontalPlane.FromBoundary(horizontal[n].Height, (Vector2[])horizontal[n].Boundary.Clone());
+            }
+        }
+
+        [Test]
+        public void TheIncompleteCountRestartsAfterACompleteUpdate()
+        {
+            // Deux suites incomplètes séparées par une mise à jour complète : chacune est plus
+            // courte que MaxIncompleteUpdates, leur somme non. La seconde respecte encore le budget.
+            (List<VerticalPlane> vertical, List<HorizontalPlane> horizontal) = Room();
+            long budget = 8_000;
+            long slack = LargestPlane(vertical, horizontal);
+            var grid = new OccupancyGrid();
+            var volumes = new PlaneVolumes(new PlaneVoxelizer()) { OperationBudget = budget };
+            int total = 0;
+            for (int run = 0; run < 2; run++)
+            {
+                int updates = 0;
+                do
+                {
+                    volumes.Update(vertical, horizontal, Camera, grid, out _);
+                    updates++;
+                    if (volumes.Recomputed > 0)
+                    {
+                        // Sinon, retrait seul des anciens volumes : une unité, jamais coupée.
+                        Assert.LessOrEqual(volumes.Visited, budget + slack, $"suite {run}, mise à jour {updates} : dans le budget");
+                    }
+                }
+                while (!volumes.Complete);
+
+                Assert.Greater(updates, 3, $"suite {run} étalée");
+                Assert.LessOrEqual(updates, PlaneVolumes.MaxIncompleteUpdates, $"suite {run} terminée par le budget");
+                total += updates - 1;
+                ReplaceAll(vertical, horizontal, 0.3f);
+            }
+
+            Assert.Greater(total, PlaneVolumes.MaxIncompleteUpdates, "sans remise à zéro, la seconde suite aurait été forcée");
+        }
+
+        [Test]
+        public void RemovingOldVolumesCountsInTheBudget()
+        {
+            (List<VerticalPlane> vertical, List<HorizontalPlane> horizontal) = Room();
+            long budget = 12_000;
+            var grid = new OccupancyGrid();
+            var volumes = new PlaneVolumes(new PlaneVoxelizer());
+            volumes.Update(vertical, horizontal, Camera, grid, out _);
+            int old = volumes.VoxelCount;
+            ReplaceAll(vertical, horizontal, 0.3f);
+            volumes.OperationBudget = budget;
+            bool removedAlone = false;
+            int updates = 0;
+            do
+            {
+                volumes.Update(vertical, horizontal, Camera, grid, out _);
+                updates++;
+                if (volumes.Complete && volumes.Recomputed > 0)
+                {
+                    Assert.LessOrEqual(volumes.Visited, budget, "plans et retrait d'une même mise à jour tiennent dans le budget");
+                }
+
+                if (volumes.Complete && volumes.Recomputed == 0)
+                {
+                    removedAlone = true;
+                    Assert.GreaterOrEqual(volumes.Visited, old, "le retrait compte un par voxel retiré");
+                }
+            }
+            while (!volumes.Complete && updates < 20);
+
+            Assert.IsTrue(volumes.Complete);
+            Assert.IsTrue(removedAlone, "75 000 voxels à retirer ne tiennent pas avec le dernier plan : le retrait ouvre la mise à jour suivante");
+            grid.Publish();
+            PlaneVolumesTests.AssertSameAsFullRecompute(grid.Snapshot, vertical, horizontal);
+        }
+
+        [Test]
+        public void AGridRebuiltFromScratchIsOnlyPublishedOnceComplete()
+        {
+            // Ce que fait OccupancyGridRunner après une tâche en échec : la grille de travail
+            // repart de l'instantané, puis de zéro ; l'instantané ne perd aucun volume en route.
+            (List<VerticalPlane> vertical, List<HorizontalPlane> horizontal) = Room();
+            var grid = new OccupancyGrid();
+            var volumes = new PlaneVolumes(new PlaneVoxelizer());
+            volumes.Update(vertical, horizontal, Camera, grid, out _);
+            Assert.IsTrue(volumes.ReadyToPublish);
+            grid.Publish();
+            HashSet<(int, int, int)> published = Full(grid.Snapshot);
+
+            grid.ResetToSnapshot();
+            grid.ReplaceAll(null);
+            volumes.Clear();
+            volumes.OperationBudget = 12_000;
+            int updates = 0;
+            do
+            {
+                volumes.Update(vertical, horizontal, Camera, grid, out _);
+                updates++;
+                if (volumes.ReadyToPublish)
+                {
+                    grid.Publish();
+                }
+
+                Assert.IsTrue(published.IsSubsetOf(Full(grid.Snapshot)), $"mise à jour {updates} : aucun volume perdu par l'instantané");
+            }
+            while (!volumes.Complete);
+
+            Assert.Greater(updates, 1);
+            PlaneVolumesTests.AssertSameAsFullRecompute(grid.Snapshot, vertical, horizontal);
+
+            // Une mise à jour étalée ordinaire, elle, se publie à chaque image : elle ne retire rien.
+            ReplaceAll(vertical, horizontal, 0.3f);
+            volumes.Update(vertical, horizontal, Camera, grid, out _);
+            Assert.IsFalse(volumes.Complete);
+            Assert.IsTrue(volumes.ReadyToPublish);
+        }
     }
 }
