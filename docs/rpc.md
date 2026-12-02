@@ -19,7 +19,7 @@ Une erreur est renvoyée dans le corps `{ "error": { "code": "...", "message": "
 Précisions (ajoutées après le premier module serveur, sans changer les champs) :
 
 - Une erreur du contrat arrive dans une réponse HTTP 200 dont le corps est l'objet `error` ci-dessus : le client lit le corps, pas le statut.
-- Sans session du tout, Nakama répond lui-même 401 avant d'appeler le module : le client traite ce 401 comme `UNAUTHENTICATED`. Le module n'émet ce code que pour un appel sans joueur, par clé HTTP.
+- Sans session du tout, Nakama répond lui-même 401 avant d'appeler le module : le client traite ce 401 comme `UNAUTHENTICATED`. Le module émet ce code pour un appel sans joueur (par clé HTTP) et pour un compte supprimé dont la session est encore acceptée par Nakama : un tel appel n'écrit jamais rien.
 - Une panne interne (base injoignable, par exemple) n'a pas de code dans ce contrat : le module rend une erreur interne Nakama, sans détail. Le client la traite comme une indisponibilité et passe hors connexion.
 - Les noms de champs sont sensibles à la casse. `api_version` s'écrit `MAJEUR.MINEUR` en entiers décimaux ; une valeur mal formée donne `INVALID_ARGUMENT`.
 - Tant que le joueur n'a pas choisi de pseudonyme, `display_name` vaut le nom d'utilisateur généré par Nakama.
