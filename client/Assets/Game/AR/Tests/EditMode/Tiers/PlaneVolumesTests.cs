@@ -57,6 +57,27 @@ namespace Game.AR.Tests
             return voxels;
         }
 
+        /// <summary>La grille tenue plan par plan est exactement celle d'un calcul complet.</summary>
+        static void AssertSameAsFullRecompute(OccupancySnapshot snapshot, List<VerticalPlane> vertical, List<HorizontalPlane> horizontal)
+        {
+            var points = new List<Vector3>();
+            new PlaneVoxelizer().Voxelize(vertical, horizontal, Camera, points, out _);
+            var full = new OccupancyGrid();
+            full.ReplaceAll(points);
+            full.Publish();
+            for (float x = -7.95f; x < 8f; x += 0.1f)
+            {
+                for (float z = -7.95f; z < 8f; z += 0.1f)
+                {
+                    for (float y = -0.05f; y < 2.7f; y += 0.1f)
+                    {
+                        var p = new Vector3(x, y, z);
+                        Assert.AreEqual(full.Snapshot.IsOccupied(p), snapshot.IsOccupied(p), $"voxel {p}");
+                    }
+                }
+            }
+        }
+
         [Test]
         public void EachPlaneGivesOnePointPerVoxelByWalkingVoxelIndices()
         {
@@ -97,6 +118,77 @@ namespace Game.AR.Tests
             }
 
             Assert.AreEqual(0L, allocated, "aucune allocation par plan, liste de sortie déjà assez grande");
+        }
+
+        [Test]
+        public void OnlyChangedPlanesAreRecomputedAndTheGridMatchesAFullRecompute()
+        {
+            var vertical = new List<VerticalPlane>();
+            var horizontal = new List<HorizontalPlane>();
+            Room(vertical, horizontal);
+            var grid = new OccupancyGrid();
+            var volumes = new PlaneVolumes(new PlaneVoxelizer());
+            Assert.IsTrue(volumes.Update(vertical, horizontal, Camera, grid, out _));
+            Assert.AreEqual(vertical.Count + horizontal.Count - 1, volumes.Recomputed, "tout au premier passage, sauf le sol");
+            long first = volumes.Visited;
+            grid.Publish();
+            AssertSameAsFullRecompute(grid.Snapshot, vertical, horizontal);
+
+            Assert.IsTrue(volumes.Update(vertical, horizontal, Camera, grid, out _));
+            Assert.AreEqual(0, volumes.Recomputed);
+            Assert.AreEqual(0L, volumes.Visited, "rien n'a changé : aucune opération");
+            Assert.IsFalse(grid.Publish(), "aucun bloc à recopier");
+
+            // Une table agrandie (nouveau contour, comme PlaneSource), une cloison retirée.
+            horizontal[3] = Quad(0.75f, -3.3f, 4f, -2f, 6.5f);
+            vertical.RemoveAt(5);
+            volumes.Update(vertical, horizontal, Camera, grid, out _);
+            Assert.AreEqual(1, volumes.Recomputed);
+            var alone = new PlaneVoxelizer();
+            alone.AddColumn(horizontal[3], 0f, Camera, new List<Vector3>());
+            Assert.AreEqual(alone.Visited, volumes.Visited, "le coût est celui de la table changée seule");
+            Assert.Less(volumes.Visited, first / 10);
+            grid.Publish();
+            AssertSameAsFullRecompute(grid.Snapshot, vertical, horizontal);
+        }
+
+        [Test]
+        public void AVoxelSharedByTwoPlanesStaysFullUntilBothAreGone()
+        {
+            VerticalPlane a = VerticalPlane.Rectangle(new Vector3(-1f, 0f, 2f), new Vector3(1f, 0f, 2f), 0f, 2f, -Vector3.UnitZ);
+            VerticalPlane b = VerticalPlane.Rectangle(new Vector3(0f, 0f, 2f), new Vector3(2f, 0f, 2f), 0f, 2f, -Vector3.UnitZ);
+            var grid = new OccupancyGrid();
+            var volumes = new PlaneVolumes(new PlaneVoxelizer());
+            var shared = new Vector3(0.55f, 1f, 2.05f);
+            volumes.Update(new[] { a, b }, null, Camera, grid, out _);
+            grid.Publish();
+            Assert.IsTrue(grid.Snapshot.IsOccupied(shared));
+
+            volumes.Update(new[] { b }, null, Camera, grid, out _);
+            grid.Publish();
+            Assert.IsTrue(grid.Snapshot.IsOccupied(shared), "b le remplit encore");
+            Assert.IsFalse(grid.Snapshot.IsOccupied(new Vector3(-0.55f, 1f, 2.05f)), "a seul : vidé");
+
+            volumes.Update(null, null, Camera, grid, out _);
+            grid.Publish();
+            Assert.IsFalse(grid.Snapshot.IsOccupied(shared));
+            Assert.AreEqual(0, grid.BlockCount, "blocs vides rendus");
+            Assert.AreEqual(0, volumes.VoxelCount);
+        }
+
+        [Test]
+        public void AFloorMovingToAnotherVoxelLayerRecomputesTheVolumesStandingOnIt()
+        {
+            HorizontalPlane table = Quad(0.75f, 1f, 1f, 2f, 2f);
+            var grid = new OccupancyGrid();
+            var volumes = new PlaneVolumes(new PlaneVoxelizer());
+            volumes.Update(null, new[] { Quad(0.01f, -3f, -3f, 3f, 3f), table }, Camera, grid, out _);
+            volumes.Update(null, new[] { Quad(0.02f, -3f, -3f, 3f, 3f), table }, Camera, grid, out _);
+            Assert.AreEqual(0, volumes.Recomputed, "même couche de sol");
+            volumes.Update(null, new[] { Quad(-0.05f, -3f, -3f, 3f, 3f), table }, Camera, grid, out _);
+            Assert.AreEqual(1, volumes.Recomputed);
+            grid.Publish();
+            Assert.IsTrue(grid.Snapshot.IsOccupied(new Vector3(1.5f, -0.05f, 1.5f)), "jusqu'au nouveau sol");
         }
     }
 }

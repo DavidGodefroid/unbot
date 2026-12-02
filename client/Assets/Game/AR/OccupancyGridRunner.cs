@@ -22,7 +22,8 @@ namespace Game.AR
     /// l'instantané (<see cref="OccupancyGrid.ResetToSnapshot"/>), si bien qu'un échec au milieu
     /// de <see cref="OccupancyGrid.Commit"/> ne publie jamais de compteurs à moitié modifiés.</para>
     /// <para>Niveau C (<see cref="UsePlanes"/>) : aucune profondeur n'est lue ; à chaque changement
-    /// des plans, la grille est recalculée depuis eux (<see cref="PlaneVoxelizer"/>) dans la même
+    /// des plans, la grille est mise à jour plan par plan (<see cref="PlaneVolumes"/> : seuls les
+    /// plans nouveaux ou changés sont voxélisés, seuls leurs blocs sont publiés) dans la même
     /// tâche, sur des copies des listes faites sur le thread principal.</para>
     /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. La spec demande un job Burst ; ce lot utilise un
     /// <see cref="Task"/>, à remplacer si le budget de 4 ms n'est pas tenu sur appareil. Le
@@ -34,11 +35,11 @@ namespace Game.AR
         readonly OccupancyGrid _grid;
         readonly Action _integrate;
         readonly Action _voxelize;
-        readonly PlaneVoxelizer _voxelizer;
+        readonly PlaneVolumes _volumes;
         readonly List<VerticalPlane> _vertical = new List<VerticalPlane>();
         readonly List<HorizontalPlane> _horizontal = new List<HorizontalPlane>();
-        readonly List<System.Numerics.Vector3> _points = new List<System.Numerics.Vector3>();
         System.Numerics.Vector3 _camera;
+        bool _clearGrid;
         int _planesVersion = -1;
         readonly RetryBackoff _failures = new RetryBackoff(1f, 1f);
         DepthFrame _frame;
@@ -60,7 +61,7 @@ namespace Game.AR
             _source = new DepthFrameSource(occlusion, cameraManager, settings, source);
             _integrate = IntegrateFrame;
             _voxelize = VoxelizePlanes;
-            _voxelizer = new PlaneVoxelizer(settings);
+            _volumes = new PlaneVolumes(new PlaneVoxelizer(settings), settings);
         }
 
         /// <summary>Niveau C : la grille vient des plans détectés et non de la profondeur. Changer
@@ -99,6 +100,13 @@ namespace Game.AR
                     }
 
                     _grid.ResetToSnapshot();
+                    if (_planesVersion != -1)
+                    {
+                        // Niveau C : les plans connus de PlaneVolumes ne sont plus ceux de la
+                        // grille ; tout repart de zéro à l'image suivante.
+                        _clearGrid = true;
+                        _planesVersion = int.MinValue;
+                    }
                 }
                 else
                 {
@@ -116,6 +124,7 @@ namespace Game.AR
                 _horizontal.Clear();
                 _planesVersion = UsePlanes ? int.MinValue : -1;
                 _camera = camera;
+                _clearGrid = true;
                 _integration = Task.Run(_voxelize);
                 return;
             }
@@ -174,8 +183,14 @@ namespace Game.AR
 
         void VoxelizePlanes()
         {
-            _voxelizer.Voxelize(_vertical, _horizontal, _camera, _points, out _);
-            _grid.ReplaceAll(_points);
+            if (_clearGrid)
+            {
+                _grid.ReplaceAll(null);
+                _volumes.Clear();
+                _clearGrid = false;
+            }
+
+            _volumes.Update(_vertical, _horizontal, _camera, _grid, out _);
         }
     }
 }

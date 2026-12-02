@@ -58,5 +58,54 @@ namespace Game.AR.Occupancy
                 block.Counts[index] = full;
             }
         }
+
+        /// <summary>
+        /// Rend plein (compteur au plafond) ou vide le voxel qui contient ce point, sans toucher
+        /// aux autres : la mise à jour du niveau C plan par plan (<c>PlaneVolumes</c>). Le bloc
+        /// changé sera recopié au prochain <see cref="Publish"/> ; un bloc vidé est rendu. Un point
+        /// hors grille est ignoré. À ne pas mêler aux mesures de profondeur d'une même image.
+        /// </summary>
+        /// <returns>Vrai si le voxel a changé.</returns>
+        public bool SetFull(Vector3 point, bool full)
+        {
+            if (!_layout.TryVoxel(point, out int x, out int y, out int z))
+            {
+                return false;
+            }
+
+            long key = _layout.Key(x, y, z);
+            if (!_blocks.TryGetValue(key, out Block block))
+            {
+                if (!full)
+                {
+                    return false;
+                }
+
+                block = _pool.Count > 0 ? _pool.Pop() : new Block(_layout.Volume);
+                block.Key = key;
+                _blocks.Add(key, block);
+            }
+
+            int index = _layout.Local(x, y, z);
+            byte before = block.Counts[index];
+            byte after = full ? (byte)_settings.CounterMax : (byte)0;
+            if (before == after)
+            {
+                return false;
+            }
+
+            block.Counts[index] = after;
+            block.NonZero += (after != 0 ? 1 : 0) - (before != 0 ? 1 : 0);
+            _changed.Add(key);
+            if (block.NonZero == 0)
+            {
+                _blocks.Remove(key);
+                _pool.Push(block);
+            }
+
+            _cachedKey = -1;
+            _cachedBlock = null;
+            return true;
+        }
     }
 }
