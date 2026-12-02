@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Numerics;
 using Game.Core.Contracts;
+using Game.Core.Player;
 using Game.Core.Simulation;
 using Game.Core.Testing;
 using NUnit.Framework;
@@ -54,7 +55,59 @@ namespace Game.Presentation.Tests
             Assert.IsTrue(rig.StepUntil(() => rig.Sim.Phase == GameState.Recovering, 240));
             CollectionAssert.AreEqual(before, feed.LastStreakKills.ToArray());
             Assert.IsTrue(feed.Kills.All(k => k.Points == 0), "nouvelle série");
-            Assert.IsTrue(feed.LastStreakRecord, "première série enregistrée : record");
+            Assert.AreEqual(StreakRecord.Pending, feed.LastStreakRecord, "à la mort, la réponse au résumé qui la porte n'est pas arrivée");
+            Assert.AreEqual(TextKey.RecoveryRecordPending, StreakFeed.RecordKeyOf(feed.LastStreakRecord));
+            rig.Step();
+            Assert.AreEqual(StreakRecord.Confirmed, feed.LastStreakRecord, "première série enregistrée, acceptée : record");
+            Assert.AreEqual(TextKey.RecoveryRecord, StreakFeed.RecordKeyOf(feed.LastStreakRecord));
+        }
+
+        /// <summary>Un groupe détruit, puis la mort dans le suivant, le serveur réglé par <paramref name="atDeath"/>.</summary>
+        private static (SimRig Rig, StreakFeed Feed) DieAfterOneGroup(System.Action<FakeBackend> atDeath)
+        {
+            var (rig, feed) = Rig();
+            rig.Backend.QueueEncounter(new[] { RobotType.Scout, RobotType.Soldier });
+            ClearGroup(rig, feed);
+            rig.Backend.QueueEncounter(new[] { RobotType.Soldier, RobotType.Soldier });
+            Assert.IsTrue(rig.StepUntil(() => rig.Sim.EncounterPhase == EncounterPhase.Active, 30));
+            rig.Step();
+            atDeath(rig.Backend);
+            Assert.IsTrue(rig.StepUntil(() => rig.Sim.Phase == GameState.Recovering, 240));
+            return (rig, feed);
+        }
+
+        [Test]
+        public void A_record_stays_to_be_confirmed_until_the_server_answers_the_summary_that_carries_the_death()
+        {
+            var (rig, feed) = DieAfterOneGroup(backend => backend.HoldsSummaries = true);
+            for (int i = 0; i < 30; i++)
+            {
+                rig.Step();
+                Assert.AreEqual(StreakRecord.Pending, feed.LastStreakRecord, "résumé de la mort sans réponse");
+            }
+
+            int version = feed.LastStreakVersion;
+            rig.Backend.HoldsSummaries = false;
+            Assert.IsTrue(rig.StepUntil(() => feed.LastStreakRecord != StreakRecord.Pending, 2));
+            Assert.AreEqual(StreakRecord.Confirmed, feed.LastStreakRecord);
+            Assert.AreNotEqual(version, feed.LastStreakVersion, "l'écran de fin de série se refait");
+        }
+
+        [Test]
+        public void A_record_refused_by_the_server_is_withdrawn_and_one_left_unanswered_stays_to_be_confirmed()
+        {
+            var (refused, refusedFeed) = DieAfterOneGroup(backend => backend.Mode = FakeBackendMode.Error);
+            Assert.IsTrue(refused.StepUntil(() => refusedFeed.LastStreakRecord != StreakRecord.Pending, 2));
+            Assert.AreEqual(StreakRecord.None, refusedFeed.LastStreakRecord, "résumé de la mort refusé : pas de record");
+            Assert.IsNull(StreakFeed.RecordKeyOf(refusedFeed.LastStreakRecord));
+
+            var (lost, lostFeed) = DieAfterOneGroup(backend => backend.Mode = FakeBackendMode.Offline);
+            for (int i = 0; i < 60; i++)
+            {
+                lost.Step();
+            }
+
+            Assert.AreEqual(StreakRecord.Pending, lostFeed.LastStreakRecord, "serveur muet : record à confirmer, jamais annoncé");
         }
 
         [Test]
@@ -65,7 +118,7 @@ namespace Game.Presentation.Tests
             ClearGroup(rig, feed);
             Assert.IsTrue(rig.StepUntil(() => rig.Sim.Phase == GameState.Recovering, 300));
             Assert.Greater(feed.LastStreakKills[0].Points, 0);
-            Assert.IsFalse(feed.LastStreakRecord);
+            Assert.AreEqual(StreakRecord.None, feed.LastStreakRecord);
         }
 
         [Test]
@@ -74,6 +127,22 @@ namespace Game.Presentation.Tests
             var (rig, feed) = Rig(SimRig.Balance.Progression.XpPerLevelFactor - 1);
             rig.Backend.QueueEncounter(new[] { RobotType.Scout });
             Assert.AreEqual(TextKey.ToastLevelUp, ClearGroup(rig, feed));
+            Assert.IsTrue(rig.StepUntil(() => feed.ToastKey == null, rig.Settings.ToastSeconds + 0.1));
+        }
+
+        [Test]
+        public void A_level_that_unlocks_a_weapon_shows_both_messages_one_after_the_other()
+        {
+            int unlock = SimRig.Balance.Weapons[WeaponId.AssaultRifle].UnlockLevel;
+            long xp = new Progression(SimRig.Balance.Progression, SimRig.Balance.Weapons).TotalXpForLevel(unlock) - 1;
+            var (rig, feed) = Rig(xp);
+            rig.Backend.QueueEncounter(new[] { RobotType.Scout });
+            Assert.AreEqual(TextKey.ToastLevelUp, ClearGroup(rig, feed), "le niveau d'abord");
+            Assert.AreEqual(unlock, feed.ToastNumber);
+            int version = feed.ToastVersion;
+            Assert.IsTrue(rig.StepUntil(() => feed.ToastKey == TextKey.ToastWeaponUnlocked, rig.Settings.ToastSeconds + 0.1), "puis l'arme, sans perdre le niveau");
+            Assert.AreEqual(TextKey.WeaponAssaultRifle, feed.ToastWeaponKey);
+            Assert.AreEqual(version + 2, feed.ToastVersion, "retiré puis remplacé dans la même image, sans trou");
             Assert.IsTrue(rig.StepUntil(() => feed.ToastKey == null, rig.Settings.ToastSeconds + 0.1));
         }
 

@@ -102,6 +102,7 @@ namespace Game.Presentation
             [TextKey.RecoveryKill] = "{0}: {1} pts",
             [TextKey.RecoveryWeakPoint] = "(weak point)",
             [TextKey.RecoveryRecord] = "New record!",
+            [TextKey.RecoveryRecordPending] = "Record awaiting server confirmation",
             [TextKey.BootPlayOffline] = "Play offline",
             [TextKey.BootRetry] = "Retry",
             [TextKey.MenuBack] = "Back",

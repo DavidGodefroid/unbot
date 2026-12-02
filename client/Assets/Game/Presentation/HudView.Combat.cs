@@ -27,10 +27,8 @@ namespace Game.Presentation
         private VisualElement _zoom;
         private bool _zoomedShown;
         private WeaponId _equippedShown = (WeaponId)(-1);
-        private int _waveShown = -1, _robotsShown = -1, _nextShown = -1, _toastNumber;
-        private string _toastKey, _connectionKey;
-        private KillEntry _firstKillShown;
-        private bool _recordShown;
+        private int _waveShown = -1, _robotsShown = -1, _nextShown = -1, _toastShown = -1, _lastStreakShown = -1;
+        private string _connectionKey;
 
         /// <summary>Bouton d'un écran de menu dans l'écran de pause.</summary>
         public event Action<ScreenId> MenuRequested;
@@ -110,21 +108,23 @@ namespace Game.Presentation
                     : string.Empty;
             }
 
-            if (!ReferenceEquals(streak.ToastKey, _toastKey) || streak.ToastNumber != _toastNumber)
+            // Version : deux messages identiques de suite (même clé, même nombre, autre arme) se voient.
+            if (streak.ToastVersion != _toastShown)
             {
-                (_toastKey, _toastNumber) = (streak.ToastKey, streak.ToastNumber);
-                _toast.text = _toastKey == null ? string.Empty
-                    : _texts.Format(_toastKey, _toastKey == TextKey.ToastWeaponLoaned || _toastKey == TextKey.ToastWeaponUnlocked ? _texts.Get(streak.ToastWeaponKey) : TextTable.Number(_toastNumber), TextTable.Number(_toastNumber));
-                Show(_toast, _toastKey != null);
+                _toastShown = streak.ToastVersion;
+                string key = streak.ToastKey;
+                // {0} : l'arme si le message en nomme une, sinon le nombre ; {1} : le nombre.
+                string first = streak.ToastWeaponKey != null ? _texts.Get(streak.ToastWeaponKey) : TextTable.Number(streak.ToastNumber);
+                _toast.text = key == null ? string.Empty : _texts.Format(key, first, TextTable.Number(streak.ToastNumber));
+                Show(_toast, key != null);
             }
 
-            KillEntry first = streak.LastStreakKills[0];
-            // Champ par champ : Equals d'une struct passerait par une boîte, donc une allocation par image.
-            bool same = first.Points == _firstKillShown.Points && first.Type == _firstKillShown.Type && first.WeakPoint == _firstKillShown.WeakPoint;
-            if (!same || streak.LastStreakRecord != _recordShown || _recoveryKills.text.Length == 0)
+            // Version : tout l'écran de fin de série (trois meilleurs kills, record révisé) se refait.
+            if (streak.LastStreakVersion != _lastStreakShown || _recoveryKills.text.Length == 0)
             {
-                (_firstKillShown, _recordShown) = (first, streak.LastStreakRecord);
-                string text = streak.LastStreakRecord ? _texts.Get(TextKey.RecoveryRecord) + "\n" : string.Empty;
+                _lastStreakShown = streak.LastStreakVersion;
+                string record = StreakFeed.RecordKeyOf(streak.LastStreakRecord);
+                string text = record != null ? _texts.Get(record) + "\n" : string.Empty;
                 text += _texts.Get(TextKey.RecoveryBestKills);
                 for (int i = 0; i < StreakFeed.TopKills && streak.LastStreakKills[i].Points > 0; i++)
                 {

@@ -96,6 +96,7 @@ namespace Game.Presentation
         public const string RecoveryKill = "recovery.kill";
         public const string RecoveryWeakPoint = "recovery.weak_point";
         public const string RecoveryRecord = "recovery.record";
+        public const string RecoveryRecordPending = "recovery.record.pending";
         public const string BootPlayOffline = "boot.play_offline";
         public const string BootRetry = "boot.retry";
         public const string MenuBack = "menu.back";
