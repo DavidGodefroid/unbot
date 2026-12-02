@@ -17,6 +17,10 @@ namespace Game.Presentation
         private readonly HashSet<uint> _seen = new HashSet<uint>();
         private readonly List<uint> _gone = new List<uint>();
 
+        /// <summary>Routage des sons, pour les pas mécaniques des robots ; muets tant qu'il est nul.
+        /// À renseigner par <c>Game.App</c> avec le même routeur que la session.</summary>
+        public FeedbackRouter Feedback { get; set; }
+
         public void Apply(
             IReadOnlyList<RobotDisplay> robots,
             IReadOnlyList<PickupEvent> pickups,
@@ -34,7 +38,7 @@ namespace Game.Presentation
                     _robots.Add(display.Id, view);
                 }
 
-                view.Apply(display, alpha, toScene);
+                view.Apply(display, alpha, Time.deltaTime, toScene, Feedback);
                 _seen.Add(display.Id);
             }
 

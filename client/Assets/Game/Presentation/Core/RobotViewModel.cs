@@ -70,15 +70,19 @@ namespace Game.Presentation
     /// <summary>Modèle d'affichage d'un robot : deux derniers pas, animation, laser.</summary>
     public sealed class RobotDisplay
     {
-        internal RobotDisplay(uint id, RobotConfig config)
+        internal RobotDisplay(uint id, RobotConfig config, RobotsConfig robots)
         {
             Id = id;
             Config = config;
+            Robots = robots;
         }
 
         public uint Id { get; }
 
         public RobotConfig Config { get; }
+
+        /// <summary>Réglages communs des robots (durées de largage, d'explosion, intervalle de rafale).</summary>
+        public RobotsConfig Robots { get; }
 
         public RobotType Type => Config.Type;
 
@@ -194,7 +198,7 @@ namespace Game.Presentation
             RobotDisplay display = Find(sample.Id);
             if (display == null)
             {
-                display = new RobotDisplay(sample.Id, sample.Config) { Position = sample.Position, Yaw = sample.Yaw };
+                display = new RobotDisplay(sample.Id, sample.Config, _config) { Position = sample.Position, Yaw = sample.Yaw };
                 _robots.Add(display);
             }
 

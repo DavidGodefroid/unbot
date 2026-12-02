@@ -17,6 +17,7 @@ namespace Game.Presentation.Tests
         public void The_effects_of_one_robot_fit_their_triangle_budget()
         {
             Assert.LessOrEqual(RobotEffects.MaxTriangles, RobotBudget.MaxEffectTriangles);
+            Assert.AreSame(SimRig.Balance.Robots, new AnimatorRig(RobotType.Scout).Step(RobotState.Arriving, 0f).Robots, "la vue retrouve les réglages communs");
         }
 
         [Test]
