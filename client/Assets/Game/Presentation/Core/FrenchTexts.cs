@@ -84,6 +84,13 @@ namespace Game.Presentation
             [TextKey.BootConnecting] = "Connexion au serveur…",
             [TextKey.BootServerUnreachable] = "Serveur injoignable. Vous pouvez jouer hors connexion : le score ne sera pas enregistré.",
             [TextKey.BootUpdateRequired] = "Une nouvelle version de l'application est nécessaire pour jouer en ligne.",
+            [TextKey.AccountLinked] = "Compte lié : votre progression vous suivra sur un autre téléphone.",
+            [TextKey.AccountExported] = "Données exportées dans {0}",
+            [TextKey.AccountDeleted] = "Compte supprimé.",
+            [TextKey.AccountOffline] = "Hors connexion : réessayez une fois connecté.",
+            [TextKey.AccountUnavailable] = "Pas encore disponible dans cette version.",
+            [TextKey.AccountAlreadyLinked] = "Ce compte est déjà lié à un autre joueur.",
+            [TextKey.AccountFailed] = "L'opération a échoué. Réessayez plus tard.",
         };
     }
 }

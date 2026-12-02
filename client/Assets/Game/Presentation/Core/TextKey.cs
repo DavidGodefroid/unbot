@@ -76,5 +76,12 @@ namespace Game.Presentation
         public const string BootConnecting = "boot.connecting";
         public const string BootServerUnreachable = "boot.unreachable";
         public const string BootUpdateRequired = "boot.update";
+        public const string AccountLinked = "account.linked";
+        public const string AccountExported = "account.exported";
+        public const string AccountDeleted = "account.deleted";
+        public const string AccountOffline = "account.offline";
+        public const string AccountUnavailable = "account.unavailable";
+        public const string AccountAlreadyLinked = "account.already_linked";
+        public const string AccountFailed = "account.failed";
     }
 }

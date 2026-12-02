@@ -82,6 +82,13 @@ namespace Game.Presentation
             [TextKey.BootConnecting] = "Connecting to the server…",
             [TextKey.BootServerUnreachable] = "Server unreachable. You can play offline: your score will not be recorded.",
             [TextKey.BootUpdateRequired] = "A new version of the app is needed to play online.",
+            [TextKey.AccountLinked] = "Account linked: your progress will follow you to another phone.",
+            [TextKey.AccountExported] = "Data exported to {0}",
+            [TextKey.AccountDeleted] = "Account deleted.",
+            [TextKey.AccountOffline] = "Offline: try again once connected.",
+            [TextKey.AccountUnavailable] = "Not available in this version yet.",
+            [TextKey.AccountAlreadyLinked] = "This account is already linked to another player.",
+            [TextKey.AccountFailed] = "The operation failed. Try again later.",
         };
     }
 }
