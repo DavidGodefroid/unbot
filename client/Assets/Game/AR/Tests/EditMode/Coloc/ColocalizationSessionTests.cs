@@ -12,6 +12,7 @@ namespace Game.AR.Tests
         const double Frame = 1.0 / 30.0;
 
         readonly FakeColocalizationLink _link = new FakeColocalizationLink();
+        readonly FakeServerClock _clock = new FakeServerClock();
         double _now;
 
         /// <summary>Une image : l'hôte publie (immobile ou non), le joueur voit le code ou non.</summary>
@@ -22,7 +23,7 @@ namespace Game.AR.Tests
                 _now += Frame;
                 if (hostPublishes)
                 {
-                    _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), hostStill, 0, 0.1f));
+                    _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), hostStill, 0, 0.1f, FakeServerClock.Host));
                 }
 
                 session.Tick(_now, codeSeen, ColocTestKit.CodeInJ());
@@ -32,7 +33,7 @@ namespace Game.AR.Tests
         [Test]
         public void SoloSessionIsTheIdentity()
         {
-            var session = new ColocalizationSession(_link);
+            var session = new ColocalizationSession(_link, _clock, _clock);
             Assert.AreEqual(ColocalizationStep.Idle, session.Step);
             Assert.AreEqual(ColocalizationState.NotAligned, session.State);
             Run(session, 20);
@@ -44,7 +45,7 @@ namespace Game.AR.Tests
         [Test]
         public void TenStableImagesAlignTheTwoFrames()
         {
-            var session = new ColocalizationSession(_link);
+            var session = new ColocalizationSession(_link, _clock, _clock);
             session.Start(_now);
             Assert.AreEqual(ColocalizationState.Aligning, session.State);
             Run(session, 9);
@@ -68,7 +69,7 @@ namespace Game.AR.Tests
         [Test]
         public void CodeOutOfViewOrMovingHostHoldsTheObservations()
         {
-            var session = new ColocalizationSession(_link);
+            var session = new ColocalizationSession(_link, _clock, _clock);
             session.Start(_now);
             Run(session, 3, codeSeen: false);
             Assert.AreEqual(ColocalizationStep.WaitingForCode, session.Step);
@@ -91,7 +92,7 @@ namespace Game.AR.Tests
         [Test]
         public void SilentHostIsWaitedFor()
         {
-            var session = new ColocalizationSession(_link);
+            var session = new ColocalizationSession(_link, _clock, _clock);
             session.Start(_now);
             Run(session, 5);
             Run(session, 14, codeSeen: false, hostPublishes: false);
@@ -105,12 +106,12 @@ namespace Game.AR.Tests
         [Test]
         public void InconsistentWindowIsRejectedAndRetried()
         {
-            var session = new ColocalizationSession(_link);
+            var session = new ColocalizationSession(_link, _clock, _clock);
             session.Start(_now);
             for (int i = 0; i < 10; i++)
             {
                 _now += Frame;
-                _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), true, 0, 0.1f));
+                _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), true, 0, 0.1f, FakeServerClock.Host));
                 Pose seen = ColocTestKit.CodeInJ();
                 var shifted = new Pose(seen.Position + new Vector3(i % 2 == 0 ? 0.04f : -0.04f, 0f, 0f), seen.Rotation);
                 session.Tick(_now, true, shifted);
@@ -126,7 +127,7 @@ namespace Game.AR.Tests
         [Test]
         public void TimeoutFailsAndResyncKeepsThePreviousAlignment()
         {
-            var session = new ColocalizationSession(_link, new ColocalizationSettings { Timeout = 2f });
+            var session = new ColocalizationSession(_link, _clock, _clock, new ColocalizationSettings { Timeout = 2f });
             session.Start(_now);
             Run(session, 61, codeSeen: false);
             Assert.AreEqual(ColocalizationStep.TimedOut, session.Step);

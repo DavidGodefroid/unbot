@@ -34,6 +34,8 @@ namespace Game.AR.Coloc
     public sealed class ColocalizationSession : IColocalizationProvider
     {
         readonly IColocalizationLink _link;
+        readonly IServerClock _clock;
+        readonly ISquadHost _squadHost;
         readonly ColocalizationSettings _settings;
         readonly AlignmentEstimator _estimator;
         YawTransform _transform = YawTransform.Identity;
@@ -43,10 +45,14 @@ namespace Game.AR.Coloc
         double _deadline;
 
         /// <param name="link">Réception de la pose du code de l'hôte.</param>
+        /// <param name="clock">Horloge du serveur estimée par le transport.</param>
+        /// <param name="squadHost">Hôte courant : seuls ses échantillons comptent.</param>
         /// <param name="settings">Réglages ; <c>null</c> pour les valeurs par défaut.</param>
-        public ColocalizationSession(IColocalizationLink link, ColocalizationSettings settings = null)
+        public ColocalizationSession(IColocalizationLink link, IServerClock clock, ISquadHost squadHost, ColocalizationSettings settings = null)
         {
             _link = link ?? throw new ArgumentNullException(nameof(link));
+            _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+            _squadHost = squadHost ?? throw new ArgumentNullException(nameof(squadHost));
             _settings = (settings ?? new ColocalizationSettings()).ValidatedCopy();
             _estimator = new AlignmentEstimator(_settings);
         }
@@ -54,14 +60,31 @@ namespace Game.AR.Coloc
         public ColocalizationStep Step { get; private set; }
 
         /// <summary>Fenêtres rejetées depuis le dernier <see cref="Start"/> (écart de plus de
-        /// 3 cm ou 2° entre les images).</summary>
+        /// 3 cm ou 2° entre les images, inclinaison moyenne de plus de 1°).</summary>
         public int RejectedWindows { get; private set; }
 
         /// <summary>Observations de la fenêtre en cours, pour une jauge.</summary>
         public int Observations => _estimator.Count;
 
+        /// <summary>Côté du code affiché par l'hôte, en mètres, d'après son dernier échantillon
+        /// valide ; 0 tant qu'aucun n'est arrivé. Le nouveau joueur n'enregistre l'image de
+        /// référence qu'une fois ce côté connu (ADR 0011, point 3).</summary>
+        public float QrSideMetres { get; private set; }
+
+        /// <summary>Échantillons reçus et jetés depuis le dernier <see cref="Start"/> : émetteur
+        /// autre que l'hôte courant, pose non finie, quaternion nul, côté du code absent ou non
+        /// fini, date dans le futur.</summary>
+        public int InvalidSamples { get; private set; }
+
         /// <summary>Transformation en usage, du repère local vers celui de l'escouade.</summary>
         public YawTransform Transform => _transform;
+
+        /// <summary>Augmente à chaque nouvelle transformation, comme <c>ISquadFrame.Version</c>.</summary>
+        public int Version { get; private set; }
+
+        /// <summary>Levé après chaque nouvelle transformation. <c>Game.App</c> y appelle
+        /// <c>FixedSquadFrame.Set(new SquadTransform(Transform.Yaw, Transform.Translation))</c>.</summary>
+        public event Action<ColocalizationSession> TransformChanged;
 
         /// <inheritdoc />
         public ColocalizationState State => Step == ColocalizationStep.Aligned ? ColocalizationState.Aligned
@@ -70,13 +93,16 @@ namespace Game.AR.Coloc
             : ColocalizationState.Aligning;
 
         /// <summary>Lance ou relance la colocalisation (bouton « resynchroniser »).</summary>
-        /// <param name="now">Temps courant, en secondes.</param>
+        /// <param name="now">Temps courant, en secondes ; non fini, la session expire au
+        /// premier <see cref="Tick"/>.</param>
         public void Start(double now)
         {
             _estimator.Clear();
             RejectedWindows = 0;
+            InvalidSamples = 0;
+            _host = default;
             _hostReceivedAt = double.NegativeInfinity;
-            _deadline = now + _settings.Timeout;
+            _deadline = double.IsNaN(now) || double.IsInfinity(now) ? double.NegativeInfinity : now + _settings.Timeout;
             Step = ColocalizationStep.WaitingForCode;
         }
 
@@ -87,18 +113,14 @@ namespace Game.AR.Coloc
         /// <param name="codeInLocal">Pose du code dans le repère du jeu local.</param>
         public void Tick(double now, bool codeSeen, Pose codeInLocal)
         {
-            while (_link.TryReceiveHostSample(out HostCodeSample sample))
-            {
-                _host = sample;
-                _hostReceivedAt = now;
-            }
-
-            if (Step == ColocalizationStep.Idle || Step == ColocalizationStep.Aligned || Step == ColocalizationStep.TimedOut)
+            bool active = Step != ColocalizationStep.Idle && Step != ColocalizationStep.Aligned && Step != ColocalizationStep.TimedOut;
+            Receive(now, active);
+            if (!active)
             {
                 return;
             }
 
-            if (now > _deadline)
+            if (!(now <= _deadline))
             {
                 _estimator.Clear();
                 Step = ColocalizationStep.TimedOut;
@@ -136,6 +158,8 @@ namespace Game.AR.Coloc
                 _transform = found;
                 _hasTransform = true;
                 Step = ColocalizationStep.Aligned;
+                Version++;
+                TransformChanged?.Invoke(this);
             }
             else
             {
@@ -143,6 +167,31 @@ namespace Game.AR.Coloc
             }
 
             _estimator.Clear();
+        }
+
+        void Receive(double now, bool active)
+        {
+            string host = _squadHost.HostUserId;
+            while (_link.TryReceiveHostSample(out HostCodeSample sample))
+            {
+                if (!active)
+                {
+                    continue;
+                }
+
+                float side = sample.QrSideMetres;
+                bool future = _clock.TryServerToLocal(sample.ServerTimeMs, out double date) && date > now + _settings.PairingTolerance;
+                if (string.IsNullOrEmpty(host) || sample.FromUserId != host || !AlignmentEstimator.IsUsable(sample.CodeInSquad)
+                    || !(side > 0f) || float.IsInfinity(side) || future)
+                {
+                    InvalidSamples++;
+                    continue;
+                }
+
+                QrSideMetres = side;
+                _host = sample;
+                _hostReceivedAt = now;
+            }
         }
 
         /// <inheritdoc />
