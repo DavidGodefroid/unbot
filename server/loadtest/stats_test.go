@@ -33,9 +33,16 @@ func TestPercentilesUseNearestRank(t *testing.T) {
 }
 
 func TestSamplerReadsDockerStats(t *testing.T) {
+	// Le quatrième relevé arrête l'échantillonneur : son résultat, rendu après l'arrêt, est
+	// ignoré. Trois relevés comptent donc, quelle que soit la charge de la machine (une
+	// échéance de 200 ms n'en laissait parfois passer que deux sous -race).
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	original, calls := DockerStats, 0
 	DockerStats = func(_ context.Context, names []string) ([]byte, error) {
-		calls++
+		if calls++; calls == 4 {
+			cancel()
+		}
 		if strings.Join(names, ",") != "unbot-nakama-1,unbot-postgres-1" {
 			t.Errorf("conteneurs %v", names)
 		}
@@ -55,12 +62,10 @@ pas du json
 		}
 	}
 	defer func() { DockerStats = original }()
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
 	s := &Sampler{Containers: map[string]string{"nakama": "unbot-nakama-1", "postgres": "unbot-postgres-1"}, Every: 50 * time.Millisecond}
 	s.Run(ctx)
 	usage, errs := s.Result()
-	if calls < 3 || len(usage) != 2 || errs != 4 {
+	if calls != 4 || len(usage) != 2 || errs != 4 {
 		t.Fatalf("%d relevés, %+v, %d erreurs", calls, usage, errs)
 	}
 	nakama := usage[0]
