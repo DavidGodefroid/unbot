@@ -90,7 +90,7 @@ docker run --rm -v "$ROOT/server:/backend:ro" -v "$(cd "$ROOT/server" && go env 
 step "Nakama ($NAKAMA_IMAGE, nœud $NODE)"
 docker run -d --name "$PREFIX-nakama" --network "$PREFIX" -p 127.0.0.1::7350 \
   -v "$TMP/modules:/nakama/data/modules:ro" -v "$ROOT/balance:/nakama/data/balance:ro" \
-  -e UNBOT_BALANCE_DIR=/nakama/data/balance --entrypoint /nakama/nakama "$NAKAMA_IMAGE" \
+  -e UNBOT_BALANCE_DIR=/nakama/data/balance -e UNBOT_ENV=development -e UNBOT_THREAT_SALT=dev-only-threat-salt --entrypoint /nakama/nakama "$NAKAMA_IMAGE" \
   --name "$NODE" --database.address "$DSN" --runtime.path /nakama/data/modules --logger.level INFO \
   --socket.server_key "$KEY" \
   --database.max_open_conns "$(default NAKAMA_DB_MAX_OPEN_CONNS)" \
