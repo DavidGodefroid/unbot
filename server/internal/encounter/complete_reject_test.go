@@ -49,6 +49,11 @@ func TestImplausibleSummaryIsRejectedAndFlagged(t *testing.T) {
 	if out, _ := f.call(t, f.HandleCompleteEncounter, player, long(exact)); code(out) != "" {
 		t.Errorf("durée égale au temps écoulé plus la tolérance : %v", out)
 	}
+	// Plus de tirs que la cadence n'en permet : 1267 ms au pistolet, 4 tirs et un chargeur.
+	spray := f.issue(player)
+	if out := f.complete(t, player, strings.Replace(summaryJSON(spray, ""), `"shots_fired":4`, `"shots_fired":17`, 1)); code(out) != "IMPLAUSIBLE" || f.store.flags[2].rule != RuleShotsExcess {
+		t.Errorf("17 tirs de pistolet en 1167 ms : %v, %+v", out, f.store.flags)
+	}
 }
 
 // 3 échecs en 24 h excluent des classements, sans bannir ; un joueur honnête y figure.

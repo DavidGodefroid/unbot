@@ -38,6 +38,8 @@ func TestForgedSummariesAreRejectedEndToEnd(t *testing.T) {
 		{"arme non débloquée", "weapon_locked", func(s *summary, _ issued) { s.Kills[0].Weapon = "SNIPER_RIFLE" }},
 		{"kill après la fin", "kill_time", func(s *summary, _ issued) { s.Kills[len(s.Kills)-1].AtMs++ }},
 		{"trop peu de tirs", "shots_fired", func(s *summary, _ issued) { s.ShotsFired-- }},
+		// Pistolet seul : pas plus d'un tir par tiers de seconde, plus un chargeur de 12.
+		{"plus de tirs que la cadence n'en permet", "shots_excess", func(s *summary, _ issued) { s.ShotsFired = 1 + (s.DurationMs+100)*3/1000 + 12 + 1 }},
 		{"durée supérieure au temps écoulé", "duration_exceeds_elapsed", func(s *summary, _ issued) {
 			s.DurationMs = 11 * 60 * 1000 // la rencontre a été émise il y a dix minutes
 			s.Kills[len(s.Kills)-1].AtMs = s.DurationMs

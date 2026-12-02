@@ -82,7 +82,8 @@ func lent(loaned []string, composition Composition) []string {
 // arsenals rend, pour chaque kill du résumé, les armes dont le joueur disposait avant
 // lui : armes débloquées par l'expérience acquise jusque-là, recalculée kill par kill
 // comme Progression.AddPoints (Game.Core), et armes prêtées. Une arme débloquée par un
-// kill sert donc dès le kill suivant de la même rencontre.
+// kill sert donc dès le kill suivant de la même rencontre. Un élément de plus que les
+// kills ferme la liste : les armes disponibles après le dernier, donc à la fin du combat.
 func (s *Service) arsenals(p *profile.Stored, composition Composition, kills []Kill) [][]string {
 	types := make(map[int64]string, len(composition.Robots))
 	for _, robot := range composition.Robots {
@@ -90,15 +91,17 @@ func (s *Service) arsenals(p *profile.Stored, composition Composition, kills []K
 	}
 	loaned := lent(p.LoanedWeapons, composition)
 	xp, streak := p.XP, p.Streak
-	out := make([][]string, len(kills))
-	for i, kill := range kills {
+	out := make([][]string, len(kills)+1)
+	for i := range out {
 		out[i] = s.Table.UnlockedWeapons(s.Table.Level(xp))
 		for _, weapon := range loaned {
 			if !slices.Contains(out[i], weapon) {
 				out[i] = append(out[i], weapon)
 			}
 		}
-		xp = score.AddXP(xp, s.Rules.XP(streak.RegisterKill(s.Rules, types[kill.RobotID])))
+		if i < len(kills) {
+			xp = score.AddXP(xp, s.Rules.XP(streak.RegisterKill(s.Rules, types[kills[i].RobotID])))
+		}
 	}
 	return out
 }

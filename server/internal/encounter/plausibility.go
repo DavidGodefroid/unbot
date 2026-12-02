@@ -16,6 +16,7 @@ const (
 	RuleWeaponLocked   = "weapon_locked"            // arme ni débloquée ni prêtée au moment du kill
 	RuleKillTime       = "kill_time"                // instants de kill hors de la durée ou décroissants
 	RuleShotsFired     = "shots_fired"              // moins de tirs que les kills n'en demandent
+	RuleShotsExcess    = "shots_excess"             // plus de tirs que la cadence n'en permet dans la durée
 	RuleMinDuration    = "min_duration"             // durée trop courte pour retirer la vie des robots détruits
 	RuleFireRate       = "fire_rate"                // durée trop courte pour tirer le minimum de balles
 	RuleElapsed        = "duration_exceeds_elapsed" // durée supérieure au temps écoulé depuis l'émission
@@ -68,8 +69,8 @@ type Violation struct {
 // CheckPlausibility applique les contrôles de la section 6 au résumé d'une rencontre et
 // rend le premier qui échoue, nil si le résumé est vraisemblable. arsenals[i] liste les
 // armes dont le joueur disposait avant le kill n° i (Service.arsenals) : une arme
-// débloquée par un kill sert dès le suivant. elapsedMs est le temps écoulé depuis
-// l'émission de la rencontre.
+// débloquée par un kill sert dès le suivant ; son dernier élément liste celles de la fin
+// du combat. elapsedMs est le temps écoulé depuis l'émission de la rencontre.
 //
 // Chaque borne est la plus permissive qui reste vraie pour tout joueur honnête : le
 // serveur ne voit ni les tirs ni les changements d'arme, seulement les kills. Il suppose
@@ -136,6 +137,11 @@ func CheckPlausibility(cfg *balance.Config, composition Composition, summary Sum
 	if summary.ShotsFired < minShots {
 		return &Violation{RuleShotsFired, map[string]any{"shots_fired": summary.ShotsFired, "min_shots": minShots}}
 	}
+	if len(arsenals) > 0 {
+		if most := maxShots(cfg, arsenals[len(arsenals)-1], summary.DurationMs); summary.ShotsFired > most {
+			return &Violation{RuleShotsExcess, map[string]any{"shots_fired": summary.ShotsFired, "max_shots": most, "duration_ms": summary.DurationMs}}
+		}
+	}
 	// Sans kill, il n'y a ni vie retirée ni tir à justifier. Sinon, available liste les
 	// armes d'avant le dernier kill : ce que lui débloque n'a pas pu servir.
 	if len(summary.Kills) > 0 {
@@ -168,6 +174,25 @@ func CheckPlausibility(cfg *balance.Config, composition Composition, summary Sum
 		return &Violation{RuleElapsed, map[string]any{"duration_ms": summary.DurationMs, "elapsed_ms": elapsedMs}}
 	}
 	return nil
+}
+
+// maxShots majore les tirs d'un combat de durationMs millisecondes avec ces armes : pas
+// plus que la cadence ne le permet. Chaque arme a sa propre minuterie (PlayerArsenal) :
+// n tirs d'une arme s'étalent sur (n − 1) intervalles, soit 1 + ⌊fenêtre ÷ intervalle⌋
+// tirs par arme disponible, comme si le joueur tirait de toutes sans jamais recharger ni
+// perdre de temps à en changer. S'y ajoute le plus grand chargeur : la marge pour ce que
+// le compteur du client a pu prendre hors du chronomètre du combat.
+func maxShots(cfg *balance.Config, weapons []string, durationMs int64) int64 {
+	window := big.NewRat(durationMs+cadenceToleranceMs, 1)
+	var shots int64
+	magazine := 0
+	for _, g := range guns(cfg, weapons) {
+		shots += 1 + floorQuo(window, g.interval)
+	}
+	for _, name := range weapons {
+		magazine = max(magazine, cfg.Weapons.Weapons[name].Magazine)
+	}
+	return shots + int64(magazine)
 }
 
 // gun est une arme vue par les contrôles : dégâts d'une balle au point faible, et

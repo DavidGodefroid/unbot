@@ -15,6 +15,10 @@ var (
 	WeaponIDs  = []string{"PISTOL", "ASSAULT_RIFLE", "SNIPER_RIFLE"}
 )
 
+// WeeklyResetMonday est la seule remise à zéro hebdomadaire que le serveur sait tenir :
+// lundi à 00:00 UTC (annexe A), en expression cron.
+const WeeklyResetMonday = "0 0 * * 1"
+
 // Decimal est un nombre décimal de balance/ gardé tel qu'il est écrit (« 0.15 »), pour
 // les calculs exacts : jamais de flottant binaire dans le budget ni dans la vraisemblance.
 type Decimal struct{ text string }
@@ -146,8 +150,8 @@ func (c *Config) validateGame() []error {
 	for _, name := range WeaponIDs {
 		weapon, found := c.Weapons.Weapons[name]
 		rate, ok := weapon.FireRatePerS.Rat()
-		check(found && weapon.Damage >= 1 && ok && rate.Sign() > 0,
-			"weapons.json : weapons.%s doit porter damage >= 1 et fire_rate_per_s > 0", name)
+		check(found && weapon.Damage >= 1 && ok && rate.Sign() > 0 && weapon.Magazine >= 1,
+			"weapons.json : weapons.%s doit porter damage >= 1, fire_rate_per_s > 0 et magazine >= 1", name)
 	}
 	check(c.Player.Streak.BonusPerKill >= 0 && c.Player.Streak.MaxMultiplier >= 1,
 		"player.json : streak doit vérifier bonus_per_kill >= 0 et max_multiplier >= 1")
@@ -159,5 +163,14 @@ func (c *Config) validateGame() []error {
 		pl.FailureWindowHours >= 1 && pl.CellRetentionHours >= 1,
 		"progression.json : plausibility : encounter_ttl_minutes, max_requests_per_hour, failures_before_exclusion, "+
 			"failure_window_hours et cell_retention_hours doivent être >= 1")
+	// Une rencontre encore complétable a toujours sa cellule et sa composition : la
+	// rétention ne les efface qu'après son échéance.
+	check(pl.EncounterTTLMinutes < pl.CellRetentionHours*60,
+		"progression.json : plausibility : encounter_ttl_minutes doit être inférieur à cell_retention_hours × 60")
+	// Le classement de la semaine est une somme calculée en SQL depuis lundi 00:00 UTC :
+	// la remise à zéro de Nakama doit tomber au même instant.
+	check(p.Leaderboards.WeeklyResetCronUTC == WeeklyResetMonday,
+		"progression.json : leaderboards.weekly_reset_cron_utc doit valoir %q (lundi 00:00 UTC) : "+
+			"la somme hebdomadaire du serveur est calculée sur cette semaine", WeeklyResetMonday)
 	return errs
 }

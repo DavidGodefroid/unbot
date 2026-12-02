@@ -139,6 +139,47 @@ func TestFireRateCountsIntervalsBetweenShots(t *testing.T) {
 	}
 }
 
+// Borne haute des tirs : pas plus que la cadence des armes disponibles n'en permet dans
+// la durée, plus un chargeur. Le dernier élément des armes liste celles de la fin du combat.
+func TestShotsAreBoundedByTheFireRate(t *testing.T) {
+	f := newFixture(t)
+	final := func(summary Summary, weapons ...string) [][]string {
+		return append(with(summary, "PISTOL"), weapons)
+	}
+	// Pistolet seul, 3900 ms : 1 + ⌊4000 ÷ 333,33⌋ = 13 tirs, plus un chargeur de 12.
+	sprayed := honest()
+	sprayed.ShotsFired = 25
+	if v := CheckPlausibility(f.Balance, group(), sprayed, final(sprayed, "PISTOL"), 3900); v != nil {
+		t.Errorf("25 tirs de pistolet en 3900 ms : %+v", v)
+	}
+	sprayed.ShotsFired = 26
+	if v := CheckPlausibility(f.Balance, group(), sprayed, final(sprayed, "PISTOL"), 3900); v == nil || v.Rule != RuleShotsExcess || v.Detail["max_shots"] != int64(25) {
+		t.Errorf("26 tirs de pistolet en 3900 ms : %+v", v)
+	}
+	// Avec le fusil d'assaut à la fin du combat : 13 + (1 + ⌊4000 ÷ 111,11⌋ = 37) + 30.
+	sprayed.ShotsFired = 80
+	if v := CheckPlausibility(f.Balance, group(), sprayed, final(sprayed, "PISTOL", "ASSAULT_RIFLE"), 3900); v != nil {
+		t.Errorf("80 tirs avec le fusil d'assaut : %+v", v)
+	}
+	sprayed.ShotsFired = 81
+	if v := CheckPlausibility(f.Balance, group(), sprayed, final(sprayed, "PISTOL", "ASSAULT_RIFLE"), 3900); v == nil || v.Rule != RuleShotsExcess {
+		t.Errorf("81 tirs avec le fusil d'assaut : %+v", v)
+	}
+	// Sans kill : la borne vaut aussi, sur les armes de la fin du combat. 10 s de pistolet.
+	missed := Summary{DurationMs: 10000, ShotsFired: 43}
+	if v := CheckPlausibility(f.Balance, group(), missed, [][]string{{"PISTOL"}}, 10000); v != nil {
+		t.Errorf("43 tirs manqués en 10 s : %+v", v)
+	}
+	missed.ShotsFired = 44
+	if v := CheckPlausibility(f.Balance, group(), missed, [][]string{{"PISTOL"}}, 10000); v == nil || v.Rule != RuleShotsExcess {
+		t.Errorf("44 tirs manqués en 10 s : %+v", v)
+	}
+	missed.ShotsFired = 1 << 40
+	if v := CheckPlausibility(f.Balance, group(), missed, [][]string{{"PISTOL", "ASSAULT_RIFLE", "SNIPER_RIFLE"}}, 10000); v == nil || v.Rule != RuleShotsExcess {
+		t.Errorf("mille milliards de tirs : %+v", v)
+	}
+}
+
 // Un résumé falsifié est rejeté : un cas par contrôle, chacun à un cheveu du résumé honnête.
 func TestForgedSummariesAreRejected(t *testing.T) {
 	f := newFixture(t)

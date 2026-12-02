@@ -37,7 +37,7 @@ func TestLoadGameSettings(t *testing.T) {
 		t.Errorf("caisse d'arme = %+v", crate)
 	}
 	rifle := cfg.Weapons.Weapons["SNIPER_RIFLE"]
-	if rifle.Damage != 120 || rifle.FireRatePerS.MustRat().String() != "7/10" || cfg.Weapons.WeakPointMultiplier.MustRat().String() != "2/1" {
+	if rifle.Damage != 120 || rifle.Magazine != 5 || cfg.Weapons.Weapons["PISTOL"].Magazine != 12 || rifle.FireRatePerS.MustRat().String() != "7/10" || cfg.Weapons.WeakPointMultiplier.MustRat().String() != "2/1" {
 		t.Errorf("fusil de précision = %+v, point faible ×%s", rifle, cfg.Weapons.WeakPointMultiplier)
 	}
 	if cfg.Player.Streak != (Streak{BonusPerKill: 0.1, MaxMultiplier: 3}) || cfg.Progression.Leaderboards.WeeklyResetCronUTC != "0 0 * * 1" {
@@ -65,6 +65,11 @@ func TestLoadGameErrors(t *testing.T) {
 		{"expérience négative", "progression.json", `"xp_per_point": 1.0`, `"xp_per_point": -1`, "xp_per_point"},
 		{"cron absent", "progression.json", `"weekly_reset_cron_utc": "0 0 * * 1"`, `"weekly_reset_cron_utc": ""`, "weekly_reset_cron_utc"},
 		{"limite de demandes nulle", "progression.json", `"max_requests_per_hour": 30`, `"max_requests_per_hour": 0`, "max_requests_per_hour"},
+		{"arme sans chargeur", "weapons.json", `"magazine": 30`, `"magazine": 0`, "weapons.ASSAULT_RIFLE"},
+		// Une rencontre encore complétable garde sa cellule : échéance avant la rétention.
+		{"échéance égale à la rétention", "progression.json", `"encounter_ttl_minutes": 60`, `"encounter_ttl_minutes": 1440`, "inférieur à cell_retention_hours"},
+		{"rétention plus courte que l'échéance", "progression.json", `"cell_retention_hours": 24`, `"cell_retention_hours": 1`, "inférieur à cell_retention_hours"},
+		{"autre jour de remise à zéro", "progression.json", `"weekly_reset_cron_utc": "0 0 * * 1"`, `"weekly_reset_cron_utc": "0 0 * * 2"`, "lundi 00:00 UTC"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {

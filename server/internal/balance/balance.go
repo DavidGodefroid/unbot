@@ -57,6 +57,7 @@ type Weapon struct {
 	UnlockLevel  int     `json:"unlock_level"`
 	Damage       int     `json:"damage"`
 	FireRatePerS Decimal `json:"fire_rate_per_s"`
+	Magazine     int     `json:"magazine"`
 }
 
 // Spawn reprend les clés de spawn.json utiles au serveur.
