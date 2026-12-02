@@ -29,7 +29,7 @@ for tool in docker go dotnet; do
   command -v "$tool" >/dev/null 2>&1 || { echo "outil manquant : $tool" >&2; exit 127; }
 done
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT="$(cd "${UNBOT_ROOT:-$(dirname "${BASH_SOURCE[0]}")/../..}" && pwd)" # UNBOT_ROOT : racine à tester
 COMPOSE="$ROOT/server/docker-compose.yml"
 PREFIX="unbot-squadsim-$$"
 KEY="squadsim-server-key" # clé de ce serveur jetable seulement

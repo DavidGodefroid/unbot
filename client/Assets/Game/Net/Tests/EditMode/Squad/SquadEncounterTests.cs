@@ -134,7 +134,8 @@ namespace Game.Net.Tests.Squad
             TestContext.Progress.WriteLine(Report(bench, robots, watcher.FirstEncounter.Spawns.Count, seconds, start));
             Assert.IsTrue(cut, "la coupure a eu lieu au milieu du groupe");
             // Pas le critère de 10 cm du test sur appareil : un garde-fou contre une erreur de repère ou d'horloge.
-            Assert.Less(Percentile(bench.ErrorsCm, 0.95), 50, "robots affichés au même endroit que chez l'hôte (p95, cm)");
+            Assert.Less(Percentile(bench.ErrorsCm, 0.95), 50, "robots affichés au même endroit que chez l'hôte 150 ms plus tôt (p95, cm)");
+            Assert.Less(Percentile(bench.ReconstructionCm, 0.95), 5, "robots reconstruits au centimètre près au pas rendu (p95, cm)");
             foreach (SquadPhone phone in bench.Phones)
             {
                 Assert.AreEqual(0, phone.Transport.RejectedMessages + phone.Transport.UnresolvedDeltas, "téléphone " + phone.Index + " : tout se décode, chaque variation a sa base");
