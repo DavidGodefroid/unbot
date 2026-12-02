@@ -843,7 +843,7 @@ X_H = T × X_J                     pour toute pose X
 
 - Les deux repères étant alignés sur la gravité, ne garder de T que la translation et la rotation autour de Y.
 - Faire la moyenne sur 10 images où le suivi est stable des deux côtés. Rejeter et recommencer si les mesures s'écartent de plus de 3 cm ou de 2°.
-- P_H vaut la pose de la caméra de l'hôte, décalée jusqu'au centre de son écran. Le décalage vient d'une table par modèle dans `client/Assets/Game/AR/DeviceOffsets.json`, avec une valeur générique pour les modèles absents.
+- P_H vaut la pose de la caméra de l'hôte, décalée jusqu'au centre de son écran. Le décalage vient d'une table par modèle dans `client/Assets/Game/AR/Resources/DeviceOffsets.json`, avec une valeur générique pour les modèles absents.
 - Taille physique du QR code : côté en pixels divisé par la densité de l'écran. La même table corrige les densités mal déclarées.
 - Toutes les positions envoyées sur le réseau sont dans le repère H. Chaque client convertit à l'envoi et à la réception.
 
