@@ -32,10 +32,12 @@ type Recorder struct {
 
 // Encounters compte les rencontres par issue.
 type Encounters struct {
-	Issued      int `json:"issued"`
-	Completed   int `json:"completed"` // créditées, morts comprises
+	Issued      int `json:"issued"`      // nouvelles rencontres, chacune comptée une fois
+	Redelivered int `json:"redelivered"` // déjà jouées, redélivrées faute de résumé reçu
+	Completed   int `json:"completed"`   // créditées, morts comprises
 	Died        int `json:"died"`
 	Implausible int `json:"implausible"` // rejetées : le générateur ou le serveur se trompe
+	Local       int `json:"local"`       // groupes joués sans rencontre du serveur (panne)
 }
 
 // NewRecorder rend un enregistreur vide.
@@ -64,14 +66,18 @@ func (r *Recorder) PlayerOnline() {
 	r.mu.Unlock()
 }
 
-// Encounter compte une rencontre selon son issue : "issued", "completed", "died",
-// "implausible".
+// Encounter compte une rencontre selon son issue : "issued", "redelivered",
+// "completed", "died", "implausible", "local".
 func (r *Recorder) Encounter(outcome string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch outcome {
 	case "issued":
 		r.encounter.Issued++
+	case "redelivered":
+		r.encounter.Redelivered++
+	case "local":
+		r.encounter.Local++
 	case "completed":
 		r.encounter.Completed++
 	case "died":

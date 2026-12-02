@@ -92,7 +92,8 @@ func (r *Report) Markdown() string {
 	fmt.Fprintf(&b, "- Montée %v, mesure %v, durée réelle %v\n", sec(r.RampS), sec(r.DurationS), sec(r.ElapsedS).Round(time.Second))
 	fmt.Fprintf(&b, "- Joueurs connectés : %d sur %d\n", r.PlayersOnline, r.Players)
 	e := r.Encounters
-	fmt.Fprintf(&b, "- Rencontres : %d délivrées, %d créditées (dont %d morts), %d rejetées IMPLAUSIBLE\n", e.Issued, e.Completed, e.Died, e.Implausible)
+	fmt.Fprintf(&b, "- Rencontres : %d délivrées (nouvelles), %d redélivrées, %d créditées (dont %d morts), %d rejetées IMPLAUSIBLE ; %d groupes joués en local faute de rencontre\n",
+		e.Issued, e.Redelivered, e.Completed, e.Died, e.Implausible, e.Local)
 	fmt.Fprintf(&b, "- Appels : %d, soit %.1f par seconde en moyenne ; %d en échec\n", r.Calls, r.CallsPerSec, r.Failures)
 	g := r.Generator
 	fmt.Fprintf(&b, "- Machine de test : %d cœurs, charge sur 1 min jusqu'à %.2f ; générateur : %.3f cœur\n", g.HostCPUs, g.HostLoad1Max, g.CPUCores)

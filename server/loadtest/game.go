@@ -103,8 +103,7 @@ func (g *Game) Combat(rng *rand.Rand, id string, robots []Robot, deathRate float
 		minShots += (g.health[robot.Type] + g.bullet - 1) / g.bullet
 	}
 	shots := int(math.Ceil(float64(minShots) * (1.5 + 1.5*rng.Float64())))
-	perRobot := 8000 + rng.IntN(7001)
-	duration := max(int64(30000), int64(perRobot*len(robots)))
+	duration := combatMs(rng, len(robots))
 	// Assez de temps pour tirer ces balles à la cadence du pistolet, avec une marge.
 	duration = max(duration, int64(math.Ceil(float64(shots)*g.intervalMs*1.2)))
 	s.DurationMs, s.ShotsFired = duration, int64(shots)
@@ -115,6 +114,18 @@ func (g *Game) Combat(rng *rand.Rand, id string, robots []Robot, deathRate float
 		})
 	}
 	return s
+}
+
+// combatMs tire la durée d'un combat contre n robots : de 8 à 15 s par robot, 30 s au moins.
+func combatMs(rng *rand.Rand, n int) int64 {
+	return max(int64(30000), int64((8000+rng.IntN(7001))*n))
+}
+
+// LocalGroup tire le temps qu'un joueur passe sur un groupe généré localement, quand le
+// serveur ne lui en a pas délivré (GameSimulation.StartLocalEncounter) : un combat contre
+// n robots, puis la pause avant de redemander une rencontre.
+func (g *Game) LocalGroup(rng *rand.Rand, n int) time.Duration {
+	return time.Duration(combatMs(rng, max(n, 1)))*time.Millisecond + g.GroupDelay(rng)
 }
 
 // GroupDelay tire la pause entre deux groupes.

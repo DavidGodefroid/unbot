@@ -12,12 +12,21 @@ Cible de la v1 (`docs/spec.md`, section 6, « Exploitation ») : 1 000 joueurs s
 
 Comme un vrai joueur en solo, au rythme du jeu :
 
-1. authentification par identifiant d'appareil (compte créé au premier appel), `rpc_get_profile`, `rpc_enter_cell` dans une cellule tirée dans une zone de 37 cellules H3 ;
-2. puis, en boucle : `rpc_request_encounter` (surface jouable de 8 à 148 m², niveau d'appareil A, B ou C) ; le combat, qui n'est qu'une attente de sa durée ; `rpc_complete_encounter` avec un résumé plausible ; `rpc_get_profile` (écran de fin de groupe) ; `rpc_get_leaderboard` un groupe sur trois ; la pause entre deux groupes ; et, une fois sur dix, un changement de cellule.
+1. authentification par identifiant d'appareil (compte créé au premier appel), `rpc_get_profile` une seule fois, comme l'appli à son démarrage (`AppBootstrap`), puis `rpc_enter_cell` dans une cellule tirée dans une zone de 37 cellules H3 ;
+2. puis, en boucle : `rpc_request_encounter` (surface jouable de 8 à 148 m², niveau d'appareil A, B ou C) ; le combat, qui n'est qu'une attente de sa durée ; `rpc_complete_encounter` avec un résumé plausible ; `rpc_get_leaderboard` un groupe sur trois ; la pause entre deux groupes ; et, une fois sur dix, un changement de cellule.
+
+Le réseau se comporte comme celui du client (`RpcBackend`, `NakamaRpcTransport`, SDK Nakama .NET 3.23.0) :
+
+- la session est rafraîchie quand elle expire dans moins de 5 minutes (`AutoRefreshSession` du SDK), par la route de rafraîchissement de Nakama 3.42.0 (`POST /v2/account/session/refresh`, clé serveur, corps `{"token": <jeton de rafraîchissement>}`, lue dans `apigrpc.proto` au tag `v3.42.0`) ; si le jeton de rafraîchissement est refusé, le joueur se réauthentifie par son appareil. Un HTTP 401 sur un RPC renouvelle la session et refait l'appel une fois. Opération `session_refresh` dans le rapport ;
+- une panne (réseau, délai, HTTP 5xx) d'un RPC idempotent (tous ceux du jeu solo) est retentée une fois après 300 ms. Chaque tentative est comptée dans le rapport : un appel rattrapé reste un échec du serveur ;
+- sans rencontre du serveur (panne, erreur du contrat autre que `RATE_LIMITED`, rencontre vide), le vrai client joue un groupe généré localement, sans crédit, puis redemande : le joueur attend un combat (de la taille du dernier groupe reçu) et la pause entre deux groupes ;
+- un résumé resté sans réponse est renvoyé tel quel si le serveur redélivre sa rencontre (ADR 0005), sans rejouer le combat. Le rapport ne compte une rencontre « délivrée » qu'une fois, à son premier envoi ; les redélivrances sont comptées à part.
 
 Le combat dure de 8 à 15 s par robot, 30 s au moins, et toujours assez pour tirer ses balles à la cadence du pistolet. Le joueur tire 1,5 à 3 fois le minimum de balles, meurt dans 8 % des groupes (`-death-rate`) avant d'avoir tout détruit, et envoie son résumé après avoir attendu la durée du combat (le serveur refuse une durée supérieure au temps écoulé). La pause entre deux groupes, la vie des robots et du joueur, les dégâts et la cadence du pistolet, et la limite de demandes par heure viennent de `balance/`.
 
-Un cycle dure environ 75 s en moyenne : un joueur fait environ 0,04 appel par seconde (150 par heure), et 1 000 joueurs une quarantaine par seconde. Au-delà de 30 rencontres dans l'heure, le serveur répond `RATE_LIMITED` (contrat) : le joueur attend deux minutes. Ce code n'est pas compté comme un échec.
+Un cycle dure environ 75 s en moyenne pour environ 2,4 appels (demande, résumé, un tiers de classement, un dixième de changement de cellule) : un joueur fait environ 0,03 appel par seconde, et 1 000 joueurs une trentaine par seconde. Au-delà de 30 rencontres dans l'heure, le serveur répond `RATE_LIMITED` (contrat) : le joueur attend deux minutes (la part d'une heure d'une demande). Ce code n'est pas compté comme un échec.
+
+Les mesures ci-dessous datent d'avant ces corrections : le joueur relisait son profil après chaque groupe (à 1 000 joueurs, 10,4 des 35,5 appels par seconde étaient des `rpc_get_profile`, qu'un vrai client ne fait pas), se taisait deux minutes après toute panne au lieu de jouer un groupe local, ne retentait rien et ne rafraîchissait pas sa session (aucune n'a expiré : une heure de jeton pour dix minutes de test). Elles surestiment donc le nombre d’appels d’environ 40 %. Elles sont à refaire avec le générateur corrigé au test de staging.
 
 ## Lancer
 
