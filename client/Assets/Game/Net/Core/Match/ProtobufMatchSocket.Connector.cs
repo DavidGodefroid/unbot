@@ -33,6 +33,35 @@ namespace Game.Net.Match
             };
         }
 
+        /// <summary>
+        /// Comme <see cref="Connector(Uri, Func{CancellationToken, Task{string}})"/>, avec le jeton À JOUR
+        /// de <paramref name="tokens"/> : chaque ouverture, reprise comprise, renouvelle la session si son
+        /// jeton expire. Une ouverture refusée ou impossible invalide le jeton : l'essai suivant de la
+        /// reprise (<c>MatchTransport</c>) repart d'une session renouvelée. Production :
+        /// <c>Connector(serveur, nakamaRpcTransport.SessionTokens)</c>.
+        /// </summary>
+        public static Func<CancellationToken, Task<WebSocket>> Connector(Uri server, SessionTokenSource tokens)
+        {
+            if (tokens == null)
+            {
+                throw new ArgumentNullException(nameof(tokens));
+            }
+
+            Func<CancellationToken, Task<WebSocket>> open = Connector(server, tokens.GetAsync);
+            return async cancellationToken =>
+            {
+                try
+                {
+                    return await open(cancellationToken).ConfigureAwait(false);
+                }
+                catch (WebSocketException)
+                {
+                    tokens.Invalidate();
+                    throw;
+                }
+            };
+        }
+
         /// <summary><c>ws://hôte:port/ws?format=protobuf&amp;status=false</c>, <c>wss</c> pour <c>https</c>.</summary>
         public static Uri RealtimeUri(Uri server)
         {

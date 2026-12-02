@@ -38,6 +38,7 @@ namespace Game.Net
         private readonly SessionVault _vault;
         private readonly SynchronizationContext _mainThread;
         private ISession _session;
+        private SessionTokenSource _tokens;
 
         /// <summary>À construire sur le thread principal de Unity.</summary>
         public NakamaRpcTransport(IClient client, IKeyValueStore store)
@@ -61,6 +62,13 @@ namespace Game.Net
             client.Timeout = timeoutSeconds;
             return new NakamaRpcTransport(client, store);
         }
+
+        /// <summary>
+        /// Jeton de session à jour pour le socket temps réel :
+        /// <c>ProtobufMatchSocket.Connector(serveur, SessionTokens)</c>. Il lit la session des RPC et la
+        /// renouvelle par <see cref="AuthenticateAsync"/> quand son jeton expire.
+        /// </summary>
+        public SessionTokenSource SessionTokens => _tokens ?? (_tokens = new SessionTokenSource(this, () => Volatile.Read(ref _session)?.AuthToken));
 
         public Task<RpcReply> AuthenticateAsync(CancellationToken cancellationToken)
         {
