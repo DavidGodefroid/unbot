@@ -5,6 +5,7 @@ using Game.Core.Balance;
 using Game.Core.Combat;
 using Game.Core.Contracts;
 using Game.Core.Robots;
+using Game.Core.Simulation;
 
 namespace Game.App
 {
@@ -90,6 +91,7 @@ namespace Game.App
         private readonly List<ShotTarget> _targets = new List<ShotTarget>();
         private readonly Dictionary<uint, (RobotState State, float Seconds)> _states = new Dictionary<uint, (RobotState, float)>();
         private readonly ulong _seed;
+        private readonly IRandom _shotRandom;
         private readonly Action<string, bool> _onHostChanged;
         private uint _tick;
         private Vector3 _lastPlayed;
@@ -112,10 +114,15 @@ namespace Game.App
             _frame = frame ?? throw new ArgumentNullException(nameof(frame));
             _geometry = geometry ?? throw new ArgumentNullException(nameof(geometry));
             _seed = seed;
+            _shotRandom = new SeededRandom(seed, ShotStream);
             Arsenal = new PlayerArsenal(config.Weapons, Math.Max(1, playerLevel));
             _onHostChanged = (host, local) => OnHostChanged(host, local);
             _match.HostChanged += _onHostChanged;
         }
+
+        /// <summary>Flux du hasard des tirs du joueur (dispersion), distinct de celui de la simulation de
+        /// l'hôte tirée de la même graine (flux par défaut de <see cref="SeededRandom"/>).</summary>
+        public const ulong ShotStream = 0x5851F42D4C957F2DUL;
 
         /// <summary>Sièges d'une escouade (annexe D : 4 joueurs au plus).</summary>
         public const uint MaxSeats = 4;
@@ -138,6 +145,9 @@ namespace Game.App
 
         /// <summary>Tir du joueur pendant le dernier pas, et son résultat.</summary>
         public ShotResult? LastShot { get; private set; }
+
+        /// <summary>Direction de la balle du dernier tir, dispersion comprise, repère local (traçante).</summary>
+        public Vector3 LastShotDirection { get; private set; }
 
         public PlayerStatus OwnStatus => State.StatusOf(_match.LocalSeat);
 
@@ -273,38 +283,39 @@ namespace Game.App
             }
         }
 
-        /// <summary>Tir du joueur : son rayon contre sa géométrie et les robots qu'il voit ; une touche part
-        /// en <c>ShotClaim</c>, le serveur vérifie et applique (section 5).</summary>
+        /// <summary>Tir du joueur, comme en solo (<see cref="PlayerShot.Step"/>) : direction tirée dans le cône
+        /// de dispersion de l'arme (zoom et rafale compris) par le hasard de la session, rayon contre sa
+        /// géométrie et les robots qu'il voit ; une touche part en <c>ShotClaim</c> avec cette direction
+        /// dispersée, le serveur vérifie et applique (section 5).</summary>
         private void Shoot(float dt, Pose camera, in WeaponInput input)
         {
             LastShot = null;
             bool alive = OwnStatus == PlayerStatus.Alive;
-            if (!Arsenal.Tick(dt, alive ? input : default) || !alive)
-            {
-                return;
-            }
-
             _targets.Clear();
-            for (int i = 0; i < _robots.Count; i++)
+            for (int i = 0; i < _robots.Count && alive; i++)
             {
                 SquadRobotView robot = _robots[i];
                 bool targetable = robot.Pose.State != RobotState.Destroyed && robot.Health != 0;
                 _targets.Add(ShotTarget.FromRobot(robot.Pose.RobotId, robot.Pose.Position, _config.Robots[robot.Type], targetable));
             }
 
-            WeaponConfig weapon = _config.Weapons[Arsenal.Equipped];
-            Vector3 direction = camera.Forward;
-            ShotResult shot = ShotResolver.Resolve(_geometry, camera.Position, direction, _config.Weapons.MaxShotDistanceMeters, _targets, _config.Weapons, weapon);
+            if (!PlayerShot.Step(Arsenal, dt, alive ? new WeaponInput(input.TriggerHeld, input.TriggerPressed, input.Reload, input.SwitchTo) : default, camera, _shotRandom, _geometry, _targets, out FiredShot fired) || !alive)
+            {
+                return;
+            }
+
+            ShotResult shot = fired.Result;
             LastShot = shot;
+            LastShotDirection = fired.Direction;
             if (shot.Kind != ShotHitKind.Robot)
             {
                 return;
             }
 
-            Vector3 origin = _frame.LocalToSquad(camera.Position);
+            Vector3 origin = _frame.LocalToSquad(fired.Origin);
             _match.Send(new ShotClaimMessage
             {
-                Weapon = weapon.Id, Origin = origin, Direction = Vector3.Normalize(_frame.LocalToSquad(camera.Position + direction) - origin),
+                Weapon = fired.Weapon, Origin = origin, Direction = Vector3.Normalize(_frame.LocalToSquad(fired.Origin + fired.Direction) - origin),
                 RobotId = shot.RobotId, WeakPoint = shot.WeakPoint, Distance = shot.Distance,
             });
         }
