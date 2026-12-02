@@ -1,5 +1,6 @@
 using System;
 using Game.Core.Contracts;
+using Game.Presentation;
 
 namespace Game.App
 {
@@ -27,6 +28,7 @@ namespace Game.App
         private readonly Func<IArWorldSource> _startWorld;
         private readonly Func<IBackend> _startBackend;
         private readonly Func<Consent, IArWorldSource, IBackend, GameSession> _startSession;
+        private Func<IBackend> _offlineBackend;
 
         /// <param name="flow">Flux Avertissement → Permissions → Jeu, pas encore démarré ou déjà en cours.</param>
         /// <param name="startWorld">Crée le rig AR et rend son monde. Appelée une fois, après le consentement.</param>
@@ -60,6 +62,31 @@ namespace Game.App
         /// <summary>Consentement donné, monde pas encore prêt : afficher l'écran de scan et sa consigne.</summary>
         public bool WaitingForWorld => World != null && Session == null;
 
+        /// <summary>Écran Démarrage (connexion au serveur), si <see cref="UseConnection"/> l'a branché.</summary>
+        public ConnectionScreen Connection { get; private set; }
+
+        /// <summary>Consentement donné, connexion pas encore résolue : afficher l'écran Démarrage.</summary>
+        public bool ShowsConnection => World != null && Session == null && Connection != null && !Connection.IsResolved;
+
+        /// <summary>Profil reçu à la connexion, pour la session (expérience, meilleure série) ; nul hors connexion.</summary>
+        public PlayerProfile Profile => Connection?.Profile;
+
+        /// <summary>
+        /// Branche l'écran Démarrage, avant le consentement : au consentement, la connexion est lancée
+        /// sur le backend créé, et la session attend qu'elle soit résolue. Si le joueur choisit le mode
+        /// hors connexion, le backend est remplacé par <paramref name="offlineBackend"/> avant la session.
+        /// </summary>
+        public void UseConnection(ConnectionScreen connection, Func<IBackend> offlineBackend)
+        {
+            if (World != null)
+            {
+                throw new InvalidOperationException("La connexion se branche avant le consentement.");
+            }
+
+            Connection = connection ?? throw new ArgumentNullException(nameof(connection));
+            _offlineBackend = offlineBackend ?? throw new ArgumentNullException(nameof(offlineBackend));
+        }
+
         /// <summary>Choix du backend : le serveur seulement si une configuration Nakama est présente et
         /// que le mode test M2 n'est pas forcé ; sinon <see cref="BackendChoice.M2Test"/>.</summary>
         public static BackendChoice ChooseBackend(bool hasNakamaConfig, bool m2TestMode)
@@ -67,12 +94,21 @@ namespace Game.App
             return hasNakamaConfig && !m2TestMode ? BackendChoice.Nakama : BackendChoice.M2Test;
         }
 
-        /// <summary>Une image : crée la session dès que le monde est prêt.</summary>
+        /// <summary>Une image sans temps écoulé.</summary>
+        public GameSession Update() => Update(0f);
+
+        /// <summary>Une image : crée la session dès que le monde est prêt et la connexion résolue.</summary>
         /// <returns>La session, ou <c>null</c> avant le consentement ou tant que le monde n'est pas prêt.</returns>
-        public GameSession Update()
+        public GameSession Update(float deltaSeconds)
         {
-            if (Session == null && World != null && World.IsReady)
+            Connection?.Tick(deltaSeconds);
+            if (Session == null && World != null && World.IsReady && (Connection == null || Connection.IsResolved))
             {
+                if (Connection?.State == ConnectionState.OfflineChosen)
+                {
+                    Backend = _offlineBackend() ?? throw new InvalidOperationException("La fabrique du backend hors connexion a rendu null.");
+                }
+
                 Session = _startSession(Flow.Consent, World, Backend)
                     ?? throw new InvalidOperationException("La fabrique de session a rendu null.");
             }
@@ -94,6 +130,7 @@ namespace Game.App
 
             World = _startWorld() ?? throw new InvalidOperationException("La fabrique du monde AR a rendu null.");
             Backend = _startBackend() ?? throw new InvalidOperationException("La fabrique du backend a rendu null.");
+            _ = Connection?.StartAsync(Backend, default);
         }
     }
 }
