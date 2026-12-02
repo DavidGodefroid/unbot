@@ -243,9 +243,8 @@ namespace Game.Presentation
             _pause.Add(_resume);
             _recovery = Modal(root, out _recoveryText);
             _warning = Modal(root, out Label warning);
-            warning.text = _texts.Get(TextKey.WarningTitle) + "\n\n" + _texts.Get(TextKey.WarningWatchYourStep) + "\n" + _texts.Get(TextKey.WarningNoDriving)
-                + "\n" + _texts.Get(TextKey.WarningNoAimingAtPeople) + "\n" + _texts.Get(TextKey.WarningNoTrespassing)
-                + "\n\n" + _texts.Get(TextKey.LegalDraft);
+            // Les quatre règles de la section 7 et la mention de brouillon (SafetyWarning).
+            warning.text = SafetyWarning.Text(_texts);
             _warning.Add(new Button(() => AcceptWarning?.Invoke()) { text = _texts.Get(TextKey.WarningAccept) });
             _permission = Modal(root, out Label permission);
             permission.text = _texts.Get(TextKey.PermissionTitle) + "\n\n" + _texts.Get(TextKey.PermissionCameraExplain);

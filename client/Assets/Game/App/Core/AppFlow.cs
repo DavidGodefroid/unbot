@@ -48,7 +48,8 @@ namespace Game.App
     /// <summary>
     /// Machine d'états pure : Démarrage → Avertissement → Permissions → Jeu. La version
     /// d'avertissement acceptée est mémorisée : l'écran revient quand la version de l'application
-    /// change. Le <see cref="Consent"/> n'existe qu'à l'étape <see cref="AppStage.Playing"/> ; c'est
+    /// change (section 7 : « après chaque mise à jour ») ou quand celle de son contenu change
+    /// (<c>SafetyWarning.Version</c> : un texte corrigé est relu même sans mise à jour). Le <see cref="Consent"/> n'existe qu'à l'étape <see cref="AppStage.Playing"/> ; c'est
     /// <see cref="AppRuntime"/> qui, à cette étape seulement, crée le rig AR (dont la session
     /// demanderait sinon la caméra elle-même, par-dessus l'avertissement) et le backend (aucune
     /// authentification ni aucun appel réseau avant). Ce flux ne démarre rien lui-même.
@@ -58,13 +59,19 @@ namespace Game.App
         /// <summary>Clé du stockage : version de l'application dont l'avertissement a été accepté.</summary>
         public const string AcceptedWarningKey = "unbot.warning.accepted_version";
 
+        /// <summary>Clé du stockage : version du contenu de l'avertissement accepté.</summary>
+        public const string AcceptedWarningContentKey = "unbot.warning.accepted_content";
+
         private readonly IKeyValueStore _store;
         private readonly string _version;
+        private readonly string _content;
 
         /// <param name="store">Stockage persistant.</param>
         /// <param name="appVersion">Version de l'application : une nouvelle version remontre l'avertissement.</param>
-        public AppFlow(IKeyValueStore store, string appVersion)
+        /// <param name="warningContentVersion">Version du contenu de l'avertissement ; par défaut <c>SafetyWarning.Version</c>.</param>
+        public AppFlow(IKeyValueStore store, string appVersion, string warningContentVersion = Game.Presentation.SafetyWarning.Version)
         {
+            _content = warningContentVersion ?? string.Empty;
             _store = store ?? throw new ArgumentNullException(nameof(store));
             _version = string.IsNullOrEmpty(appVersion) ? throw new ArgumentException("Version vide.", nameof(appVersion)) : appVersion;
         }
@@ -76,7 +83,8 @@ namespace Game.App
 
         /// <summary>L'avertissement de cette version est accepté : condition d'une connexion demandée
         /// depuis les réglages hors session (export, suppression ; ADR 0009 point 2).</summary>
-        public bool WarningAccepted => _store.TryRead(AcceptedWarningKey, out string stored) && stored == _version;
+        public bool WarningAccepted => _store.TryRead(AcceptedWarningKey, out string stored) && stored == _version
+            && _store.TryRead(AcceptedWarningContentKey, out string content) && content == _content;
 
         /// <summary>Vrai tant que la demande système de la caméra doit être faite (une seule fois par passage).</summary>
         public bool ShouldRequestCamera { get; private set; }
@@ -87,8 +95,7 @@ namespace Game.App
         public void Start(bool cameraAlreadyGranted)
         {
             Require(AppStage.Boot);
-            bool accepted = _store.TryRead(AcceptedWarningKey, out string stored) && stored == _version;
-            if (!accepted)
+            if (!WarningAccepted)
             {
                 MoveTo(AppStage.Warning);
             }
@@ -103,6 +110,7 @@ namespace Game.App
         {
             Require(AppStage.Warning);
             _store.Write(AcceptedWarningKey, _version);
+            _store.Write(AcceptedWarningContentKey, _content);
             AfterWarning(cameraAlreadyGranted);
         }
 
