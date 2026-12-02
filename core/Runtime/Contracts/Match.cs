@@ -30,6 +30,12 @@ namespace Game.Core.Contracts
         HostMigration = 14,
         ColocSample = 15,
         MatchError = 16,
+
+        /// <summary>ADR 0008.</summary>
+        ServerFrame = 17,
+
+        /// <summary>ADR 0008.</summary>
+        CompactRobotSnapshot = 18,
     }
 
     /// <summary>Message de match.</summary>
@@ -51,6 +57,12 @@ namespace Game.Core.Contracts
         public WeaponId Weapon { get; set; }
 
         public PlayerStatus Status { get; set; }
+
+        /// <summary>Vrai si la règle de couverture protège le joueur (ADR 0008).</summary>
+        public bool InCover { get; set; }
+
+        /// <summary>Siège 1 à 4, rempli par le serveur dans <see cref="ServerFrameMessage"/> ; 0 en entrée (ADR 0008).</summary>
+        public uint Seat { get; set; }
     }
 
     public sealed class RobotPoseData
@@ -68,6 +80,9 @@ namespace Game.Core.Contracts
 
         /// <summary>De 0 à 1 pendant la visée.</summary>
         public float AimProgress { get; set; }
+
+        /// <summary>Siège du joueur visé, 0 pour aucun (ADR 0008).</summary>
+        public uint TargetSeat { get; set; }
     }
 
     public sealed class RobotSnapshotMessage : IMatchMessage
@@ -273,6 +288,52 @@ namespace Game.Core.Contracts
         public string Code { get; set; } = string.Empty;
 
         public string Detail { get; set; } = string.Empty;
+    }
+
+    /// <summary>Pose compacte d'un robot (ADR 0008) : centimètres, centièmes de degré, visée de 0 à 255.</summary>
+    public sealed class CompactRobotPoseData
+    {
+        public uint RobotId { get; set; }
+
+        public int XCm { get; set; }
+
+        public int YCm { get; set; }
+
+        public int ZCm { get; set; }
+
+        public int YawCdeg { get; set; }
+
+        public RobotState State { get; set; }
+
+        /// <summary>Siège du joueur visé, 0 pour aucun.</summary>
+        public uint TargetSeat { get; set; }
+
+        /// <summary>De 0 à 255.</summary>
+        public uint AimProgress { get; set; }
+    }
+
+    /// <summary>Robots changés depuis le pas précédent, ou tous si <see cref="Full"/> (ADR 0008).</summary>
+    public sealed class CompactRobotSnapshotMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.CompactRobotSnapshot;
+
+        public uint Tick { get; set; }
+
+        public IReadOnlyList<CompactRobotPoseData> Robots { get; set; } = Array.Empty<CompactRobotPoseData>();
+
+        public bool Full { get; set; }
+    }
+
+    /// <summary>Trame du serveur à 10 Hz : coéquipiers et robots (ADR 0008).</summary>
+    public sealed class ServerFrameMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.ServerFrame;
+
+        public uint Tick { get; set; }
+
+        public IReadOnlyList<PlayerStateMessage> Players { get; set; } = Array.Empty<PlayerStateMessage>();
+
+        public CompactRobotSnapshotMessage? Robots { get; set; }
     }
 
     /// <summary>Message reçu, avec son émetteur.</summary>
