@@ -97,8 +97,9 @@ namespace Game.Presentation
             }
 
             mass /= volume;
-            int patches = airborne ? 0 : CountPatches(boxes, bottom + (0.02f * height), 0.02f * height);
-            SilhouetteReport best = new SilhouetteReport(patches, false, false, 0, 0f);
+            bool Grounded(int i) => boxes[i].Min.Y <= bottom + (0.02f * height);
+            int patches = airborne ? 0 : CountPatches(boxes, Grounded, 0.02f * height);
+            var best = new SilhouetteReport(patches, false, false, 0, 0f);
             var view = new (Vector3 Min, Vector3 Max)[boxes.Count];
             for (int k = 0; k < Headings; k++)
             {
@@ -109,10 +110,13 @@ namespace Game.Presentation
                     view[i] = Turn(boxes[i], mass, turn);
                 }
 
-                SilhouetteReport report = Bust(view, bottom, height, patches, degrees, airborne);
-                if (Score(report) > Score(best))
+                // Chaque tronc possible de la vue, sa tête, ses bras.
+                for (int t = 0; t < view.Length; t++)
                 {
-                    best = report;
+                    Vector3 size = view[t].Max - view[t].Min;
+                    int head = size.Y >= 0.8f * size.X && size.Y >= 0.2f * height && size.X >= 0.12f * height ? Head(view, t) : -2;
+                    var report = new SilhouetteReport(patches, head > -2, head >= 0, head >= 0 ? ArmSides(view, t, head, bottom, height, airborne) : 0, degrees);
+                    best = Score(report) > Score(best) ? report : best;
                 }
             }
 
@@ -135,30 +139,6 @@ namespace Game.Presentation
             }
 
             return (min, max);
-        }
-
-        /// <summary>Le meilleur buste d'une vue : chaque tronc possible, sa tête, ses bras.</summary>
-        private static SilhouetteReport Bust((Vector3 Min, Vector3 Max)[] boxes, float bottom, float height, int patches, float degrees, bool airborne)
-        {
-            var best = new SilhouetteReport(patches, false, false, 0, degrees);
-            for (int t = 0; t < boxes.Length; t++)
-            {
-                Vector3 size = boxes[t].Max - boxes[t].Min;
-                if (size.Y < 0.8f * size.X || size.Y < 0.2f * height || size.X < 0.12f * height)
-                {
-                    continue;
-                }
-
-                int head = Head(boxes, t);
-                int sides = head >= 0 ? ArmSides(boxes, t, head, bottom, height, airborne) : 0;
-                var report = new SilhouetteReport(patches, true, head >= 0, sides, degrees);
-                if (Score(report) > Score(best))
-                {
-                    best = report;
-                }
-            }
-
-            return best;
         }
 
         private static int Head((Vector3 Min, Vector3 Max)[] boxes, int torso)
@@ -275,7 +255,7 @@ namespace Game.Presentation
         }
 
         /// <summary>Composantes connexes des empreintes au sol (rectangles x, z) des volumes posés.</summary>
-        private static int CountPatches(IReadOnlyList<(Vector3 Min, Vector3 Max)> boxes, float floor, float link)
+        private static int CountPatches(IReadOnlyList<(Vector3 Min, Vector3 Max)> boxes, Func<int, bool> grounded, float link)
         {
             var root = new int[boxes.Count];
             for (int i = 0; i < root.Length; i++)
@@ -287,7 +267,7 @@ namespace Game.Presentation
             int count = 0;
             for (int i = 0; i < boxes.Count; i++)
             {
-                if (boxes[i].Min.Y > floor)
+                if (!grounded(i))
                 {
                     continue;
                 }
@@ -297,7 +277,7 @@ namespace Game.Presentation
                 {
                     bool near = boxes[i].Min.X <= boxes[j].Max.X + link && boxes[j].Min.X <= boxes[i].Max.X + link
                         && boxes[i].Min.Z <= boxes[j].Max.Z + link && boxes[j].Min.Z <= boxes[i].Max.Z + link;
-                    if (boxes[j].Min.Y <= floor && near && Find(i) != Find(j))
+                    if (grounded(j) && near && Find(i) != Find(j))
                     {
                         root[Find(i)] = Find(j);
                         count--;

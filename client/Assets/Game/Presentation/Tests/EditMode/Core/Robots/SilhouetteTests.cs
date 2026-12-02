@@ -162,14 +162,6 @@ namespace Game.Presentation.Tests
         }
 
         [Test]
-        public void Supports_are_still_counted_but_no_longer_judged()
-        {
-            Assert.AreEqual(2, Silhouette.Analyze(Human(), false).GroundPatches);
-            Assert.AreEqual(0, Silhouette.Analyze(Human(), true).GroundPatches);
-            Assert.IsTrue(Silhouette.Analyze(Human(), true).IsHumanoid, "en vol, toujours humain");
-        }
-
-        [Test]
         public void Nothing_to_measure_is_not_a_human()
         {
             Assert.IsFalse(Silhouette.Analyze(new List<(Vector3, Vector3)>(), false).IsHumanoid);
@@ -193,6 +185,8 @@ namespace Game.Presentation.Tests
         {
             int[] patches = RobotModelsTests.Types.Select(t => Silhouette.Analyze(RobotModelsTests.Model(t)).GroundPatches).ToArray();
             CollectionAssert.AreEqual(new[] { 0, 4, 1, 3 }, patches, "vol, quatre pattes, chenille, trépied");
+            Assert.AreEqual(2, Silhouette.Analyze(Human(), false).GroundPatches, "les appuis sont comptés, plus jugés");
+            Assert.IsTrue(Silhouette.Analyze(Human(), true).IsHumanoid, "en vol, toujours humain");
         }
 
         /// <summary>Lisible à 10 m : sur un écran portrait de 1080 px de large qui couvre 50° de champ
