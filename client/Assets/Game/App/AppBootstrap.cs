@@ -52,6 +52,9 @@ namespace Game.App
         private int _cameraAnswer;
         private TierNotice _tierNotice;
         private SquadRuntime _squad;
+        private readonly SquadLinkRouter _router = new SquadLinkRouter(new QrPayloadLinkDecoder());
+        private DeepLinkSource _links;
+        private bool _offlineLinkNotice;
 
         /// <summary>Rig AR ; nul avant le consentement.</summary>
         public ArRig Rig { get; private set; }
@@ -92,6 +95,15 @@ namespace Game.App
 
             _screens = new AppScreens(_runtime);
             _screens.Navigator.Changed += OnScreen;
+            // Escouade : écran ouvert en combat pendant une escouade (ou pour dire qu'aucune n'est possible),
+            // menus ouverts par la pause de l'escouade et non par celle du solo figé.
+            _screens.SquadInProgress = () => (_squad?.InProgress ?? false) || _offlineLinkNotice;
+            _screens.SquadPlaying = () => _squad?.Session != null;
+            _screens.SquadPaused = () => _squad?.Safety?.Paused ?? false;
+
+            // Liens profonds écoutés dès l'éveil : un lien reçu avant la session (avertissement, scan) est
+            // gardé par le routeur jusqu'au consentement et à l'écran Escouade (ADR 0009).
+            _links = new DeepLinkSource(OfferLink);
             var settings = new SettingsScreen(_player, text => _store.Write(PlayerSettings.StoreKey, text));
             settings.LanguageChanged += _ => BuildViews();
             settings.HandChanged += _ => _hud.SetControlsOnLeft(_player.ControlsOnLeft);
@@ -129,7 +141,7 @@ namespace Game.App
             Camera camera = Rig.Camera;
             var frustum = new ViewFrustum(camera.fieldOfView, camera.aspect);
             RawInput raw = _hud.Input.Read();
-            if (UpdateSquad(raw))
+            if (UpdateSquad(raw, frustum))
             {
                 return;
             }
@@ -149,6 +161,7 @@ namespace Game.App
             if (paused)
             {
                 _runtime?.Session?.Suspend();
+                _squad?.Safety?.Suspend();
             }
         }
 
@@ -163,6 +176,7 @@ namespace Game.App
         void OnDestroy()
         {
             _squad?.Dispose();
+            _links?.Dispose();
             if (_runtime != null)
             {
                 _runtime.Flow.StageChanged -= OnStage;
@@ -199,8 +213,29 @@ namespace Game.App
                 CameraPermission.Request(answer => Interlocked.Exchange(ref _cameraAnswer, (int)answer));
             };
             _hud.OpenSettings += CameraPermission.OpenSettings;
-            _hud.PauseToggled += () => _runtime.Session?.TogglePause();
-            _hud.ResumeRequested += () => _runtime.Session?.Resume();
+            // Pendant une escouade, la pause et la reprise sont celles de l'escouade ; le solo reste figé.
+            _hud.PauseToggled += () =>
+            {
+                if (_squad?.Safety != null)
+                {
+                    _squad.Safety.TogglePause();
+                }
+                else
+                {
+                    _runtime.Session?.TogglePause();
+                }
+            };
+            _hud.ResumeRequested += () =>
+            {
+                if (_squad?.Safety != null)
+                {
+                    _squad.Safety.Resume();
+                }
+                else
+                {
+                    _runtime.Session?.Resume();
+                }
+            };
             _hud.MenuRequested += screen => _screens.Open(screen);
             _hud.SettingsRequested += () => _screens.Open(ScreenId.Settings);
             _hud.PlayOffline += () => _runtime.Connection?.ChooseOffline();
@@ -222,18 +257,18 @@ namespace Game.App
 
         /// <summary>
         /// Escouade (issue #22) : liens profonds, écran Escouade, et, pendant une escouade, le jeu
-        /// d'escouade à la place du solo, qui reste figé. Rend vrai si l'escouade a tenu l'image. Le HUD de
-        /// combat n'est pas encore branché sur <see cref="SquadSession"/> (vie, à terre, relève) : voir le
-        /// README du client.
+        /// d'escouade à la place du solo, qui reste figé : sécurité, pause, HUD (vie, à terre, relève,
+        /// coéquipiers) et robots. Rend vrai si l'escouade a tenu l'image.
         /// </summary>
-        private bool UpdateSquad(in RawInput raw)
+        private bool UpdateSquad(in RawInput raw, ViewFrustum frustum)
         {
+            RouteLinks();
             if (_squad == null)
             {
                 return false;
             }
 
-            _squad.Update(_runtime.Flow.Consent != null, Time.unscaledDeltaTime, raw, _screens.Current == ScreenId.Squad);
+            _squad.Update(Time.unscaledDeltaTime, raw, frustum, _screens.Current == ScreenId.Squad);
             if (_squad.OpenRequested)
             {
                 _squad.OpenRequested = false;
@@ -242,17 +277,56 @@ namespace Game.App
 
             if (_squad.Session == null)
             {
+                _hud.ApplySquadMarkers(Array.Empty<SquadMateMarker>());
                 return false;
             }
 
+            _hud.Apply(_squad.Safety.Hud, _squad.Threats);
+            _hud.ApplySquadMarkers(_squad.Markers.Markers);
             var none = Array.Empty<Game.Core.Spawning.PickupEvent>();
-            _views.Apply(_squad.Robots.Robots, none, _squad.Alpha, Time.unscaledDeltaTime, _toScene);
+            _views.Apply(_squad.Robots.Robots, none, _squad.Alpha, _squad.AnimationSeconds, _toScene);
             return true;
+        }
+
+        /// <summary>Lien reçu du système, à tout moment : à l'écran Escouade s'il existe, sinon gardé.</summary>
+        private void OfferLink(string url)
+        {
+            if (_squad != null)
+            {
+                _squad.OpenRequested |= _squad.Target.Offer(_router, url);
+            }
+            else
+            {
+                _router.Offer(url);
+            }
+        }
+
+        /// <summary>À chaque image : un lien gardé part après le consentement ; sans escouade possible
+        /// dans cette session (hors connexion, mode test), l'écran Escouade le dit.</summary>
+        private void RouteLinks()
+        {
+            _links.Drain();
+            bool available = _runtime.Session == null || _squad != null;
+            SquadLinkOutcome outcome = _router.Update(_runtime.Flow.Consent != null, _squad?.Target, available);
+            if (outcome == SquadLinkOutcome.Unavailable)
+            {
+                _offlineLinkNotice = true;
+                _screens.Open(ScreenId.Squad);
+            }
+            else if (_squad != null && _squad.Target.Show(outcome, _router.LastStatus))
+            {
+                _squad.OpenRequested = true;
+            }
         }
 
         /// <summary>Un écran qui lit le serveur se charge à son ouverture.</summary>
         private void OnScreen(ScreenId screen)
         {
+            if (screen != ScreenId.Squad)
+            {
+                _offlineLinkNotice = false;
+            }
+
             GameSession session = _runtime.Session;
             if (screen == ScreenId.Profile && session != null)
             {
@@ -331,15 +405,21 @@ namespace Game.App
             _models.Leaderboards = new LeaderboardScreen(backend);
 
             _models.Zone = () => ZoneInfo.From(session.Simulation, consent.LocationGranted, _balance.Spawn.ThreatDefaultWithoutLocation);
+            // Une nouvelle session remplace l'escouade de la précédente (compte supprimé puis recréé).
+            _squad?.Dispose();
+            (_squad, _models.Squad) = (null, null);
+            _models.Cell = () => session.Cell;
             if (UsesServer() && backend is RpcBackend)
             {
-                // Le socket du match lit le jeton de la session gardé par le transport des RPC (SessionVault).
+                // Jeton du socket : celui que SessionVault garde, faute du jeton renouvelé de Game.Net
+                // (SessionTokenSource, PR #519 et #520 non fusionnées) : voir ISquadSessionTokens.
                 NakamaEndpoint endpoint = _nakama.ToEndpoint();
                 var vault = new SessionVault(new PlayerPrefsStore());
+                var tokens = new VaultSessionTokens(() => vault.TryLoad(out string auth, out _) ? auth : string.Empty);
                 _squad = new SquadRuntime(_balance, backend, Rig, world, new UriBuilder(endpoint.Scheme, endpoint.Host, endpoint.Port).Uri,
-                    () => vault.TryLoad(out string auth, out _) ? auth : string.Empty, profile?.Level ?? 1);
+                    tokens, _presentation, profile?.Level ?? 1);
+                _squad.Screen.Cell = () => session.Cell;
                 _models.Squad = _squad.Screen;
-                _screens.SquadInProgress = () => _squad.InProgress;
             }
 
             return session;

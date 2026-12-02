@@ -17,10 +17,38 @@ using Pose = Game.Core.Contracts.Pose;
 namespace Game.App
 {
     /// <summary>
-    /// L'escouade branchée dans l'application (issue #22, ADR 0011 et 0014) : liens profonds, écran
-    /// Escouade, transport de match, colocalisation (QR affiché par l'hôte, suivi d'image chez l'invité)
-    /// et <see cref="SquadSession"/> à la place de la simulation solo tant qu'une escouade tourne.
-    /// Une instance par application, créée après le consentement avec le backend du serveur.
+    /// Jeton de session pour le socket temps réel, demandé à chaque connexion et reprise.
+    /// <c>Game.Net</c> ajoute <c>SessionTokenSource</c> (jeton renouvelé avant expiration, PR #519 et #520,
+    /// pas encore fusionnées) : une fois fusionnée, une implémentation de cette interface lui délègue
+    /// (<c>nakamaRpcTransport.SessionTokens.GetAsync</c>) et <see cref="VaultSessionTokens"/> disparaît.
+    /// </summary>
+    public interface ISquadSessionTokens
+    {
+        Task<string> GetAsync(CancellationToken cancellationToken);
+    }
+
+    /// <summary>Repli actuel : le dernier jeton gardé par <c>SessionVault</c>, relu sur le fil du jeu
+    /// (<c>PlayerPrefs</c>) par <see cref="Refresh"/> ; périmé si aucun RPC ne l'a renouvelé.</summary>
+    public sealed class VaultSessionTokens : ISquadSessionTokens
+    {
+        private readonly Func<string> _read;
+        private volatile string _token = string.Empty;
+
+        public VaultSessionTokens(Func<string> read) => _read = read ?? throw new ArgumentNullException(nameof(read));
+
+        /// <summary>Sur le fil du jeu, à chaque image.</summary>
+        public void Refresh() => _token = _read() ?? string.Empty;
+
+        public Task<string> GetAsync(CancellationToken cancellationToken) => Task.FromResult(_token);
+    }
+
+    /// <summary>
+    /// L'escouade branchée dans l'application (issue #22, ADR 0011, 0014 et 0015) : écran Escouade,
+    /// transport de match, colocalisation (QR affiché par l'hôte courant, suivi d'image chez l'invité),
+    /// <see cref="SquadSession"/> à la place de la simulation solo, sécurité et HUD d'escouade
+    /// (<see cref="SquadSafety"/>). Les liens profonds arrivent par <see cref="Target"/> (routeur tenu par
+    /// <c>AppBootstrap</c>). Une instance par session de jeu, créée après le consentement avec le
+    /// backend du serveur ; libérée quand une autre la remplace.
     /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ PAR UNITY, JAMAIS EXÉCUTÉ.
     /// </summary>
     public sealed class SquadRuntime : ISquadMatchEntry, IDisposable
@@ -29,12 +57,10 @@ namespace Game.App
         private readonly ArRig _rig;
         private readonly IArWorldSource _world;
         private readonly Uri _server;
-        private readonly Func<string> _readToken;
+        private readonly ISquadSessionTokens _tokens;
+        private readonly PresentationSettings _settings;
         private readonly int _playerLevel;
         private readonly StopwatchClock _clock = new StopwatchClock();
-        private readonly SquadLinkRouter _router = new SquadLinkRouter(new QrPayloadLinkDecoder());
-        private readonly DeepLinkSource _links;
-        private readonly SquadLinkTarget _target;
         private readonly FixedStepClock _steps = new FixedStepClock(GameSimulation.StepSeconds, 4);
         private readonly InputMapper _input = new InputMapper();
         private readonly DeviceOffsetTable _offsets = new DeviceOffsetTable();
@@ -42,6 +68,7 @@ namespace Game.App
         private MatchTransport _transport;
         private ProtobufMatchSocket _socket;
         private ColocalizationLink _coloc;
+        private SquadFrameSwitch _frame;
         private HostColocalization _host;
         private ColocalizationSession _guest;
         private HostQrDisplay _qr;
@@ -49,32 +76,44 @@ namespace Game.App
         private QrImageTracker _tracker;
         private string _shownCode = string.Empty;
         private float _registeredSide;
-        private volatile string _token;
         private int _ended;
 
-        /// <param name="readToken">Jeton de la session du serveur (<c>SessionVault</c>), lu sur le fil du jeu :
-        /// <c>Game.Net</c> n'expose pas encore de jeton rafraîchi pour le socket.</param>
-        public SquadRuntime(BalanceConfig config, IBackend backend, ArRig rig, IArWorldSource world, Uri server, Func<string> readToken, int playerLevel)
+        public SquadRuntime(BalanceConfig config, IBackend backend, ArRig rig, IArWorldSource world, Uri server, ISquadSessionTokens tokens, PresentationSettings settings, int playerLevel)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _rig = rig ?? throw new ArgumentNullException(nameof(rig));
             _world = world ?? throw new ArgumentNullException(nameof(world));
             _server = server ?? throw new ArgumentNullException(nameof(server));
-            _readToken = readToken ?? throw new ArgumentNullException(nameof(readToken));
+            _tokens = tokens ?? throw new ArgumentNullException(nameof(tokens));
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _playerLevel = playerLevel;
             Screen = new SquadScreen(backend, this);
-            _target = new SquadLinkTarget(Screen);
-            _links = new DeepLinkSource(url => OpenRequested |= _target.Offer(_router, url));
-            Screen.LinkEntered += url => OpenRequested |= _target.Offer(_router, url);
+            Target = new SquadLinkTarget(Screen);
             Screen.AlignmentRequested += StartAlignment;
             Screen.HostingStarted += StartHosting;
+            Screen.HostRoleChanged += OnHostRole;
             Screen.Left += TearDown;
+            Markers = new SquadMarkers(settings);
         }
 
         public SquadScreen Screen { get; }
 
+        /// <summary>Cible des liens profonds (routeur de <c>AppBootstrap</c>).</summary>
+        public SquadLinkTarget Target { get; }
+
         /// <summary>Jeu en escouade ; nul hors escouade (le solo tourne alors).</summary>
         public SquadSession Session { get; private set; }
+
+        /// <summary>Pauses, rappel de pause et HUD pendant l'escouade ; nul hors escouade.</summary>
+        public SquadSafety Safety { get; private set; }
+
+        /// <summary>Marqueurs des coéquipiers.</summary>
+        public SquadMarkers Markers { get; }
+
+        /// <summary>Flèches de menace : aucune en escouade pour l'instant (robots interpolés, pas de visée lue).</summary>
+        public ThreatIndicators Threats => _threats ??= new ThreatIndicators(_settings);
+
+        private ThreatIndicators _threats;
 
         /// <summary>Robots à afficher, comme en solo.</summary>
         public RobotViewModel Robots { get; private set; }
@@ -84,12 +123,13 @@ namespace Game.App
 
         public bool InProgress => Screen.Phase != SquadPhase.Idle;
 
+        /// <summary>Temps de jeu de la dernière image pour animer les robots : zéro en pause.</summary>
+        public float AnimationSeconds { get; private set; }
+
         /// <summary>Une image, sur le fil du jeu.</summary>
-        public void Update(bool consented, double deltaSeconds, in RawInput raw, bool squadScreenShown)
+        public void Update(double deltaSeconds, in RawInput raw, ViewFrustum frustum, bool squadScreenShown)
         {
-            _token = _readToken();
-            _links.Drain();
-            OpenRequested |= _target.Show(_router.Update(consented, _target), _router.LastStatus);
+            (_tokens as VaultSessionTokens)?.Refresh();
             if (Interlocked.Exchange(ref _ended, 0) == 1)
             {
                 Screen.OnMatchEnded();
@@ -98,25 +138,32 @@ namespace Game.App
             double now = _clock.ElapsedSeconds;
             IPlayerPose pose = _world.Pose;
             var camera = new Pose(pose.Position, pose.Rotation);
+            AnimationSeconds = 0f;
             if (Session != null)
             {
-                _input.Frame(raw);
+                // Sécurité d'abord : une pause prise à cette image vaut pour ses pas.
+                Safety.Tick(deltaSeconds, frustum.VerticalFovDegrees);
+                Session.Paused = Safety.Paused;
+                if (Safety.Paused)
+                {
+                    _input.ClearEdges();
+                }
+                else
+                {
+                    _input.Frame(raw);
+                    AnimationSeconds = double.IsNaN(deltaSeconds) ? 0f : (float)Math.Max(0d, deltaSeconds);
+                }
+
+                // Le transport est vidé et envoyé à chaque pas, pause comprise (SquadSession.Step).
                 int steps = _steps.Accumulate(deltaSeconds);
                 for (int i = 0; i < steps; i++)
                 {
                     PlayerInput step = _input.TakeStep();
                     Session.Step((float)GameSimulation.StepSeconds, now, camera, new WeaponInput(step.TriggerHeld, step.TriggerPressed, step.Reload, step.SwitchTo, step.Zoom));
-                    Robots.BeginCapture();
-                    foreach (SquadRobotView robot in Session.Robots)
-                    {
-                        SquadRobotPose p = robot.Pose;
-                        Vector3 target = Session.Teammates.Count == 0 || p.TargetSeat == _transport.LocalSeat ? pose.Position : TargetOf(p.TargetSeat, pose.Position);
-                        var sample = new RobotSample(p.RobotId, _config.Robots[robot.Type], p.State, p.Position, p.Yaw, p.AimProgress, robot.StateSeconds, robot.Health);
-                        Robots.Track(sample, target);
-                    }
-
-                    Robots.EndCapture();
+                    CaptureRobots(pose.Position);
                 }
+
+                Markers.Update(((SquadHudSource)Safety.Hud.Squad).Mates, pose.Position, pose.Rotation, frustum);
             }
 
             TickColocalization(now, camera, squadScreenShown);
@@ -135,7 +182,7 @@ namespace Game.App
         public async Task<bool> EnterAsync(string matchId, bool creator, CancellationToken cancellationToken)
         {
             TearDown();
-            _socket = new ProtobufMatchSocket(ProtobufMatchSocket.Connector(_server, _ => Task.FromResult(_token)));
+            _socket = new ProtobufMatchSocket(ProtobufMatchSocket.Connector(_server, _tokens.GetAsync));
             _transport = new MatchTransport(_socket, _clock);
             _transport.MatchEnded += reason => Interlocked.Exchange(ref _ended, 1);
             try
@@ -164,20 +211,49 @@ namespace Game.App
 
         public void Dispose()
         {
+            Screen.AlignmentRequested -= StartAlignment;
+            Screen.HostingStarted -= StartHosting;
+            Screen.HostRoleChanged -= OnHostRole;
+            Screen.Left -= TearDown;
             TearDown();
-            _links.Dispose();
         }
 
-        /// <summary>Hôte : identité comme repère de l'escouade, code affiché, accéléromètre.</summary>
+        /// <summary>Créateur : son repère est celui de l'escouade (identité), code affiché.</summary>
         private void StartHosting()
         {
-            _host = new HostColocalization(_coloc, _coloc, null);
-            _accelerometer = new AccelerometerFeed(_host.Stillness);
-            _qr = new HostQrDisplay();
+            ShowCodes();
             StartSession(_host);
         }
 
-        /// <summary>Invité : suivi du code de resynchronisation de l'hôte (le seul qu'il sache régénérer).</summary>
+        /// <summary>Hôte courant (créateur, ou membre promu après une migration, ADR 0015 point 3) :
+        /// affichage du code, accéléromètre. Le code est posé dans le repère de l'escouade.</summary>
+        private void ShowCodes()
+        {
+            _host ??= new HostColocalization(_coloc, _coloc, null);
+            _accelerometer ??= new AccelerometerFeed(_host.Stillness);
+            _qr ??= new HostQrDisplay();
+            _shownCode = string.Empty;
+        }
+
+        /// <summary>L'écran a suivi le serveur : promu, ce téléphone affiche les codes ; destitué, il
+        /// cesse (son repère, identité ou colocalisation, reste celui de l'escouade).</summary>
+        private void OnHostRole(bool local)
+        {
+            if (local)
+            {
+                ShowCodes();
+                return;
+            }
+
+            _qr?.Hide();
+            _qr?.Dispose();
+            _accelerometer?.Dispose();
+            (_qr, _accelerometer, _shownCode) = (null, null, string.Empty);
+            _host?.HideCode();
+            _host = null;
+        }
+
+        /// <summary>Invité, ou membre qui se réaligne : suivi du code de resynchronisation de l'hôte.</summary>
         private void StartAlignment()
         {
             double now = _clock.ElapsedSeconds;
@@ -192,7 +268,14 @@ namespace Game.App
                 }
 
                 _tracker = new QrImageTracker(manager);
-                StartSession(_guest);
+                if (Session == null)
+                {
+                    StartSession(_guest);
+                }
+                else
+                {
+                    _frame.SwitchTo(_guest); // l'hôte d'origine destitué garde l'identité jusqu'à l'alignement
+                }
             }
 
             _registeredSide = 0f;
@@ -201,15 +284,32 @@ namespace Game.App
 
         private void StartSession(IColocalizationProvider frame)
         {
+            _frame = new SquadFrameSwitch(frame);
             var remote = new ColocForwardingRemote(new RemoteEntitiesSquadRemote(), _coloc);
-            Session = new SquadSession(_config, new MatchTransportSquadMatch(_transport), remote, frame, _world.Geometry, _playerLevel, (ulong)DateTime.UtcNow.Ticks);
+            Session = new SquadSession(_config, new MatchTransportSquadMatch(_transport), remote, _frame, _world.Geometry, _playerLevel, (ulong)DateTime.UtcNow.Ticks);
+            Safety = new SquadSafety(_config, _world.Geometry, _world.Pose, _settings);
+            Safety.Hud.Squad = new SquadHudSource(_config, Session);
             Robots = new RobotViewModel(_config.Robots);
+        }
+
+        private void CaptureRobots(Vector3 eye)
+        {
+            Robots.BeginCapture();
+            foreach (SquadRobotView robot in Session.Robots)
+            {
+                SquadRobotPose p = robot.Pose;
+                Vector3 target = Session.Teammates.Count == 0 || p.TargetSeat == Session.LocalSeat ? eye : TargetOf(p.TargetSeat, eye);
+                var sample = new RobotSample(p.RobotId, _config.Robots[robot.Type], p.State, p.Position, p.Yaw, p.AimProgress, robot.StateSeconds, robot.Health);
+                Robots.Track(sample, target);
+            }
+
+            Robots.EndCapture();
         }
 
         private void TickColocalization(double now, Pose camera, bool squadScreenShown)
         {
             _accelerometer?.Tick(now);
-            if (_host != null)
+            if (_host != null && _frame != null)
             {
                 string matchId = squadScreenShown ? Screen.QrMatchId : string.Empty;
                 QrPayload payload = matchId.Length == 0 ? default : Screen.ShowsResyncCode ? QrPayload.Resync(matchId) : new QrPayload(matchId, Screen.QrToken);
@@ -229,10 +329,12 @@ namespace Game.App
                 }
 
                 // Le code est centré sur l'écran (HostQrDisplay) : aucun décalage du centre de l'écran au code.
-                _host.Tick(now, _world.Pose.IsTracking, camera, _offsets.CameraToScreenCenter(UnityEngine.SystemInfo.deviceModel), Vector2.Zero);
+                // Caméra dans le repère de l'escouade : l'identité chez le créateur, la colocalisation chez
+                // un membre promu (ADR 0015, point 3).
+                _host.Tick(now, _world.Pose.IsTracking, _frame.LocalToSquad(camera), _offsets.CameraToScreenCenter(UnityEngine.SystemInfo.deviceModel), Vector2.Zero);
             }
 
-            if (_guest != null && _tracker != null)
+            if (_guest != null && _tracker != null && _host == null)
             {
                 if (_guest.QrSideMetres > 0f && _guest.QrSideMetres != _registeredSide
                     && QrPayload.Resync(Screen.MatchId).TryCreateCode(out QrCode code) && _tracker.TryRegister(code, _guest.QrSideMetres))
@@ -254,7 +356,8 @@ namespace Game.App
                 string user = _transport.UserOfSeat(seat);
                 if (user.Length > 0)
                 {
-                    _rows.Add(new SquadSeatRow(seat, user == _transport.LocalUserId, user == _transport.HostUserId, _transport.IsSeatConnected(seat)));
+                    string name = Session?.State.NameOf(seat) ?? string.Empty;
+                    _rows.Add(new SquadSeatRow(seat, user == _transport.LocalUserId, user == _transport.HostUserId, _transport.IsSeatConnected(seat), name));
                 }
             }
 
@@ -277,7 +380,7 @@ namespace Game.App
         private void TearDown()
         {
             Session?.Detach();
-            (Session, Robots) = (null, null);
+            (Session, Safety, Robots, _frame) = (null, null, null, null);
             _qr?.Dispose();
             _tracker?.Dispose();
             _accelerometer?.Dispose();
