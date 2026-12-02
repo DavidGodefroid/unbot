@@ -92,7 +92,7 @@ namespace Game.Presentation
             {
                 Vector3 pivot = Radial((Pi / 4f) + (k * Pi / 2f), 0.85f * r, rotor);
                 m.Segment(SegmentKind.Rotor, hull, pivot, k);
-                m.Prism(PartRole.Rotor, pivot, 0.3f * r, 0.3f * r, 0.012f, 6, Surface.Metal);
+                m.Prism(PartRole.Rotor, pivot, 0.3f * r, 0.3f * r, 0.012f, RobotAnimator.RotorSides, Surface.Metal);
                 m.Prism(PartRole.Rotor, pivot - Up(0.02f), 0.06f * r, 0.06f * r, 0.04f, 6, Surface.Plate);
             }
         }

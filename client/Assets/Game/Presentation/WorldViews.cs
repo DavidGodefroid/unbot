@@ -44,6 +44,10 @@ namespace Game.Presentation
             }
 
             Sweep(_robots, view => Destroy(view.gameObject));
+            if (_robots.Count == 0)
+            {
+                RobotMeshes.ReleaseStale();
+            }
 
             _seen.Clear();
             for (int i = 0; i < pickups.Count; i++)

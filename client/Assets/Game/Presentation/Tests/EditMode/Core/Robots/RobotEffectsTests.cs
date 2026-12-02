@@ -26,17 +26,20 @@ namespace Game.Presentation.Tests
             var rig = new AnimatorRig(RobotType.Marksman);
             rig.Step(RobotState.Advancing, 0f);
             Assert.IsFalse(rig.Effects.Laser.Visible);
-            float width = 0f, intensity = 0f;
+            float width = 0f, intensity = 0f, yaw = 1.1f;
             for (float aim = 0f; aim <= 1f; aim += 0.25f)
             {
-                rig.Step(RobotState.Aiming, aim, aim: aim);
+                rig.Step(RobotState.Aiming, aim, aim: aim, yaw: yaw);
                 LaserEffect laser = rig.Effects.Laser;
                 Assert.IsTrue(laser.Visible);
                 Assert.Greater(laser.Width, width);
                 Assert.Greater(laser.Intensity, intensity);
                 width = laser.Width;
                 intensity = laser.Intensity;
-                Assert.AreEqual(0f, Vector3.Distance(RobotBody.MuzzleOf(rig.Config, rig.Home), laser.Start), Tolerance, "même canon que Game.Core");
+                // Du bout du canon affiché, tourné avec le robot, à la hauteur du canon de Game.Core.
+                Vector3 tip = rig.Home + new Vector3(0f, RobotBody.BaseOffset(rig.Config), 0f) + Vector3.Transform(rig.Model.MuzzleTip, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw));
+                Assert.AreEqual(0f, Vector3.Distance(tip, laser.Start), Tolerance, "bout du canon");
+                Assert.AreEqual(RobotBody.MuzzleOf(rig.Config, rig.Home).Y, laser.Start.Y, Tolerance);
             }
 
             Assert.AreEqual(RobotEffects.LaserMaxWidth, width, Tolerance);

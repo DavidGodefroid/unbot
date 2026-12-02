@@ -14,6 +14,7 @@ namespace Game.Presentation
     public static class RobotMeshes
     {
         private static readonly Dictionary<RobotType, (RobotModel Model, Mesh[] Segments)> Cache = new Dictionary<RobotType, (RobotModel, Mesh[])>();
+        private static readonly List<Mesh> Stale = new List<Mesh>();
         private static Mesh _gem;
         private static Mesh _box;
 
@@ -22,6 +23,12 @@ namespace Game.Presentation
         {
             if (!Cache.TryGetValue(config.Type, out var entry) || entry.Model.Config != config)
             {
+                if (entry.Segments != null)
+                {
+                    // Réglages changés : les anciens maillages servent peut-être encore à des robots affichés.
+                    Stale.AddRange(entry.Segments);
+                }
+
                 RobotModel model = RobotModels.Build(config);
                 var meshes = new Mesh[model.Segments.Count];
                 for (int i = 0; i < meshes.Length; i++)
@@ -34,6 +41,18 @@ namespace Game.Presentation
             }
 
             return entry;
+        }
+
+        /// <summary>Détruit les maillages remplacés par un changement de réglages. À n'appeler que sans
+        /// robot affiché (<see cref="WorldViews"/> le fait quand la scène n'en a plus).</summary>
+        public static void ReleaseStale()
+        {
+            foreach (Mesh mesh in Stale)
+            {
+                Object.Destroy(mesh);
+            }
+
+            Stale.Clear();
         }
 
         /// <summary>Gemme de rayon 1 (éclair, souffle, impact), un seul sous-maillage.</summary>

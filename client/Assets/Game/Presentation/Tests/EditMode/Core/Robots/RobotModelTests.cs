@@ -20,7 +20,7 @@ namespace Game.Presentation.Tests
         [Test]
         public void FromTo_turns_one_direction_onto_another_even_when_opposite()
         {
-            Vector3[] directions = { Vector3.UnitX, -Vector3.UnitZ, Vector3.UnitZ, new Vector3(1f, 2f, -3f), -Vector3.UnitY };
+            Vector3[] directions = { Vector3.UnitX, -Vector3.UnitZ, Vector3.UnitZ, new Vector3(1f, 2f, -3f), new Vector3(-1f, -2f, 3f), -Vector3.UnitY, new Vector3(0.95f, 0.1f, 0f), new Vector3(-0.95f, -0.1f, 0f) };
             foreach (Vector3 from in directions)
             {
                 foreach (Vector3 to in directions)

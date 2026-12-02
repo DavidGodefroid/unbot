@@ -201,6 +201,24 @@ namespace Game.Presentation.Tests
             Assert.Less(nose.Y, 0f, "le nez plonge vers l'avant");
         }
 
+        [TestCase(30f)]
+        [TestCase(60f)]
+        public void Rotors_never_turn_so_fast_per_frame_that_they_seem_to_stop_or_spin_backwards(float fps)
+        {
+            var rig = new AnimatorRig(RobotType.Scout);
+            int rotor = rig.SegmentOf(SegmentKind.Rotor);
+            float symmetry = 2f * MathF.PI / RobotAnimator.RotorSides;
+            Quaternion before = rig.Animator.Segments[rotor].Rotation;
+            for (int i = 0; i < 30; i++)
+            {
+                rig.Step(RobotState.Advancing, i / fps, dt: 1f / fps);
+                Quaternion now = rig.Animator.Segments[rotor].Rotation;
+                float step = 2f * MathF.Acos(Math.Clamp(MathF.Abs(Quaternion.Dot(before, now)), 0f, 1f));
+                Assert.That(step, Is.InRange(0.01f, 0.5f * symmetry), $"image {i}");
+                before = now;
+            }
+        }
+
         [Test]
         public void The_drone_rotors_slow_down_when_it_is_destroyed()
         {

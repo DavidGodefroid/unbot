@@ -127,7 +127,8 @@ namespace Game.Presentation
             Vector3 World(Vector3 local) => position + new Vector3(0f, display.BaseOffset, 0f) + Vector3.Transform(local, yaw);
 
             float p = display.Progress;
-            Laser = new LaserEffect(display.LaserVisible, display.LaserStart(alpha), display.LaserEnd, LaserMinWidth + ((LaserMaxWidth - LaserMinWidth) * p), 0.5f + (0.5f * p));
+            // Le laser part du bout du canon affiché (lacet, recul compris), pas de l'axe du corps.
+            Laser = new LaserEffect(display.LaserVisible, World(GunTip(animator)), display.LaserEnd, LaserMinWidth + ((LaserMaxWidth - LaserMinWidth) * p), 0.5f + (0.5f * p));
 
             float age = display.Animation == RobotAnimation.Firing ? animator.ShotAge(display.StateSeconds) : float.PositiveInfinity;
             float flash = age < FlashSeconds ? 1f - (age / FlashSeconds) : 0f;

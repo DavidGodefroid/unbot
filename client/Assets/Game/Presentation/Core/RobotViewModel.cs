@@ -128,7 +128,8 @@ namespace Game.Presentation
         /// <summary>Lacet affiché, par le plus court chemin entre les deux derniers pas.</summary>
         public float DisplayYaw(float alpha) => RobotViewModel.LerpAngle(PreviousYaw, Yaw, alpha);
 
-        /// <summary>Départ du laser : le canon, à la position affichée.</summary>
+        /// <summary>Canon de <c>Game.Core</c> (sur l'axe) à la position affichée. Le laser affiché part,
+        /// lui, du bout du canon du modèle (<see cref="RobotEffects.Laser"/>).</summary>
         public Vector3 LaserStart(float alpha) => RobotBody.MuzzleOf(Config, DisplayPosition(alpha));
 
         internal bool Seen { get; set; }

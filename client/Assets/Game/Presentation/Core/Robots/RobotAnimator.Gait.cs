@@ -26,6 +26,13 @@ namespace Game.Presentation
 
         public const float RotorTurnsPerSecond = 12f;
 
+        /// <summary>Côtés du disque d'un rotor (<see cref="RobotModels"/>) : sa symétrie.</summary>
+        public const int RotorSides = 6;
+
+        /// <summary>Rotation affichée d'un rotor par image au plus, en part de sa période de symétrie :
+        /// au-delà, l'œil le voit tourner à l'envers ou s'arrêter (repliement).</summary>
+        public const float MaxRotorStepShare = 0.4f;
+
         /// <summary>Inclinaison de l'Éclaireur à pleine vitesse (radians).</summary>
         public const float MaxTiltRadians = 0.3f;
 
@@ -172,7 +179,8 @@ namespace Game.Presentation
         {
             _offset[0].Y += (bob ? 0.04f : 0f) * Model.Config.BodyHeightMeters * MathF.Sin(2f * MathF.PI * 0.8f * _time);
             _turn[0] = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MaxTiltRadians * walk);
-            _rotorAngle = (_rotorAngle + (dt * 2f * MathF.PI * RotorTurnsPerSecond * _rotorSpeed)) % (2f * MathF.PI);
+            float step = MathF.Min(dt * 2f * MathF.PI * RotorTurnsPerSecond, MaxRotorStepShare * 2f * MathF.PI / RotorSides);
+            _rotorAngle = (_rotorAngle + (step * _rotorSpeed)) % (2f * MathF.PI);
             for (int i = 0; i < _offset.Length; i++)
             {
                 if (Model.Segments[i].Kind == SegmentKind.Rotor)

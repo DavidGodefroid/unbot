@@ -182,7 +182,8 @@ namespace Game.Presentation
             float dot = Math.Clamp(Vector3.Dot(a, b), -1f, 1f);
             if (axis.LengthSquared() < 1e-12f)
             {
-                return dot > 0f ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(MathF.Abs(a.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY, MathF.PI);
+                // Opposés : demi-tour autour d'un axe PERPENDICULAIRE à a.
+                return dot > 0f ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.Normalize(Vector3.Cross(a, MathF.Abs(a.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY)), MathF.PI);
             }
 
             return Quaternion.CreateFromAxisAngle(Vector3.Normalize(axis), MathF.Acos(dot));
