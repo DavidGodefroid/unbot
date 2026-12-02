@@ -104,7 +104,9 @@ namespace Game.Presentation
         /// <summary>Score de la dernière série terminée, pour l'écran de récupération.</summary>
         public long LastStreakScore { get; private set; }
 
-        /// <summary>Vrai si une part de <see cref="LastStreakScore"/> n'a pas été enregistrée.</summary>
+        /// <summary>Vrai si une part de <see cref="LastStreakScore"/> ne sera pas enregistrée : jouée hors
+        /// connexion, ou refusée par le serveur. Une réponse encore attendue ou perdue ne le lève pas : la
+        /// prédiction du cœur (<c>PredictedLastStreakRecordedScore</c>) la compte encore.</summary>
         public bool LastStreakUnrecorded { get; private set; }
 
         /// <summary>« Espace insuffisant, déplacez-vous » : aucun robot n'a trouvé où apparaître.</summary>
@@ -205,7 +207,7 @@ namespace Game.Presentation
 
             RecoverySeconds = sim.Phase == GameState.Recovering ? (int)MathF.Ceiling(sim.RecoverySecondsRemaining) : 0;
             LastStreakScore = sim.LastStreakScore;
-            LastStreakUnrecorded = sim.LastStreakRecordedScore < sim.LastStreakScore;
+            LastStreakUnrecorded = sim.PredictedLastStreakRecordedScore < sim.LastStreakScore;
             NoRoom = sim.EncounterPhase == EncounterPhase.Placing;
         }
     }
