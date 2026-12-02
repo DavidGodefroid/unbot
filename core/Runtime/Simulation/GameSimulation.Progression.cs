@@ -8,9 +8,9 @@ namespace Game.Core.Simulation
     /// Expérience, niveau et déblocages. La récompense du serveur fait foi (<see cref="ProgressionLedger"/>) :
     /// l'expérience n'est prédite localement que pour une rencontre délivrée par le serveur, et sa
     /// réponse la remplace ou la retire. Une rencontre générée hors connexion ne rapporte aucune
-    /// expérience. La série et le score affichés (<c>StreakScore</c>, <c>Multiplier</c>) restent ceux
-    /// du calcul local, y compris hors connexion ; ceux que le serveur a enregistrés sont dans
-    /// <see cref="LastReward"/>.
+    /// expérience et n'enregistre aucun score. La série et le score affichés (<c>StreakScore</c>,
+    /// <c>Multiplier</c>) restent ceux du calcul local, y compris hors connexion ; la part enregistrée
+    /// est dans <see cref="RecordedStreakScore"/>, et un refus du serveur la retire.
     /// </content>
     public sealed partial class GameSimulation
     {
@@ -57,9 +57,11 @@ namespace Game.Core.Simulation
             return predicted;
         }
 
-        /// <summary>Réponse du serveur à un résumé : sa récompense remplace la prédiction, un refus la retire.</summary>
-        private void ApplyReward(in BackendResult<EncounterReward> result, long predictedXp)
+        /// <summary>Réponse du serveur à un résumé : sa récompense remplace la prédiction, un refus la
+        /// retire, avec les points de série que cette rencontre avait comptés comme enregistrés.</summary>
+        private void ApplyReward(in BackendResult<EncounterReward> result, in EncounterStake stake)
         {
+            long predictedXp = stake.PredictedXp;
             if (result.IsSuccess)
             {
                 EncounterReward reward = result.Value!;
@@ -71,6 +73,11 @@ namespace Game.Core.Simulation
             {
                 LastBackendError = result.Error;
                 _ledger.Reject(predictedXp);
+                _player.Streak.Unrecord(stake.Streak, stake.Points);
+                if (stake.Streak != _player.Streak.Generation)
+                {
+                    LastStreakRecordedScore = _player.Streak.LastEndedRecordedScore;
+                }
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
             }
 

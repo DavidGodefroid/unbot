@@ -17,8 +17,9 @@ namespace Game.Core.Simulation
     /// <item>dégâts au robot touché, arrondis à l'entier le plus proche, la demie vers le haut, 1 au moins ;</item>
     /// <item><see cref="RobotSystem.Tick"/>, avec le joueur local pour seule cible ;</item>
     /// <item>événements des robots, dans l'ordre : un tir touche si la ligne est dégagée et la cible à
-    /// portée ; un robot détruit rapporte ses points (série) et, si la rencontre est créditée, de
-    /// l'expérience prédite ; un niveau gagné débloque aussitôt ses armes ;</item>
+    /// portée ; un robot détruit rapporte ses points (score affiché de la série) et, si la rencontre
+    /// est créditée, des points enregistrés et de l'expérience prédite ; un niveau gagné débloque
+    /// aussitôt ses armes ;</item>
     /// <item>« à couvert » : aucun robot non détruit n'a de ligne dégagée de son canon à la caméra
     /// (vrai sans robot) ;</item>
     /// <item>vie (<c>PlayerHealth.Tick</c>) ;</item>
@@ -217,12 +218,13 @@ namespace Game.Core.Simulation
         private void ApplyRobotDestroyed(uint id)
         {
             Robot robot = _robots.Find(id)!;
-            int points = _player.RobotDestroyed(robot.Type);
+            int points = _player.RobotDestroyed(robot.Type, _credited);
             _kills.Add(new EncounterKill { RobotId = id, Weapon = _shotWeapon, WeakPoint = _shotWeakPoint, AtMs = StepsToMs(_encounterSteps) });
             Emit(new GameEvent(
                 GameEventKind.RobotDestroyed, _step, id, points, (int)robot.Type, _shotWeakPoint, _shotWeapon, robot.Position));
             if (_credited)
             {
+                _recordedPoints += points;
                 _predictedXp += PredictXp(points);
             }
         }

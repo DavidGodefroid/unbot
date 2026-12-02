@@ -32,8 +32,10 @@ namespace Game.Core.Simulation
             hash.Add(InCover);
             hash.Add(_player.Streak.Score);
             hash.Add(_player.Streak.Kills);
+            hash.Add(_player.Streak.RecordedScore);
             hash.Add(_player.Streak.BestScore);
             hash.Add(LastStreakScore);
+            hash.Add(LastStreakRecordedScore);
             hash.Add(_ledger.TotalXp);
             hash.Add(_ledger.ServerXp);
             hash.Add(_ledger.Level);

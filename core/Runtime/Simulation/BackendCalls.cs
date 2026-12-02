@@ -91,24 +91,44 @@ namespace Game.Core.Simulation
         }
     }
 
+    /// <summary>Ce qu'une rencontre créditée a compté d'avance, à confirmer ou à retirer selon la
+    /// réponse du serveur à son résumé.</summary>
+    internal readonly struct EncounterStake
+    {
+        public EncounterStake(long predictedXp, int streak, long points)
+        {
+            PredictedXp = predictedXp;
+            Streak = streak;
+            Points = points;
+        }
+
+        /// <summary>Expérience prédite localement pour cette rencontre.</summary>
+        public long PredictedXp { get; }
+
+        /// <summary>Numéro de la série (<c>StreakScore.Generation</c>) où cette rencontre a été jouée.</summary>
+        public int Streak { get; }
+
+        /// <summary>Points de série comptés comme enregistrés pendant cette rencontre.</summary>
+        public long Points { get; }
+    }
+
     /// <summary>Résumé de rencontre envoyé, en attente de sa récompense.</summary>
     internal readonly struct PendingReward
     {
-        public PendingReward(Task<BackendResult<EncounterReward>> call, long predictedXp, int waitedSteps = 0)
+        public PendingReward(Task<BackendResult<EncounterReward>> call, in EncounterStake stake, int waitedSteps = 0)
         {
             Call = call;
-            PredictedXp = predictedXp;
+            Stake = stake;
             WaitedSteps = waitedSteps;
         }
 
         public Task<BackendResult<EncounterReward>> Call { get; }
 
-        /// <summary>Expérience prédite localement pour cette rencontre.</summary>
-        public long PredictedXp { get; }
+        public EncounterStake Stake { get; }
 
         /// <summary>Pas de jeu, hors pause, où la simulation a trouvé l'appel encore en attente.</summary>
         public int WaitedSteps { get; }
 
-        public PendingReward AfterOneMoreStep() => new PendingReward(Call, PredictedXp, WaitedSteps + 1);
+        public PendingReward AfterOneMoreStep() => new PendingReward(Call, Stake, WaitedSteps + 1);
     }
 }

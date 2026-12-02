@@ -80,8 +80,10 @@ namespace Game.Core.Simulation
         /// <summary>Arme débloquée par le niveau. <c>Weapon</c>.</summary>
         WeaponUnlocked = 19,
 
-        /// <summary>Mort du joueur. <c>Amount</c> : score de la série qui finit (plafonné à
-        /// <see cref="int.MaxValue"/> ; la valeur exacte est dans <c>GameSimulation.LastStreakScore</c>).</summary>
+        /// <summary>Mort du joueur. <c>Amount</c> : score affiché de la série qui finit ; <c>Detail</c> :
+        /// sa part enregistrée (tous deux plafonnés à <see cref="int.MaxValue"/> ; valeurs exactes dans
+        /// <c>GameSimulation.LastStreakScore</c> et <c>LastStreakRecordedScore</c>) ; <c>Flag</c> : vrai
+        /// si tout ou partie du score n'est PAS enregistré (série jouée hors connexion).</summary>
         PlayerDied = 20,
 
         /// <summary>Fin de la récupération : retour au scan.</summary>
@@ -95,8 +97,9 @@ namespace Game.Core.Simulation
         /// <see cref="BackendErrorCode"/>, la progression prédite pour cette rencontre est retirée.</summary>
         RewardReceived = 23,
 
-        /// <summary>Le serveur n'a pas fourni de rencontre : groupe généré localement, sans score ni
-        /// progression. <c>Detail</c> : <see cref="BackendErrorCode"/>.</summary>
+        /// <summary>Le serveur n'a pas fourni de rencontre : groupe généré localement. Son score reste
+        /// affiché mais n'est pas enregistré, et il ne rapporte aucune expérience.
+        /// <c>Detail</c> : <see cref="BackendErrorCode"/>.</summary>
         PlayingOffline = 24,
     }
 

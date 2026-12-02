@@ -141,18 +141,26 @@ namespace Game.Core.Simulation
         /// <summary>Secondes de récupération restantes, zéro hors récupération.</summary>
         public float RecoverySecondsRemaining => _player.Health.StatusSecondsRemaining;
 
-        /// <summary>Score de la série en cours.</summary>
+        /// <summary>Score de la série en cours, tel qu'il est affiché : hors connexion compris.</summary>
         public long StreakScore => _player.Streak.Score;
+
+        /// <summary>Part de <see cref="StreakScore"/> marquée dans des rencontres créditées par le serveur.
+        /// Inférieure à <see cref="StreakScore"/> : une partie du score affiché ne sera pas enregistrée.</summary>
+        public long RecordedStreakScore => _player.Streak.RecordedScore;
 
         /// <summary>Multiplicateur appliqué au prochain robot détruit.</summary>
         public float Multiplier => _player.Streak.Multiplier;
 
         public int StreakKills => _player.Streak.Kills;
 
+        /// <summary>Meilleur score de série enregistré. Une série jouée hors connexion ne le change pas.</summary>
         public long BestStreakScore => _player.Streak.BestScore;
 
-        /// <summary>Score de la dernière série terminée par une mort.</summary>
+        /// <summary>Score affiché de la dernière série terminée par une mort.</summary>
         public long LastStreakScore { get; private set; }
+
+        /// <summary>Part enregistrée de <see cref="LastStreakScore"/> : zéro pour une série jouée hors connexion.</summary>
+        public long LastStreakRecordedScore { get; private set; }
 
         /// <summary>Événements de jeu en attente, du plus ancien au plus récent. L'appelant les lit
         /// puis appelle <see cref="ClearEvents"/>.</summary>
@@ -238,7 +246,8 @@ namespace Game.Core.Simulation
                         _phase = GameState.Recovering;
                         OnPlayerDied();
                         int score = (int)Math.Min(int.MaxValue, LastStreakScore);
-                        Emit(new GameEvent(GameEventKind.PlayerDied, _step, amount: score));
+                        int recorded = (int)Math.Min(int.MaxValue, LastStreakRecordedScore);
+                        Emit(new GameEvent(GameEventKind.PlayerDied, _step, amount: score, detail: recorded, flag: LastStreakRecordedScore < LastStreakScore));
                     }
 
                     break;
@@ -294,7 +303,11 @@ namespace Game.Core.Simulation
             _recovered |= change == PlayerLifeEvent.Recovered;
         }
 
-        private void OnStreakEnded(long score) => LastStreakScore = score;
+        private void OnStreakEnded(long score)
+        {
+            LastStreakScore = score;
+            LastStreakRecordedScore = _player.Streak.LastEndedRecordedScore;
+        }
 
         private void Emit(in GameEvent gameEvent) => _events.Add(gameEvent);
 

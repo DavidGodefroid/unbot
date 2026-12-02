@@ -48,6 +48,8 @@ namespace Game.Core.Simulation
         private int _shots;
         private int _damageTaken;
         private long _predictedXp;
+        private long _recordedPoints;
+        private int _streakGeneration;
         private float _nextGroupSeconds;
         private int _timeoutSteps;
         private int _waitedSteps;
@@ -66,7 +68,13 @@ namespace Game.Core.Simulation
         /// <summary>Menace de la cellule rendue par <c>rpc_enter_cell</c>, 0 si elle n'est pas connue.</summary>
         public int CellThreatLevel { get; private set; }
 
-        /// <summary>Vrai si le serveur a délivré la rencontre en cours : score et progression seront crédités.</summary>
+        /// <summary>
+        /// Vrai si le serveur a délivré la rencontre en cours ou la dernière : ses points seront
+        /// enregistrés et son expérience créditée. Faux pour un groupe généré localement (hors
+        /// connexion, serveur en erreur ou muet) : le score de série et le multiplicateur restent
+        /// affichés, mais rien n'est enregistré (section 5). L'interface s'en sert pour dire
+        /// « hors connexion, score non enregistré ».
+        /// </summary>
         public bool IsEncounterCredited => _credited;
 
         /// <summary>Robots apparus dans le groupe en cours ou le dernier.</summary>
@@ -119,13 +127,13 @@ namespace Game.Core.Simulation
                 if (pending.Call.IsCompleted)
                 {
                     _rewardCalls.RemoveAt(i--);
-                    ApplyReward(BackendCalls.Unwrap(pending.Call), pending.PredictedXp);
+                    ApplyReward(BackendCalls.Unwrap(pending.Call), pending.Stake);
                 }
                 else if (pending.WaitedSteps >= _timeoutSteps)
                 {
                     // Sans réponse : rien n'est crédité, et la réponse tardive ne sera pas lue.
                     _rewardCalls.RemoveAt(i--);
-                    ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), pending.PredictedXp);
+                    ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), pending.Stake);
                 }
                 else
                 {
@@ -275,6 +283,8 @@ namespace Game.Core.Simulation
             _shots = 0;
             _damageTaken = 0;
             _predictedXp = 0;
+            _recordedPoints = 0;
+            _streakGeneration = _player.Streak.Generation;
             Wave = encounter.Wave;
             EncounterPhase = EncounterPhase.Active;
             OnGroupStarted(encounter);
@@ -299,21 +309,22 @@ namespace Game.Core.Simulation
                 Died = died,
             };
             LastSummary = summary;
+            var stake = new EncounterStake(_predictedXp, _streakGeneration, _recordedPoints);
             if (_credited && BackendCalls.IsOnline(_backend))
             {
                 if (_rewardCalls.Count >= MaxPendingRewards)
                 {
                     PendingReward oldest = _rewardCalls[0];
                     _rewardCalls.RemoveAt(0);
-                    ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), oldest.PredictedXp);
+                    ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), oldest.Stake);
                 }
 
-                _rewardCalls.Add(new PendingReward(
-                    BackendCalls.CompleteEncounter(_backend, summary, _options.CancellationToken), _predictedXp));
+                _rewardCalls.Add(new PendingReward(BackendCalls.CompleteEncounter(_backend, summary, _options.CancellationToken), stake));
             }
             else if (_credited)
             {
-                ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), _predictedXp);
+                // Connexion perdue avant la fin du groupe : rien n'est envoyé, rien n'est enregistré.
+                ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), stake);
             }
 
             Emit(new GameEvent(GameEventKind.GroupEnded, _step, (uint)Wave, _kills.Count, flag: !died));
