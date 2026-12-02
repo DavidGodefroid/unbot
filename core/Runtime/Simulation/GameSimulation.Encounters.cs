@@ -263,7 +263,7 @@ namespace Game.Core.Simulation
                 Level,
                 GroupsDestroyedInStreak,
                 1,
-                _unlocked,
+                UnlockedWeapons,
                 new SeededRandom(seed));
             StartEncounter(encounter, credited: false);
         }
@@ -309,7 +309,10 @@ namespace Game.Core.Simulation
                 Died = died,
             };
             LastSummary = summary;
-            var stake = new EncounterStake(_predictedXp, _streakGeneration, _recordedPoints);
+            // À la mort, la série est déjà close : son score enregistré est celui de la série finie.
+            Player.StreakScore streak = _player.Streak;
+            var stake = new EncounterStake(
+                _predictedXp, _streakGeneration, _recordedPoints, died ? streak.LastEndedRecordedScore : streak.RecordedScore, died ? 0 : streak.Kills);
             if (_credited && BackendCalls.IsOnline(_backend))
             {
                 if (_rewardCalls.Count >= MaxPendingRewards)

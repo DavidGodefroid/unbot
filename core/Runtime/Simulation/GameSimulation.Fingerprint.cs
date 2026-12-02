@@ -36,9 +36,9 @@ namespace Game.Core.Simulation
             hash.Add(_player.Streak.BestScore);
             hash.Add(LastStreakScore);
             hash.Add(LastStreakRecordedScore);
-            hash.Add(_ledger.TotalXp);
-            hash.Add(_ledger.ServerXp);
-            hash.Add(_ledger.Level);
+            hash.Add(TotalXp);
+            hash.Add(_confirmedXp);
+            hash.Add(Level);
             AddArsenal(ref hash);
             hash.Add((int)EncounterPhase);
             hash.Add(Wave);

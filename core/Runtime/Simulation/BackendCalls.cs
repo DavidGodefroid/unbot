@@ -95,11 +95,13 @@ namespace Game.Core.Simulation
     /// réponse du serveur à son résumé.</summary>
     internal readonly struct EncounterStake
     {
-        public EncounterStake(long predictedXp, int streak, long points)
+        public EncounterStake(long predictedXp, int streak, long points, long recordedScore, int kills)
         {
             PredictedXp = predictedXp;
             Streak = streak;
             Points = points;
+            RecordedScore = recordedScore;
+            Kills = kills;
         }
 
         /// <summary>Expérience prédite localement pour cette rencontre.</summary>
@@ -110,6 +112,12 @@ namespace Game.Core.Simulation
 
         /// <summary>Points de série comptés comme enregistrés pendant cette rencontre.</summary>
         public long Points { get; }
+
+        /// <summary>Part enregistrée du score de la série à la fin de cette rencontre.</summary>
+        public long RecordedScore { get; }
+
+        /// <summary>Robots détruits dans la série à la fin de cette rencontre ; zéro si elle finit par une mort.</summary>
+        public int Kills { get; }
     }
 
     /// <summary>Résumé de rencontre envoyé, en attente de sa récompense.</summary>

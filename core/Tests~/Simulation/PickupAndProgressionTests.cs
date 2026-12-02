@@ -27,11 +27,13 @@ namespace Game.Core.Tests.GameLoop
         }
 
         /// <summary>Un seul Éclaireur délivré par un serveur programmé, détruit par le joueur.</summary>
-        private static SimWorld KillOneScout(StubBackend backend, long totalXp)
+        /// <param name="backendTimeoutSeconds">Délai de garde des appels ; 10 s par défaut.</param>
+        private static SimWorld KillOneScout(StubBackend backend, long totalXp, double backendTimeoutSeconds = 10)
         {
             backend.OnRequest = request => Task.FromResult(
                 BackendResult<Encounter>.Success(StubBackend.Encounter("stub-" + backend.Requests.Count, 7, RobotType.Scout)));
-            SimWorld world = World(totalXp, backend: backend);
+            var options = new GameSimulationOptions { TotalXp = totalXp, BackendTimeoutSeconds = backendTimeoutSeconds };
+            var world = new SimWorld(SimWorld.OpenRoom(), options: options, backend: backend);
             world.StartFirstGroup();
             world.StepUntil(() => world.Count(GameEventKind.RobotArrived) == 1, 5);
             Assert.True(world.Kill(1));
@@ -194,9 +196,61 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(2, world.Sim.Level);
             Assert.Equal(4, world.Sim.LastReward!.StreakScore);
 
-            // Limite connue : le score de série affiché reste le calcul local, et l'arme déjà débloquée le reste.
-            Assert.Equal(10, world.Sim.StreakScore);
+            // Le score de série et le multiplicateur suivent le serveur aussi ; l'arme déjà débloquée le reste.
+            Assert.Equal(4, world.Sim.StreakScore);
+            Assert.Equal(4, world.Sim.RecordedStreakScore);
+            Assert.Equal(4, world.Sim.BestStreakScore);
+            Assert.Equal(1.1f, world.Sim.Multiplier);
             Assert.True(world.Sim.HasWeapon(WeaponId.AssaultRifle));
+            Assert.Contains(WeaponId.AssaultRifle, world.Sim.UnlockedWeapons);
+        }
+
+        [Fact]
+        public void A_server_level_above_the_prediction_is_announced_with_its_weapons()
+        {
+            var backend = new StubBackend
+            {
+                OnComplete = summary => Task.FromResult(BackendResult<EncounterReward>.Success(
+                    new EncounterReward { Points = 10, XpTotal = 1800, Level = 4, StreakScore = 10, Multiplier = 1.1f })),
+            };
+
+            SimWorld world = KillOneScout(backend, 0);
+            Assert.Equal(1, world.Sim.Level);
+            world.Step();
+
+            // Annexe A : 1 800 points = niveau 4 ; fusil d'assaut au niveau 3. Niveaux 2, 3 et 4 annoncés, dans l'ordre.
+            Assert.Equal("2, 3, 4", string.Join(", ", world.Of(GameEventKind.LevelUp).ConvertAll(e => e.Amount)));
+            Assert.Equal(WeaponId.AssaultRifle, Assert.Single(world.Of(GameEventKind.WeaponUnlocked)).Weapon);
+            Assert.Equal(4, world.Sim.Level);
+            Assert.Equal(1800, world.Sim.TotalXp);
+            Assert.True(world.Sim.HasWeapon(WeaponId.AssaultRifle));
+        }
+
+        [Fact]
+        public void A_reward_that_arrives_during_the_next_group_keeps_what_that_group_has_already_scored()
+        {
+            var first = new TaskCompletionSource<BackendResult<EncounterReward>>();
+            var backend = new StubBackend();
+            backend.OnComplete = summary => backend.Summaries.Count == 1 ? first.Task : new TaskCompletionSource<BackendResult<EncounterReward>>().Task;
+
+            // Délai de garde de 2 minutes : la réponse à la première rencontre est encore attendue pendant la deuxième.
+            SimWorld world = KillOneScout(backend, 0, backendTimeoutSeconds: 120);
+            Assert.True(world.StepUntil(() => world.Count(GameEventKind.GroupStarted) == 2, 45));
+            world.StepUntil(() => world.Count(GameEventKind.RobotArrived) == 2, 5);
+            Assert.True(world.Kill(1));
+            Assert.Equal(21, world.Sim.TotalXp);
+            Assert.Equal(21, world.Sim.StreakScore);
+
+            // La première rencontre n'est créditée que de 4 points : les 11 de la deuxième restent prédits.
+            first.SetResult(BackendResult<EncounterReward>.Success(
+                new EncounterReward { Points = 4, XpTotal = 4, Level = 1, StreakScore = 4, Multiplier = 1.1f }));
+            world.Step();
+
+            Assert.Equal(4, world.Sim.ConfirmedXp);
+            Assert.Equal(15, world.Sim.TotalXp);
+            Assert.Equal(15, world.Sim.StreakScore);
+            Assert.Equal(15, world.Sim.RecordedStreakScore);
+            Assert.Equal(2, world.Sim.StreakKills);
         }
 
         [Fact]

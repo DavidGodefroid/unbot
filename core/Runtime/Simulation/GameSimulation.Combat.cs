@@ -83,7 +83,7 @@ namespace Game.Core.Simulation
         {
             _arsenal = new PlayerArsenal(_config.Weapons, Level);
             _pickups = new PickupDirector(_config, _config.Pickups.PlacementRetrySeconds);
-            _pickupPlayers.Add(new PickupPlayerState { UnlockedWeapons = _unlocked });
+            _pickupPlayers.Add(new PickupPlayerState { UnlockedWeapons = UnlockedWeapons });
             _player.LentWeaponsLost += _arsenal.OnPlayerDeath;
         }
 
@@ -218,15 +218,11 @@ namespace Game.Core.Simulation
         private void ApplyRobotDestroyed(uint id)
         {
             Robot robot = _robots.Find(id)!;
-            int points = _player.RobotDestroyed(robot.Type, _credited);
+            int points = ScoreRobot(robot.Type);
             _kills.Add(new EncounterKill { RobotId = id, Weapon = _shotWeapon, WeakPoint = _shotWeakPoint, AtMs = StepsToMs(_encounterSteps) });
             Emit(new GameEvent(
                 GameEventKind.RobotDestroyed, _step, id, points, (int)robot.Type, _shotWeakPoint, _shotWeapon, robot.Position));
-            if (_credited)
-            {
-                _recordedPoints += points;
-                _predictedXp += PredictXp(points);
-            }
+            FlushLevelEvents();
         }
 
         private void StepPickups(Vector3 camera)
