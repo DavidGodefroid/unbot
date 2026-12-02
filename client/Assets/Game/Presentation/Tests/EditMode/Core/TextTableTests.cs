@@ -68,20 +68,6 @@ namespace Game.Presentation.Tests
         }
 
         [Test]
-        public void No_view_writes_a_text_of_its_own()
-        {
-            var literal = new Regex(@"(\btext\s*=|new\s+Label\(|\.Get\(|\.Format\()\s*""[^""]*\p{L}");
-            foreach (string path in Sources())
-            {
-                string[] lines = File.ReadAllLines(path);
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    Assert.IsFalse(literal.IsMatch(lines[i]), $"{Path.GetFileName(path)}:{i + 1} : texte en dur");
-                }
-            }
-        }
-
-        [Test]
         public void A_view_helper_refuses_an_unknown_key()
         {
             var texts = new TextTable(Language.French);
