@@ -338,16 +338,29 @@ func TestExportDataOnPostgres(t *testing.T) {
 	stamp := func(column, table, where string) string {
 		return query(t, `SELECT to_char(`+column+` AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM `+table+` WHERE `+where, user)
 	}
-	want := `"profile":{"level":1,"xp":` + points + `,"unlocked_weapons":["PISTOL"],"best_streak":` + points + `,"total_kills":` +
-		query(t, `SELECT total_kills::text FROM player_state WHERE user_id = $1::uuid`, user) + `,"excluded_from_leaderboards":false},` +
-		`"encounters":[{"encounter_id":"` + ids[0] + `","issued_at":"` + stamp("issued_at", "encounters", "user_id = $1::uuid AND status = 'completed'") + `","status":"completed","points":` + points + `},` +
-		`{"encounter_id":"` + ids[1] + `","issued_at":"` + stamp("issued_at", "encounters", "user_id = $1::uuid AND status = 'rejected'") + `","status":"rejected","cell":"` + sampleCell + `"},` +
-		`{"encounter_id":"` + open + `","issued_at":"` + stamp("issued_at", "encounters", "user_id = $1::uuid AND status = 'issued'") + `","status":"issued","cell":"` + sampleCell + `"}],` +
-		`"plausibility_flags":[{"rule":"` + query(t, `SELECT rule FROM plausibility_flags WHERE user_id = $1::uuid`, user) + `","created_at":"` + stamp("created_at", "plausibility_flags", "user_id = $1::uuid") + `"}]}`
-	if len(ids) != 3 || ids[2] != open || !strings.HasSuffix(body, want) {
-		t.Errorf("export : %s\nattendu la fin %s", body, want)
+	// Chaque colonne lue en base se retrouve dans l'export (le test de bout en bout les
+	// compare toutes) : ici, un échantillon de chaque table, valeurs relues en SQL.
+	row := func(status string) string {
+		return query(t, `SELECT concat_ws(' ', id, seed, wave, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+			cell_kills_applied, result->>'summary_sha256') FROM encounters WHERE user_id = $1::uuid AND status = '`+status+`'`, user)
 	}
-	if strings.Contains(body, other) || strings.Contains(body, otherOpen) || strings.Count(body, `"encounter_id"`) != 3 {
+	for status, fields := range map[string][]string{
+		"completed": {`"status":"completed","points":` + points + `,"seed":`, `"cell_kills_applied":`, `"summary_sha256":"`},
+		"rejected":  {`"status":"rejected","cell":"` + sampleCell + `","seed":`, `"composition":{"robots":`},
+		"issued":    {`"status":"issued","cell":"` + sampleCell + `","seed":`},
+	} {
+		for _, value := range append(fields, strings.Fields(row(status))...) {
+			if !strings.Contains(body, value) {
+				t.Errorf("export sans %q pour la rencontre %s : %s", value, status, body)
+			}
+		}
+	}
+	flag := `"plausibility_flags":[{"rule":"` + query(t, `SELECT rule FROM plausibility_flags WHERE user_id = $1::uuid`, user) + `","created_at":"` +
+		stamp("created_at", "plausibility_flags", "user_id = $1::uuid") + `","detail":`
+	if len(ids) != 3 || ids[2] != open || !strings.Contains(body, flag) || !strings.Contains(body, `"updated_at":"`+stamp("updated_at", "player_state", "user_id = $1::uuid")) {
+		t.Errorf("export : %s\nattendu %s", body, flag)
+	}
+	if strings.Contains(body, other) || strings.Contains(body, otherOpen) || strings.Count(body, `{"encounter_id"`) != 3 {
 		t.Errorf("l'export contient les données d'un autre joueur : %s", body)
 	}
 	// Un joueur sans aucune ligne : listes vides, et toujours pas d'état créé.
