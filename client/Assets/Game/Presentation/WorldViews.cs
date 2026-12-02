@@ -8,7 +8,7 @@ namespace Game.Presentation
 {
     /// <summary>
     /// Crée, place et détruit les vues des robots et des objets d'après les modèles d'affichage.
-    /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ, JAMAIS EXÉCUTÉ.
+    /// Une image sans robot ni objet nouveau n'alloue rien. ÉCRIT SANS ÉDITEUR, NON COMPILÉ, JAMAIS EXÉCUTÉ.
     /// </summary>
     public sealed class WorldViews : MonoBehaviour
     {
@@ -24,8 +24,10 @@ namespace Game.Presentation
             Func<System.Numerics.Vector3, System.Numerics.Vector3> toScene)
         {
             _seen.Clear();
-            foreach (RobotDisplay display in robots)
+            // Boucles indexées : un foreach sur IReadOnlyList alloue son énumérateur à chaque image.
+            for (int i = 0; i < robots.Count; i++)
             {
+                RobotDisplay display = robots[i];
                 if (!_robots.TryGetValue(display.Id, out RobotView view))
                 {
                     view = RobotView.Create(display, transform);
@@ -39,8 +41,9 @@ namespace Game.Presentation
             Sweep(_robots, view => Destroy(view.gameObject));
 
             _seen.Clear();
-            foreach (PickupEvent pickup in pickups)
+            for (int i = 0; i < pickups.Count; i++)
             {
+                PickupEvent pickup = pickups[i];
                 if (!_pickups.TryGetValue(pickup.PickupId, out Transform shape))
                 {
                     shape = PickupShape(pickup.Type);
@@ -63,7 +66,7 @@ namespace Game.Presentation
             Color color = type == PickupType.Medkit ? new Color(0.9f, 0.95f, 1f)
                 : type == PickupType.AmmoCrate ? SceneShapes.Accent
                 : new Color(0.35f, 0.6f, 1f);
-            SceneShapes.Primitive(PrimitiveType.Cube, root, Vector3.zero, new Vector3(0.3f, 0.2f, 0.2f), color, emissive: true);
+            SceneShapes.Shape(PrimitiveType.Cube, root, Vector3.zero, new Vector3(0.3f, 0.2f, 0.2f), SceneShapes.Glow(color));
             return root;
         }
 

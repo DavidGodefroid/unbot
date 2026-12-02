@@ -5,10 +5,14 @@ using UnityEngine;
 namespace Game.Presentation
 {
     /// <summary>
-    /// Un robot en formes simples (annexe C ; section 7 : jamais de forme humaine) : châssis
-    /// cylindrique bas, caisson anguleux, un seul « œil » capteur et un point faible orange
-    /// lumineux, canon. Lit un <see cref="RobotDisplay"/> à chaque image, rien d'autre.
-    /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ, JAMAIS EXÉCUTÉ.
+    /// Un robot en formes simples (annexe C ; section 7 et <c>docs/art-direction.md</c> : jamais de
+    /// forme humaine). Silhouette d'engin : deux chenilles, une coque basse plus large que haute, un
+    /// caisson d'un seul bloc sans épaules ni cou, un bandeau capteur encastré dans sa face avant,
+    /// un canon unique au centre de cette face, et au sommet, entre deux montants sous un toit
+    /// plat, le cœur lumineux orange du point faible : un cube posé sur une arête, pas une sphère.
+    /// Aucun bras, aucune jambe, aucune tête. Les volumes suivent l'emprise de <c>balance/</c>
+    /// (rayon et hauteur du corps, hauteur du canon et du point faible). Lit un
+    /// <see cref="RobotDisplay"/> à chaque image, rien d'autre. ÉCRIT SANS ÉDITEUR, NON COMPILÉ.
     /// </summary>
     public sealed class RobotView : MonoBehaviour
     {
@@ -63,23 +67,61 @@ namespace Game.Presentation
             RobotConfig config = display.Config;
             float r = config.BodyRadiusMeters;
             float h = config.BodyHeightMeters;
+            float weak = config.WeakPointHeightMeters;
+            float weakRadius = config.WeakPointRadiusMeters;
+            float muzzle = config.MuzzleHeightMeters;
 
-            // Toutes les formes partent de la base du corps (sol, ou dessous de l'Éclaireur).
+            // Toutes les formes partent de la base du corps (sol, ou dessous de l'Éclaireur) ; +z devant.
             _body = new GameObject("Body").transform;
             _body.SetParent(transform, false);
             _body.localPosition = new Vector3(0f, display.BaseOffset, 0f);
-            Color metal = SceneShapes.DarkMetal;
-            SceneShapes.Primitive(PrimitiveType.Cylinder, _body, new Vector3(0f, h * 0.1f, 0f), new Vector3(r * 2f, h * 0.1f, r * 2f), metal);
-            SceneShapes.Primitive(PrimitiveType.Cube, _body, new Vector3(0f, h * 0.55f, 0f), new Vector3(r * 1.6f, h * 0.7f, r * 1.3f), metal * 1.3f);
-            SceneShapes.Primitive(PrimitiveType.Sphere, _body, new Vector3(0f, config.WeakPointHeightMeters, 0f), Vector3.one * config.WeakPointRadiusMeters * 2f, SceneShapes.Accent, emissive: true);
-            SceneShapes.Primitive(PrimitiveType.Sphere, _body, new Vector3(0f, h * 0.75f, r * 0.66f), Vector3.one * r * 0.35f, SceneShapes.Accent, emissive: true);
-            SceneShapes.Primitive(PrimitiveType.Cube, _body, new Vector3(r * 0.6f, config.MuzzleHeightMeters, r), new Vector3(0.06f, 0.06f, r * 1.2f), metal);
+            Material metal = SceneShapes.Metal(SceneShapes.DarkMetal);
+            Material plate = SceneShapes.Metal(SceneShapes.DarkMetal * 1.4f);
+            Material glow = SceneShapes.Glow(SceneShapes.Accent);
+            const PrimitiveType Box = PrimitiveType.Cube;
+
+            // Chenilles (au sol seulement) et coque : la base est la partie la plus large.
+            for (int side = -1; side <= 1 && !config.Flies; side += 2)
+            {
+                SceneShapes.Shape(Box, _body, new Vector3(side * r * 0.72f, h * 0.07f, 0f), new Vector3(r * 0.5f, h * 0.14f, r * 2.1f), metal);
+            }
+
+            float hullTop = h * 0.26f;
+            SceneShapes.Shape(Box, _body, new Vector3(0f, h * 0.2f, 0f), new Vector3(r * 1.9f, h * 0.12f, r * 1.8f), plate);
+
+            // Caisson d'un seul bloc, jusque sous le cœur, et au-dessus du canon.
+            float caseTop = Mathf.Max(Mathf.Max(h * 0.4f, muzzle + (h * 0.04f)), weak - (weakRadius * 1.6f));
+            SceneShapes.Shape(Box, _body, new Vector3(0f, (hullTop + caseTop) * 0.5f, 0f), new Vector3(r * 1.7f, caseTop - hullTop, r * 1.5f), metal);
+
+            // Bandeau capteur encastré dans la face avant.
+            float sensor = Mathf.Lerp(hullTop, caseTop, 0.8f);
+            SceneShapes.Shape(Box, _body, new Vector3(0f, sensor, r * 0.75f), new Vector3(r * 1.1f, h * 0.035f, 0.02f), glow);
+
+            // Canon unique, au centre de la face avant.
+            SceneShapes.Shape(Box, _body, new Vector3(0f, muzzle, r * 0.8f), new Vector3(r * 0.45f, r * 0.45f, r * 0.2f), plate);
+            SceneShapes.Shape(Box, _body, new Vector3(0f, muzzle, r * 1.3f), new Vector3(0.07f, 0.07f, r), metal);
+
+            // Montants et toit plat, de la largeur du caisson : le cœur est visible entre eux.
+            float roof = h * 0.03f;
+            float pillar = h - roof - caseTop;
+            if (pillar > 0f)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    SceneShapes.Shape(Box, _body, new Vector3(side * r * 0.72f, caseTop + (pillar * 0.5f), 0f), new Vector3(r * 0.25f, pillar, r * 1.2f), plate);
+                }
+            }
+
+            SceneShapes.Shape(Box, _body, new Vector3(0f, h - (roof * 0.5f), 0f), new Vector3(r * 1.8f, roof, r * 1.6f), plate);
+
+            // Cœur du point faible, posé sur une arête, à la hauteur et à la taille de la sphère touchable.
+            float edge = weakRadius * 1.2f;
+            SceneShapes.Shape(Box, _body, new Vector3(0f, weak, 0f), new Vector3(edge, edge, edge), glow, Quaternion.Euler(45f, 45f, 0f));
 
             _laser = gameObject.AddComponent<LineRenderer>();
             _laser.positionCount = 2;
             _laser.useWorldSpace = true;
-            _laser.material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-            _laser.material.SetColor("_BaseColor", SceneShapes.Laser);
+            _laser.sharedMaterial = SceneShapes.Laser;
             _laser.enabled = false;
         }
     }

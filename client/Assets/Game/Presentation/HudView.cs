@@ -20,7 +20,14 @@ namespace Game.Presentation
         private VisualElement _root, _combat, _reticle, _healthFill, _cover, _warning, _permission, _denied, _scan, _pause, _recovery;
         private Label _ammo, _score, _unrecorded, _reloading, _message, _scanText, _pauseText, _recoveryText;
         private Button _resume;
-        private bool _waitingShown;
+
+        // Dernières valeurs recopiées : une chaîne n'est refaite que si elles changent.
+        private const int WaitingText = int.MinValue;
+        private float _health = -1f, _multiplier = -1f, _reticleSize = -1f;
+        private int _magazine = -1, _reserve = -1, _messageShown = int.MaxValue, _scanShown = int.MaxValue, _recoverySeconds = -1;
+        private long _streak = -1, _lastStreak = -1;
+        private bool _unlimited, _canResume = true, _lastUnrecorded;
+        private string _weapon, _pauseKey = string.Empty;
 
         public event Action AcceptWarning;
         public event Action ContinueCamera;
@@ -62,43 +69,91 @@ namespace Game.Presentation
             Show(_scan, true);
             Show(_pause, false);
             Show(_recovery, false);
-            if (!_waitingShown)
+            if (_scanShown != WaitingText)
             {
                 _scanText.text = _texts.Get(TextKey.ScanTitle);
-                _waitingShown = true;
+                _scanShown = WaitingText;
             }
         }
 
+        /// <summary>Recopie les modèles. Une chaîne n'est reconstruite que si sa valeur a changé et
+        /// que son panneau est affiché : une image ordinaire n'alloue rien.</summary>
         public void Apply(HudModel hud, ThreatIndicators threats)
         {
-            _waitingShown = false;
-            Show(_scan, hud.Screen == HudScreen.Scan);
-            Show(_pause, hud.Screen == HudScreen.Pause);
-            Show(_recovery, hud.Screen == HudScreen.Recovery);
+            bool scan = hud.Screen == HudScreen.Scan;
+            bool pause = hud.Screen == HudScreen.Pause;
+            bool recovery = hud.Screen == HudScreen.Recovery;
+            Show(_scan, scan);
+            Show(_pause, pause);
+            Show(_recovery, recovery);
 
-            _healthFill.style.width = Length.Percent(hud.HealthFraction * 100f);
+            if (hud.HealthFraction != _health)
+            {
+                _health = hud.HealthFraction;
+                _healthFill.style.width = Length.Percent(_health * 100f);
+            }
+
             Show(_cover, hud.InCover);
-            _ammo.text = hud.AmmoText(_texts) + "  " + _texts.Get(hud.WeaponKey);
+            if (hud.Magazine != _magazine || hud.Reserve != _reserve || hud.ReserveUnlimited != _unlimited || !ReferenceEquals(hud.WeaponKey, _weapon))
+            {
+                (_magazine, _reserve, _unlimited, _weapon) = (hud.Magazine, hud.Reserve, hud.ReserveUnlimited, hud.WeaponKey);
+                _ammo.text = hud.AmmoText(_texts) + "  " + _texts.Get(hud.WeaponKey);
+            }
+
             Show(_reloading, hud.IsReloading);
-            _score.text = TextTable.Number(hud.StreakScore) + "  " + hud.MultiplierText(_texts);
+            if (hud.StreakScore != _streak || hud.Multiplier != _multiplier)
+            {
+                (_streak, _multiplier) = (hud.StreakScore, hud.Multiplier);
+                _score.text = TextTable.Number(_streak) + "  " + hud.MultiplierText(_texts);
+            }
+
             Show(_unrecorded, hud.ScoreUnrecorded);
             float size = hud.ReticleRadius * _root.layout.height;
-            _reticle.style.width = size * 2f;
-            _reticle.style.height = size * 2f;
-            _reticle.style.translate = new Translate(-size, -size);
+            if (size != _reticleSize)
+            {
+                _reticleSize = size;
+                _reticle.style.width = size * 2f;
+                _reticle.style.height = size * 2f;
+                _reticle.style.translate = new Translate(-size, -size);
+            }
 
-            _message.text = hud.NoRoom ? _texts.Get(TextKey.HudNoRoom)
-                : hud.BreakReminder ? _texts.Format(TextKey.HudBreakReminder, TextTable.Number(hud.BreakReminderMinutes))
-                : string.Empty;
-            Show(_message, _message.text.Length > 0);
+            int message = hud.NoRoom ? -1 : hud.BreakReminder ? hud.BreakReminderMinutes : 0;
+            if (message != _messageShown)
+            {
+                _messageShown = message;
+                _message.text = message == -1 ? _texts.Get(TextKey.HudNoRoom)
+                    : message != 0 ? _texts.Format(TextKey.HudBreakReminder, TextTable.Number(message))
+                    : string.Empty;
+                Show(_message, message != 0);
+            }
 
-            _scanText.text = _texts.Get(hud.ScanHint ? TextKey.ScanHint : TextKey.ScanTitle)
-                + $"\n{Mathf.RoundToInt(hud.ScanAreaFraction * 100f)} %";
-            _pauseText.text = hud.PauseReasonKey == null ? string.Empty : _texts.Get(hud.PauseReasonKey);
-            _resume.SetEnabled(hud.CanResume);
-            _recoveryText.text = _texts.Format(TextKey.RecoveryCountdown, TextTable.Number(hud.RecoverySeconds)) + "\n"
-                + _texts.Format(TextKey.RecoveryScore, TextTable.Number(hud.LastStreakScore))
-                + (hud.LastStreakUnrecorded ? "\n" + _texts.Get(TextKey.HudUnrecorded) : string.Empty);
+            int percent = Mathf.RoundToInt(hud.ScanAreaFraction * 100f);
+            int scanShown = hud.ScanHint ? -1 - percent : percent;
+            if (scan && scanShown != _scanShown)
+            {
+                _scanShown = scanShown;
+                _scanText.text = _texts.Get(hud.ScanHint ? TextKey.ScanHint : TextKey.ScanTitle) + "\n" + TextTable.Number(percent) + " %";
+            }
+
+            if (pause && !ReferenceEquals(hud.PauseReasonKey, _pauseKey))
+            {
+                _pauseKey = hud.PauseReasonKey;
+                _pauseText.text = _pauseKey == null ? string.Empty : _texts.Get(_pauseKey);
+            }
+
+            if (hud.CanResume != _canResume)
+            {
+                _canResume = hud.CanResume;
+                _resume.SetEnabled(_canResume);
+            }
+
+            if (recovery && (hud.RecoverySeconds != _recoverySeconds || hud.LastStreakScore != _lastStreak || hud.LastStreakUnrecorded != _lastUnrecorded))
+            {
+                (_recoverySeconds, _lastStreak, _lastUnrecorded) = (hud.RecoverySeconds, hud.LastStreakScore, hud.LastStreakUnrecorded);
+                _recoveryText.text = _texts.Format(TextKey.RecoveryCountdown, TextTable.Number(_recoverySeconds)) + "\n"
+                    + _texts.Format(TextKey.RecoveryScore, TextTable.Number(_lastStreak))
+                    + (_lastUnrecorded ? "\n" + _texts.Get(TextKey.HudUnrecorded) : string.Empty);
+            }
 
             ApplyArrows(threats.Arrows);
         }
