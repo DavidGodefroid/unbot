@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Game.Core.Balance;
 using Game.Core.Contracts;
 using Game.Core.Simulation;
@@ -110,7 +111,7 @@ namespace Game.App.Tests
 
         private static BalanceConfig LoadBalance()
         {
-            foreach (string start in new[] { Environment.GetEnvironmentVariable("UNBOT_ROOT"), Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+            foreach (string start in new[] { Path.GetDirectoryName(ThisFile()), Environment.GetEnvironmentVariable("UNBOT_ROOT"), Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
             {
                 for (DirectoryInfo dir = string.IsNullOrEmpty(start) ? null : new DirectoryInfo(start); dir != null; dir = dir.Parent)
                 {
@@ -124,6 +125,10 @@ namespace Game.App.Tests
 
             throw new DirectoryNotFoundException("balance/ introuvable : lancer depuis le dépôt ou définir UNBOT_ROOT.");
         }
+
+        /// <summary>Chemin de ce fichier à la compilation : <c>balance/</c> est retrouvé depuis le dépôt
+        /// qui contient la source, quel que soit le dossier où l'hôte de test démarre.</summary>
+        private static string ThisFile([CallerFilePath] string path = "") => path;
 
         internal sealed class FakeArWorld : IArWorldSource
         {
