@@ -50,5 +50,14 @@ namespace Game.Presentation
         public const string RobotSoldier = "robot.soldier";
         public const string RobotBrute = "robot.brute";
         public const string RobotMarksman = "robot.marksman";
+        public const string ProfileTitle = "profile.title";
+        public const string LeaderboardsTitle = "leaderboards.title";
+        public const string ZoneTitle = "zone.title";
+        public const string SquadTitle = "squad.title";
+        public const string SettingsTitle = "settings.title";
+        public const string AccountTitle = "account.title";
+        public const string DeleteTitle = "account.delete.title";
+        public const string PrivacyTitle = "privacy.title";
+        public const string CreditsTitle = "credits.title";
     }
 }

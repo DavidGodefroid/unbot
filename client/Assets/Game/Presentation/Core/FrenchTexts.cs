@@ -58,6 +58,15 @@ namespace Game.Presentation
             [TextKey.RobotSoldier] = "Soldat",
             [TextKey.RobotBrute] = "Brute",
             [TextKey.RobotMarksman] = "Tireur d'élite",
+            [TextKey.ProfileTitle] = "Profil",
+            [TextKey.LeaderboardsTitle] = "Classements",
+            [TextKey.ZoneTitle] = "Zone",
+            [TextKey.SquadTitle] = "Escouade",
+            [TextKey.SettingsTitle] = "Réglages",
+            [TextKey.AccountTitle] = "Compte",
+            [TextKey.DeleteTitle] = "Supprimer le compte",
+            [TextKey.PrivacyTitle] = "Confidentialité",
+            [TextKey.CreditsTitle] = "Licences",
         };
     }
 }

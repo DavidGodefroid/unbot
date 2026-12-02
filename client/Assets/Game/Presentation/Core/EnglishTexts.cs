@@ -56,6 +56,15 @@ namespace Game.Presentation
             [TextKey.RobotSoldier] = "Soldier",
             [TextKey.RobotBrute] = "Brute",
             [TextKey.RobotMarksman] = "Marksman",
+            [TextKey.ProfileTitle] = "Profile",
+            [TextKey.LeaderboardsTitle] = "Leaderboards",
+            [TextKey.ZoneTitle] = "Area",
+            [TextKey.SquadTitle] = "Squad",
+            [TextKey.SettingsTitle] = "Settings",
+            [TextKey.AccountTitle] = "Account",
+            [TextKey.DeleteTitle] = "Delete account",
+            [TextKey.PrivacyTitle] = "Privacy",
+            [TextKey.CreditsTitle] = "Licences",
         };
     }
 }
