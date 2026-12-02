@@ -1,0 +1,4 @@
+{
+  "comment": "Annexe E. Par modèle (SystemInfo.deviceModel) : centre de l'écran vu de la caméra AR, axes de la caméra (X droite de l'écran, Y haut, Z hors du dos), en mètres ; densité réelle de l'écran en points par pouce, 0 pour garder celle du système. Valeur générique pour les modèles absents : DeviceOffsetTable.Generic. Aucun modèle n'est encore mesuré.",
+  "models": []
+}

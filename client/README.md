@@ -22,7 +22,7 @@ Projet Unity 6000.3.29f1 du jeu : AR Foundation 6.3.5 (ARKit et ARCore), URP, IL
 |---|---|
 | `Packages/manifest.json` | Paquets. `dev.unbot.core` pointe sur `../../core` : `Game.Core` est le même code que celui testé par `dotnet test`. |
 | `ProjectSettings/` | Seuls les fichiers indispensables sont écrits ; Unity crée les autres avec leurs valeurs par défaut. |
-| `Assets/Game/AR/` | `Game.AR` : adaptateurs AR Foundation. `ArRig.Create()` construit la session, l'origine XR (avec `ARPlaneManager` et `ArWorld`) et la caméra (avec `AROcclusionManager`). Grille d'occupation dans `Occupancy/`, niveau d'appareil dans `Tiers/`, sol, navigation et requêtes dans `World/`, vitesse et lumière dans `Tracking/` : voir [Grille d'occupation](#grille-doccupation) et [Monde réel](#monde-réel--sol-navigation-requêtes). |
+| `Assets/Game/AR/` | `Game.AR` : adaptateurs AR Foundation. `ArRig.Create()` construit la session, l'origine XR (avec `ARPlaneManager` et `ArWorld`) et la caméra (avec `AROcclusionManager`). Grille d'occupation dans `Occupancy/`, niveau d'appareil dans `Tiers/`, sol, navigation et requêtes dans `World/`, vitesse et lumière dans `Tracking/`, colocalisation par QR code dans `Coloc/` : voir [Grille d'occupation](#grille-doccupation), [Monde réel](#monde-réel--sol-navigation-requêtes) et [Colocalisation](#colocalisation-par-qr-code). |
 | `Assets/Game/Net/` | `Game.Net` : client Nakama, `IBackend` sur les RPC : voir [Game.Net](#gamenet). |
 | `Assets/Game/Presentation/` | `Game.Presentation` : HUD, flèches, modèles d'affichage des robots, entrées ; vues UI Toolkit et formes simples : voir [Boucle de jeu M2](#boucle-de-jeu-m2). |
 | `Assets/Game/App/` | `Game.App` : scène `Main`, `AppBootstrap` (point de composition), `ArWorldSource`, `Core/` (`AppFlow`, `AppRuntime`, `GameSession`, `M2TestBackend`), `Editor/ProjectSetup.cs` et `Editor/BalanceSync.cs`. |
@@ -158,6 +158,49 @@ Limites :
 - La zone du joueur s'étend à travers ces cases sans savoir si le passage existe.
 - La profondeur ne porte qu'à 8 m : la même réserve vaut déjà entre 8 et 15 m, pour les endroits dont le joueur ne s'est pas approché.
 - Le plan doit être à la hauteur du sol à 5 cm près : un trottoir en pente ou une marche sortent de la règle.
+
+### Colocalisation par QR code
+
+Section 5 et annexe E. Le repère de l'escouade est le repère du jeu de l'hôte (y = 0 à son sol détecté) ; chaque nouveau joueur calcule la transformation de son repère du jeu vers celui-là.
+
+| Chemin | Rôle | État |
+|---|---|---|
+| `Assets/Game/AR/Coloc/` | `YawTransform` (T = P_H × inverse(P_J) réduite au lacet), `AlignmentEstimator` (moyenne sur 10 images, rejet au-delà de 3 cm ou 2°), `CodeOnScreen` (pose du code depuis la caméra de l'hôte), `QrPhysicalSize`, `DeviceOffsetTable`, `StillnessDetector`, `QrPayload`, `QrEncoder` (avec `QrMatrix`, `QrReedSolomon`, `QrPenalty`), `ColocalizationSession : IColocalizationProvider` (nouveau joueur), `HostColocalization : IColocalizationProvider` (hôte, identité), `IColocalizationLink`, `ColocalizationSettings` | C# pur. Compilé et testé hors Unity (`tools/check.sh ar`), pas encore par Unity. |
+| `Assets/Game/AR/QrTexture.cs`, `QrImageTracker.cs`, `HostQrDisplay.cs`, `AccelerometerFeed.cs`, `DeviceOffsetsLoader.cs`, `DeviceOffsets.json` | Texture du code, suivi du code par une bibliothèque d'images mutable, affichage plein écran, accéléromètre, table des appareils | Écrits sans éditeur, non compilés, branchés nulle part : la composition (`Game.App`), le transport (`IColocalizationLink` sur `ColocSample`, `Game.Net`) et l'écran Escouade (`Game.Presentation`) sont d'autres lots. |
+
+Déroulé, côté hôte : `HostQrDisplay.TryShow` affiche le code (rien si la densité de l'écran est inconnue ou hors de 100 à 1000 points par pouce) ; `AccelerometerFeed` nourrit `StillnessDetector` ; `HostColocalization.Tick` publie à 10 Hz la pose du code, avec « immobile » ou non, et `AskToHoldStill` dit quand afficher « ne bougez pas ». Côté nouveau joueur : `QrImageTracker.TryRegister` enregistre le même code, `TryTakeObservation` rend sa pose (repère de la session, à passer par `ArWorld.Frame.ToGame`) ; `ColocalizationSession.Tick` l'apparie au dernier échantillon de l'hôte, immobile et reçu depuis moins de 0,5 s. « Resynchroniser » appelle `Start` : la transformation précédente sert jusqu'à la nouvelle, et reste après un échec par délai (30 s).
+
+#### Comment le nouveau joueur obtient l'identifiant et le jeton (décision à acter par ADR)
+
+Le suivi d'images d'AR Foundation ne lit pas le contenu d'un code : il ne reconnaît qu'une image déjà enregistrée. Le nouveau joueur doit donc connaître le contenu avant de suivre le code. Voie proposée, sans service tiers ni décodeur dans l'appli :
+
+1. Le code contient un lien `unbot://squad/1/<match>/<jeton>` (`QrPayload`, au plus 213 octets, version 10 au plus).
+2. Le nouveau joueur le vise avec l'appareil photo du système, qui propose d'ouvrir Unbot. `Game.App` reçoit le lien (`Application.deepLinkActivated`, à brancher, avec le schéma `unbot` déclaré dans les réglages iOS et Android), le lit par `QrPayload.TryDecode` et appelle `rpc_join_squad`.
+3. Dans l'appli, il régénère le même code (`QrEncoder`) et l'enregistre dans la bibliothèque mutable : le suivi d'images donne la pose.
+4. Resynchroniser un membre déjà entré : l'hôte affiche `unbot://squad/1/<match>/resync`, contenu que tout membre connaît ; ce n'est pas un jeton valide, donc sans risque s'il est lu par un inconnu.
+
+Écartées : un décodeur QR dans l'appli (il faudrait lire l'image de la caméra sur le processeur, plusieurs centaines de lignes de plus) ; la transmission par le serveur (il faut déjà le jeton pour entrer dans le match) ; la saisie du jeton à la main (jeton opaque). Limites de la voie proposée : l'appareil photo de certains Android ne lit pas les QR codes ou passe par une autre appli ; l'hôte doit garder le même code affiché tant que le nouveau joueur n'est pas aligné (un jeton renouvelé change le motif).
+
+#### Mesures hors Unity
+
+Transformation retrouvée à moins de 1 mm et 0,1° entre deux repères décalés d'une transformation connue (37° de lacet, `YawTransformTests`). Écart à 5 m du code (16 directions, trois hauteurs, 400 essais), bruit indépendant d'une image à l'autre sur la pose du code vue par le nouveau joueur (`AlignmentNoiseTests`) :
+
+| Images moyennées | 1 | 3 | 5 | 10 | 20 | 30 |
+|---|---|---|---|---|---|---|
+| Bruit borné (1 cm, 1°) : écart moyen / pire | 2,5 / 9,2 cm | 1,4 / 4,8 cm | 1,1 / 4,9 cm | 0,8 / 3,6 cm | 0,6 / 2,3 cm | 0,4 / 1,6 cm |
+| Bruit gaussien (1 cm et 1° d'écart type par axe) : écart moyen / pire des fenêtres acceptées | 7,3 / 30,1 cm | 4,3 / 14,3 cm | 3,1 / 17,7 cm | 2,3 / 8,1 cm | 1,7 / 5,4 cm | 1,3 / 3,4 cm |
+| Bruit gaussien : fenêtres rejetées par les seuils de 3 cm et 2° | 0 % | 7 % | 15 % | 39 % | 72 % | 87 % |
+
+Les 10 images de l'annexe E tiennent la cible de 10 cm à 5 m dans les deux cas ; sous le bruit gaussien, 4 fenêtres sur 10 sont rejetées et recommencées. Au-delà de 10 images, l'écart baisse peu et les rejets montent : les seuils de rejet ne grandissent pas avec la fenêtre. Ces chiffres sont optimistes : un bruit corrélé d'une image à l'autre ne se moyenne pas, et le décalage caméra vers écran (valeur générique, 2 à 3 cm d'erreur sur les modèles absents de la table) s'ajoute à la translation sans se moyenner.
+
+#### Hypothèses à confirmer sur appareil
+
+- **Gravité.** La réduction au lacet suppose que les deux sessions ont l'axe Y sur la gravité. ARKit XR Plug-in 6.3.5 expose `requestedWorldAlignment` (dont `GravityAndHeading`) ; sa valeur par défaut est native et n'a pas été lue, ni la convention d'ARCore (documentation Google injoignable). L'inclinaison relative est mesurée à chaque image : au-delà de 5°, l'image est ignorée ; une colocalisation qui n'aboutit jamais avec ce motif trahirait des repères non alignés.
+- **Axes de l'image suivie.** Supposés : centre de l'image, X vers sa droite, Z vers son haut, Y normal côté spectateur (`CodeOnScreen.CameraToImage`). Non lus dans les sources. Une erreur donne un quart ou un demi-tour d'écart, pas quelques centimètres.
+- **Taille affichée.** Une unité du panneau UI Toolkit en pixels constants à l'échelle 1 est supposée valoir un pixel de l'écran ; `Screen.dpi` est supposé juste, sauf correction par `DeviceOffsets.json` (vide aujourd'hui).
+- **Suivi d'un écran.** Un écran brille et reflète ; un QR code a peu de points saillants. ARCore recommande des images de référence d'au moins 300 pixels de côté (le code enregistré en fait au moins 320) ; ni la note de qualité d'ARCore ni la détection sur un écran n'ont été essayées.
+- **Accéléromètre.** Seuil de 5 % de la gravité sur 0,5 s, échantillonné à chaque image : à régler sur la main d'un joueur réel.
+- **Sol.** La transformation relie les repères du jeu ; si l'estimation du sol d'un des deux téléphones bouge ensuite de plus de 2 cm, l'écart vertical bouge d'autant jusqu'à la prochaine resynchronisation.
 
 ### Game.Net
 
