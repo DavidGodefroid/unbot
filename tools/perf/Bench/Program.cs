@@ -166,7 +166,7 @@ namespace Game.Perf
                 + $"- Système : {RuntimeInformation.OSDescription}\n"
                 + $"- .NET : {RuntimeInformation.FrameworkDescription}, ramasse-miettes {(GCSettings.IsServerGC ? "serveur" : "poste de travail")}, compilation complète au premier appel, sans PGO dynamique\n"
                 + $"- Charge de la machine au départ (1, 5, 15 min) : {load}\n"
-                + $"- Échantillons : {(scale < 1 ? "passage rapide (--quick)" : "passage complet")}, un fil, Release, meilleur temps de 3 passages par échantillon\n";
+                + $"- Échantillons : {(scale < 1 ? "passage rapide (--quick)" : "passage complet")}, un fil, Release, meilleur temps de 3 passages par échantillon (p95 et maximum du pire passage seul à côté)\n";
         }
     }
 }
