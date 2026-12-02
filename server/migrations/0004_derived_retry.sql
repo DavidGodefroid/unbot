@@ -9,6 +9,9 @@ ALTER TABLE derived_pending ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAU
 -- est supprimée. Un joueur dont la projection échoue ne retient donc pas les autres.
 ALTER TABLE derived_pending ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
--- Rattrapage : les lignes dues, les plus anciennes échéances d'abord.
+-- Rattrapage des joueurs déjà en échec : leurs lignes dues, l'échéance la plus ancienne
+-- d'abord. Ils ne passent qu'après les joueurs dont aucune projection n'a encore échoué,
+-- lus, eux, par la clé primaire à rebours (les plus récents en tête) : voir
+-- SQLStore.PendingUsers.
 CREATE INDEX IF NOT EXISTS derived_pending_due ON derived_pending (next_attempt_at, id);
 

@@ -4,7 +4,6 @@ package itest
 
 import (
 	"fmt"
-	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -55,7 +54,14 @@ func playAll(t *testing.T, members []*member, cell string) {
 // Avant : chacun a un état, trois rencontres (dont une avec sa cellule et une en cours),
 // un signalement, des projections en attente, un objet de profil et deux lignes de
 // classement. Dès la réponse de la suppression : plus rien, nulle part. Les kills déjà
-// comptés dans la cellule restent (agrégat anonyme), et la session ne vaut plus rien.
+// comptés dans la cellule restent (agrégat anonyme), et la session ne sert plus à rien.
+//
+// Chaque compte appelle tous les RPC avec son ancien jeton juste après sa suppression.
+// Nakama 3.42.0 refuse ce jeton (401) s'il a été émis avant la seconde de la suppression,
+// et l'accepte sinon (voir deleted_session_test.go) : les cinq premiers comptes rouvrent
+// leur session juste avant de se supprimer, pour que le module ait à refuser lui-même.
+// Les deux réponses sont admises ; ce qui est exigé, c'est qu'aucun RPC ne serve le
+// compte supprimé, ne tombe en panne, ni n'écrive quoi que ce soit, même un instant.
 func TestAccountDeletionLeavesNothingEndToEnd(t *testing.T) {
 	awayFromBoundary()
 	cell := encounterCell(t, 0)
@@ -68,11 +74,39 @@ func TestAccountDeletionLeavesNothingEndToEnd(t *testing.T) {
 		t.Fatalf("avant la suppression : %q, attendu 20 comptes, 20 états, 60 rencontres, 20 signalements, 60 projections, 20 profils, 40 lignes de classement", before)
 	}
 	kills := sqlExec(t, `SELECT sum(kills_in_period) FROM cell_state WHERE cell = '`+cell+`'`)
+	// Toute écriture pour ces comptes à partir d'ici est un défaut : les projections posées
+	// ci-dessus ne sont dues que dans une heure, et la suppression ne fait qu'effacer.
+	writes := watchWrites(t, members)
+	var mu sync.Mutex
+	verdicts := map[string]int{}
 	each(members, 8, func(i int, m *member) {
+		if i < 5 {
+			session, err := nakama.Authenticate(m.device)
+			if err != nil || session.UserID != m.session.UserID {
+				t.Errorf("compte n° %d, nouvelle session : %v", i, err)
+				return
+			}
+			m.session = session
+		}
 		if err := nakama.DeleteAccount(m.session); err != nil {
 			t.Errorf("compte n° %d : %v", i, err)
+			return
+		}
+		for _, c := range afterDeletionCalls {
+			payload := c.payload
+			if c.id == "rpc_complete_encounter" {
+				payload = m.payload
+			}
+			v, body := verdict(m.session, c.id, payload)
+			mu.Lock()
+			verdicts[v]++
+			mu.Unlock()
+			if v != "401" && v != "UNAUTHENTICATED" {
+				t.Errorf("compte n° %d, %s avec la session du compte supprimé : %s, %s", i, c.id, v, body)
+			}
 		}
 	})
+	t.Logf("appels avec la session d'un compte supprimé : %v", verdicts)
 	if after := leftovers(t, users(members)); after != noLeftovers {
 		t.Errorf("après la suppression : %q (comptes, états, rencontres, signalements, projections, stockage, classements), attendu aucune ligne", after)
 	}
@@ -83,14 +117,13 @@ func TestAccountDeletionLeavesNothingEndToEnd(t *testing.T) {
 	if !strings.Contains(nakama.Logs(), "compte supprimé : 8 ligne(s) de données de jeu effacée(s)") {
 		t.Error("nettoyage de 8 lignes par compte absent du journal de Nakama")
 	}
-	// La session du compte supprimé est refusée par Nakama : aucun RPC ne recrée de lignes.
-	for _, id := range []string{"rpc_get_profile", "rpc_request_encounter", "rpc_export_data"} {
-		if status, body, err := nakama.RPC(members[0].session, id, smallRoom); err != nil || status != http.StatusUnauthorized {
-			t.Errorf("%s avec la session d'un compte supprimé : statut %d, %v, %s", id, status, err, body)
-		}
-	}
+	// Une projection lancée par un appel servi à tort s'écrirait dans la seconde.
+	time.Sleep(2 * time.Second)
 	if after := leftovers(t, users(members)); after != noLeftovers {
 		t.Errorf("après les appels refusés : %q", after)
+	}
+	if written := writes(); written != "" {
+		t.Errorf("écritures pour des comptes supprimés, par table : %s", written)
 	}
 }
 
@@ -185,7 +218,8 @@ func TestAccountDeletedDuringCompletionEndToEnd(t *testing.T) {
 			outcome = "créditée"
 		case strings.Contains(reply, `"code":"NOT_FOUND"`):
 			outcome = "rencontre déjà effacée"
-		case strings.Contains(reply, "statut 401"):
+		case strings.Contains(reply, "statut 401"), strings.Contains(reply, `"code":"UNAUTHENTICATED"`):
+			// Refusée par Nakama, ou par le module quand Nakama accepte encore le jeton.
 			outcome = "session refusée"
 		}
 		mu.Lock()

@@ -141,6 +141,14 @@ func (p *Postgres) Stop() {
 	_, _ = Docker(nil, "network", "rm", p.Network)
 }
 
+// Logs rend le journal du serveur PostgreSQL (interblocages, erreurs des requêtes).
+func (p *Postgres) Logs() string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "docker", "logs", p.Container).CombinedOutput()
+	return string(out)
+}
+
 // SQL exécute un script par psql dans le conteneur et rend sa sortie, une ligne par
 // résultat, colonnes séparées par « | ».
 func (p *Postgres) SQL(script string) (string, error) {

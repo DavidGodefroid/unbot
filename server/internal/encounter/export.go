@@ -28,8 +28,8 @@ type Export struct {
 	// AccountExists est faux quand le compte du joueur a été supprimé : rien n'est rendu.
 	AccountExists bool
 	State         *profile.State // nil : le joueur n'a pas encore d'état
-	Encounters []ExportedEncounter
-	Flags      []ExportedFlag
+	Encounters    []ExportedEncounter
+	Flags         []ExportedFlag
 }
 
 // ExportedEncounter est une rencontre du joueur dans l'export. Ni la graine ni la
