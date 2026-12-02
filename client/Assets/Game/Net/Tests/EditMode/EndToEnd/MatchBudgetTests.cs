@@ -19,7 +19,8 @@ namespace Game.Net.Tests.EndToEnd
     /// de charge utile WebSocket comptés sous le socket (<see cref="CountingWebSocket"/>).
     /// <para>Ce qui est joué : 4 joueurs qui bougent (1,2 m/s, 70 °/s), le groupe que le serveur compose
     /// pour quatre comptes neufs (12 robots observés), placé par l'hôte, ses 6 premiers robots en
-    /// mouvement (1,2 à 2,4 m/s) comme dans le test du serveur, 20 s après 3 s de mise en route. Ce qui
+    /// mouvement (1,2 à 2,4 m/s) comme dans le test du serveur, envois décalés de 23 ms d'un client à
+    /// l'autre, 20 s après 3 s de mise en route. Ce qui
     /// ne l'est PAS : les événements (tirs de joueurs et de robots, dégâts, kills). Ce test mesure donc
     /// la charge de base de la pile du client, pas le critère de l'ADR 0010 point 10 avec ses deux
     /// profils d'événements : celui-ci est mesuré par le test du serveur (<c>squad_bandwidth_test.go</c>,
@@ -31,6 +32,7 @@ namespace Game.Net.Tests.EndToEnd
         private const double WarmUpSeconds = 3;
         private const double MeasureSeconds = 20;
         private const double RingM = 35;
+        private const double PhaseOffsetSeconds = 0.023;
 
         private readonly List<IDisposable> _owned = new List<IDisposable>();
 
@@ -72,8 +74,9 @@ namespace Game.Net.Tests.EndToEnd
             }
 
             MatchTransport hostTransport = squad[0].Transport;
+            AwaitWave(squad, MatchPhase.Scanning); // comme le test du serveur : le rapport de surface n'est lu qu'au scan
             hostTransport.Send(new PlacementReportMessage { PlayableAreaM2 = 200 });
-            WaveStateMessage wave = AwaitWave(squad);
+            WaveStateMessage wave = AwaitWave(squad, MatchPhase.Encounter);
             int robots = wave.Spawns.Count;
             Assert.Greater(robots, 0, "groupe composé par le serveur");
             hostTransport.Send(new PlacementReportMessage
@@ -93,15 +96,20 @@ namespace Game.Net.Tests.EndToEnd
                     frames = 0;
                 }
 
+                // Envois décalés de 23 ms d'un client à l'autre, comme le test du serveur : des téléphones
+                // ne démarrent pas au même instant, et la cadence de 10 Hz garde ce décalage.
                 for (int i = 0; i < squad.Count; i++)
                 {
-                    squad[i].Transport.Send(PlayerPose(i, t, step));
-                }
+                    if (t >= i * PhaseOffsetSeconds)
+                    {
+                        squad[i].Transport.Send(PlayerPose(i, t, step));
+                        if (i == 0)
+                        {
+                            hostTransport.Send(new RobotSnapshotMessage { Tick = (uint)step, Robots = wave.Spawns.Select((s, r) => RobotPose(r, s.RobotId, t)).ToArray() });
+                        }
 
-                hostTransport.Send(new RobotSnapshotMessage { Tick = (uint)step, Robots = wave.Spawns.Select((s, i) => RobotPose(i, s.RobotId, t)).ToArray() });
-                foreach ((MatchTransport transport, _) in squad)
-                {
-                    transport.Update();
+                        squad[i].Transport.Update();
+                    }
                 }
 
                 while (squad[1].Transport.TryReceive(out ReceivedMatchMessage m))
@@ -130,7 +138,7 @@ namespace Game.Net.Tests.EndToEnd
             Assert.Less(guestSent, BudgetBitsPerSecond / 1000);
         }
 
-        private static WaveStateMessage AwaitWave(List<(MatchTransport Transport, CountingWebSocket.Counter Bytes)> squad)
+        private static WaveStateMessage AwaitWave(List<(MatchTransport Transport, CountingWebSocket.Counter Bytes)> squad, MatchPhase phase)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             while (watch.Elapsed < TimeSpan.FromSeconds(15))
@@ -142,7 +150,7 @@ namespace Game.Net.Tests.EndToEnd
 
                 while (squad[0].Transport.TryReceive(out ReceivedMatchMessage m))
                 {
-                    if (m.Message is WaveStateMessage wave && wave.Phase == MatchPhase.Encounter && wave.Spawns.Count > 0)
+                    if (m.Message is WaveStateMessage wave && wave.Phase == phase && (phase != MatchPhase.Encounter || wave.Spawns.Count > 0))
                     {
                         return wave;
                     }
@@ -151,7 +159,7 @@ namespace Game.Net.Tests.EndToEnd
                 Thread.Sleep(20);
             }
 
-            Assert.Fail("pas de WaveState en Encounter en 15 s");
+            Assert.Fail("pas de WaveState en " + phase + " en 15 s");
             return null;
         }
 
