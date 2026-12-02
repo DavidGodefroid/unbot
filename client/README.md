@@ -41,7 +41,7 @@ La caméra créée par `ArRig.Create()` porte un `AROcclusionManager` : il deman
 | Chemin | Rôle | État |
 |---|---|---|
 | `Assets/Game/AR/Occupancy/` | `OccupancyGrid` (écriture), `OccupancySnapshot` (lecture : `Raycast`, `IsLineClear`, `IsOccupied`, voxels pleins d'une tranche de hauteur), `DepthFrame` (image de profondeur neutre), `OccupancySettings`, `DepthSourceSettings`, `DepthFrameGate` | C# pur, sans `UnityEngine` ni AR Foundation. Compilé et testé hors Unity, pas encore par Unity. |
-| `Assets/Game/AR/Tiers/` | `DeviceTierRules` : niveau A, B ou C d'après les capacités rapportées | Idem. |
+| `Assets/Game/AR/Tiers/` | `DeviceTierRules` : niveau A, B ou C d'après les capacités rapportées ; `TierTracker` : niveau suivi au fil des images ; `PlaneVoxelizer`, `VerticalPlane` : géométrie du [niveau C](#niveau-c-sans-profondeur) | Idem. |
 | `Assets/Game/AR/DepthFrameSource.cs` | Lit la profondeur brute et sa confiance, les réduit à 80 × 60 | Écrit sans éditeur, non compilé. |
 | `Assets/Game/AR/OccupancyGridRunner.cs` | `Tick()` par image : lecture sur le thread principal, intégration dans un `Task`, publication de l'instantané ; après un échec d'intégration, un journal par cause entre deux succès (`RetryBackoff`) et la grille de travail repart de l'instantané (`OccupancyGrid.ResetToSnapshot`) : jamais de compteurs à moitié modifiés publiés | Écrit sans éditeur, non compilé. Possédé par `ArWorld`, qui appelle `Tick()` à chaque image et `Dispose()` à sa destruction. |
 | `Assets/Game/AR/DeviceTierDetector.cs` | Interroge les sous-systèmes pour `DeviceTierRules` | Écrit sans éditeur, non compilé. |
@@ -86,7 +86,7 @@ Aucune n'a été observée. Les valeurs réglables sont dans `DepthSourceSetting
 - **Image de référence des paramètres intrinsèques.** `ARCameraManager.TryGetIntrinsics` décrit l'image de la caméra ; on suppose que l'image de profondeur couvre le même champ, à une mise à l'échelle près. Sur ARCore, l'image de profondeur peut ne pas avoir le même rapport largeur sur hauteur que l'image caméra : à vérifier en premier.
 - **Pose.** La pose associée à une image de profondeur est celle de la caméra au moment de la lecture, pas celle de la prise de vue.
 - **Horodatage.** Une image de profondeur n'est intégrée qu'une fois, d'après `XRCpuImage.timestamp`. Si un appareil rendait un horodatage constant, la grille ne recevrait plus rien après la première image.
-- **Niveau d'appareil.** ARKit ne rapporte la profondeur d'environnement que sur LiDAR ; ARCore ne connaît la prise en charge qu'une fois la session démarrée, donc le détecteur peut répondre C puis B.
+- **Niveau d'appareil.** ARKit ne rapporte la profondeur d'environnement que sur LiDAR ; ARCore ne connaît la prise en charge qu'une fois la session démarrée, donc le détecteur peut répondre C puis B. `TierTracker` attend une réponse au plus 5 s (valeur posée sans mesure) puis retient C ; la session de jeu ne démarre qu'une fois le niveau connu (`ArWorldSource.IsReady`).
 - **Repère.** Le repère de la session est supposé confondu avec le repère du monde Unity : l'origine XR reste à l'identité. La profondeur, les plans et la pose en dépendent.
 - **Plans.** Seuls les plans `HorizontalUp` suivis, non absorbés par un autre et munis d'un contour sont gardés ; leur hauteur est celle de leur transformation. À vérifier : que les morceaux d'un même sol soient à 5 cm près les uns des autres, et que le contour ne couvre pas l'emprise des gros meubles.
 - **Occlusion du rendu.** `AROcclusionManager` et `ARCameraBackground` sur la caméra, profondeur d'environnement en mode `Fastest`, sans `ARShaderOcclusion` (documentation 6.3.5 : réservé aux casques). À constater : un objet virtuel placé derrière un mur est masqué, sur ARKit comme sur ARCore avec Vulkan.
@@ -158,6 +158,28 @@ Limites :
 - La zone du joueur s'étend à travers ces cases sans savoir si le passage existe.
 - La profondeur ne porte qu'à 8 m : la même réserve vaut déjà entre 8 et 15 m, pour les endroits dont le joueur ne s'est pas approché.
 - Le plan doit être à la hauteur du sol à 5 cm près : un trottoir en pente ou une marche sortent de la règle.
+
+### Niveau C, sans profondeur
+
+Appareils sans profondeur d'environnement (spec, section 4 ; annexe E, « Niveau C »). La grille d'occupation ne vient plus de la profondeur mais des plans détectés ; toutes les règles qui lisent la géométrie (couverture par `IsLineClear`, tirs par `Raycast`, navigation, surface jouable, points d'apparition et de couverture) passent par la même `ArWorldGeometry` qu'aux niveaux A et B.
+
+| Chemin | Rôle | État |
+|---|---|---|
+| `Assets/Game/AR/Tiers/PlaneVoxelizer.cs` | Plan vertical : plein sur toute sa surface, sur 10 cm derrière sa face vue (première couche enfoncée de 2 cm, comme `HitInset`). Plan horizontal tourné vers le haut à plus de 0,3 m du sol (sol de `FloorEstimate.TryFromPlanes`) : volume plein jusqu'au sol. Rien au-delà de 15 m. Sans sol connu, seuls les plans verticaux comptent | C# pur, testé hors Unity. |
+| `Assets/Game/AR/Occupancy/OccupancyGrid.Planes.cs` | `ReplaceAll` : la grille entière remplacée par ces voxels pleins, à chaque changement des plans | Idem. |
+| `Assets/Game/AR/Tiers/TierTracker.cs` | Niveau inconnu tant qu'aucune réponse n'est venue, C après 5 s sans réponse, une réponse plus tardive l'emporte (C puis B sur ARCore) | Idem. |
+| `PlaneSource.cs`, `OccupancyGridRunner.cs`, `ArWorld.cs`, `ArRig.cs` | Détection des plans horizontaux ET verticaux ; au niveau C, le runner ne lit plus la profondeur et recalcule la grille depuis des copies des plans, dans sa tâche ; changer de source repart d'une grille vide. Au niveau C, segmentation des personnes demandée (`Fastest`) et occlusion `PreferHumanOcclusion` | Écrit sans éditeur, non compilé. |
+
+Ce que mesurent les tests sur scènes synthétiques (`TierComparisonTests` : un salon avec murs, bibliothèque, canapé, table, un passant et une caisse de 30 cm ; A = profondeur à 8 m, B = profondeur coupée à 5 m, C = plans) :
+
+- Murs et grands meubles (bibliothèque, table, accroupi derrière elle) couvrent aux trois niveaux, comme la référence. Les lignes dégagées le restent.
+- Un passant ne couvre qu'avec la profondeur : au niveau C, la ligne qui le traverse est dégagée et le tir du joueur le traverse jusqu'au mur du fond. Une caisse de 30 cm ne bloque la marche qu'avec la profondeur.
+- Surface jouable du niveau C entre 0,95 et 1,15 fois la référence ; ses points d'apparition sont sur des cases libres, sauf sur les objets qu'il ne voit pas (caisse, passant).
+- Un mur à 7 m jamais approché : connu de A (8 lignes sur 10 au moins coupées) et de C, inconnu de B.
+
+Hypothèses du banc, à remplacer par des mesures : portée de 5 m pour B ; une face n'est « détectée » que si ses deux côtés font 50 cm au moins, un passant jamais. À constater sur appareil de niveau C : quels murs et meubles deviennent des plans, et en combien de temps ; un plan qui déborde (par exemple un mur prolongé au-delà d'une porte ouverte) bloque à tort. Le message au joueur sur les limites du niveau C est décrit avec l'application.
+
+Occlusion du rendu au niveau C : non faite par plans. AR Foundation ne masque rien sans profondeur ; la segmentation des personnes d'ARKit masque les passants (si `ARCameraBackground` l'applique sans profondeur d'environnement : non vérifié). Masquer les robots derrière les volumes des plans demanderait un matériau qui écrit la profondeur sans couleur, non écrit ici (shader jamais compilé).
 
 ### Game.Net
 

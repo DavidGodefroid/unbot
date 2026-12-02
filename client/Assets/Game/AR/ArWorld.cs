@@ -1,11 +1,13 @@
 using System;
 using System.Threading.Tasks;
 using Game.AR.Occupancy;
+using Game.AR.Tiers;
 using Game.AR.Tracking;
 using Game.AR.World;
 using Game.Core.Contracts;
 using UnityEngine;
 using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
 
 namespace Game.AR
 {
@@ -35,6 +37,7 @@ namespace Game.AR
         Action _buildBack;
         Task _build;
         RetryBackoff _retry;
+        readonly TierTracker _tier = new TierTracker();
 
         /// <summary>Délai minimal entre deux reconstructions de la navigation, en secondes.</summary>
         public float NavigationInterval { get; set; } = 0.25f;
@@ -52,11 +55,13 @@ namespace Game.AR
         /// pour placer à l'écran ce que la simulation exprime dans le second.</summary>
         public FloorFrame Frame => _geometry?.Frame;
 
-        /// <summary>Niveau d'appareil A, B ou C. Faux tant qu'il n'est pas connu ; sur ARCore la
-        /// réponse peut passer de C à B peu après le démarrage de la session.</summary>
+        /// <summary>Niveau d'appareil A, B ou C (<see cref="TierTracker"/>). Faux tant qu'il n'est
+        /// pas connu ; C après 5 s sans réponse ; sur ARCore la réponse peut passer de C à B peu
+        /// après le démarrage de la session.</summary>
         public bool TryGetDeviceTier(out DeviceTier tier)
         {
-            return DeviceTierDetector.TryDetect(_occlusion, out tier);
+            tier = _tier.Tier;
+            return _tier.IsKnown;
         }
 
         /// <summary>Relie le monde aux gestionnaires AR. À appeler une fois, avant la première image.</summary>
@@ -97,6 +102,12 @@ namespace Game.AR
 
             _pose.Tick(Time.unscaledTimeAsDouble);
             _geometry.SetPlayer(_pose.SessionPosition);
+            bool classified = DeviceTierDetector.TryDetect(_occlusion, out DeviceTier detected);
+            if (_tier.Update(classified, detected, Time.unscaledTime))
+            {
+                OnTierChanged();
+            }
+
             if (_build != null)
             {
                 if (!_build.IsCompleted)
@@ -121,12 +132,28 @@ namespace Game.AR
                 _build = null;
             }
 
-            _runner.Tick();
+            _runner.Tick(_planes, _pose.SessionPosition);
             if (_retry.IsDue(Time.unscaledTime) && _geometry.IsStale(_planes.Version))
             {
                 _retry.Started(Time.unscaledTime);
                 _geometry.PrepareBuild(_planes.Planes, _planes.Version);
                 _build = Task.Run(_buildBack);
+            }
+        }
+
+        /// <summary>Niveau C : la grille vient des plans. Sur iOS, la segmentation des personnes
+        /// masque les robots derrière les passants (annexe E) ; demandée seulement là, où il n'y a
+        /// pas de profondeur d'environnement à préférer. NON VÉRIFIÉ : que
+        /// <c>ARCameraBackground</c> applique cette occlusion sans profondeur d'environnement.</summary>
+        void OnTierChanged()
+        {
+            bool planes = _tier.UsesPlanes;
+            _runner.UsePlanes = planes;
+            if (_occlusion != null)
+            {
+                _occlusion.requestedHumanStencilMode = planes ? HumanSegmentationStencilMode.Fastest : HumanSegmentationStencilMode.Disabled;
+                _occlusion.requestedHumanDepthMode = planes ? HumanSegmentationDepthMode.Fastest : HumanSegmentationDepthMode.Disabled;
+                _occlusion.requestedOcclusionPreferenceMode = planes ? OcclusionPreferenceMode.PreferHumanOcclusion : OcclusionPreferenceMode.PreferEnvironmentOcclusion;
             }
         }
 

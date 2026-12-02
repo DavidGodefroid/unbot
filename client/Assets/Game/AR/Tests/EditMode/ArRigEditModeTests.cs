@@ -56,12 +56,13 @@ namespace Game.AR.Tests
         }
 
         [Test]
-        public void OriginDetectsHorizontalPlanesOnly()
+        public void OriginDetectsHorizontalAndVerticalPlanes()
         {
             var planes = _rig.Origin.GetComponent<ARPlaneManager>();
             Assert.IsNotNull(planes);
             Assert.AreSame(planes, _rig.PlaneManager);
-            Assert.AreEqual(PlaneDetectionMode.Horizontal, planes.requestedDetectionMode);
+            // Verticaux : murs du niveau C (annexe E). Jamais les plans quelconques.
+            Assert.AreEqual(PlaneDetectionMode.Horizontal | PlaneDetectionMode.Vertical, planes.requestedDetectionMode);
             Assert.IsNull(planes.planePrefab, "aucun plan n'est affiché");
         }
 
