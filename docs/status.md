@@ -101,6 +101,7 @@ Méthode de travail, cadre commun des briefs et pièges de l'environnement : `do
 
 ## Décisions prises
 
+- ADR 0007, `streak_ended` s'applique aussi à une rencontre redélivrée : `docs/adr/0007-streak-ended-et-redelivrance.md`.
 - ADR 0006, mort hors connexion (`streak_ended`) et règles fixées à la clôture de M1 : `docs/adr/0006-mort-hors-connexion-et-cloture-de-m1.md`.
 - ADR 0005, règlement des rencontres : vérité en SQL, effets dérivés rejouables, demande idempotente : `docs/adr/0005-reglement-des-rencontres-en-sql.md`.
 - ADR 0004, règle d'intégration de la profondeur, écart à l'annexe E (remplace les points 10 et 11 de l'ADR 0003) : `docs/adr/0004-regle-d-integration-de-la-profondeur.md`.
