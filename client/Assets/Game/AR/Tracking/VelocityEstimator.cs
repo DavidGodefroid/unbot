@@ -7,17 +7,33 @@ namespace Game.AR.Tracking
     /// Vitesse de la caméra, estimée à partir de ses positions successives : déplacement entre
     /// la plus ancienne et la plus récente des poses de la fenêtre, divisé par leur écart de
     /// temps. Une moyenne sur la fenêtre, donc : le tremblement de la main s'annule, un
-    /// déplacement régulier ressort tel quel. Sans Unity ; aucune allocation après la construction.
+    /// déplacement régulier ressort tel quel, quelle que soit sa vitesse (voiture, train).
+    /// <para>Saut du suivi (relocalisation) : un pas plus rapide que
+    /// <see cref="PoseSettings.MaxPlausibleSpeed"/> et sans rapport avec la vitesse courante
+    /// est mis en attente. Si le pas suivant va à la même vitesse, c'est un déplacement
+    /// rapide soutenu et les deux sont gardés ; sinon c'était un saut isolé : la fenêtre repart
+    /// de la pose d'après le saut et la vitesse d'avant reste affichée entre-temps. Une
+    /// vitesse élevée n'est donc jamais ramenée à zéro : la pause de sécurité au-dessus de
+    /// 15 km/h (spec, section 7) en dépend.</para>
+    /// <para>Sans Unity ; aucune allocation après la construction.</para>
     /// </summary>
     public sealed class VelocityEstimator
     {
         const int Capacity = 64;
+
+        /// <summary>Deux pas vont « à la même vitesse » si leurs vitesses diffèrent de moins
+        /// que cette part de la plus grande des deux.</summary>
+        const float SustainedTolerance = 0.5f;
 
         readonly PoseSettings _settings;
         readonly Vector3[] _positions = new Vector3[Capacity];
         readonly double[] _times = new double[Capacity];
         int _first;
         int _count;
+        bool _hasVelocity;
+        bool _hasPending;
+        Vector3 _pendingPosition;
+        double _pendingTime;
 
         /// <param name="settings">Réglages ; <c>null</c> pour les valeurs par défaut.</param>
         public VelocityEstimator(PoseSettings settings = null)
@@ -25,22 +41,25 @@ namespace Game.AR.Tracking
             _settings = (settings ?? new PoseSettings()).ValidatedCopy();
         }
 
-        /// <summary>Vitesse estimée, en mètres par seconde. Nulle tant que la fenêtre ne
-        /// contient pas deux poses.</summary>
+        /// <summary>Vitesse estimée, en mètres par seconde. Nulle tant que deux poses
+        /// cohérentes n'ont pas été reçues depuis la construction ou <see cref="Reset"/>.</summary>
         public Vector3 Velocity { get; private set; }
 
         /// <summary>Oublie tout : à appeler quand le suivi est perdu.</summary>
         public void Reset()
         {
             _count = 0;
+            _hasVelocity = false;
+            _hasPending = false;
             Velocity = Vector3.Zero;
         }
 
         /// <summary>
         /// Ajoute la pose d'une image. Une position ou un temps non fini est ignoré. Un temps
-        /// qui recule, un trou plus long que <see cref="PoseSettings.MaxSampleGap"/> ou un saut
-        /// plus rapide que <see cref="PoseSettings.MaxPlausibleSpeed"/> font repartir
-        /// l'estimation de cette pose, à vitesse nulle.
+        /// qui recule ou un trou plus long que <see cref="PoseSettings.MaxSampleGap"/> font
+        /// repartir l'estimation de cette pose, à vitesse nulle. Un saut isolé est écarté sans
+        /// toucher à la vitesse ; un déplacement rapide soutenu est rendu tel quel, avec une
+        /// image de retard à son début.
         /// </summary>
         /// <param name="position">Position de la caméra, dans n'importe quel repère fixe.</param>
         /// <param name="time">Temps de l'image, en secondes.</param>
@@ -52,25 +71,77 @@ namespace Game.AR.Tracking
                 return;
             }
 
-            if (_count > 0)
+            if (_count == 0)
             {
-                int last = (_first + _count - 1) % Capacity;
-                double elapsed = time - _times[last];
-                if (elapsed == 0.0)
+                Push(position, time);
+                return;
+            }
+
+            int last = (_first + _count - 1) % Capacity;
+            double elapsed = time - (_hasPending ? _pendingTime : _times[last]);
+            if (elapsed == 0.0)
+            {
+                // Même image vue deux fois : la position la plus récente remplace l'autre.
+                if (_hasPending)
                 {
-                    // Même image vue deux fois : la position la plus récente remplace l'autre.
+                    _pendingPosition = position;
+                }
+                else
+                {
                     _positions[last] = position;
                     Update();
+                }
+
+                return;
+            }
+
+            if (elapsed < 0.0 || elapsed > _settings.MaxSampleGap)
+            {
+                Reset();
+                Push(position, time);
+                return;
+            }
+
+            if (_hasPending)
+            {
+                Vector3 suspect = (_pendingPosition - _positions[last]) / (float)(_pendingTime - _times[last]);
+                Vector3 next = (position - _pendingPosition) / (float)elapsed;
+                _hasPending = false;
+                if (Sustained(suspect, next))
+                {
+                    // Deux pas rapides de suite à la même vitesse : un vrai déplacement.
+                    Push(_pendingPosition, _pendingTime);
+                    Push(position, time);
                     return;
                 }
 
-                float jump = Vector3.Distance(position, _positions[last]);
-                if (elapsed < 0.0 || elapsed > _settings.MaxSampleGap || jump > _settings.MaxPlausibleSpeed * elapsed)
-                {
-                    Reset();
-                }
+                // Saut isolé : les poses d'avant sont dans un autre repère. La fenêtre repart
+                // de la pose d'après le saut ; la vitesse d'avant le saut reste affichée.
+                _count = 0;
+                Push(_pendingPosition, _pendingTime);
+                last = _first;
             }
 
+            Vector3 step = (position - _positions[last]) / (float)elapsed;
+            if (step.Length() > _settings.MaxPlausibleSpeed && !(_hasVelocity && Sustained(Velocity, step)))
+            {
+                _hasPending = true;
+                _pendingPosition = position;
+                _pendingTime = time;
+                return;
+            }
+
+            Push(position, time);
+        }
+
+        static bool Sustained(Vector3 a, Vector3 b)
+        {
+            float fastest = MathF.Max(a.Length(), b.Length());
+            return Vector3.Distance(a, b) <= SustainedTolerance * fastest;
+        }
+
+        void Push(Vector3 position, double time)
+        {
             // Sort de la fenêtre ce qui est trop vieux, en gardant toujours la pose précédente.
             while (_count > 1 && (time - _times[(_first + 1) % Capacity] >= _settings.VelocityWindow || _count == Capacity))
             {
@@ -89,7 +160,11 @@ namespace Game.AR.Tracking
         {
             int last = (_first + _count - 1) % Capacity;
             double span = _times[last] - _times[_first];
-            Velocity = _count >= 2 && span > 0.0 ? (_positions[last] - _positions[_first]) / (float)span : Vector3.Zero;
+            if (_count >= 2 && span > 0.0)
+            {
+                Velocity = (_positions[last] - _positions[_first]) / (float)span;
+                _hasVelocity = true;
+            }
         }
     }
 }

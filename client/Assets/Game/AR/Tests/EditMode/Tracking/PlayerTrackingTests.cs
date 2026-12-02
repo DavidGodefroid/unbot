@@ -103,13 +103,15 @@ namespace Game.AR.Tests
             estimator.Add(end, 1.0);
             Assert.AreEqual(1f, estimator.Velocity.X, 1e-3f);
 
-            // Relocalisation : 3 m en une image (180 m/s) n'est pas une vitesse.
+            // Relocalisation : 3 m en une image (180 m/s) n'est pas une vitesse. La vitesse
+            // d'avant le saut est gardée, ni pic ni remise à zéro (voir VelocitySafetyTests).
             estimator.Add(end + new Vector3(3f, 0f, 0f), 1.0 + Frame);
-            Assert.AreEqual(Vector3.Zero, estimator.Velocity);
+            Assert.AreEqual(1f, estimator.Velocity.X, 1e-3f, "saut en attente : vitesse inchangée");
             estimator.Add(end + new Vector3(3f, 0f, 0f) + (walking * (float)Frame), 1.0 + (2 * Frame));
             Assert.AreEqual(1f, estimator.Velocity.X, 1e-2f, "repart de la pose d'après le saut");
+            Assert.AreEqual(1f, estimator.Velocity.Length(), 1e-2f);
 
-            // Appli en pause 2 s, puis horloge qui recule : même remise à zéro.
+            // Appli en pause 2 s, puis horloge qui recule : remise à zéro.
             estimator.Add(end + new Vector3(4f, 0f, 0f), 3.5);
             Assert.AreEqual(Vector3.Zero, estimator.Velocity);
             Walk(estimator = new VelocityEstimator(), walking, 30);

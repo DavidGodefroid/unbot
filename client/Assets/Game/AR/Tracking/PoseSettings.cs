@@ -17,9 +17,10 @@ namespace Game.AR.Tracking
         /// zéro : l'appli était en pause ou le suivi perdu.</summary>
         public float MaxSampleGap { get; set; } = 0.5f;
 
-        /// <summary>Vitesse au-delà de laquelle un déplacement entre deux poses est un saut du
-        /// suivi (relocalisation) et non un mouvement, en mètres par seconde. 15 m/s font
-        /// 54 km/h, bien au-dessus du seuil de pause de 15 km/h.</summary>
+        /// <summary>Un pas entre deux poses plus rapide que cela, en mètres par seconde, et sans
+        /// rapport avec la vitesse courante est un saut du suivi (relocalisation) s'il n'est pas
+        /// confirmé par le pas suivant. 15 m/s font 54 km/h. Ce n'est pas un plafond : un
+        /// déplacement soutenu plus rapide est mesuré tel quel.</summary>
         public float MaxPlausibleSpeed { get; set; } = 15f;
 
         /// <summary>La lumière devient insuffisante sous cette luminosité moyenne
