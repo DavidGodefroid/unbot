@@ -112,7 +112,7 @@ sortie  { "api_version": "1.0", "match_id": "id.nakama", "join_token": "opaque",
           "join_token_expires_at": "2026-12-01T12:02:00Z" }
 ```
 
-Le jeton vaut 2 minutes. `cell` suit la même règle que pour `rpc_request_encounter`. Tout membre d'un match ouvert, l'hôte courant compris, qui rappelle ce RPC obtient un nouveau jeton de ce même match au lieu d'un nouveau match (ADR 0008).
+Le jeton vaut 2 minutes. Il est en base64url sans remplissage, 43 caractères au plus, et à usage unique : la première entrée réussie le consomme (ADR 0011). `cell` suit la même règle que pour `rpc_request_encounter`. Tout membre d'un match ouvert, l'hôte courant compris, qui rappelle ce RPC obtient un nouveau jeton de ce même match au lieu d'un nouveau match (ADR 0008).
 
 ## rpc_join_squad
 

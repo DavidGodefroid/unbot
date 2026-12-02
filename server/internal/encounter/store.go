@@ -140,6 +140,10 @@ type Tx interface {
 	// « issued » (index unique encounters_one_issued_per_user) ; la transaction est alors
 	// perdue, l'appelant repart d'une nouvelle.
 	Insert(record Record) error
+	// InsertSquad enregistre, déjà « completed », la rencontre d'un joueur pour un groupe
+	// d'escouade (record.Result, completedAt, cellKills comme Close). inserted est faux, sans
+	// erreur, si la ligne existe déjà : le groupe a été réglé par une autre transaction.
+	InsertSquad(record Record, completedAt time.Time, cellKills int) (inserted bool, err error)
 	// Close fait passer la rencontre de « issued » à status. result et at (l'instant de la
 	// complétion) ne valent que pour « completed » ; cellKills note les kills ajoutés à
 	// cell_state (0 : aucun). Une rencontre qui n'est plus « issued » est une erreur :

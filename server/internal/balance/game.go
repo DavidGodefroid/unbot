@@ -70,7 +70,15 @@ type BudgetFactors struct {
 
 // Robots reprend les clés de robots.json utiles au serveur.
 type Robots struct {
-	Robots map[string]Robot `json:"robots"`
+	Robots         map[string]Robot `json:"robots"`
+	Arrival        Arrival          `json:"arrival"`
+	BurstIntervalS float64          `json:"burst_interval_s"` // entre deux balles d'une rafale
+}
+
+// Body est le volume d'un robot (cylindre posé sur sa position).
+type Body struct {
+	RadiusM float64 `json:"radius_m"`
+	HeightM float64 `json:"height_m"`
 }
 
 // Robot est un type de robot.
@@ -80,11 +88,23 @@ type Robot struct {
 	SpawnCost         int  `json:"spawn_cost"`
 	MinPlayerLevel    int  `json:"min_player_level"`
 	MinThreatOverride *int `json:"min_threat_override"`
+	// Clés lues par le serveur de match (squad.go).
+	DamagePerShot int      `json:"damage_per_shot"`
+	WeaponRangeM  *float64 `json:"weapon_range_m"` // nil : pas de portée maximale
+	Body          Body     `json:"body"`
+	AimTimeS      float64  `json:"aim_time_s"`
+	ShotsPerBurst int      `json:"shots_per_burst"`
+	ShotCooldownS float64  `json:"shot_cooldown_s"`
 }
 
 // Pickups reprend les clés de pickups.json utiles au serveur.
 type Pickups struct {
 	WeaponCrate WeaponCrate `json:"weapon_crate"`
+	// Clés lues par le serveur de match (squad.go).
+	PickupRadiusM float64   `json:"pickup_radius_m"`
+	DespawnS      float64   `json:"despawn_s"`
+	Medkit        Medkit    `json:"medkit"`
+	AmmoCrate     AmmoCrate `json:"ammo_crate"`
 }
 
 // WeaponCrate règle la caisse d'arme (annexe A, « Objets »).
@@ -99,6 +119,14 @@ type WeaponCrate struct {
 // Player reprend les clés de player.json utiles au serveur.
 type Player struct {
 	Streak Streak `json:"streak"`
+	// Clés lues par le serveur de match (squad.go).
+	MaxHealth       int     `json:"max_health"`
+	Regen           Regen   `json:"regen"`
+	SoloRecoveryS   float64 `json:"solo_recovery_s"`
+	DownedDurationS float64 `json:"downed_duration_s"`
+	Revive          Revive  `json:"revive"`
+	AssistBonus     float64 `json:"assist_bonus"`
+	Squad           Squad   `json:"squad"`
 }
 
 // Streak règle le multiplicateur de série (section 2, « Robots »).
