@@ -1,0 +1,45 @@
+using System;
+
+namespace Game.AR.Coloc
+{
+    /// <summary>
+    /// Réglages de la colocalisation par QR code. Les trois premiers viennent de l'annexe E ;
+    /// les autres ne sont chiffrés par aucune spec et sont à confirmer au test sur deux
+    /// téléphones. <c>balance/</c> n'a pas de fichier pour l'AR : ce sont des constantes du
+    /// client, comme <c>WorldSettings</c> et <c>PoseSettings</c>.
+    /// </summary>
+    public sealed class ColocalizationSettings
+    {
+        const float Degree = MathF.PI / 180f;
+
+        /// <summary>Images où le suivi est stable des deux côtés, moyennées (annexe E : 10).</summary>
+        public int RequiredSamples { get; set; } = 10;
+
+        /// <summary>Une image dont le centre du code tombe à plus de cette distance de la
+        /// moyenne rejette la fenêtre, en mètres (annexe E : 3 cm).</summary>
+        public float MaxPositionSpread { get; set; } = 0.03f;
+
+        /// <summary>Une image dont le lacet s'écarte de plus de cet angle de la moyenne rejette
+        /// la fenêtre, en radians (annexe E : 2°).</summary>
+        public float MaxAngleSpread { get; set; } = 2f * Degree;
+
+        /// <summary>Inclinaison relative au-delà de laquelle une image est ignorée, en radians.
+        /// Deux repères alignés sur la gravité n'en ont aucune : 5° laissent passer un bruit
+        /// de suivi d'image de quelques degrés. NON CHIFFRÉ PAR LA SPEC.</summary>
+        public float MaxTilt { get; set; } = 5f * Degree;
+
+        /// <summary>Copie validée de ces réglages.</summary>
+        /// <exception cref="ArgumentException">Une valeur est hors de son domaine.</exception>
+        public ColocalizationSettings ValidatedCopy()
+        {
+            float sum = MaxPositionSpread + MaxAngleSpread + MaxTilt;
+            if (float.IsNaN(sum) || float.IsInfinity(sum) || RequiredSamples < 1 || !(MaxPositionSpread > 0f)
+                || !(MaxAngleSpread > 0f) || !(MaxTilt > 0f))
+            {
+                throw new ArgumentException("Réglages de colocalisation hors domaine.");
+            }
+
+            return (ColocalizationSettings)MemberwiseClone();
+        }
+    }
+}
