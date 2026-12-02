@@ -81,6 +81,18 @@ namespace Game.Net.Match
             }
         }
 
+        /// <summary>Un élément d'un champ <c>repeated string</c> : toujours écrit, même vide, comme Go
+        /// (une chaîne vide y est une valeur, pas une absence).</summary>
+        public void StringElement(int field, string value)
+        {
+            byte[] bytes = Utf8.GetBytes(value ?? string.Empty);
+            Tag(field, WireType.LengthDelimited);
+            Varint((ulong)bytes.Length);
+            Ensure(bytes.Length);
+            Buffer.BlockCopy(bytes, 0, _buffer, Length, bytes.Length);
+            Length += bytes.Length;
+        }
+
         /// <summary>Entiers répétés, en forme compacte (« packed ») comme Go en proto3 ; rien si la liste est vide.</summary>
         public void PackedUInts(int field, System.Collections.Generic.IReadOnlyList<uint> values)
         {

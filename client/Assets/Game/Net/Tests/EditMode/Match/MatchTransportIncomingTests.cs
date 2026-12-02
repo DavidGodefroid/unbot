@@ -157,7 +157,8 @@ namespace Game.Net.Tests.Match
             ServerFrameMessage f = Frames().Last();
             Assert.AreEqual((Other, Me), (f.FireIntents[0].TargetUserId, f.RobotsDamaged[0].ByUserId));
             Assert.AreEqual(Other, f.Kills[0].ByUserId);
-            CollectionAssert.AreEqual(new[] { Me, string.Empty }, f.Kills[0].AssistUserIds);
+            CollectionAssert.AreEqual(new[] { Me }, f.Kills[0].AssistUserIds, "siège 3 inconnu du roster : pas d'identifiant vide");
+            CollectionAssert.AreEqual(new uint[] { 1, 3 }, f.Kills[0].AssistSeats, "les sièges restent tous");
             Assert.AreEqual((Me, Other, Me), (f.Scores[0].UserId, f.Downed[0].UserId, f.Downed[0].ReviverUserId));
 
             _clock.Advance(1);

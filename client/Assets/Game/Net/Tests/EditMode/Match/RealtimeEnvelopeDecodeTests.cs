@@ -136,6 +136,19 @@ namespace Game.Net.Tests.Match
             }
         }
 
+        [Test]
+        public void UnknownFieldOutsideTheOneofKeepsTheMessage()
+        {
+            // Champ 60, hors du oneof « message » de rtapi.Envelope (2 à 51 dans nakama-common v1.49.0) :
+            // Go le garde comme champ inconnu, le MatchData reste.
+            RealtimeMessage m = Decode(RealtimeVectors.ServerData + "e2030101");
+            Assert.AreEqual(RealtimeKind.MatchData, m.Kind);
+            Assert.AreEqual(17L, m.OpCode);
+
+            // Champ 30 (stream_data), dans le oneof : il remplace le MatchData, comme en Go.
+            Assert.AreEqual(RealtimeKind.Other, Decode(RealtimeVectors.ServerData + "f20100").Kind);
+        }
+
         private static RealtimeMessage Decode(string hex)
         {
             byte[] bytes = HexBytes.FromHex(hex);

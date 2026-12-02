@@ -216,7 +216,8 @@ namespace Game.Net.Match
                 m.ByUserId = User(m.ByUserId, m.BySeat);
                 if (m.AssistUserIds.Count == 0 && m.AssistSeats.Count > 0)
                 {
-                    m.AssistUserIds = m.AssistSeats.Select(seat => User(string.Empty, seat)).ToArray();
+                    // Un siège inconnu du roster n'a pas d'identifiant : omis, plutôt qu'une chaîne vide.
+                    m.AssistUserIds = m.AssistSeats.Select(seat => User(string.Empty, seat)).Where(id => id.Length > 0).ToArray();
                 }
             }
 

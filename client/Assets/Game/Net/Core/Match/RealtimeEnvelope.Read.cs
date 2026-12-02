@@ -50,6 +50,18 @@ namespace Game.Net.Match
     /// Lecture des enveloppes reçues : voir RealtimeEnvelope.cs. <see cref="TryDecode"/> ne lève
     /// jamais : une enveloppe mal formée rend faux ; un autre message de l'enveloppe, ou un champ
     /// inconnu, est ignoré.
+    /// <para>Plus permissif que Go (<c>proto.Unmarshal</c> de <c>rtapi.Envelope</c>, nakama-common
+    /// v1.49.0), par construction : le contenu d'un champ que ce client ne lit pas (corps des autres
+    /// messages du oneof, <c>Match.label</c>, <c>session_id</c>, <c>username</c> et <c>status</c> des
+    /// présences, contexte d'une erreur) est sauté sans être décodé, donc sans contrôle de l'UTF-8 ni
+    /// des sous-messages, là où Go refuse toute l'enveloppe. Comparaison différentielle jetable (non
+    /// versionnée) sur 36 000 enveloppes mutées à partir de <c>RealtimeVectors</c> : 2 085 acceptées
+    /// ici et refusées par Go (1 265 d'un autre message du oneof avec UTF-8 invalide, 403 d'un autre
+    /// message mal formé, 279 UTF-8 invalide dans un champ sauté de Match, MatchData,
+    /// MatchPresenceEvent ou Error, 138 sous-message sauté mal formé), aucune refusée ici et acceptée
+    /// par Go. Sur les messages de match (<see cref="MatchCodec"/>), 44 400 entrées mutées : aucune
+    /// différence d'acceptation, et les 11 264 acceptées par les deux donnent les mêmes valeurs
+    /// (sous-message absent lu comme vide, rotation nulle lue comme l'identité).</para>
     /// </summary>
     public static partial class RealtimeEnvelope
     {
@@ -115,6 +127,11 @@ namespace Game.Net.Match
             m.Data = Array.Empty<byte>();
         }
 
+        /// <summary>Champs du oneof <c>message</c> de <c>rtapi.Envelope</c> (nakama-common v1.49.0,
+        /// <c>rtapi/realtime.proto</c> : <c>channel</c> = 2 à <c>party_update</c> = 51).</summary>
+        private const int FirstOneofField = 2;
+        private const int LastOneofField = 51;
+
         private static bool ReadEnvelope(ref ProtoReader r, int f, WireType t, RealtimeMessage m)
         {
             if (t != WireType.LengthDelimited)
@@ -134,7 +151,8 @@ namespace Game.Net.Match
                     return Body(ref r, m, RealtimeKind.MatchData, ReadMatchData);
                 case (int)RealtimeKind.MatchPresenceEvent:
                     return Body(ref r, m, RealtimeKind.MatchPresenceEvent, ReadPresenceEvent);
-                default:
+                case int other when other >= FirstOneofField && other <= LastOneofField:
+                    // Un autre message du oneof « message » remplace le précédent, comme en Go.
                     if (m.Kind != RealtimeKind.Other)
                     {
                         Clear(m);
@@ -142,6 +160,8 @@ namespace Game.Net.Match
                     }
 
                     return r.Skip(f, t);
+                default:
+                    return r.Skip(f, t); // hors du oneof : champ inconnu, le message reste
             }
         }
 

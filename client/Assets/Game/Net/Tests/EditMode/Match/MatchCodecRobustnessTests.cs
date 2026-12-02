@@ -141,6 +141,16 @@ namespace Game.Net.Tests.Match
         private static byte[] Concat(byte[] a, byte[] b) => a.Concat(b).ToArray();
 
         [Test]
+        public void EmptyStringsOfARepeatedFieldAreWrittenLikeGo()
+        {
+            // Go (protobuf v1.36.12) : KillConfirmed{assist_user_ids: ["a", "", "b"]} = 22 01 61 22 00 22 01 62.
+            byte[] bytes = MatchCodec.Encode(new KillConfirmedMessage { AssistUserIds = new[] { "a", string.Empty, "b" } });
+            Assert.AreEqual("2201612200220162", HexBytes.Hex(bytes));
+            Assert.IsTrue(MatchCodec.TryDecode((long)MatchOpCode.KillConfirmed, bytes, out IMatchMessage decoded));
+            CollectionAssert.AreEqual(new[] { "a", string.Empty, "b" }, ((KillConfirmedMessage)decoded).AssistUserIds);
+        }
+
+        [Test]
         public void InfiniteFloatsAreRejected()
         {
             Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.ShotClaim, HexBytes.FromHex("3d0000807f"), out _), "distance +inf");

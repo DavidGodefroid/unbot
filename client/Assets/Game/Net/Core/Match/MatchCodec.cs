@@ -246,7 +246,7 @@ namespace Game.Net.Match
             w.Int(3, m.Points);
             foreach (string id in m.AssistUserIds)
             {
-                w.String(4, id);
+                w.StringElement(4, id);
             }
 
             w.UInt(5, m.BySeat);
