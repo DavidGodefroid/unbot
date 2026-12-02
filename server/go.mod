@@ -3,6 +3,7 @@ module github.com/davidgodefroid/unbot/server
 go 1.27.3
 
 require (
+	github.com/gorilla/websocket v1.5.3
 	github.com/heroiclabs/nakama-common v1.49.0
 	github.com/jackc/pgx/v5 v5.12.0
 	github.com/uber/h3-go/v4 v4.6.0
