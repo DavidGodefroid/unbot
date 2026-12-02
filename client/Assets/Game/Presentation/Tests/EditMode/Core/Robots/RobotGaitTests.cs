@@ -13,14 +13,26 @@ namespace Game.Presentation.Tests
 
         private static IEnumerable<int> Legs(AnimatorRig rig) => Enumerable.Range(0, rig.Model.Segments.Count).Where(i => rig.Model.Segments[i].Kind == SegmentKind.Leg);
 
-        /// <summary>Point le plus bas d'une patte dans la pose courante, repère de la base du corps.</summary>
-        private static Vector3 Foot(AnimatorRig rig, int segment)
+        /// <summary>Tibia porté par une cuisse.</summary>
+        private static int Shin(AnimatorRig rig, int leg) => Enumerable.Range(0, rig.Model.Segments.Count).Single(i => rig.Model.Segments[i].Parent == leg && rig.Model.Segments[i].Kind == SegmentKind.Shin);
+
+        /// <summary>Point le plus bas d'une patte (bas de son patin) dans la pose courante, repère de la base du corps.</summary>
+        private static Vector3 Foot(AnimatorRig rig, int leg)
         {
-            ModelPart foot = rig.Model.Parts.Where(p => p.Segment == segment).OrderBy(p => p.Min.Y).First();
-            Vector3 rest = new Vector3(foot.Center.X, foot.Min.Y, foot.Center.Z) - rig.Model.Segments[segment].Pivot;
-            SegmentPose pose = rig.Animator.Segments[segment];
-            return pose.Position + Vector3.Transform(rest, pose.Rotation);
+            int shin = Shin(rig, leg);
+            ModelPart foot = rig.Model.Parts.Where(p => p.Segment == shin).OrderBy(p => p.Min.Y).First();
+            return rig.Posed(shin, new Vector3(foot.Center.X, foot.Min.Y, foot.Center.Z));
         }
+
+        /// <summary>Angle au genou (radians) entre la cuisse et le tibia, dans la pose courante.</summary>
+        private static float KneeAngle(AnimatorRig rig, int leg)
+        {
+            Vector3 hip = rig.Animator.Segments[leg].Position, knee = rig.Animator.Segments[Shin(rig, leg)].Position;
+            Vector3 thigh = Vector3.Normalize(hip - knee), shin = Vector3.Normalize(Foot(rig, leg) - knee);
+            return MathF.Acos(Math.Clamp(Vector3.Dot(thigh, shin), -1f, 1f));
+        }
+
+        private const float Degree = MathF.PI / 180f;
 
         /// <summary>Marche à la vitesse du type, le long de z, pendant <paramref name="seconds"/>.</summary>
         private static int Walk(AnimatorRig rig, float seconds, Action each = null)
@@ -86,22 +98,79 @@ namespace Game.Presentation.Tests
             Assert.Greater(highest, 0.05f, "un pied se lève");
         }
 
+        /// <summary>Reste immobile dans l'état donné pendant <paramref name="seconds"/>.</summary>
+        private static void Hold(AnimatorRig rig, RobotState state, float seconds, Vector3 at, Action each = null)
+        {
+            for (float t = 0f; t < seconds; t += AnimatorRig.Frame)
+            {
+                rig.Step(state, t, at);
+                each?.Invoke();
+            }
+        }
+
         [TestCase(RobotType.Soldier)]
         [TestCase(RobotType.Marksman)]
-        public void In_cover_the_body_lowers_with_feet_still_on_the_ground_and_eyes_dimmed(RobotType type)
+        public void At_rest_in_cover_only_the_legs_fold_feet_on_the_ground_and_eyes_dimmed(RobotType type)
         {
             var rig = new AnimatorRig(type);
-            float rest = rig.Model.Segments[0].Pivot.Y;
-            rig.Step(RobotState.InCover, RobotAnimator.CrouchSeconds);
-            Assert.Less(rig.Root.Position.Y, rest - (0.1f * rig.Model.HipHeight));
+            Vector3 rest = rig.Model.Segments[0].Pivot;
+            Hold(rig, RobotState.InCover, 1f, rig.Home);
+            Assert.AreEqual(0f, Vector3.Distance(rest, rig.Root.Position), Tolerance, "le corps, la cage et la gemme ne bougent pas");
+            Assert.AreEqual(Quaternion.Identity, rig.Root.Rotation);
             Assert.AreEqual(0.5f, rig.Animator.EyeGlow, Tolerance);
+            var standing = new AnimatorRig(type);
+            standing.Step(RobotState.Advancing, 0f);
             foreach (int leg in Legs(rig))
             {
                 Assert.AreEqual(0f, Foot(rig, leg).Y, 0.02f, "pied au sol");
+                Assert.AreEqual(0f, Vector3.Distance(standing.Animator.Segments[leg].Position, rig.Animator.Segments[leg].Position), Tolerance, "la hanche ne bouge pas");
+                Assert.Less(KneeAngle(rig, leg), KneeAngle(standing, leg) - (8f * Degree), "la patte se plie au genou");
+            }
+        }
+
+        [TestCase(RobotType.Soldier)]
+        [TestCase(RobotType.Marksman)]
+        public void Walking_to_cover_does_not_crouch_and_folded_legs_make_no_step(RobotType type)
+        {
+            var rig = new AnimatorRig(type);
+            int steps = 0;
+            Vector3 at = rig.Home;
+            rig.Step(RobotState.InCover, 0f, at);
+            for (float t = AnimatorRig.Frame; t < 2f; t += AnimatorRig.Frame)
+            {
+                rig.Step(RobotState.InCover, t, at += new Vector3(0f, 0f, rig.Config.SpeedMetersPerSecond * AnimatorRig.Frame));
+                steps += rig.Animator.StepsLanded;
+                Assert.AreEqual(1f, rig.Animator.EyeGlow, 0.05f, "en marche, debout");
             }
 
-            rig.Step(RobotState.InCover, 0f);
-            Assert.AreEqual(rest, rig.Root.Position.Y, Tolerance, "la descente part de la pose debout");
+            Assert.Greater(steps, 0, "il marche vers l'abri");
+            Hold(rig, RobotState.InCover, 1f, at);
+            Hold(rig, RobotState.InCover, 2f, at, () => Assert.AreEqual(0, rig.Animator.StepsLanded, "pattes repliées : aucun pas"));
+            Assert.AreEqual(0.5f, rig.Animator.EyeGlow, Tolerance, "replié une fois arrêté");
+        }
+
+        [TestCase(RobotType.Soldier)]
+        [TestCase(RobotType.Marksman)]
+        public void Leaving_cover_unfolds_the_legs_over_the_crouch_time_without_a_jump(RobotType type)
+        {
+            var rig = new AnimatorRig(type);
+            Hold(rig, RobotState.InCover, 1f, rig.Home);
+            int leg = Legs(rig).First();
+            var standing = new AnimatorRig(type);
+            standing.Step(RobotState.Advancing, 0f);
+            float rest = KneeAngle(standing, leg), knee = KneeAngle(rig, leg);
+            float travel = rest - knee, largest = 0f, elapsed = 0f;
+            Assert.Greater(travel, 8f * Degree, "replié avant de sortir");
+            while (rest - KneeAngle(rig, leg) > 1e-3f && elapsed < 2f)
+            {
+                rig.Step(RobotState.Advancing, elapsed, rig.Home);
+                largest = MathF.Max(largest, MathF.Abs(KneeAngle(rig, leg) - knee));
+                knee = KneeAngle(rig, leg);
+                elapsed += AnimatorRig.Frame;
+            }
+
+            Assert.AreEqual(RobotAnimator.CrouchSeconds, elapsed, 2f * AnimatorRig.Frame, "dépli sur la durée du repli");
+            Assert.Less(largest, 0.25f * travel, "aucun saut d'une image à l'autre");
         }
 
         [Test]

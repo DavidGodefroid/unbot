@@ -34,6 +34,9 @@ namespace Game.Presentation
 
         /// <summary>Partie haute de la Brute : balancement à la marche.</summary>
         Turret = 4,
+
+        /// <summary>Bas d'une patte, du genou au pied : porté par sa <see cref="Leg"/>, il plie au genou.</summary>
+        Shin = 5,
     }
 
     /// <summary>Un volume du modèle, dans le repère de la base du corps (au repos).</summary>

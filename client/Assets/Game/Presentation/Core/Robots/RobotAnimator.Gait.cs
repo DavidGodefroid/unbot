@@ -13,9 +13,16 @@ namespace Game.Presentation
         public const float SwingRadians = 0.35f;
         public const float LiftRadians = 0.3f;
 
-        /// <summary>Repli des pattes à couvert (radians) et durée de la descente (s).</summary>
-        public const float CrouchRadians = 0.5f;
+        /// <summary>Repli des pattes à couvert : le pied glisse vers le corps de cette part de sa
+        /// portée horizontale, le genou monte ; durée du repli et du dépli (s).</summary>
+        public const float FoldShare = 0.5f;
         public const float CrouchSeconds = 0.4f;
+
+        /// <summary>Repli des pattes au plus fort du tassement de l'atterrissage, en part du repli à couvert.</summary>
+        public const float LandingFold = 0.6f;
+
+        /// <summary>Allure (part de la demi-vitesse du type) sous laquelle le robot est à l'arrêt.</summary>
+        public const float StillWalk = 0.05f;
 
         public const float RotorTurnsPerSecond = 12f;
 
@@ -24,8 +31,14 @@ namespace Game.Presentation
 
         private bool[] _lifted;
 
-        /// <summary>Par patte : distance horizontale de la hanche au pied (x) et hauteur de la hanche au-dessus du sol (y).</summary>
-        private Vector2[] _reach;
+        /// <summary>Par cuisse : son tibia (−1 sans), et, dans le plan de la patte (x vers l'extérieur,
+        /// y vers le haut), la cuisse de la hanche au genou et le tibia du genou au pied, au repos.</summary>
+        private int[] _shinOf;
+        private Vector2[] _thigh;
+        private Vector2[] _shin;
+
+        /// <summary>Repli à couvert, de 0 (debout) à 1 (replié) : suit l'état sur <see cref="CrouchSeconds"/>.</summary>
+        private float _cover;
         private Vector3 _lastPosition;
         private bool _hasPosition;
         private float _distance;
@@ -52,17 +65,43 @@ namespace Game.Presentation
 
         partial void Prepare()
         {
-            _lifted = new bool[Model.Segments.Count];
-            _reach = new Vector2[Model.Segments.Count];
-            foreach (ModelPart part in Model.Parts)
+            int count = Model.Segments.Count;
+            _lifted = new bool[count];
+            _shinOf = new int[count];
+            _thigh = new Vector2[count];
+            _shin = new Vector2[count];
+            Array.Fill(_shinOf, -1);
+            for (int s = 0; s < count; s++)
             {
-                ModelSegment segment = Model.Segments[part.Segment];
-                if (segment.Kind == SegmentKind.Leg && segment.Pivot.Y - part.Min.Y > _reach[part.Segment].Y)
+                ModelSegment shin = Model.Segments[s];
+                if (shin.Kind != SegmentKind.Shin)
                 {
-                    Vector3 offset = part.Center - segment.Pivot;
-                    _reach[part.Segment] = new Vector2(new Vector2(offset.X, offset.Z).Length(), segment.Pivot.Y - part.Min.Y);
+                    continue;
                 }
+
+                // Pied : le bas du volume le plus bas du tibia.
+                Vector3 foot = new Vector3(float.NaN);
+                foreach (ModelPart part in Model.Parts)
+                {
+                    if (part.Segment == s && !(part.Min.Y >= foot.Y))
+                    {
+                        foot = new Vector3(part.Center.X, part.Min.Y, part.Center.Z);
+                    }
+                }
+
+                Vector3 hip = Model.Segments[shin.Parent].Pivot;
+                _shinOf[shin.Parent] = s;
+                _thigh[shin.Parent] = Plane(hip, shin.Pivot - hip);
+                _shin[shin.Parent] = Plane(hip, foot - shin.Pivot);
             }
+        }
+
+        /// <summary>Vecteur exprimé dans le plan vertical de la patte dont la hanche est en <paramref name="hip"/>.</summary>
+        private static Vector2 Plane(Vector3 hip, Vector3 v)
+        {
+            var radial = new Vector2(hip.X, hip.Z);
+            radial = radial.LengthSquared() > 1e-8f ? Vector2.Normalize(radial) : Vector2.UnitY;
+            return new Vector2((v.X * radial.X) + (v.Z * radial.Y), v.Y);
         }
 
         partial void Move(RobotDisplay display, Vector3 position, float dt)
@@ -80,7 +119,13 @@ namespace Game.Presentation
 
             _distance += moved;
             _rotorSpeed = display.Animation == RobotAnimation.Destroyed ? 0f : 1f;
-            float walk = Math.Clamp(_speed / MathF.Max(0.1f, 0.5f * Model.Config.SpeedMetersPerSecond), 0f, 1f);
+            float walk = still ? 0f : Math.Clamp(_speed / MathF.Max(0.1f, 0.5f * Model.Config.SpeedMetersPerSecond), 0f, 1f);
+
+            // À couvert, les pattes ne se replient qu'à l'arrêt (pas en marchant vers l'abri), et se
+            // déplient sur la même durée en sortant ; repliées, elles ne marchent plus.
+            bool crouch = display.Animation == RobotAnimation.Covering && walk < StillWalk;
+            _cover = Math.Clamp(_cover + ((crouch ? 1f : -1f) * dt / CrouchSeconds), 0f, 1f);
+            walk *= 1f - _cover;
             float phase = _distance / (StrideRadii * Model.Config.BodyRadiusMeters);
             if (Model.Config.Flies)
             {
@@ -137,26 +182,51 @@ namespace Game.Presentation
             }
         }
 
-        /// <summary>À couvert : les pattes se replient vers l'extérieur et le corps descend d'autant,
-        /// pieds au sol ; les yeux baissent.</summary>
-        partial void Crouch(float stateSeconds)
+        /// <summary>Repli à couvert lissé, de 0 à 1.</summary>
+        private float CoverFold => _cover * _cover * (3f - (2f * _cover));
+
+        /// <summary>Repli des pattes au genou, de 0 à 1 : chaque pied glisse au sol vers le corps de
+        /// <see cref="FoldShare"/> de sa portée et le genou monte (cinématique inverse à deux
+        /// segments). Le corps, donc la cage et le point faible, ne bougent pas : la sphère touchable
+        /// de <c>Game.Core</c> reste où elle est.</summary>
+        private void Fold(float amount)
         {
-            float c = Math.Clamp(stateSeconds / CrouchSeconds, 0f, 1f);
-            c = c * c * (3f - (2f * c));
-            float theta = CrouchRadians * c, drop = 0f;
-            int legs = 0;
-            for (int i = 0; i < _offset.Length; i++)
+            if (!(amount > 0f))
             {
-                if (Model.Segments[i].Kind == SegmentKind.Leg)
-                {
-                    _turn[i] = Raise(i, theta);
-                    drop += (_reach[i].Y * (1f - MathF.Cos(theta))) + (_reach[i].X * MathF.Sin(theta));
-                    legs++;
-                }
+                return;
             }
 
-            _offset[0].Y -= legs > 0 ? drop / legs : 0f;
-            EyeGlow = 1f - (0.5f * c);
+            for (int i = 0; i < _shinOf.Length; i++)
+            {
+                int shin = _shinOf[i];
+                if (shin < 0)
+                {
+                    continue;
+                }
+
+                Vector2 thigh = _thigh[i], rest = thigh + _shin[i];
+                float a = thigh.Length(), b = _shin[i].Length();
+                var foot = new Vector2(rest.X * (1f - (FoldShare * Math.Clamp(amount, 0f, 1f))), rest.Y);
+                float d = Math.Clamp(foot.Length(), MathF.Abs(a - b) + 1e-4f, a + b - 1e-4f);
+                float bend = MathF.Acos(Math.Clamp(((a * a) + (d * d) - (b * b)) / (2f * a * d), -1f, 1f));
+
+                // Le genou reste du même côté de la droite hanche–pied qu'au repos.
+                float side = (rest.X * thigh.Y) - (rest.Y * thigh.X) >= 0f ? 1f : -1f;
+                float kneeAngle = MathF.Atan2(foot.Y, foot.X) + (side * bend);
+                var knee = new Vector2(MathF.Cos(kneeAngle), MathF.Sin(kneeAngle)) * a;
+                float turnThigh = Wrap(kneeAngle - MathF.Atan2(thigh.Y, thigh.X));
+                float turnShin = Wrap(Angle(foot - knee) - Angle(_shin[i]));
+                _turn[i] *= Raise(i, turnThigh);
+                _turn[shin] = Raise(i, turnShin - turnThigh);
+            }
+        }
+
+        private static float Angle(Vector2 v) => MathF.Atan2(v.Y, v.X);
+
+        private static float Wrap(float angle)
+        {
+            angle %= 2f * MathF.PI;
+            return angle > MathF.PI ? angle - (2f * MathF.PI) : angle < -MathF.PI ? angle + (2f * MathF.PI) : angle;
         }
     }
 }

@@ -37,6 +37,10 @@ namespace Game.Presentation
         public const float RecoilRadii = 0.25f;
         public const float RecoilSeconds = 0.06f;
 
+        /// <summary>Secousse du corps au plus gros tir, en rayons du point faible : le point faible
+        /// affiché ne s'écarte jamais de plus d'un quart de rayon de la sphère touchable.</summary>
+        public const float MaxShakeWeakRadii = 0.2f;
+
         /// <summary>Durée de l'éclat d'un impact (s).</summary>
         public const float HitFlashSeconds = 0.15f;
 
@@ -47,6 +51,7 @@ namespace Game.Presentation
         private int _lastHealth = -1;
         private float _maxDamage;
         private float _rotorSpeed = 1f;
+        private float _landing;
 
         public RobotAnimator(RobotModel model, RobotsConfig robots)
         {
@@ -107,6 +112,7 @@ namespace Game.Presentation
             _lastHealth = display.Health;
             WeakGlow = 1f + (1.5f * HitFlash);
             Vector3 position = display.DisplayPosition(alpha);
+            _landing = 0f;
             Move(display, position, dt);
             switch (display.Animation)
             {
@@ -119,11 +125,10 @@ namespace Game.Presentation
                 case RobotAnimation.Firing:
                     Fire(display.StateSeconds);
                     break;
-                case RobotAnimation.Covering:
-                    Crouch(display.StateSeconds);
-                    break;
             }
 
+            Fold(MathF.Max(CoverFold, _landing));
+            EyeGlow *= 1f - (0.5f * CoverFold);
             Compose();
             if (display.Animation == RobotAnimation.Destroyed)
             {
@@ -146,13 +151,15 @@ namespace Game.Presentation
             WeakGlow = 1f;
         }
 
-        /// <summary>Largage : chute accélérée, puis tassement à l'atterrissage ; les yeux s'allument.</summary>
+        /// <summary>Largage : chute accélérée, puis tassement à l'atterrissage, les pattes pliées au
+        /// genou sans que le corps descende ; les yeux s'allument.</summary>
         private void Arrive(float progress)
         {
             float fall = Math.Clamp(progress / FallShare, 0f, 1f);
             float drop = MathF.Max(1.5f, DropBodies * Model.Config.BodyHeightMeters) * (1f - (fall * fall));
             float squash = progress > FallShare ? MathF.Sin(MathF.PI * (progress - FallShare) / (1f - FallShare)) : 0f;
-            _offset[0].Y += drop - (Model.Config.Flies ? 0f : 0.15f * Model.HipHeight * squash);
+            _offset[0].Y += drop;
+            _landing = LandingFold * squash;
             EyeGlow = Math.Clamp(progress, 0f, 1f);
             _rotorSpeed = EyeGlow;
         }
@@ -171,8 +178,10 @@ namespace Game.Presentation
                 }
             }
 
-            // Une arme lourde secoue tout l'engin : jusqu'à la moitié du recul pour le plus gros tir.
-            _offset[0].Z -= Recoil * 0.5f * Model.Config.DamagePerShot / MathF.Max(1f, _maxDamage);
+            // Une arme lourde secoue tout l'engin, d'autant plus que le tir est lourd, mais jamais assez
+            // pour que le point faible affiché quitte la sphère touchable.
+            float share = MathF.Min(0.5f * Model.Config.DamagePerShot / MathF.Max(1f, _maxDamage), MaxShakeWeakRadii * Model.Config.WeakPointRadiusMeters / (RecoilRadii * Model.Config.BodyRadiusMeters));
+            _offset[0].Z -= Recoil * share;
         }
 
         /// <summary>Secondes depuis la dernière balle tirée, l'infini avant la première.</summary>
@@ -212,9 +221,6 @@ namespace Game.Presentation
 
         /// <summary>Marche, roulement ou vol, selon le déplacement entre deux images.</summary>
         partial void Move(RobotDisplay display, Vector3 position, float dt);
-
-        /// <summary>Mise à couvert.</summary>
-        partial void Crouch(float stateSeconds);
 
         /// <summary>Destruction en éclats (<c>RobotAnimator.Explosion.cs</c>).</summary>
         partial void Explode(float progress, uint id, float baseHeight);

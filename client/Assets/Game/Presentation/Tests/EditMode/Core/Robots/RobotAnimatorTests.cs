@@ -33,14 +33,12 @@ namespace Game.Presentation.Tests
             Assert.AreEqual(0f, eyes[0], Tolerance);
 
             rig.Step(RobotState.Arriving, Arrival * (1f + RobotAnimator.FallShare) / 2f);
-            float squash = rig.Root.Position.Y - rest;
-            if (rig.Config.Flies)
+            Assert.AreEqual(0f, rig.Root.Position.Y - rest, 0.05f * rig.Config.BodyHeightMeters, "posé : le corps et sa gemme ne bougent plus");
+            int shin = rig.SegmentOf(SegmentKind.Shin);
+            if (shin >= 0)
             {
-                Assert.AreEqual(0f, squash, 0.05f * rig.Config.BodyHeightMeters, "l'Éclaireur se stabilise en vol");
-            }
-            else
-            {
-                Assert.Less(squash, -0.05f * rig.Model.HipHeight, "le robot se tasse à l'atterrissage");
+                Quaternion bend = Quaternion.Normalize(Quaternion.Inverse(rig.Animator.Segments[shin - 1].Rotation) * rig.Animator.Segments[shin].Rotation);
+                Assert.Greater(2f * MathF.Acos(Math.Clamp(MathF.Abs(bend.W), 0f, 1f)), 0.05f, "le robot se tasse sur ses genoux à l'atterrissage");
             }
 
             rig.Step(RobotState.Arriving, Arrival);

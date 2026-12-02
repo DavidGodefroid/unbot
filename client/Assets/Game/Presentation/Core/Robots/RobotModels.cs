@@ -111,24 +111,19 @@ namespace Game.Presentation
             return top;
         }
 
-        /// <summary>Patte : hanche, genou éventuel, pied posé au sol sur un patin.</summary>
+        /// <summary>Patte en deux segments : la cuisse (<see cref="SegmentKind.Leg"/>, de la hanche au
+        /// genou) et le tibia (<see cref="SegmentKind.Shin"/>, du genou au patin posé au sol), pour que
+        /// la patte plie au genou sans que le corps bouge.</summary>
         private static void Leg(RobotModel m, int root, int k, float angle, float hip, float hipOut, float knee, float kneeOut, float footOut, float thickness)
         {
             float pad = 0.05f;
             Vector3 hipPoint = Radial(angle, hipOut, hip);
+            Vector3 kneePoint = Radial(angle, kneeOut, knee);
             Vector3 foot = Radial(angle, footOut, pad + (thickness / 2f));
-            m.Segment(SegmentKind.Leg, root, hipPoint, k);
-            if (knee > 0f)
-            {
-                Vector3 kneePoint = Radial(angle, kneeOut, knee);
-                m.Strut(PartRole.Leg, hipPoint, kneePoint, thickness, Surface.Metal);
-                m.Strut(PartRole.Leg, kneePoint, foot, thickness, Surface.Plate);
-            }
-            else
-            {
-                m.Strut(PartRole.Leg, hipPoint, foot, thickness, Surface.Metal);
-            }
-
+            int thigh = m.Segment(SegmentKind.Leg, root, hipPoint, k);
+            m.Strut(PartRole.Leg, hipPoint, kneePoint, thickness, Surface.Metal);
+            m.Segment(SegmentKind.Shin, thigh, kneePoint, k);
+            m.Strut(PartRole.Leg, kneePoint, foot, thickness, Surface.Plate);
             m.Prism(PartRole.Leg, Radial(angle, footOut, pad / 2f), 2f * thickness, 1.5f * thickness, pad, 6, Surface.Metal);
         }
 
@@ -213,7 +208,8 @@ namespace Game.Presentation
             m.Box(PartRole.Eye, new Vector3(0f, scope, 0.31f), new Vector3(0.05f, 0.05f, 0.02f), Surface.Glow);
             for (int k = 0; k < 3; k++)
             {
-                Leg(m, root, k, Pi + (k * 2f * Pi / 3f), hub, 0.35f * r, 0f, 0f, 1.3f * r, 0.1f * r);
+                // Genou plié vers l'extérieur aux deux tiers de la descente : la patte d'araignée peut se replier.
+                Leg(m, root, k, Pi + (k * 2f * Pi / 3f), hub, 0.35f * r, 0.55f * hub, 1.2f * r, 1.3f * r, 0.1f * r);
             }
 
             m.Segment(SegmentKind.Gun, root, Up(mz));

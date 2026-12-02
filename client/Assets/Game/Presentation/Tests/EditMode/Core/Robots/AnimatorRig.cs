@@ -39,6 +39,8 @@ namespace Game.Presentation.Tests
 
         public RobotDisplay Step(RobotState state, float stateSeconds, Vector3? position = null, float aim = 0f, int? health = null, float dt = Frame, float yaw = 0f)
         {
+            Position = position ?? Home;
+            Yaw = yaw;
             _view.BeginCapture();
             _view.Track(new RobotSample(_id, Config, state, position ?? Home, yaw, aim, stateSeconds, health ?? Config.Health), Vector3.Zero);
             _view.EndCapture();
@@ -49,6 +51,29 @@ namespace Game.Presentation.Tests
         }
 
         public SegmentPose Root => Animator.Segments[0];
+
+        /// <summary>Position et lacet du dernier pas.</summary>
+        public Vector3 Position { get; private set; }
+
+        public float Yaw { get; private set; }
+
+        /// <summary>Un point d'un segment, dans la pose courante, repère de la base du corps.</summary>
+        public Vector3 Posed(int segment, Vector3 rest)
+        {
+            SegmentPose pose = Animator.Segments[segment];
+            return pose.Position + Vector3.Transform(rest - Model.Segments[segment].Pivot, pose.Rotation);
+        }
+
+        /// <summary>Centre de la gemme du point faible affichée, repère du jeu (lacet et échelle compris).</summary>
+        public Vector3 GemInWorld()
+        {
+            ModelPart gem = Model.Parts.Single(p => p.Role == PartRole.WeakPoint);
+            Vector3 local = Posed(gem.Segment, gem.Center) * Animator.Scale;
+            return Position + new Vector3(0f, Game.Core.Robots.RobotBody.BaseOffset(Config), 0f) + Vector3.Transform(local, Quaternion.CreateFromAxisAngle(Vector3.UnitY, Yaw));
+        }
+
+        /// <summary>Écart entre la gemme affichée et la sphère touchable de <c>Game.Core</c>, en rayons du point faible.</summary>
+        public float GemDrift() => Vector3.Distance(GemInWorld(), Game.Core.Robots.RobotBody.WeakPointOf(Config, Position)) / Config.WeakPointRadiusMeters;
 
         public int SegmentOf(SegmentKind kind) => Model.Segments.ToList().FindIndex(s => s.Kind == kind);
     }
