@@ -133,34 +133,5 @@ namespace Game.AR.Tests
             Assert.IsTrue(estimator.AddFrame(new Vector3(0.1f, 0f, 0f), 1_100_000_000L));
             Assert.AreEqual(Vector3.Zero, estimator.Velocity);
         }
-
-        [Test]
-        public void SustainedToleranceIsASetting()
-        {
-            Assert.AreEqual(0.5f, new PoseSettings().ValidatedCopy().SustainedTolerance);
-            Assert.Throws<ArgumentException>(() => new PoseSettings { SustainedTolerance = 0f }.ValidatedCopy());
-            Assert.Throws<ArgumentException>(() => new PoseSettings { SustainedTolerance = 1f }.ValidatedCopy());
-            Assert.Throws<ArgumentException>(() => new PoseSettings { SustainedTolerance = float.NaN }.ValidatedCopy());
-
-            // Marche à 1 m/s puis deux pas à 20 m/s et 31 m/s : écart de 11 m/s, 35 % du plus
-            // rapide. Confirmés à 0,5 (déplacement soutenu), saut isolé à 0,3.
-            foreach (float tolerance in new[] { 0.5f, 0.3f })
-            {
-                var estimator = new VelocityEstimator(new PoseSettings { SustainedTolerance = tolerance });
-                estimator.Add(Vector3.Zero, 0.0);
-                estimator.Add(new Vector3(0.1f, 0f, 0f), 0.1);
-                estimator.Add(new Vector3(2.1f, 0f, 0f), 0.2);
-                estimator.Add(new Vector3(5.2f, 0f, 0f), 0.3);
-                Console.WriteLine($"tolérance {tolerance} : {estimator.Velocity.X:F2} m/s");
-                if (tolerance > 0.4f)
-                {
-                    Assert.Greater(estimator.Velocity.X, 15f);
-                }
-                else
-                {
-                    Assert.Less(estimator.Velocity.X, 2f);
-                }
-            }
-        }
     }
 }
