@@ -25,7 +25,7 @@ type Store interface {
 	Tx(ctx context.Context, fn func(tx Tx) error) error
 	// Overdue rend au plus limit rencontres encore « issued » et échues avant now, les
 	// plus anciennes d'abord.
-	Overdue(ctx context.Context, now time.Time, limit int) ([]string, error)
+	Overdue(ctx context.Context, now time.Time, limit int) ([]OverdueEncounter, error)
 	// ClearCells efface la cellule des rencontres délivrées avant issuedBefore, et leur
 	// composition, qui en dérive par le niveau de menace. Rend leur nombre.
 	ClearCells(ctx context.Context, issuedBefore time.Time) (int64, error)
@@ -57,8 +57,18 @@ type Store interface {
 	// compte.
 	Orphans(ctx context.Context, limit int) ([]string, error)
 	// Export rend ce que ces tables gardent du joueur, et de lui seul : son état, ses
-	// rencontres et ses signalements, les plus anciens d'abord.
+	// rencontres et ses signalements, les plus anciens d'abord, et si son compte existe.
 	Export(ctx context.Context, userID string) (Export, error)
+	// AccountExists dit, sans rien verrouiller, si le compte Nakama du joueur existe. C'est
+	// un contrôle d'entrée : la garantie d'une écriture est Tx.Account, dans sa transaction.
+	AccountExists(ctx context.Context, userID string) (bool, error)
+}
+
+// OverdueEncounter est une rencontre échue (Store.Overdue). UserID est vide pour une
+// rencontre d'escouade.
+type OverdueEncounter struct {
+	ID     string
+	UserID string
 }
 
 // Pending est un joueur qui a des projections dues (Store.PendingUsers).
@@ -88,9 +98,24 @@ type Snapshot struct {
 var ErrOpenEncounter = errors.New("encounter: le joueur a déjà une rencontre en cours")
 
 // Tx est une transaction ouverte par Store.Tx. Ordre des verrous, pour toutes les
-// transactions : la rencontre (Encounter ou Issued avec lock), puis le joueur (Player),
-// puis cell_state (Cells).
+// transactions : le compte (Account), puis la rencontre (Encounter ou Issued avec lock),
+// puis le joueur (Player), puis cell_state (Cells).
+//
+// Le compte d'abord. Toute transaction qui écrit pour un joueur prend son compte en
+// partage avant toute autre ligne, et n'écrit rien s'il n'existe plus : aucune donnée du
+// jeu n'est recréée pour un compte supprimé, même quand Nakama accepte encore sa session
+// (Nakama 3.42.0 garde valide un jeton émis dans la seconde même de la suppression : il
+// note la révocation à la seconde et ne refuse que les jetons émis avant). Ce verrou ne retient que la
+// suppression du compte, qui attend la fin de la transaction ; le nettoyage qui suit la
+// suppression (PurgePlayer) efface alors ce qu'elle a écrit. Pas d'interblocage possible
+// avec la suppression : la transaction de Nakama (DELETE FROM users, puis ses propres
+// tables) ne touche aucune table du jeu, et le nettoyage ne prend pas le compte.
 type Tx interface {
+	// Account verrouille en partage le compte Nakama du joueur (sa ligne de users, FOR KEY
+	// SHARE : seule la suppression du compte l'attend, pas une mise à jour) et dit s'il
+	// existe. Une suppression en cours est attendue, puis vue. Sans table users (base de
+	// test sans Nakama), tout compte existe.
+	Account(userID string) (exists bool, err error)
 	// Encounter verrouille et rend la rencontre ; found est faux si elle n'existe pas. Avec
 	// ownerID, la rencontre d'un autre joueur n'est ni rendue ni verrouillée : personne ne
 	// peut tenir le verrou d'une rencontre qui n'est pas la sienne. ownerID vide (tâche de
@@ -101,6 +126,7 @@ type Tx interface {
 	// que si elle est toujours « issued » ensuite.
 	Issued(userID string, lock bool) (record Record, found bool, err error)
 	// Player verrouille et rend l'état du joueur ; il le crée au premier appel (created).
+	// L'appelant a d'abord vérifié, dans la transaction, que le compte existe (Account).
 	Player(userID string) (state *profile.State, created bool, err error)
 	// SavePlayer écrit l'état du joueur.
 	SavePlayer(state *profile.State) error

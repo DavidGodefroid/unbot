@@ -25,21 +25,53 @@ type SQLStore struct {
 // chaque requête voit ce qui est validé à son début, et une ligne verrouillée par
 // FOR UPDATE est relue après l'attente du verrou.
 func (s SQLStore) Tx(ctx context.Context, fn func(tx Tx) error) error {
+	accounts, err := s.usersTable(ctx)
+	if err != nil {
+		return err
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := fn(sqlTx{ctx: ctx, tx: tx}); err != nil {
+	if err := fn(sqlTx{ctx: ctx, tx: tx, accounts: accounts}); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 // sqlTx implémente Tx. Le contexte est celui de la transaction : il vit et meurt avec elle.
+// accounts dit si la table users de Nakama est dans la base.
 type sqlTx struct {
-	ctx context.Context
-	tx  *sql.Tx
+	ctx      context.Context
+	tx       *sql.Tx
+	accounts bool
+}
+
+// Account implémente Tx. FOR KEY SHARE est le verrou de ligne le plus faible qui retienne
+// un DELETE : les mises à jour de Nakama sur le compte (pseudonyme, date de mise à jour)
+// passent, la suppression attend la validation. En READ COMMITTED, une ligne supprimée
+// pendant l'attente du verrou n'est pas rendue.
+func (t sqlTx) Account(userID string) (bool, error) {
+	if !t.accounts {
+		return true, nil
+	}
+	var one int
+	err := t.tx.QueryRowContext(t.ctx, `SELECT 1 FROM users WHERE id = $1::uuid FOR KEY SHARE`, userID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// AccountExists implémente Store.
+func (s SQLStore) AccountExists(ctx context.Context, userID string) (bool, error) {
+	if present, err := s.usersTable(ctx); err != nil || !present {
+		return true, err
+	}
+	var exists bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1::uuid)`, userID).Scan(&exists)
+	return exists, err
 }
 
 const recordColumns = `id::text, COALESCE(user_id::text, ''), COALESCE(cell, ''), seed, wave, composition::text,
@@ -258,9 +290,22 @@ func queryStrings(ctx context.Context, q queryer, query string, args ...any) ([]
 }
 
 // Overdue implémente Store (index partiel encounters_issued_expires).
-func (s SQLStore) Overdue(ctx context.Context, now time.Time, limit int) ([]string, error) {
-	return queryStrings(ctx, s.DB,
-		`SELECT id::text FROM encounters WHERE status = 'issued' AND expires_at < $1 ORDER BY expires_at LIMIT $2`, now.UTC(), limit)
+func (s SQLStore) Overdue(ctx context.Context, now time.Time, limit int) ([]OverdueEncounter, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id::text, COALESCE(user_id::text, '') FROM encounters
+		WHERE status = 'issued' AND expires_at < $1 ORDER BY expires_at LIMIT $2`, now.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []OverdueEncounter
+	for rows.Next() {
+		var e OverdueEncounter
+		if err := rows.Scan(&e.ID, &e.UserID); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // ClearCells implémente Store. Une rencontre sans cellule (localisation refusée) n'a rien

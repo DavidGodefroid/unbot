@@ -169,3 +169,50 @@ func TestPurgeTimeoutStaysUnderNakamaWriteTimeout(t *testing.T) {
 		t.Errorf("purgeTimeout = %v : plus de %v - %v", purgeTimeout, nakamaWriteTimeout, margin)
 	}
 }
+
+// Compte supprimé dont Nakama accepte encore la session : UNAUTHENTICATED sans appeler le
+// handler ; une panne pendant l'appel d'un compte supprimé entre-temps aussi. Un compte
+// présent, ou une lecture du compte en panne, laissent répondre le handler.
+func TestGuardRefusesDeletedAccounts(t *testing.T) {
+	present, readErr := true, error(nil)
+	checks := 0
+	exists := func(context.Context, string) (bool, error) {
+		checks++
+		return present, readErr
+	}
+	calls := 0
+	var answer error
+	handler := guard(func(context.Context, string, []byte) (any, error) {
+		calls++
+		if answer != nil {
+			present = false // le compte disparaît pendant l'appel
+		}
+		return map[string]int{"ok": 1}, answer
+	}, exists)
+	run := func() (string, error) { return rpc.Call(context.Background(), handler, userID, `{}`) }
+	if body, err := run(); err != nil || body != `{"api_version":"1.0","ok":1}` || calls != 1 || checks != 1 {
+		t.Errorf("compte présent : %s, %v, %d appel(s), %d lecture(s)", body, err, calls, checks)
+	}
+	present = false
+	if body, err := run(); err != nil || !strings.Contains(body, `"code":"UNAUTHENTICATED"`) || calls != 1 {
+		t.Errorf("compte supprimé : %s, %v, %d appel(s) du handler", body, err, calls)
+	}
+	present, readErr = false, errors.New("base injoignable")
+	if body, err := run(); err != nil || !strings.Contains(body, `"ok":1`) || calls != 2 {
+		t.Errorf("lecture du compte en panne : %s, %v, %d appel(s)", body, err, calls)
+	}
+	present, readErr, answer = true, nil, errors.New("compte Nakama introuvable")
+	if body, err := run(); err != nil || !strings.Contains(body, `"code":"UNAUTHENTICATED"`) || calls != 3 {
+		t.Errorf("compte supprimé pendant l'appel : %s, %v", body, err)
+	}
+	// Une panne d'un compte qui existe reste une panne ; une erreur du contrat passe telle quelle.
+	present = true
+	handler = guard(func(context.Context, string, []byte) (any, error) { return nil, answer }, exists)
+	if _, err := run(); err == nil {
+		t.Error("panne d'un compte présent masquée")
+	}
+	answer = rpc.Errorf(rpc.InvalidArgument, "cell")
+	if body, err := run(); err != nil || !strings.Contains(body, `"code":"INVALID_ARGUMENT"`) {
+		t.Errorf("erreur du contrat : %s, %v", body, err)
+	}
+}

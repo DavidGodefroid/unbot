@@ -25,7 +25,9 @@ type Accounts interface {
 
 // Export est ce que les tables du jeu gardent d'un joueur (Store.Export).
 type Export struct {
-	State      *profile.State // nil : le joueur n'a pas encore d'état
+	// AccountExists est faux quand le compte du joueur a été supprimé : rien n'est rendu.
+	AccountExists bool
+	State         *profile.State // nil : le joueur n'a pas encore d'état
 	Encounters []ExportedEncounter
 	Flags      []ExportedFlag
 }
@@ -94,14 +96,19 @@ type exportFlagRow struct {
 // effacée (après 24 h) ou n'a jamais été donnée ; « points » n'est présent que pour une
 // rencontre terminée. Aucun identifiant de connexion n'est rendu, et surtout pas celui de
 // l'appareil : seuls les moyens de connexion sont nommés.
+//
+// Compte supprimé (sa session peut rester acceptée par Nakama, voir Tx) : UNAUTHENTICATED.
 func (s *Service) HandleExportData(ctx context.Context, userID string, _ []byte) (any, error) {
-	account, err := s.Accounts.Account(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("encounter: export, compte : %w", err)
-	}
 	data, err := s.Store.Export(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("encounter: export : %w", err)
+	}
+	if !data.AccountExists {
+		return nil, errAccountGone()
+	}
+	account, err := s.Accounts.Account(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("encounter: export, compte : %w", err)
 	}
 	state := data.State
 	if state == nil {
@@ -143,6 +150,15 @@ func (s SQLStore) Export(ctx context.Context, userID string) (Export, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	var data Export
+	account := "$1::uuid IS NOT NULL" // sans table users : tout compte existe
+	if present, err := s.usersTable(ctx); err != nil {
+		return Export{}, err
+	} else if present {
+		account = "EXISTS (SELECT 1 FROM users WHERE id = $1::uuid)"
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT `+account, userID).Scan(&data.AccountExists); err != nil || !data.AccountExists {
+		return Export{}, err
+	}
 	if data.State, err = scanState(tx.QueryRowContext(ctx, `SELECT `+stateColumns+` FROM player_state WHERE user_id = $1::uuid`, userID), userID); err != nil {
 		return Export{}, err
 	}

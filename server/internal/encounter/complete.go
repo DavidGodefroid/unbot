@@ -86,8 +86,8 @@ type outcome struct {
 
 // HandleCompleteEncounter est le handler de rpc_complete_encounter.
 //
-// Une rencontre est réglée dans une seule transaction : la rencontre puis l'état du
-// joueur sont verrouillés, l'état et la vraisemblance sont jugés, puis tout est écrit
+// Une rencontre est réglée dans une seule transaction : le compte (en partage ; supprimé,
+// UNAUTHENTICATED sans rien écrire), la rencontre puis l'état du joueur sont verrouillés, l'état et la vraisemblance sont jugés, puis tout est écrit
 // d'un bloc :
 //
 //   - résumé vraisemblable : crédit de player_state (expérience, série, records, armes
@@ -119,6 +119,13 @@ func (s *Service) HandleCompleteEncounter(ctx context.Context, userID string, pa
 	var settled, excluded bool
 	err = s.Store.Tx(ctx, func(tx Tx) error {
 		refusal, settled, excluded = nil, false, false
+		// Compte supprimé : rien n'est écrit (ordre des verrous de Tx : le compte d'abord).
+		if exists, err := tx.Account(userID); err != nil {
+			return fmt.Errorf("compte : %w", err)
+		} else if !exists {
+			refusal = errAccountGone()
+			return nil
+		}
 		// La rencontre d'un autre joueur n'est pas verrouillée : elle est « inconnue ».
 		record, found, err := tx.Encounter(id, userID)
 		if err != nil {

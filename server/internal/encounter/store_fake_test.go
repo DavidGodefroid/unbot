@@ -103,6 +103,13 @@ func (m *memoryStore) Tx(ctx context.Context, fn func(tx Tx) error) error {
 
 type memoryTx struct{ m *memoryStore }
 
+func (t memoryTx) Account(userID string) (bool, error) {
+	if err := t.m.fail["Account"]; err != nil {
+		return false, err
+	}
+	return !t.m.gone[userID], nil
+}
+
 func (t memoryTx) Encounter(id, ownerID string) (Record, bool, error) {
 	record, found := t.m.records[id]
 	if !found || t.m.fail["Encounter"] != nil || (ownerID != "" && record.UserID != ownerID) {
@@ -220,7 +227,7 @@ func (c memoryCells) AddKills(_ context.Context, cellID string, _ time.Time, kil
 }
 func (c memoryCells) PurgeBefore(context.Context, time.Time) (int64, error) { return 0, nil }
 
-func (m *memoryStore) Overdue(_ context.Context, now time.Time, limit int) ([]string, error) {
+func (m *memoryStore) Overdue(_ context.Context, now time.Time, limit int) ([]OverdueEncounter, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var overdue []*Record
@@ -230,9 +237,9 @@ func (m *memoryStore) Overdue(_ context.Context, now time.Time, limit int) ([]st
 		}
 	}
 	slices.SortFunc(overdue, func(a, b *Record) int { return cmp.Or(a.ExpiresAt.Compare(b.ExpiresAt), cmp.Compare(a.ID, b.ID)) })
-	ids := make([]string, 0, len(overdue))
+	ids := make([]OverdueEncounter, 0, len(overdue))
 	for _, record := range overdue[:min(limit, len(overdue))] {
-		ids = append(ids, record.ID)
+		ids = append(ids, OverdueEncounter{ID: record.ID, UserID: record.UserID})
 	}
 	return ids, m.fail["Overdue"]
 }
@@ -409,6 +416,15 @@ func (m *memoryStore) PurgePlayer(ctx context.Context, userID string) (int64, er
 	return int64(before - len(m.records) - len(m.players) - len(m.flags) - len(m.pending)), nil
 }
 
+func (m *memoryStore) AccountExists(ctx context.Context, userID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := cmp.Or(ctx.Err(), m.fail["AccountExists"]); err != nil {
+		return false, err
+	}
+	return !m.gone[userID], nil
+}
+
 func (m *memoryStore) Orphans(_ context.Context, limit int) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -422,7 +438,10 @@ func (m *memoryStore) Export(ctx context.Context, userID string) (Export, error)
 	if err := cmp.Or(ctx.Err(), m.fail["Export"]); err != nil {
 		return Export{}, err
 	}
-	var data Export
+	data := Export{AccountExists: !m.gone[userID]}
+	if !data.AccountExists {
+		return Export{}, nil
+	}
 	if state, found := m.players[userID]; found {
 		data.State = cloneState(state)
 	}

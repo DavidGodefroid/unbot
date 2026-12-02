@@ -123,7 +123,9 @@ func TestPurgeOrphansRemovesPlayersWithoutAccount(t *testing.T) {
 		t.Errorf("recherche en panne : %v", err)
 	}
 	delete(f.store.fail, "Orphans")
+	delete(f.store.gone, player) // lignes écrites avant la suppression du compte
 	f.played(t, player)
+	f.store.gone[player] = true
 	f.store.fail["PurgePlayer"] = errBoom
 	if purged, err := f.PurgeOrphans(context.Background()); !errors.Is(err, errBoom) || purged != 0 || !strings.Contains(err.Error(), player) {
 		t.Errorf("effacement en panne : %d joueur(s), %v", purged, err)

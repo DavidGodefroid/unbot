@@ -357,3 +357,106 @@ func TestExportDataOnPostgres(t *testing.T) {
 		t.Errorf("export d'un joueur sans données : %s, %v, lignes %q", body, err, tableRows(t, ghost))
 	}
 }
+
+// Tx.Account contre PostgreSQL, avec une table users comme celle de Nakama : une
+// suppression du compte attend la fin d'une transaction qui l'a pris, une transaction
+// qui le prend pendant une suppression non validée l'attend puis le voit disparu, et une
+// mise à jour du compte n'est pas retenue. Ensuite, aucun RPC n'écrit plus rien.
+func TestAccountLockHoldsTheDeletionOnPostgres(t *testing.T) {
+	f, _ := onPostgres(t)
+	ctx := context.Background()
+	exec(t, `CREATE SCHEMA accounts_lock; CREATE TABLE accounts_lock.users (id UUID PRIMARY KEY, display_name TEXT)`)
+	t.Cleanup(func() { exec(t, `DROP SCHEMA accounts_lock CASCADE`) })
+	accountsDB, err := sql.Open("pgx", hostDSN+"&search_path=accounts_lock,public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = accountsDB.Close() })
+	store := SQLStore{DB: accountsDB}
+	f.Store = store
+	user, other := newUser(t, f), newUser(t, f)
+	exec(t, `INSERT INTO accounts_lock.users (id) VALUES ($1::uuid), ($2::uuid)`, user, other)
+	if exists, err := store.AccountExists(ctx, user); !exists || err != nil {
+		t.Fatalf("AccountExists d'un compte présent : %v, %v", exists, err)
+	}
+
+	// Une transaction tient le compte : la mise à jour passe, la suppression attend.
+	holding, finish, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		held <- store.Tx(ctx, func(tx Tx) error {
+			if exists, err := tx.Account(user); !exists || err != nil {
+				return fmt.Errorf("compte présent : %v, %w", exists, err)
+			}
+			close(holding)
+			<-finish
+			return nil
+		})
+	}()
+	<-holding
+	if _, err := accountsDB.ExecContext(ctx, `UPDATE users SET display_name = 'pseudo' WHERE id = $1::uuid`, user); err != nil {
+		t.Fatalf("mise à jour du compte retenue : %v", err)
+	}
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := accountsDB.ExecContext(ctx, `DELETE FROM users WHERE id = $1::uuid`, user)
+		deleted <- err
+	}()
+	select {
+	case err := <-deleted:
+		t.Fatalf("la suppression n'a pas attendu la transaction qui tient le compte : %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(finish)
+	if err := errors.Join(<-held, <-deleted); err != nil {
+		t.Fatal(err)
+	}
+
+	// Suppression non validée : la transaction qui prend le compte l'attend, puis le voit disparu.
+	deletion, err := accountsDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deletion.ExecContext(ctx, `DELETE FROM users WHERE id = $1::uuid`, other); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan bool, 1)
+	go func() {
+		_ = store.Tx(ctx, func(tx Tx) error {
+			exists, err := tx.Account(other)
+			seen <- exists || err != nil
+			return err
+		})
+	}()
+	select {
+	case <-seen:
+		t.Fatal("le compte a été lu sans attendre la suppression en cours")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := deletion.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if present := <-seen; present {
+		t.Error("compte vu présent après la validation de sa suppression")
+	}
+
+	// Plus de compte : aucun RPC n'écrit, tous rendent UNAUTHENTICATED.
+	for _, gone := range []string{user, other} {
+		for name, handler := range map[string]func(context.Context, string, []byte) (any, error){
+			"demande": f.HandleRequestEncounter, "export": f.HandleExportData,
+		} {
+			payload := smallRoom
+			if name == "export" {
+				payload = `{}`
+			}
+			if out, err := f.call(t, handler, gone, payload); err != nil || code(out) != "UNAUTHENTICATED" {
+				t.Errorf("%s pour un compte supprimé : %v, %v", name, out, err)
+			}
+		}
+		if _, err := f.LoadState(ctx, gone); err == nil || tableRows(t, gone) != "0 0 0 0" {
+			t.Errorf("état d'un compte supprimé : %v, lignes %q", err, tableRows(t, gone))
+		}
+		if exists, err := store.AccountExists(ctx, gone); exists || err != nil {
+			t.Errorf("AccountExists d'un compte supprimé : %v, %v", exists, err)
+		}
+	}
+}

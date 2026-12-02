@@ -26,10 +26,10 @@ const sweepBatch = 500
 func (s *Service) Sweep(ctx context.Context) (expired, cleared int64, err error) {
 	now := s.Now().UTC()
 	overdue, expireErr := s.Store.Overdue(ctx, now, sweepBatch)
-	for _, id := range overdue {
-		done, err := s.expire(ctx, id, now)
+	for _, e := range overdue {
+		done, err := s.expire(ctx, e, now)
 		if err != nil {
-			expireErr = errors.Join(expireErr, fmt.Errorf("rencontre %s : %w", id, err))
+			expireErr = errors.Join(expireErr, fmt.Errorf("rencontre %s : %w", e.ID, err))
 		}
 		if done {
 			expired++
@@ -47,14 +47,21 @@ func (s *Service) Sweep(ctx context.Context) (expired, cleared int64, err error)
 	return expired, cleared, errors.Join(expireErr, clearErr, drainErr)
 }
 
-// expire règle une rencontre échue. Même ordre de verrous que les RPC : la rencontre,
-// relue sous son verrou (une complétion ou une demande a pu la régler entre-temps), puis
-// le joueur. Une rencontre d'escouade n'a pas de joueur : elle passe seulement à « expired ».
-func (s *Service) expire(ctx context.Context, id string, now time.Time) (expired bool, err error) {
+// expire règle une rencontre échue. Même ordre de verrous que les RPC : le compte du
+// joueur, la rencontre, relue sous son verrou (une complétion ou une demande a pu la
+// régler entre-temps), puis le joueur. Une rencontre d'escouade n'a pas de joueur : elle
+// passe seulement à « expired ». Celle d'un compte supprimé n'est pas touchée : rien
+// n'est recréé pour lui, et le nettoyage des joueurs sans compte l'efface.
+func (s *Service) expire(ctx context.Context, e OverdueEncounter, now time.Time) (expired bool, err error) {
 	err = s.Store.Tx(ctx, func(tx Tx) error {
 		expired = false
-		record, found, err := tx.Encounter(id, "")
-		if err != nil || !found || record.Status != StatusIssued || !now.After(record.ExpiresAt) {
+		if e.UserID != "" {
+			if exists, err := tx.Account(e.UserID); err != nil || !exists {
+				return err
+			}
+		}
+		record, found, err := tx.Encounter(e.ID, "")
+		if err != nil || !found || record.Status != StatusIssued || !now.After(record.ExpiresAt) || record.UserID != e.UserID {
 			return err
 		}
 		if record.UserID != "" {
@@ -71,7 +78,7 @@ func (s *Service) expire(ctx context.Context, id string, now time.Time) (expired
 			}
 		}
 		expired = true
-		return tx.Close(id, StatusExpired, nil, now, 0)
+		return tx.Close(e.ID, StatusExpired, nil, now, 0)
 	})
 	return expired && err == nil, err
 }

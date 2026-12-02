@@ -97,8 +97,9 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		return fmt.Errorf("module: %w", err)
 	}
 	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg)}
+	store := encounter.SQLStore{DB: db}
 	encounters := &encounter.Service{
-		Store: encounter.SQLStore{DB: db}, Cells: cells, Boards: boards{nk}, Mirror: profiles, Accounts: accounts{nk}, Warn: warn,
+		Store: store, Cells: cells, Boards: boards{nk}, Mirror: profiles, Accounts: accounts{nk}, Warn: warn,
 		Balance: cfg, Table: table, Rules: score.NewRules(cfg), Now: time.Now, Entropy: rand.Reader,
 	}
 	// L'état du joueur qui fait foi est en SQL (player_state), tenu par les rencontres.
@@ -119,7 +120,7 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		return fmt.Errorf("module: nettoyage à la suppression d'un compte : %w", err)
 	}
 	for _, h := range handlers {
-		if err := reg.RegisterRpc(h.id, wrap(h.id, h.handler)); err != nil {
+		if err := reg.RegisterRpc(h.id, wrap(h.id, guard(h.handler, store.AccountExists))); err != nil {
 			return fmt.Errorf("module: enregistrement de %s : %w", h.id, err)
 		}
 	}
@@ -180,6 +181,43 @@ func wrap(id string, handler rpc.Handler) RPCFunc {
 			return "", runtime.NewError("internal error", codeInternal)
 		}
 		return body, nil
+	}
+}
+
+// accountCheckTimeout borne la relecture du compte après une panne (voir guard).
+const accountCheckTimeout = 2 * time.Second
+
+// guard refuse les appels d'un compte supprimé : UNAUTHENTICATED, le handler n'est pas
+// appelé. Nakama 3.42.0 accepte encore, jusqu'à son échéance, un jeton émis dans la même
+// seconde que la suppression du compte (il note la révocation à la seconde et ne refuse
+// que les jetons émis avant) : un client qui supprime son compte juste après s'être
+// connecté garde une session valide.
+//
+// Ce contrôle d'entrée suffit aux RPC qui n'écrivent rien du joueur ; ceux qui écrivent
+// refont le contrôle dans leur transaction, sous verrou (encounter.Tx.Account), seule
+// garantie contre une suppression concurrente. Une panne survenue pendant l'appel est
+// rendue UNAUTHENTICATED si le compte a disparu entre-temps (lecture du compte Nakama
+// refusée, par exemple) : c'est la cause, pas une panne du serveur. Une lecture du compte
+// en panne ne refuse rien : le handler décide, et ses écritures refont le contrôle.
+func guard(handler rpc.Handler, exists func(ctx context.Context, userID string) (bool, error)) rpc.Handler {
+	gone := func(ctx context.Context, userID string) bool {
+		ok, err := exists(ctx, userID)
+		return err == nil && !ok
+	}
+	return func(ctx context.Context, userID string, payload []byte) (any, error) {
+		if gone(ctx, userID) {
+			return nil, rpc.Errorf(rpc.Unauthenticated, "compte supprimé")
+		}
+		result, err := handler(ctx, userID, payload)
+		var contract *rpc.Error
+		if err != nil && !errors.As(err, &contract) {
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), accountCheckTimeout)
+			defer cancel()
+			if gone(check, userID) {
+				return nil, rpc.Errorf(rpc.Unauthenticated, "compte supprimé pendant l'appel")
+			}
+		}
+		return result, err
 	}
 }
 

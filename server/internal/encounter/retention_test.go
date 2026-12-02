@@ -69,14 +69,14 @@ func TestExpireRechecksUnderTheLock(t *testing.T) {
 	late := f.now.Add(2 * time.Hour)
 	for _, status := range []string{StatusCompleted, StatusRejected, StatusExpired} {
 		f.store.records[id].Status = status
-		if expired, err := f.expire(context.Background(), id, late); expired || err != nil || f.store.records[id].Status != status || !reflect.DeepEqual(f.state(player), before) {
+		if expired, err := f.expire(context.Background(), OverdueEncounter{ID: id, UserID: player}, late); expired || err != nil || f.store.records[id].Status != status || !reflect.DeepEqual(f.state(player), before) {
 			t.Errorf("rencontre %s : expirée %v, %v, état %+v", status, expired, err, f.state(player))
 		}
 	}
 	// Pas encore échue, ou inconnue : rien non plus.
 	f.store.records[id].Status = StatusIssued
 	for _, target := range []string{id, "7c9e6679-7425-40de-944b-e07fc1f90ae7"} {
-		if expired, err := f.expire(context.Background(), target, f.now); expired || err != nil || len(f.store.pending) != 0 {
+		if expired, err := f.expire(context.Background(), OverdueEncounter{ID: target, UserID: player}, f.now); expired || err != nil || len(f.store.pending) != 0 {
 			t.Errorf("rencontre %s : expirée %v, %v", target, expired, err)
 		}
 	}
@@ -85,7 +85,7 @@ func TestExpireRechecksUnderTheLock(t *testing.T) {
 // Les passes sont indépendantes, et une expiration en panne n'écrit rien à moitié : elle
 // est refaite à la passe suivante.
 func TestSweepFailuresAreIndependent(t *testing.T) {
-	for _, method := range []string{"Overdue", "ClearCells", "PendingUsers", "Encounter", "Player", "SavePlayer", "Enqueue", "Close", "Commit"} {
+	for _, method := range []string{"Overdue", "ClearCells", "PendingUsers", "Account", "Encounter", "Player", "SavePlayer", "Enqueue", "Close", "Commit"} {
 		f := newFixture(t)
 		before := profile.State{UserID: player, Streak: score.Streak{Kills: 2, Score: 38, Groups: 1}}
 		f.store.players[player] = cloneState(&before)

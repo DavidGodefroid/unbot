@@ -113,6 +113,10 @@ type Issued struct {
 // errRetry annule une transaction de demande qui doit repartir du début.
 var errRetry = errors.New("encounter: demande à reprendre")
 
+// errAccountGone est la réponse du contrat à un appel pour un compte supprimé, que Nakama
+// a laissé passer (voir Tx) : pas de session valide.
+func errAccountGone() *rpc.Error { return rpc.Errorf(rpc.Unauthenticated, "compte supprimé") }
+
 // HandleRequestEncounter est le handler de rpc_request_encounter.
 //
 // La demande est idempotente. Un joueur n'a qu'une rencontre en cours : s'il en a une
@@ -130,6 +134,9 @@ var errRetry = errors.New("encounter: demande à reprendre")
 //
 // Tout se fait dans une transaction, dans l'ordre des verrous du paquet :
 //
+//  0. le compte du joueur est verrouillé en partage : s'il a été supprimé, rien n'est
+//     écrit et la réponse est UNAUTHENTICATED ; sinon sa suppression attend la fin de
+//     la transaction, et le nettoyage qui la suit efface ce qu'elle a écrit ;
 //  1. la rencontre « issued » du joueur est verrouillée. Si une complétion est en train
 //     de la régler, la demande attend sa validation et voit son effet : wave, série ;
 //  2. l'état du joueur est verrouillé (créé au premier appel) : deux demandes simultanées
@@ -187,9 +194,16 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 	now := s.Now().UTC().Truncate(time.Microsecond) // précision de TIMESTAMPTZ
 	limits := s.Balance.Progression.Plausibility
 	var record Record
-	var redelivered, limited, changed bool
+	var redelivered, limited, changed, gone bool
 	issue := func(tx Tx) error {
 		redelivered, limited, changed = false, false, false
+		exists, err := tx.Account(userID)
+		if err != nil {
+			return fmt.Errorf("compte : %w", err)
+		}
+		if gone = !exists; gone {
+			return nil
+		}
 		current, found, err := tx.Issued(userID, true)
 		if err != nil {
 			return fmt.Errorf("rencontre en cours : %w", err)
@@ -274,6 +288,9 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 	if err != nil {
 		return nil, fmt.Errorf("encounter: demande : %w", err)
 	}
+	if gone {
+		return nil, errAccountGone()
+	}
 	if changed {
 		s.project(ctx, userID)
 	}
@@ -297,12 +314,15 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 }
 
 // LoadState implémente profile.States : l'état du joueur, créé au premier appel, avec
-// sa copie dans le stockage Nakama.
+// sa copie dans le stockage Nakama. Compte supprimé : rien n'est créé, UNAUTHENTICATED.
 func (s *Service) LoadState(ctx context.Context, userID string) (*profile.State, error) {
 	var state *profile.State
-	var created bool
+	var created, gone bool
 	err := s.Store.Tx(ctx, func(tx Tx) error {
-		var err error
+		exists, err := tx.Account(userID)
+		if gone = !exists; err != nil || gone {
+			return err
+		}
 		if state, created, err = tx.Player(userID); err != nil || !created {
 			return err
 		}
@@ -310,6 +330,9 @@ func (s *Service) LoadState(ctx context.Context, userID string) (*profile.State,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("encounter: état du joueur : %w", err)
+	}
+	if gone {
+		return nil, errAccountGone()
 	}
 	if created {
 		s.project(ctx, userID)
