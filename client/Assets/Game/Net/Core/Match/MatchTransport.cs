@@ -21,18 +21,20 @@ namespace Game.Net.Match
     /// <see cref="IMatchTransport"/> sur un <see cref="IMatchSocket"/> : encodage Protobuf
     /// (<see cref="MatchCodec"/>), cadence d'envoi, file de réception, membres et hôte.
     /// <list type="bullet">
-    /// <item>Envoi : <c>PlayerState</c> et <c>RobotSnapshot</c> partent au plus à 10 Hz ; un état
+    /// <item>Envoi : <c>PlayerState</c> et les robots de l'hôte partent au plus à 10 Hz ; un état
     /// plus récent remplace celui qui attend, et <see cref="Update"/> envoie le dernier quand
-    /// son tour vient. Tous les autres messages partent tout de suite.</item>
+    /// son tour vient. Tous les autres messages partent tout de suite. Formes de l'ADR 0008 :
+    /// voir MatchTransport.Outgoing.cs.</item>
     /// <item>Réception : un message inconnu ou mal formé est compté dans
     /// <see cref="RejectedMessages"/> et jeté, sans exception.</item>
     /// <item>Thread : <see cref="Send"/>, <see cref="Update"/> et <see cref="TryReceive"/> sur
     /// le thread de la simulation ; les événements du socket arrivent sur un thread quelconque.</item>
     /// </list>
     /// </summary>
-    public sealed class MatchTransport : IMatchTransport
+    public sealed partial class MatchTransport : IMatchTransport
     {
-        private static readonly MatchOpCode[] Throttled = { MatchOpCode.PlayerState, MatchOpCode.RobotSnapshot };
+        /// <summary>États envoyés à 10 Hz : la pose du joueur, et les robots de l'hôte (code 2 ou 18).</summary>
+        private static readonly MatchOpCode[] Throttled = { MatchOpCode.PlayerState, Adr0008OpCodes.CompactRobotSnapshot };
 
         private readonly IMatchSocket _socket;
         private readonly IClock _clock;
@@ -123,6 +125,8 @@ namespace Game.Net.Match
                 Array.Clear(_due, 0, _due.Length);
                 State = MatchConnectionState.Connected;
             }
+
+            NewConnection();
         }
 
         public async Task LeaveAsync(CancellationToken cancellationToken)
@@ -148,7 +152,7 @@ namespace Game.Net.Match
                 return;
             }
 
-            int slot = Array.IndexOf(Throttled, message.OpCode);
+            int slot = Array.IndexOf(Throttled, message.OpCode == MatchOpCode.RobotSnapshot ? Adr0008OpCodes.CompactRobotSnapshot : message.OpCode);
             if (slot < 0)
             {
                 Transmit(message);
@@ -192,7 +196,11 @@ namespace Game.Net.Match
 
         private void Transmit(IMatchMessage message)
         {
-            _socket.Send(_matchId, (long)message.OpCode, MatchCodec.Encode(message));
+            IMatchMessage wire = Outgoing(message);
+            if (wire != null)
+            {
+                _socket.Send(_matchId, (long)wire.OpCode, MatchCodec.Encode(wire));
+            }
         }
 
         private void OnReceived(MatchSocketData data)
@@ -239,6 +247,11 @@ namespace Game.Net.Match
 
                 HostUserId = host ?? string.Empty;
                 local = LocalUserId.Length > 0 && HostUserId == LocalUserId;
+            }
+
+            if (local)
+            {
+                ForceFullRobots(); // ADR 0008 : tous les robots après une migration d'hôte
             }
 
             HostChanged?.Invoke(HostUserId, local);

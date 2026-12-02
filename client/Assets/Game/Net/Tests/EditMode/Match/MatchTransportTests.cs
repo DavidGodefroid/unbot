@@ -80,7 +80,7 @@ namespace Game.Net.Tests.Match
             _transport.Send(new ShotClaimMessage { ShotSeq = 3 });
 
             CollectionAssert.AreEqual(new long[] { 5, 4, 5 }, _socket.Sent.Select(s => s.OpCode));
-            Assert.AreEqual(3u, ((ShotClaimMessage)_socket.SentMessages()[2]).ShotSeq);
+            Assert.AreEqual(2u, ((ShotClaimMessage)_socket.SentMessages()[2]).ShotSeq, "shot_seq renuméroté par connexion (ADR 0008)");
         }
 
         [Test]
@@ -130,7 +130,7 @@ namespace Game.Net.Tests.Match
             _transport.Send(new RobotSnapshotMessage());
             _transport.Send(new PlayerStateMessage());
             _transport.Send(new RobotSnapshotMessage());
-            CollectionAssert.AreEqual(new long[] { 1, 2 }, _socket.Sent.Select(s => s.OpCode));
+            CollectionAssert.AreEqual(new long[] { 1, 18 }, _socket.Sent.Select(s => s.OpCode), "robots en forme compacte (ADR 0008)");
         }
 
         [Test]
