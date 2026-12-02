@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Game.Core.Contracts;
 using Game.Core.Player;
 
@@ -14,6 +15,8 @@ namespace Game.Core.Simulation
     /// total ; son niveau est pris tel quel quand plus rien n'est en attente, sinon le plus haut entre
     /// le sien et celui du total prédit. Un refus retire la prédiction sans rien à la place. Le score
     /// de série et le multiplicateur sont réconciliés de la même façon (<c>StreakScore.Reconcile</c>).
+    /// Le meilleur score et la part enregistrée d'une série exposés comme confirmés ne suivent que les
+    /// récompenses acceptées (<c>ConfirmStreak</c>) ; leur prédiction est exposée à part.
     /// Une rencontre générée hors connexion ne rapporte aucune expérience et n'enregistre aucun score.
     /// </content>
     public sealed partial class GameSimulation
@@ -27,6 +30,14 @@ namespace Game.Core.Simulation
         private long _pendingXp;
         private int _confirmedSequence;
         private bool _scoring;
+        private long _confirmedBestStreak;
+        private long _confirmedStreakScore;
+        private long _predictedLastStreakRecorded;
+        private long _bestBeforeCurrentStreak;
+        private int _confirmedSequenceStreak = -1;
+        private Task<BackendResult<PlayerProfile>>? _profileCall;
+        private int _profileWaitedSteps;
+        private bool _lastStreakDenied;
 
         /// <summary>Niveau du joueur : celui du serveur, ou sa prédiction pendant une rencontre créditée.</summary>
         public int Level => _player.Progression.Level;
@@ -56,6 +67,8 @@ namespace Game.Core.Simulation
         partial void InitProgression()
         {
             _confirmedXp = _player.Progression.TotalXp;
+            _confirmedBestStreak = _player.Streak.BestScore;
+            _bestBeforeCurrentStreak = _confirmedBestStreak;
             _player.Progression.LevelReached += OnLevelReached;
             _player.Progression.WeaponUnlocked += OnWeaponUnlocked;
         }
@@ -82,6 +95,10 @@ namespace Game.Core.Simulation
         private void ApplyReward(in BackendResult<EncounterReward> result, in EncounterStake stake)
         {
             StreakScore streak = _player.Streak;
+
+            // Réponse à un résumé de la série qui vient de finir, qui n'est ni une acceptation ni une
+            // absence de réponse : son record ne sera pas annoncé (LastStreakRecord).
+            _lastStreakDenied |= !result.IsSuccess && result.Error != BackendErrorCode.Offline && stake.Streak == streak.Generation - 1;
             if (!result.IsSuccess && result.Error == BackendErrorCode.Offline && stake.Sequence > _confirmedSequence)
             {
                 // Le backend n'a pas pu joindre le serveur : la prédiction reste, marquée non confirmée.
@@ -119,6 +136,13 @@ namespace Game.Core.Simulation
                 // dont la réponse est encore attendue ; leurs points de série sont corrigés par l'écart
                 // avec le score du serveur (Reconcile).
                 _confirmedSequence = stake.Sequence;
+                if (_unconfirmed.Count > 0)
+                {
+                    // Retour en ligne après des réponses perdues : le serveur a pu accepter ces résumés
+                    // (rejoués par le backend). Son profil dit le meilleur score qu'il a enregistré.
+                    ReloadProfile();
+                }
+
                 for (int i = _unconfirmed.Count - 1; i >= 0; i--)
                 {
                     if (_unconfirmed[i].Sequence < stake.Sequence)
@@ -144,8 +168,11 @@ namespace Game.Core.Simulation
                 long total = PredictedTotal();
                 int level = Math.Clamp(reward.Level, 1, _player.Progression.MaxLevel);
                 CheckDeclaration(stake, reward.StreakScore);
+                bool lowerOnly = IsLowerOnly(stake);
                 _player.Progression.SetConfirmed(total, _pendingXp == 0 ? level : Math.Max(level, _player.Progression.LevelForXp(total)));
-                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier, IsLowerOnly(stake));
+                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier, lowerOnly);
+                ConfirmStreak(stake, reward.StreakScore, lowerOnly, latest: true);
+                _confirmedSequenceStreak = stake.Streak;
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, amount: reward.Points, detail: reward.Level, flag: true));
             }
             else
@@ -169,7 +196,90 @@ namespace Game.Core.Simulation
 
             if (stake.Streak != streak.Generation)
             {
-                LastStreakRecordedScore = streak.LastEndedRecordedScore;
+                _predictedLastStreakRecorded = streak.LastEndedRecordedScore;
+            }
+        }
+
+        /// <summary>
+        /// Récompense acceptée : son score de série est confirmé. Il fixe la part confirmée de la série
+        /// où la rencontre a été jouée (en cours, ou celle qui vient de finir) et relève le meilleur score
+        /// confirmé, qui ne baisse jamais : un refus ultérieur ne retire pas au serveur un score qu'il a
+        /// déjà validé. Quand la série du serveur peut contenir une part antérieure à une mort qu'il n'a
+        /// pas apprise (<paramref name="lowerOnly"/>, ADR 0006), le score retenu ne dépasse pas ce que la
+        /// série locale comptait comme enregistré à la fin de la rencontre, et la part confirmée ne fait
+        /// que monter. Sinon, la réponse la plus récente (<paramref name="latest"/>) fait foi : un score
+        /// plus bas que la part confirmée dit que le serveur a recommencé sa série (refus
+        /// <c>IMPLAUSIBLE</c>, docs/rpc.md) ; l'ancienne part compte alors comme une série antérieure.
+        /// Une réponse plus ancienne qu'une récompense déjà appliquée pour la même série ne la change pas.
+        /// </summary>
+        private void ConfirmStreak(in EncounterStake stake, long serverScore, bool lowerOnly, bool latest)
+        {
+            long score = Math.Max(0, lowerOnly ? Math.Min(serverScore, stake.RecordedScore) : serverScore);
+            int generation = _player.Streak.Generation;
+            bool replaces = latest && !lowerOnly;
+            if (latest || stake.Streak != _confirmedSequenceStreak)
+            {
+                if (stake.Streak == generation)
+                {
+                    _bestBeforeCurrentStreak = replaces && score < _confirmedStreakScore
+                        ? Math.Max(_bestBeforeCurrentStreak, _confirmedStreakScore)
+                        : _bestBeforeCurrentStreak;
+                    _confirmedStreakScore = replaces ? score : Math.Max(_confirmedStreakScore, score);
+                }
+                else if (stake.Streak == generation - 1)
+                {
+                    BestStreakScoreBeforeLastStreak = replaces && score < LastStreakRecordedScore
+                        ? Math.Max(BestStreakScoreBeforeLastStreak, LastStreakRecordedScore)
+                        : BestStreakScoreBeforeLastStreak;
+                    LastStreakRecordedScore = replaces ? score : Math.Max(LastStreakRecordedScore, score);
+                }
+            }
+
+            if (stake.Streak < generation)
+            {
+                _bestBeforeCurrentStreak = Math.Max(_bestBeforeCurrentStreak, score);
+            }
+
+            if (stake.Streak < generation - 1)
+            {
+                BestStreakScoreBeforeLastStreak = Math.Max(BestStreakScoreBeforeLastStreak, score);
+            }
+
+            _confirmedBestStreak = Math.Max(_confirmedBestStreak, score);
+        }
+
+        /// <summary>Demande le profil au serveur, s'il n'est pas déjà demandé.</summary>
+        private void ReloadProfile()
+        {
+            if (_profileCall == null)
+            {
+                _profileCall = BackendCalls.GetProfile(_backend, _options.CancellationToken);
+                _profileWaitedSteps = 0;
+            }
+        }
+
+        /// <summary>Profil rechargé : son <c>best_streak</c> est un score que le serveur a validé. Il relève
+        /// le meilleur score confirmé, sans être attribué à une série : il peut venir de la série en cours.
+        /// Sans réponse dans le délai de garde, ou sur erreur, rien ne change.</summary>
+        private void PollProfile()
+        {
+            if (_profileCall == null)
+            {
+                return;
+            }
+
+            if (_profileCall.IsCompleted)
+            {
+                BackendResult<PlayerProfile> profile = BackendCalls.Unwrap(_profileCall);
+                _profileCall = null;
+                if (profile.IsSuccess)
+                {
+                    _confirmedBestStreak = Math.Max(_confirmedBestStreak, profile.Value!.BestStreak);
+                }
+            }
+            else if (++_profileWaitedSteps >= _timeoutSteps)
+            {
+                _profileCall = null;
             }
         }
 
@@ -181,6 +291,7 @@ namespace Game.Core.Simulation
                 _confirmedXp = Math.Max(_confirmedXp, result.Value!.XpTotal);
                 long total = PredictedTotal();
                 _player.Progression.SetConfirmed(total, Math.Max(_player.Progression.Level, _player.Progression.LevelForXp(total)));
+                ConfirmStreak(stake, result.Value.StreakScore, IsLowerOnly(stake), latest: false);
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, amount: result.Value.Points, detail: result.Value.Level, flag: true));
                 return;
             }

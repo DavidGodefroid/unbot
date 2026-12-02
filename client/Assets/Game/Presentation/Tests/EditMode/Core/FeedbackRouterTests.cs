@@ -22,7 +22,7 @@ namespace Game.Presentation.Tests
         {
             var output = new Recorder();
             var player = new PlayerSettings();
-            return (new FeedbackRouter(SimRig.Balance.Robots, new PresentationSettings(), player, output), output, player);
+            return (new FeedbackRouter(SimRig.Balance.Robots, SimRig.Balance.Safety, player, output), output, player);
         }
 
         private static FeedbackCue Single(GameEventKind kind, uint id = 0, int detail = 0, WeaponId weapon = default, RobotType? robot = null)
@@ -120,9 +120,9 @@ namespace Game.Presentation.Tests
             var (router, output, player) = Router();
             player.Volume = 0.8f;
             router.Route(new FeedbackEvent(GameEventKind.PlayerShot, weapon: WeaponId.Pistol));
-            Assert.AreEqual(0.4f, output.Cues[0].Volume, 1e-6f, "haut-parleur : moitié");
+            Assert.AreEqual(0.8f * SimRig.Balance.Safety.SpeakerVolumeFactor, output.Cues[0].Volume, 1e-6f, "haut-parleur : speaker_volume_factor de balance/safety.json");
             router.Route(new FeedbackEvent(GameEventKind.RobotShot));
-            Assert.AreEqual(0.4f, output.Cues[1].Volume, 1e-6f, "ADR 0009 : les tirs des robots aussi sont réduits sur haut-parleur");
+            Assert.AreEqual(0.8f * SimRig.Balance.Safety.SpeakerVolumeFactor, output.Cues[1].Volume, 1e-6f, "ADR 0009 : les tirs des robots aussi sont réduits sur haut-parleur");
             router.Route(new FeedbackEvent(GameEventKind.RobotDestroyed));
             Assert.AreEqual(0.8f, output.Cues[2].Volume, 1e-6f, "un autre son garde le volume du joueur");
             router.Headphones = true;

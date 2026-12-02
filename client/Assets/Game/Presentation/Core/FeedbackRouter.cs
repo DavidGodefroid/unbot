@@ -34,6 +34,16 @@ namespace Game.Presentation
 
         /// <summary>Relève d'un coéquipier : escouade seulement, aucun événement solo ne l'émet.</summary>
         Revive,
+
+        /// <summary>Atterrissage d'un robot largué, émis par l'animation au contact du sol
+        /// (<see cref="FeedbackRouter.RobotLanded"/>), pas par l'événement de fin d'Arrivée.</summary>
+        RobotArrived,
+
+        /// <summary>Pas mécanique d'un robot, émis par l'animation (<see cref="FeedbackRouter.RobotStep"/>).</summary>
+        RobotStep,
+
+        /// <summary>Balle du joueur sur le point faible d'un robot.</summary>
+        ImpactWeakPoint,
     }
 
     /// <summary>Retour haptique (annexe C) : léger au tir, fort au dégât reçu, double impulsion à la mort.</summary>
@@ -48,8 +58,9 @@ namespace Game.Presentation
     /// <summary>Un son et/ou une vibration à jouer.</summary>
     public readonly struct FeedbackCue
     {
-        public FeedbackCue(SoundCue sound, HapticPattern haptic, float volume, bool spatial, Vector3 position, uint robotId, float seconds)
+        public FeedbackCue(SoundCue sound, HapticPattern haptic, float volume, bool spatial, Vector3 position, uint robotId, float seconds, RobotType? robot = null)
         {
+            Robot = robot;
             Sound = sound;
             Haptic = haptic;
             Volume = volume;
@@ -69,6 +80,8 @@ namespace Game.Presentation
         public uint RobotId { get; }
         /// <summary>Durée du son de visée : le temps de visée du robot.</summary>
         public float Seconds { get; }
+        /// <summary>Type du robot qui émet le son, quand il est connu : chaque type a son tir, sa visée, ses pas.</summary>
+        public RobotType? Robot { get; }
     }
 
     /// <summary>Ce qui joue les retours : sons et vibrations de la plateforme (autre lot).</summary>
@@ -80,8 +93,9 @@ namespace Game.Presentation
     /// <summary>Les champs d'un <see cref="GameEvent"/> utiles au routage, type du robot résolu.</summary>
     public readonly struct FeedbackEvent
     {
-        public FeedbackEvent(GameEventKind kind, uint id = 0, int detail = 0, WeaponId weapon = default, Vector3 position = default, Vector3 direction = default, float value = 0f, RobotType? robot = null)
+        public FeedbackEvent(GameEventKind kind, uint id = 0, int detail = 0, WeaponId weapon = default, Vector3 position = default, Vector3 direction = default, float value = 0f, RobotType? robot = null, bool flag = false)
         {
+            Flag = flag;
             Kind = kind;
             Id = id;
             Detail = detail;
@@ -99,20 +113,27 @@ namespace Game.Presentation
         public Vector3 Position { get; }
         public Vector3 Direction { get; }
         public float Value { get; }
-        /// <summary>Type du robot qui commence à viser, s'il est encore dans la liste.</summary>
+        /// <summary>Type du robot de l'événement (visée, tir, arrivée, impact, destruction), s'il est connu.</summary>
         public RobotType? Robot { get; }
+        /// <summary>Impact sur robot : point faible.</summary>
+        public bool Flag { get; }
         public static FeedbackEvent From(in GameEvent e, IReadOnlyList<Robot> robots)
         {
-            RobotType? type = null;
-            for (int i = 0; e.Kind == GameEventKind.RobotAimStarted && robots != null && i < robots.Count; i++)
+            RobotType? type = e.Kind == GameEventKind.RobotDestroyed ? (RobotType)e.Detail : (RobotType?)null;
+            Vector3 position = e.Position;
+            bool robotEvent = e.Kind == GameEventKind.RobotAimStarted || e.Kind == GameEventKind.RobotShot || e.Kind == GameEventKind.RobotArrived || e.Kind == GameEventKind.RobotHit;
+            for (int i = 0; robotEvent && robots != null && i < robots.Count; i++)
             {
                 if (robots[i].Id == e.Id)
                 {
                     type = robots[i].Type;
+
+                    // L'arrivée ne porte pas de position : le son part du pied du robot.
+                    position = e.Kind == GameEventKind.RobotArrived ? robots[i].Position : position;
                 }
             }
 
-            return new FeedbackEvent(e.Kind, e.Id, e.Detail, e.Weapon, e.Position, e.Direction, e.Value, type);
+            return new FeedbackEvent(e.Kind, e.Id, e.Detail, e.Weapon, position, e.Direction, e.Value, type, e.Flag);
         }
     }
 
@@ -126,7 +147,7 @@ namespace Game.Presentation
     public sealed class FeedbackRouter
     {
         private readonly RobotsConfig _robots;
-        private readonly PresentationSettings _presentation;
+        private readonly SafetyConfig _safety;
         private readonly PlayerSettings _player;
         private readonly IFeedbackOutput _output;
         /// <summary>Robots dont le son de visée peut encore jouer ; capacité fixée d'avance.</summary>
@@ -137,10 +158,12 @@ namespace Game.Presentation
         /// <summary>Visées suivies au plus ; au-delà, une visée de plus n'est pas suivie.</summary>
         public const int MaxAiming = 32;
 
-        public FeedbackRouter(RobotsConfig robots, PresentationSettings presentation, PlayerSettings player, IFeedbackOutput output)
+        /// <param name="safety">Réglages de sécurité : <c>speaker_volume_factor</c> de <c>balance/safety.json</c>
+        /// fixe le volume des tirs sur haut-parleur.</param>
+        public FeedbackRouter(RobotsConfig robots, SafetyConfig safety, PlayerSettings player, IFeedbackOutput output)
         {
             _robots = robots ?? throw new ArgumentNullException(nameof(robots));
-            _presentation = presentation ?? throw new ArgumentNullException(nameof(presentation));
+            _safety = safety ?? throw new ArgumentNullException(nameof(safety));
             _player = player ?? throw new ArgumentNullException(nameof(player));
             _output = output ?? throw new ArgumentNullException(nameof(output));
         }
@@ -153,6 +176,38 @@ namespace Game.Presentation
         /// qui demande un greffon natif Objective-C, donc une décision humaine.
         /// </summary>
         public bool Headphones { get; set; }
+
+        /// <summary>Les tirs, du joueur comme des robots : les seuls sons réduits sur haut-parleur (ADR 0009).</summary>
+        public static bool IsShot(SoundCue sound)
+        {
+            return sound == SoundCue.PistolShot || sound == SoundCue.AssaultRifleShot || sound == SoundCue.SniperRifleShot || sound == SoundCue.RobotShot;
+        }
+
+        /// <summary>Son synthétisé d'un retour de robot (<see cref="RobotSounds"/>), ou <c>null</c>.</summary>
+        public static RobotSound? RobotSoundOf(SoundCue sound) => sound switch
+        {
+            SoundCue.RobotShot => RobotSound.Shot,
+            SoundCue.RobotAim => RobotSound.Aim,
+            SoundCue.RobotArrived => RobotSound.Arrival,
+            SoundCue.RobotStep => RobotSound.Step,
+            SoundCue.RobotDestroyed => RobotSound.Destroyed,
+            SoundCue.ImpactRobot => RobotSound.Impact,
+            SoundCue.ImpactWeakPoint => RobotSound.WeakImpact,
+            _ => null,
+        };
+
+        /// <summary>Un pied (ou un maillon de chenille) touche le sol (<see cref="RobotAnimator.StepsLanded"/>).</summary>
+        public void RobotStep(uint robotId, RobotType type, Vector3 position)
+        {
+            Emit(SoundCue.RobotStep, HapticPattern.None, true, position, robotId, 0f, type);
+        }
+
+        /// <summary>Un robot largué touche le sol (<see cref="RobotAnimator.Landed"/>), à l'instant où
+        /// <c>Game.Core</c> le rend touchable.</summary>
+        public void RobotLanded(uint robotId, RobotType type, Vector3 position)
+        {
+            Emit(SoundCue.RobotArrived, HapticPattern.None, true, position, robotId, 0f, type);
+        }
 
         public static SoundCue ShotOf(WeaponId weapon)
         {
@@ -168,22 +223,26 @@ namespace Game.Presentation
             switch (e.Kind)
             {
                 case GameEventKind.PlayerShot:
-                    Emit(ShotOf(e.Weapon), HapticPattern.Light, false, e.Position, e.Id, 0f, true);
+                    Emit(ShotOf(e.Weapon), HapticPattern.Light, false, e.Position, e.Id, 0f, null);
                     if (e.Detail == (int)ShotHitKind.World)
                     {
-                        Emit(SoundCue.ImpactScenery, HapticPattern.None, true, e.Position + (e.Direction * e.Value), 0, 0f, false);
+                        Emit(SoundCue.ImpactScenery, HapticPattern.None, true, e.Position + (e.Direction * e.Value), 0, 0f, null);
                     }
 
                     break;
                 case GameEventKind.RobotHit:
-                    Emit(SoundCue.ImpactRobot, HapticPattern.None, true, e.Position, e.Id, 0f, false);
+                    Emit(e.Flag ? SoundCue.ImpactWeakPoint : SoundCue.ImpactRobot, HapticPattern.None, true, e.Position, e.Id, 0f, e.Robot);
+                    break;
+                case GameEventKind.RobotArrived:
+                    // Fin de l'état Arrivée, une seconde après le contact : l'atterrissage a déjà
+                    // sonné, à l'image du contact (RobotLanded).
                     break;
                 case GameEventKind.RobotDestroyed:
-                    Emit(SoundCue.RobotDestroyed, HapticPattern.None, true, e.Position, e.Id, 0f, false);
+                    Emit(SoundCue.RobotDestroyed, HapticPattern.None, true, e.Position, e.Id, 0f, e.Robot);
                     if (StopTracking(e.Id))
                     {
                         // Détruit en visant : sa visée ne finira jamais d'elle-même.
-                        Emit(SoundCue.RobotAimStopped, HapticPattern.None, true, e.Position, e.Id, 0f, false);
+                        Emit(SoundCue.RobotAimStopped, HapticPattern.None, true, e.Position, e.Id, 0f, e.Robot);
                     }
 
                     break;
@@ -194,31 +253,31 @@ namespace Game.Presentation
                         _aiming.Add(e.Id);
                     }
 
-                    Emit(SoundCue.RobotAim, HapticPattern.None, true, e.Position, e.Id, seconds, false);
+                    Emit(SoundCue.RobotAim, HapticPattern.None, true, e.Position, e.Id, seconds, e.Robot);
                     break;
                 case GameEventKind.RobotAimInterrupted:
                     StopTracking(e.Id);
-                    Emit(SoundCue.RobotAimStopped, HapticPattern.None, true, e.Position, e.Id, 0f, false);
+                    Emit(SoundCue.RobotAimStopped, HapticPattern.None, true, e.Position, e.Id, 0f, e.Robot);
                     break;
                 case GameEventKind.RobotShot:
                     // Le tir clôt la visée ; un tir de robot est un tir (ADR 0009).
                     StopTracking(e.Id);
-                    Emit(SoundCue.RobotShot, HapticPattern.None, true, e.Position, e.Id, 0f, true);
+                    Emit(SoundCue.RobotShot, HapticPattern.None, true, e.Position, e.Id, 0f, e.Robot);
                     break;
                 case GameEventKind.PlayerDamaged:
-                    Emit(SoundCue.PlayerDamaged, HapticPattern.Strong, false, e.Position, e.Id, 0f, false);
+                    Emit(SoundCue.PlayerDamaged, HapticPattern.Strong, false, e.Position, e.Id, 0f, null);
                     break;
                 case GameEventKind.PlayerHealed:
-                    Emit(SoundCue.Heal, HapticPattern.None, false, e.Position, 0, 0f, false);
+                    Emit(SoundCue.Heal, HapticPattern.None, false, e.Position, 0, 0f, null);
                     break;
                 case GameEventKind.PickupCollected:
-                    Emit(SoundCue.Pickup, HapticPattern.None, false, e.Position, 0, 0f, false);
+                    Emit(SoundCue.Pickup, HapticPattern.None, false, e.Position, 0, 0f, null);
                     break;
                 case GameEventKind.LevelUp:
-                    Emit(SoundCue.LevelUp, HapticPattern.None, false, Vector3.Zero, 0, 0f, false);
+                    Emit(SoundCue.LevelUp, HapticPattern.None, false, Vector3.Zero, 0, 0f, null);
                     break;
                 case GameEventKind.PlayerDied:
-                    Emit(SoundCue.None, HapticPattern.DoublePulse, false, Vector3.Zero, 0, 0f, false);
+                    Emit(SoundCue.None, HapticPattern.DoublePulse, false, Vector3.Zero, 0, 0f, null);
                     StopAllAims();
                     break;
             }
@@ -229,7 +288,7 @@ namespace Game.Presentation
         {
             if (reloading && !_reloading)
             {
-                Emit(SoundCue.Reload, HapticPattern.None, false, Vector3.Zero, 0, 0f, false);
+                Emit(SoundCue.Reload, HapticPattern.None, false, Vector3.Zero, 0, 0f, null);
             }
 
             _reloading = reloading;
@@ -261,20 +320,20 @@ namespace Game.Presentation
         {
             for (int i = 0; i < _aiming.Count; i++)
             {
-                Emit(SoundCue.RobotAimStopped, HapticPattern.None, false, Vector3.Zero, _aiming[i], 0f, false);
+                Emit(SoundCue.RobotAimStopped, HapticPattern.None, false, Vector3.Zero, _aiming[i], 0f, null);
             }
 
             _aiming.Clear();
         }
 
-        private void Emit(SoundCue sound, HapticPattern haptic, bool spatial, Vector3 position, uint robotId, float seconds, bool shot)
+        private void Emit(SoundCue sound, HapticPattern haptic, bool spatial, Vector3 position, uint robotId, float seconds, RobotType? robot)
         {
-            float volume = _player.Volume * (shot && !Headphones ? _presentation.SpeakerShotVolume : 1f);
+            float volume = _player.Volume * (IsShot(sound) && !Headphones ? Math.Clamp(_safety.SpeakerVolumeFactor, 0f, 1f) : 1f);
             sound = volume > 0f ? sound : SoundCue.None;
             haptic = _player.Haptics ? haptic : HapticPattern.None;
             if (sound != SoundCue.None || haptic != HapticPattern.None)
             {
-                _output.Play(new FeedbackCue(sound, haptic, volume, spatial, position, robotId, seconds));
+                _output.Play(new FeedbackCue(sound, haptic, volume, spatial, position, robotId, seconds, robot));
             }
         }
     }

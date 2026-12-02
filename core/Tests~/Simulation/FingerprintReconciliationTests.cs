@@ -51,6 +51,9 @@ namespace Game.Core.Tests.GameLoop
             yield return new object[] { "_lastCompletedId", "autre" };
             yield return new object[] { "_streakGeneration", 4 };
             yield return new object[] { "_redeliveryRetries", 2 };
+            yield return new object[] { "_confirmedBestStreak", 321L };
+            yield return new object[] { "_confirmedStreakScore", 123L };
+            yield return new object[] { "_predictedLastStreakRecorded", 77L };
         }
 
         [Theory]

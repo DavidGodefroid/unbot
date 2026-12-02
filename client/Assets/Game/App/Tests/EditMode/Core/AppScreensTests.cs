@@ -150,7 +150,7 @@ namespace Game.App.Tests
             var rig = new SessionRig(FakeWorldGeometry.LivingRoom());
             rig.Geometry.DetectedFloorArea = 20f;
             var cues = new Cues();
-            rig.Session.Feedback = new FeedbackRouter(SessionRig.Balance.Robots, rig.Session.Settings, new PlayerSettings(), cues);
+            rig.Session.Feedback = new FeedbackRouter(SessionRig.Balance.Robots, SessionRig.Balance.Safety, new PlayerSettings(), cues);
             rig.Backend.QueueEncounter(new[] { RobotType.Soldier });
             Assert.IsTrue(rig.TickUntil(() => rig.Session.Combat.RobotsLeft == 1, 5));
             Assert.AreEqual(1, rig.Session.Combat.Wave);

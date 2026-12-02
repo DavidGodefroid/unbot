@@ -35,10 +35,12 @@ namespace Game.App.Tests
             uint step = rig.Sim.StepCount;
             rig.TickUntil(() => false, 1);
             Assert.AreEqual(step, rig.Sim.StepCount, "rien n'avance en pause");
+            Assert.AreEqual(0f, rig.Session.AnimationSeconds, "les robots ne s'animent pas en pause");
 
             rig.Session.Resume();
             rig.Tick();
             rig.Tick();
+            Assert.AreEqual((float)SessionRig.Frame, rig.Session.AnimationSeconds, 1e-6f, "temps de jeu de l'image");
             Assert.IsFalse(rig.Session.UserPaused);
             Assert.AreEqual(HudScreen.Combat, rig.Session.Hud.Screen);
             Assert.Greater(rig.Sim.StepCount, step);
@@ -64,6 +66,7 @@ namespace Game.App.Tests
             rig.Pose.IsTracking = true;
             rig.TickUntil(() => false, 1);
             Assert.AreEqual(GameState.Paused, rig.Sim.State, "reprise manuelle (section 7)");
+            Assert.AreEqual(0f, rig.Session.AnimationSeconds, "pause de sécurité : robots figés");
             Assert.IsTrue(rig.Session.Hud.CanResume);
 
             int resumed = rig.Count(GameEventKind.Resumed);

@@ -27,6 +27,11 @@ namespace Game.Presentation
     public readonly struct RobotSample
     {
         public RobotSample(uint id, RobotConfig config, RobotState state, Vector3 position, float yaw, float aimProgress, float stateSeconds)
+            : this(id, config, state, position, yaw, aimProgress, stateSeconds, config?.Health ?? 0)
+        {
+        }
+
+        public RobotSample(uint id, RobotConfig config, RobotState state, Vector3 position, float yaw, float aimProgress, float stateSeconds, int health)
         {
             Id = id;
             Config = config ?? throw new ArgumentNullException(nameof(config));
@@ -35,6 +40,7 @@ namespace Game.Presentation
             Yaw = yaw;
             AimProgress = aimProgress;
             StateSeconds = stateSeconds;
+            Health = health;
         }
 
         public uint Id { get; }
@@ -52,24 +58,31 @@ namespace Game.Presentation
 
         public float StateSeconds { get; }
 
+        /// <summary>Vie restante : sa baisse déclenche l'éclat d'impact sur le robot.</summary>
+        public int Health { get; }
+
         public static RobotSample Of(Robot robot)
         {
-            return new RobotSample(robot.Id, robot.Config, robot.State, robot.Position, robot.Yaw, robot.AimProgress, robot.StateSeconds);
+            return new RobotSample(robot.Id, robot.Config, robot.State, robot.Position, robot.Yaw, robot.AimProgress, robot.StateSeconds, robot.Health);
         }
     }
 
     /// <summary>Modèle d'affichage d'un robot : deux derniers pas, animation, laser.</summary>
     public sealed class RobotDisplay
     {
-        internal RobotDisplay(uint id, RobotConfig config)
+        internal RobotDisplay(uint id, RobotConfig config, RobotsConfig robots)
         {
             Id = id;
             Config = config;
+            Robots = robots;
         }
 
         public uint Id { get; }
 
         public RobotConfig Config { get; }
+
+        /// <summary>Réglages communs des robots (durées de largage, d'explosion, intervalle de rafale).</summary>
+        public RobotsConfig Robots { get; }
 
         public RobotType Type => Config.Type;
 
@@ -85,6 +98,19 @@ namespace Game.Presentation
 
         /// <summary>De 0 à 1 : largage, visée ou explosion ; 0 pour les autres animations.</summary>
         public float Progress { get; internal set; }
+
+        /// <summary>Secondes passées dans l'état de la simulation (tir : moment de chaque balle d'une rafale).</summary>
+        public float StateSeconds { get; internal set; }
+
+        /// <summary>Vie restante au dernier pas.</summary>
+        public int Health { get; internal set; }
+
+        /// <summary>Dernier impact reçu : compteur, point touché (repère de la simulation), point faible ou non.</summary>
+        public int HitSerial { get; internal set; }
+
+        public Vector3 HitPosition { get; internal set; }
+
+        public bool HitWeakPoint { get; internal set; }
 
         /// <summary>Laser de visée affiché (animation <see cref="RobotAnimation.Aiming"/>).</summary>
         public bool LaserVisible => Animation == RobotAnimation.Aiming;
@@ -102,7 +128,8 @@ namespace Game.Presentation
         /// <summary>Lacet affiché, par le plus court chemin entre les deux derniers pas.</summary>
         public float DisplayYaw(float alpha) => RobotViewModel.LerpAngle(PreviousYaw, Yaw, alpha);
 
-        /// <summary>Départ du laser : le canon, à la position affichée.</summary>
+        /// <summary>Canon de <c>Game.Core</c> (sur l'axe) à la position affichée. Le laser affiché part,
+        /// lui, du bout du canon du modèle (<see cref="RobotEffects.Laser"/>).</summary>
         public Vector3 LaserStart(float alpha) => RobotBody.MuzzleOf(Config, DisplayPosition(alpha));
 
         internal bool Seen { get; set; }
@@ -172,7 +199,7 @@ namespace Game.Presentation
             RobotDisplay display = Find(sample.Id);
             if (display == null)
             {
-                display = new RobotDisplay(sample.Id, sample.Config) { Position = sample.Position, Yaw = sample.Yaw };
+                display = new RobotDisplay(sample.Id, sample.Config, _config) { Position = sample.Position, Yaw = sample.Yaw };
                 _robots.Add(display);
             }
 
@@ -186,7 +213,23 @@ namespace Game.Presentation
                 : display.Animation == RobotAnimation.Destroyed ? Ratio(sample.StateSeconds, _config.DestroyedDurationSeconds)
                 : 0f;
             display.LaserEnd = laserTarget;
+            display.StateSeconds = sample.StateSeconds;
+            display.Health = sample.Health;
             display.Seen = true;
+        }
+
+        /// <summary>Un tir du joueur a touché le robot (<c>GameEventKind.RobotHit</c> : <c>Id</c>,
+        /// <c>Position</c>, <c>Flag</c> = point faible) : l'effet d'impact se place là. Sans cet appel,
+        /// seule la baisse de vie fait briller le robot.</summary>
+        public void ObserveHit(uint id, Vector3 position, bool weakPoint)
+        {
+            RobotDisplay display = Find(id);
+            if (display != null)
+            {
+                display.HitSerial++;
+                display.HitPosition = position;
+                display.HitWeakPoint = weakPoint;
+            }
         }
 
         public void EndCapture()

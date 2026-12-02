@@ -65,7 +65,7 @@ namespace Game.Presentation.Tests
             var display = new RobotViewModel(rig.Config.Robots);
             var streak = new StreakFeed(rig.Settings, rig.Sim);
             var output = new Counter();
-            var router = new FeedbackRouter(rig.Config.Robots, rig.Settings, new PlayerSettings(), output);
+            var router = new FeedbackRouter(rig.Config.Robots, rig.Config.Safety, new PlayerSettings(), output);
             bool reloading = false;
             var scenarios = new List<(string, Action)>();
             void Add(string name, Action frame) => scenarios.Add((name, frame));
@@ -74,6 +74,19 @@ namespace Game.Presentation.Tests
             Add("ThreatIndicators.Update", () => threats.Update(robots, events, eye, look, Portrait, step));
             Add("CombatHud.Update", () => combat.Update(eye, look, Portrait));
             Add("RobotViewModel.Capture", () => display.Capture(robots, eye));
+            var rigs = RobotModelsTests.Types.Select(t => new AnimatorRig(t)).ToArray();
+            RobotState[] states = { RobotState.Arriving, RobotState.Advancing, RobotState.InCover, RobotState.Aiming, RobotState.Firing, RobotState.Destroyed };
+            int tick = 0;
+            Add("RobotAnimator.Update et RobotEffects.Update (largage, marche, couverture, visée, tir, destruction)", () =>
+            {
+                tick++;
+                RobotState state = states[(tick / 20) % states.Length];
+                for (int i = 0; i < rigs.Length; i++)
+                {
+                    Vector3 at = rigs[i].Home + new Vector3(0f, 0f, state == RobotState.Advancing ? tick * 0.03f : 0f);
+                    rigs[i].Step(state, (tick % 20) * AnimatorRig.Frame, at, aim: 0.5f, health: rigs[i].Config.Health - (tick % 7));
+                }
+            });
             Add("StreakFeed.Update (Rank, file des messages)", () => streak.Update(events, step));
             Add("FeedbackRouter.Route (Emit)", () =>
             {

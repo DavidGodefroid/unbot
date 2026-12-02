@@ -75,6 +75,7 @@ namespace Game.Core.Tests.GameLoop
                     GameSimulation sim = World.Sim;
                     FakeBackend server = World.Backend;
                     Assert.True(sim.BestStreakScore <= LongestStreak, $"{label} : meilleur score local {sim.BestStreakScore} > plus longue série jouée {LongestStreak}");
+                    Assert.True(sim.PredictedBestStreakScore <= LongestStreak, $"{label} : meilleur score prédit {sim.PredictedBestStreakScore} > plus longue série jouée {LongestStreak}");
                     if (Deaths > 0)
                     {
                         Assert.True(sim.StreakScore <= PointsSinceDeath, $"{label} : série locale {sim.StreakScore} > {PointsSinceDeath} points marqués depuis la mort");

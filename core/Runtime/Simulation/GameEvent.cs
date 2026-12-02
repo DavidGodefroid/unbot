@@ -81,9 +81,10 @@ namespace Game.Core.Simulation
         WeaponUnlocked = 19,
 
         /// <summary>Mort du joueur. <c>Amount</c> : score affiché de la série qui finit ; <c>Detail</c> :
-        /// sa part enregistrée (tous deux plafonnés à <see cref="int.MaxValue"/> ; valeurs exactes dans
-        /// <c>GameSimulation.LastStreakScore</c> et <c>LastStreakRecordedScore</c>) ; <c>Flag</c> : vrai
-        /// si tout ou partie du score n'est PAS enregistré (série jouée hors connexion).</summary>
+        /// sa part PRÉDITE comme enregistrée (tous deux plafonnés à <see cref="int.MaxValue"/> ; valeurs
+        /// exactes dans <c>GameSimulation.LastStreakScore</c> et <c>PredictedLastStreakRecordedScore</c> ;
+        /// la part confirmée par le serveur est <c>LastStreakRecordedScore</c>, qui suit les récompenses) ;
+        /// <c>Flag</c> : vrai si tout ou partie du score ne sera PAS enregistré (série jouée hors connexion).</summary>
         PlayerDied = 20,
 
         /// <summary>Fin de la récupération : retour au scan.</summary>
