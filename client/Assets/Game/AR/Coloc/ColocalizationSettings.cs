@@ -28,13 +28,21 @@ namespace Game.AR.Coloc
         /// de suivi d'image de quelques degrés. NON CHIFFRÉ PAR LA SPEC.</summary>
         public float MaxTilt { get; set; } = 5f * Degree;
 
+        /// <summary>Durée maximale d'une colocalisation, en secondes : au-delà, échec et bouton
+        /// « resynchroniser ». Le jeton d'entrée vaut 2 minutes. NON CHIFFRÉE PAR LA SPEC.</summary>
+        public float Timeout { get; set; } = 30f;
+
+        /// <summary>Un échantillon de l'hôte plus vieux que cela, en secondes, ne compte plus :
+        /// l'hôte a cessé de publier. NON CHIFFRÉ PAR LA SPEC.</summary>
+        public float MaxHostSampleAge { get; set; } = 0.5f;
+
         /// <summary>Copie validée de ces réglages.</summary>
         /// <exception cref="ArgumentException">Une valeur est hors de son domaine.</exception>
         public ColocalizationSettings ValidatedCopy()
         {
-            float sum = MaxPositionSpread + MaxAngleSpread + MaxTilt;
+            float sum = MaxPositionSpread + MaxAngleSpread + MaxTilt + Timeout + MaxHostSampleAge;
             if (float.IsNaN(sum) || float.IsInfinity(sum) || RequiredSamples < 1 || !(MaxPositionSpread > 0f)
-                || !(MaxAngleSpread > 0f) || !(MaxTilt > 0f))
+                || !(MaxAngleSpread > 0f) || !(MaxTilt > 0f) || !(Timeout > 0f) || !(MaxHostSampleAge > 0f))
             {
                 throw new ArgumentException("Réglages de colocalisation hors domaine.");
             }
