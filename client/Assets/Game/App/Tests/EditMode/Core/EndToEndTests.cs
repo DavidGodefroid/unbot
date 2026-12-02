@@ -81,7 +81,7 @@ namespace Game.App.Tests
             int robotHealth = soldier.Health;
             rig.Tick(new RawInput(fireDown: true, firePressedThisFrame: true));
             Assert.IsTrue(rig.TickUntil(() => rig.Count(GameEventKind.PlayerShot, throughShelf) == 1, 0.2));
-            Assert.AreNotEqual((int)ShotHitKind.Robot, rig.Log.FindLast(e => e.Kind == GameEventKind.PlayerShot).Detail);
+            Assert.AreEqual((int)ShotHitKind.World, rig.Log.FindLast(e => e.Kind == GameEventKind.PlayerShot).Detail, "bloqué par le décor");
             Assert.AreEqual(0, rig.Count(GameEventKind.RobotHit, throughShelf));
             Assert.AreEqual(robotHealth, soldier.Health);
 
