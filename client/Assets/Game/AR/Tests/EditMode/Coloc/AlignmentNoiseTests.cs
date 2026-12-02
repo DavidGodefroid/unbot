@@ -42,10 +42,12 @@ namespace Game.AR.Tests
             for (int t = 0; t < Trials; t++)
             {
                 var estimator = new AlignmentEstimator(settings);
-                while (!estimator.IsFull)
+                for (int k = 0; k < samples * 10 && !estimator.IsFull; k++)
                 {
                     estimator.Add(inH, gaussian ? noise.PerturbGaussian(inJ, position, angle) : noise.Perturb(inJ, position, angle));
                 }
+
+                Assert.IsTrue(estimator.IsFull, "presque toutes les images ignorées pour inclinaison");
 
                 bool accepted = estimator.TryCompute(out YawTransform found);
                 worst[t] = ColocTestKit.MaxError(found, ring, out float mean);
