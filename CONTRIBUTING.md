@@ -1,75 +1,83 @@
 # Contribuer à Unbot
 
-Merci de votre intérêt. Le projet est au jalon M0 : une partie de l'outillage décrit ici est encore **prévue** et signalée comme telle. La référence est [`docs/spec.md`](docs/spec.md), sections 8 et 9 ; en cas de divergence, la spec l'emporte.
+Merci de votre intérêt. La référence est [`docs/spec.md`](docs/spec.md), sections 8 et 9 ; en cas de divergence, la spec l'emporte. Pour vous repérer dans le code, lisez d'abord [`docs/architecture.md`](docs/architecture.md). L'avancement est tenu dans [`docs/status.md`](docs/status.md).
 
 En participant, vous acceptez le [code de conduite](CODE_OF_CONDUCT.md).
 
-## Avant de commencer
+## Installer les outils
 
-- Lisez les sections de la spec qui concernent votre changement.
-- `core/` et `server/` se vérifient sans Unity. `tools/cloud-setup.sh` installe les outils nécessaires sur une machine Linux.
-- `client/` demande l'éditeur Unity et votre propre licence Unity.
-- Toute contribution est publiée sous les licences du projet : Apache-2.0 pour le code, CC BY 4.0 pour les assets originaux (valeurs par défaut, à confirmer par le mainteneur).
+Sur Linux, `tools/cloud-setup.sh` installe ce qui manque, aux versions figées dans [`docs/versions.md`](docs/versions.md) : SDK .NET 10, buf, golangci-lint, gitleaks, git-lfs, shellcheck et le module Python `jsonschema`. Le script est idempotent et liste en fin d'exécution ce qui manque encore.
+
+```sh
+tools/cloud-setup.sh
+```
+
+À prévoir en plus :
+
+- **Go**, n'importe quelle version récente : la ligne `go 1.27.3` de `server/go.mod` fait télécharger la bonne version automatiquement.
+- **Python 3**, pour `tools/check.sh balance`.
+- **Docker**, pour les tests d'intégration du serveur et pour lancer Nakama en local (`cd server && docker compose up -d --wait`).
+- **Unity 6000.3.29f1**, seulement pour ouvrir `client/` (voir plus bas).
+
+## Vérifier un changement : `tools/check.sh`
+
+Une seule commande par zone, la même que lance la CI. Elle doit passer avant d'ouvrir une PR.
+
+```sh
+tools/check.sh <zone>      # une zone
+tools/check.sh all         # toutes les zones présentes
+```
+
+| Zone | Ce qui est vérifié | Unity requis |
+|---|---|---|
+| `core` | `.meta` du paquet, `dotnet format`, build sans avertissement, tests xUnit, 80 % de lignes couvertes | Non |
+| `server` | `gofmt`, `go vet`, `golangci-lint`, `go test -race`, 70 % de couverture. Avec `UNBOT_INTEGRATION=1` : tests d'intégration contre Nakama et PostgreSQL en conteneur (Docker) | Non |
+| `proto` | `buf lint`, `buf breaking` contre `origin/main` (faire `git fetch origin main` avant) | Non |
+| `balance` | Chaque fichier de `balance/` contre son schéma JSON | Non |
+| `ar`, `net`, `presentation`, `app` | Le cœur pur de chaque assembly Unity (sans `UnityEngine`) compilé et testé avec NUnit hors Unity | Non |
+| `client` | Vérifications statiques : `UnityEditor` hors dossier `Editor/`, aucune référence au client d'analyse Satori | Non, mais la compilation et les tests Unity n'y sont pas |
+| `repo` | `gitleaks` sur l'historique et l'arbre de travail, licence consignée pour chaque asset | Non |
+
+Ce qui ne se vérifie qu'avec Unity : la compilation des adaptateurs AR Foundation, des vues et du transport Nakama, les tests EditMode et PlayMode (XR Simulation), les builds Android et iOS. La CI (`.github/workflows/client.yml`) les lancera quand une licence Unity sera fournie en secret GitHub ; sans elle, ces jobs sont ignorés, pas en échec. Dites-le dans votre PR si vous n'avez pas pu les lancer.
+
+## Ouvrir le projet Unity
+
+Unity est un moteur propriétaire : il faut sa propre licence pour ouvrir `client/`. `core/` et `server/` n'en ont pas besoin. Les étapes (modules Android et iOS, Xcode, configuration du projet, scène `Main` en XR Simulation) sont dans [`client/README.md`](client/README.md). Le projet a été écrit sans éditeur : la section « Première ouverture » liste ce qu'il faut vérifier et commiter la première fois.
+
+Personne ne déclare vérifié un comportement sur appareil sans rapport humain dans [`docs/device-tests/`](docs/device-tests/README.md).
 
 ## Flux Git
 
-- Développement sur tronc : `main` est toujours vert et livrable.
-- Une branche courte par changement, nommée `<zone>/<issue>-<sujet>`, par exemple `core/12-dispersion-armes`.
-- Toute modification passe par une PR vers `main` qui référence son issue (`Closes #N`).
-- Fusion par squash. Seul l'orchestrateur fusionne dans `main` (section 9 de la spec) ; on ne fusionne jamais sa propre PR.
-- Commits au format [Conventional Commits](https://www.conventionalcommits.org/fr/v1.0.0/) : `feat(core): …`, `fix(server): …`, `docs: …`.
+- Développement sur tronc : `main` est toujours vert et livrable. Fusion par squash.
+- Une branche courte par changement, nommée `<zone>/<issue>-<sujet>`, par exemple `core/12-dispersion-armes`. Un lot trop gros se découpe en branches empilées `<branche>`, `<branche>-2`, etc., chaque PR ayant pour base la précédente.
+- Toute modification passe par une PR vers `main` qui référence son issue (`Closes #N` ou `Refs #N`). Le modèle de description est dans `.github/pull_request_template.md`.
+- Commits au format [Conventional Commits](https://www.conventionalcommits.org/fr/v1.0.0/) : `feat(core): …`, `fix(server): …`, `docs(privacy): …`, `test(net): …`.
 - **Une PR change un seul dossier de premier niveau** (`core/`, `server/`, `client/`, `proto/`, `docs/`…), sauf les PR d'intégration de l'orchestrateur.
-- **Une PR fait moins de 400 lignes modifiées**, hors code généré. Un lot plus gros se découpe en plusieurs PR.
-- Un fichier `CODEOWNERS` par dossier est prévu.
+- **Une PR fait moins de 400 lignes modifiées**, hors code généré.
+- On ne fusionne jamais sa propre PR. Les relecteurs par dossier sont dans `.github/CODEOWNERS`.
+
+## Périmètres
+
+Le travail est découpé par zone ; une PR reste dans la sienne. Le tableau complet des rôles est dans [`CLAUDE.md`](CLAUDE.md), « Périmètres d'écriture ». En résumé : la simulation, l'IA, les armes et le score dans `core/` ; l'AR, le réseau, la présentation et la composition dans leurs dossiers de `client/Assets/Game/` ; le serveur dans `server/` ; la CI et les scripts dans `.github/` et `tools/` ; la documentation dans `docs/`, `README.md` et ce fichier. `CLAUDE.md`, `docs/spec.md`, `docs/status.md` et les contrats ne sont modifiés que par l'orchestrateur.
 
 ## Écrire un changement
 
-1. Écrivez d'abord les tests des critères d'acceptation, puis le code.
-2. Lancez `tools/check.sh <zone>` (prévu au jalon M0) : il doit passer avant d'ouvrir la PR.
-3. Décrivez dans la PR ce qui a été vérifié et ce qui ne l'a pas été.
+1. Lisez les sections de la spec qui concernent votre changement.
+2. Écrivez d'abord les tests des critères d'acceptation, puis le code.
+3. Lancez `tools/check.sh <zone>` : il doit passer.
+4. Décrivez dans la PR les commandes lancées et leur résultat, et ce qui n'a pas été vérifié.
 
 Règles de conduite technique :
 
 - Ne jamais désactiver, ignorer ou affaiblir un test pour rendre la CI verte.
-- Ne jamais déclarer vérifié un comportement qui n'a pas été observé, ni un comportement sur appareil sans rapport humain (voir [`docs/device-tests/`](docs/device-tests/README.md)).
-- Ne jamais supposer une API : lire la documentation de la version figée dans `docs/versions.md` (prévu) avant d'utiliser AR Foundation, Nakama ou H3.
+- Ne jamais déclarer vérifié un comportement qui n'a pas été observé.
+- Ne jamais supposer une API : lire la documentation de la version figée dans `docs/versions.md` avant d'utiliser AR Foundation, Nakama ou H3.
 - Les dépendances vont toujours vers `Game.Core`, jamais l'inverse.
 - Aucune valeur d'équilibrage en dur : tout vient de `balance/*.json`.
 
-## Seuils de qualité
+## Contrats et ADR
 
-| Zone | Outils | Seuil |
-|---|---|---|
-| `core/` | `dotnet format`, analyseurs .NET, nullable activé, xUnit | 80 % de couverture de lignes, zéro avertissement |
-| `server/` | `gofmt`, `golangci-lint`, `go test -race`, tests d'intégration contre Nakama en conteneur | 70 % de couverture |
-| `proto/` | `buf lint`, `buf breaking` contre `main` | Aucune rupture sans changement de version majeure |
-| `client/` | Unity Test Framework en EditMode et PlayMode avec XR Simulation | Tous les tests verts, builds Android et iOS réussis |
-| Tout le repo | `gitleaks`, vérification des licences d'assets | Aucun secret, aucun asset sans licence consignée |
-
-La CI (workflows prévus dans `.github/workflows/`) appliquera ces seuils à chaque PR. Sans licence Unity ni certificats, les jobs Unity d'un fork seront ignorés, pas en échec.
-
-## Secrets
-
-- Aucune clé d'API, aucun certificat, aucun mot de passe, aucun fichier `.env` dans Git, ni dans l'historique. Seul un `.env.example` sans valeur réelle est admis.
-- La licence Unity et les certificats de signature seront des secrets GitHub, jamais des fichiers du dépôt.
-- Une vérification `gitleaks` de tout le dépôt est prévue dans la CI et dans `tools/check.sh` ; elle n'est pas encore en place. Si un secret a été poussé par erreur, considérez-le comme compromis : révoquez-le et prévenez le mainteneur par le canal privé décrit dans [`SECURITY.md`](SECURITY.md). Ne réécrivez pas l'historique vous-même.
-
-## Assets
-
-- Aucun asset payant ou non redistribuable dans le dépôt.
-- **Aucun asset sans ligne** dans [`docs/assets-licenses.md`](docs/assets-licenses.md) : la ligne est ajoutée dans la même série de changements que l'asset.
-- Les modèles de départ sont des formes simples ou des assets CC0, licence vérifiée un par un.
-- Les robots ne ressemblent jamais à des humains. La direction artistique est décrite dans [`docs/art-direction.md`](docs/art-direction.md).
-
-## Vie privée
-
-- Aucune image caméra enregistrée ou transmise.
-- Aucun SDK publicitaire ou d'analyse.
-- Aucun service tiers ajouté sans décision du mainteneur.
-
-## Contrats
-
-Certains fichiers fixent les interfaces entre les zones et ne se modifient pas dans une PR ordinaire :
+Certains fichiers fixent les interfaces entre les zones et ne changent pas dans une PR ordinaire :
 
 - `core/Runtime/Contracts/` : interfaces de `Game.Core` et leurs types ;
 - `proto/` : messages de match ;
@@ -77,23 +85,38 @@ Certains fichiers fixent les interfaces entre les zones et ne se modifient pas d
 - `docs/rpc.md` : signatures et erreurs des RPC ;
 - `server/migrations/` déjà fusionnées : jamais réécrites, seulement complétées.
 
-Ces chemins sont prévus et seront créés par l'orchestrateur.
+**Un contrat ne change que par une ADR**, et tout écart avec la spec aussi. Copier [`docs/adr/0000-modele.md`](docs/adr/0000-modele.md) vers le numéro suivant, remplir contexte, décision, conséquences et statut (`Proposée`), et ouvrir une PR qui ne contient que l'ADR. L'orchestrateur l'accepte ou la refuse, puis modifie lui-même la spec et les contrats. Dans un contrat, on peut ajouter des champs, pas en retirer ni en renommer. Détails : [`docs/adr/README.md`](docs/adr/README.md). Si un contrat vous bloque, signalez-le dans l'issue ou la PR ; ne le contournez pas.
 
-**Un contrat ne change que par une ADR** dans [`docs/adr/`](docs/adr/README.md), validée par l'orchestrateur. On peut y ajouter des champs, pas en retirer ni en renommer. Si un contrat vous bloque, signalez-le dans l'issue ou la PR ; ne le contournez pas. Il en va de même pour tout écart avec la spec.
+## Proposer un asset
+
+- Aucun asset payant ou non redistribuable. Licences acceptées : CC0, CC BY, OFL, MIT, Apache-2.0 ou équivalent, vérifiées à la source, asset par asset.
+- Ajoutez dans la même PR une ligne au registre de [`docs/assets-licenses.md`](docs/assets-licenses.md) : nom, chemin (fichier, ou dossier terminé par `/`), auteur, source, identifiant SPDX, date de vérification. `tools/check.sh repo` échoue sinon.
+- Si la licence impose une mention (CC BY, OFL), elle doit aussi apparaître dans l'écran « licences » de l'appli.
+- Les robots ne ressemblent jamais à des humains. Direction artistique : [`docs/art-direction.md`](docs/art-direction.md).
+
+## Secrets
+
+- Aucune clé d'API, aucun certificat, aucun mot de passe, aucun fichier `.env` dans Git, ni dans l'historique. Les valeurs `dev-only-…` de `server/docker-compose.yml` sont publiques et réservées au développement local.
+- La licence Unity et les certificats de signature sont des secrets GitHub, jamais des fichiers du dépôt.
+- Si un secret a été poussé par erreur, considérez-le comme compromis : révoquez-le et prévenez le mainteneur par le canal décrit dans [`SECURITY.md`](SECURITY.md). Ne réécrivez pas l'historique vous-même.
+
+## Vie privée
+
+- Aucune image caméra enregistrée ou transmise ; la position ne quitte le téléphone que sous forme de cellule H3 de résolution 9.
+- Aucun SDK publicitaire ou d'analyse. Aucun service tiers ajouté sans décision du mainteneur.
+- Une donnée nouvelle envoyée au serveur ou conservée change la politique de confidentialité ([`docs/privacy.md`](docs/privacy.md), [`docs/privacy.en.md`](docs/privacy.en.md)) et les réponses des stores ([`docs/store/`](docs/store/README.md)) : signalez-le dans la PR pour qu'elles soient mises à jour.
 
 ## Validation d'une PR
 
 Une PR est fusionnée par l'orchestrateur quand les sept points sont vrais (section 9 de la spec) :
 
-1. `tools/check.sh` passe en local : format, lint, tests de la zone touchée.
+1. `tools/check.sh` passe en local sur la zone touchée.
 2. La CI est verte.
-3. Des tests couvrent chaque critère d'acceptation, et les seuils de couverture ci-dessus tiennent.
+3. Des tests couvrent chaque critère d'acceptation, et les seuils de couverture tiennent.
 4. Un relecteur au contexte neuf a relu le diff contre la spec et ses remarques bloquantes sont traitées.
 5. Aucun fichier n'est modifié hors du périmètre annoncé, aucun contrat n'a changé sans ADR.
-6. L'orchestrateur a relancé lui-même les critères d'acceptation. Il ne se fie pas au compte rendu de l'auteur.
+6. L'orchestrateur a relancé lui-même les critères d'acceptation.
 7. [`docs/status.md`](docs/status.md) est à jour.
-
-`tools/check.sh` et la CI sont prévus au jalon M0 ; les points 1 et 2 s'appliqueront dès qu'ils existeront.
 
 ## Signaler un bug ou une faille
 
