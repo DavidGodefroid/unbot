@@ -101,6 +101,13 @@ namespace Game.Presentation
         /// <summary>Vie restante au dernier pas.</summary>
         public int Health { get; internal set; }
 
+        /// <summary>Dernier impact reçu : compteur, point touché (repère de la simulation), point faible ou non.</summary>
+        public int HitSerial { get; internal set; }
+
+        public Vector3 HitPosition { get; internal set; }
+
+        public bool HitWeakPoint { get; internal set; }
+
         /// <summary>Laser de visée affiché (animation <see cref="RobotAnimation.Aiming"/>).</summary>
         public bool LaserVisible => Animation == RobotAnimation.Aiming;
 
@@ -204,6 +211,20 @@ namespace Game.Presentation
             display.StateSeconds = sample.StateSeconds;
             display.Health = sample.Health;
             display.Seen = true;
+        }
+
+        /// <summary>Un tir du joueur a touché le robot (<c>GameEventKind.RobotHit</c> : <c>Id</c>,
+        /// <c>Position</c>, <c>Flag</c> = point faible) : l'effet d'impact se place là. Sans cet appel,
+        /// seule la baisse de vie fait briller le robot.</summary>
+        public void ObserveHit(uint id, Vector3 position, bool weakPoint)
+        {
+            RobotDisplay display = Find(id);
+            if (display != null)
+            {
+                display.HitSerial++;
+                display.HitPosition = position;
+                display.HitWeakPoint = weakPoint;
+            }
         }
 
         public void EndCapture()

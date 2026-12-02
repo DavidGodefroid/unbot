@@ -19,7 +19,12 @@ namespace Game.Presentation.Tests
             Config = SimRig.Balance.Robots[type];
             Model = RobotModels.Build(Config);
             Animator = new RobotAnimator(Model, SimRig.Balance.Robots);
+            Effects = new RobotEffects(Model, SimRig.Balance.Robots);
         }
+
+        public RobotEffects Effects { get; }
+
+        public RobotViewModel View => _view;
 
         public RobotConfig Config { get; }
 
@@ -32,13 +37,14 @@ namespace Game.Presentation.Tests
         /// <summary>Position d'un robot de ce type posé là : sol, ou centre de l'Éclaireur à 2 m.</summary>
         public Vector3 Home => Config.Flies ? new Vector3(0f, 2f, 0f) : Vector3.Zero;
 
-        public RobotDisplay Step(RobotState state, float stateSeconds, Vector3? position = null, float aim = 0f, int? health = null, float dt = Frame)
+        public RobotDisplay Step(RobotState state, float stateSeconds, Vector3? position = null, float aim = 0f, int? health = null, float dt = Frame, float yaw = 0f)
         {
             _view.BeginCapture();
-            _view.Track(new RobotSample(_id, Config, state, position ?? Home, 0f, aim, stateSeconds, health ?? Config.Health), Vector3.Zero);
+            _view.Track(new RobotSample(_id, Config, state, position ?? Home, yaw, aim, stateSeconds, health ?? Config.Health), Vector3.Zero);
             _view.EndCapture();
             Display = _view.Robots[0];
             Animator.Update(Display, 1f, dt);
+            Effects.Update(Display, Animator, 1f, dt);
             return Display;
         }
 
