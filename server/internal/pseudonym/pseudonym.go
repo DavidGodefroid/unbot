@@ -38,7 +38,8 @@ var bannedList string
 const (
 	anywhere = iota // sans préfixe : partout, lettres répétées réduites
 	whole           // « = » : mot entier, ou pseudonyme entier sans séparateurs
-	exact           // « ! » : partout, lettres doublées gardées
+	exact           // « ! » : partout, répétitions réduites à deux lettres
+	reserved        // « @ » : en tête d'un mot, collé ou non à la suite
 )
 
 // term est une entrée de la liste, déjà passée par fold (et squeeze, sauf « exact »).
@@ -61,6 +62,8 @@ func parseList(list string) []term {
 			t = term{text: rest, scope: whole}
 		} else if rest, ok := strings.CutPrefix(line, "!"); ok {
 			t = term{text: rest, scope: exact}
+		} else if rest, ok := strings.CutPrefix(line, "@"); ok {
+			t = term{text: rest, scope: reserved}
 		}
 		if t.text = fold(t.text); t.scope != exact {
 			t.text = squeeze(t.text)
@@ -88,7 +91,7 @@ func Check(name string) (string, error) {
 	letters := 0
 	for _, r := range name {
 		switch {
-		case unicode.IsLetter(r) && unicode.Is(unicode.Latin, r):
+		case latinLetter(r):
 			letters++
 		case r >= '0' && r <= '9', strings.ContainsRune(separators, r):
 		default:
@@ -104,20 +107,79 @@ func Check(name string) (string, error) {
 	return name, nil
 }
 
+// latinLetter dit si r est une lettre admise (ADR 0013, point 5) : a-z, A-Z, œ, æ, ß (et
+// leurs majuscules Œ, Æ), ou une lettre dont la décomposition canonique (NFD) est une
+// lettre ASCII suivie de marques combinantes (é, Ñ, Å…). Les formes pleine chasse, les
+// petites capitales, les ligatures (ﬀ) n'ont qu'une décomposition de compatibilité, et
+// ı, ſ, ł, ø, ꞥ aucune : refusées, comme toute autre écriture.
+func latinLetter(r rune) bool {
+	if r < utf8.RuneSelf {
+		return ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z')
+	}
+	if strings.ContainsRune("œŒæÆß", r) {
+		return true
+	}
+	decomposed := norm.NFD.String(string(r))
+	base, size := utf8.DecodeRuneInString(decomposed)
+	if size == len(decomposed) || !latinLetter(base) || base >= utf8.RuneSelf {
+		return false
+	}
+	for _, mark := range decomposed[size:] {
+		if !unicode.Is(unicode.Mn, mark) {
+			return false
+		}
+	}
+	return true
+}
+
+// wordStarts rend, pour chaque mot du pseudonyme, le reste du pseudonyme à partir de ce
+// mot, passé par fold et squeeze, séparateurs retirés. Un mot commence au début, après un
+// séparateur ou à une majuscule qui suit une minuscule : « TheAdmin » a deux mots.
+func wordStarts(name string) []string {
+	var starts []int
+	var previous rune
+	for i, r := range name {
+		boundary := i == 0 || strings.ContainsRune(separators, previous) || (unicode.IsUpper(r) && unicode.IsLower(previous))
+		if boundary && !strings.ContainsRune(separators, r) {
+			starts = append(starts, i)
+		}
+		previous = r
+	}
+	out := make([]string, 0, len(starts))
+	for _, start := range starts {
+		rest := strings.Map(func(r rune) rune {
+			if strings.ContainsRune(separators, r) {
+				return -1
+			}
+			return r
+		}, name[start:])
+		out = append(out, squeeze(fold(rest)))
+	}
+	return out
+}
+
 // forbidden compare le pseudonyme à la liste, sans casse, sans accents, chiffres lus comme
-// les lettres qu'ils imitent, séparateurs retirés et lettres répétées réduites à une.
+// les lettres qu'ils imitent, séparateurs retirés et lettres répétées réduites à une (à
+// deux pour les termes « ! »).
 func forbidden(name string) bool {
 	words := strings.FieldsFunc(fold(name), func(r rune) bool { return strings.ContainsRune(separators, r) })
 	raw := strings.Join(words, "")
-	compact := squeeze(raw)
+	compact, doubled := squeeze(raw), squeezeTo(raw, 2)
 	for i, w := range words {
 		words[i] = squeeze(w)
 	}
+	starts := wordStarts(name)
 	for _, t := range banned {
 		switch t.scope {
 		case exact:
-			if strings.Contains(raw, t.text) {
+			if strings.Contains(doubled, t.text) {
 				return true
+			}
+		case reserved:
+			for _, rest := range starts {
+				if strings.HasPrefix(rest, t.text) {
+					return true
+				}
 			}
 		case anywhere:
 			if strings.Contains(compact, t.text) {
@@ -157,13 +219,24 @@ func fold(s string) string {
 
 // squeeze réduit chaque suite d'une même lettre à une seule : « fuuuck » devient « fuck ».
 func squeeze(s string) string {
+	return squeezeTo(s, 1)
+}
+
+// squeezeTo réduit chaque suite d'une même lettre à keep lettres au plus : à deux,
+// « niggger » devient « nigger » et « niger » reste « niger ».
+func squeezeTo(s string, keep int) string {
 	var b strings.Builder
 	var last rune = -1
+	run := 0
 	for _, r := range s {
-		if r != last {
+		if r == last {
+			run++
+		} else {
+			last, run = r, 1
+		}
+		if run <= keep {
 			b.WriteRune(r)
 		}
-		last = r
 	}
 	return b.String()
 }

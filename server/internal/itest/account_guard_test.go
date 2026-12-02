@@ -62,6 +62,11 @@ func TestPseudonymFilterEndToEnd(t *testing.T) {
 		{map[string]any{"display_name": strings.Repeat("x", 21)}, "PSEUDONYM_LENGTH"},
 		{map[string]any{"display_name": "Robot🤖"}, "PSEUDONYM_CHARACTERS"},
 		{map[string]any{"display_name": "Админ"}, "PSEUDONYM_CHARACTERS"},
+		// ADR 0013, point 5 : homoglyphes latins, noms réservés collés, répétitions.
+		{map[string]any{"display_name": "ＡＤＭＩＮ"}, "PSEUDONYM_CHARACTERS"},
+		{map[string]any{"display_name": "Hıtler"}, "PSEUDONYM_CHARACTERS"},
+		{map[string]any{"display_name": "TheAdmin"}, "PSEUDONYM_FORBIDDEN"},
+		{map[string]any{"display_name": "niggger"}, "PSEUDONYM_FORBIDDEN"},
 		{map[string]any{"username": "connard"}, "ACCOUNT_FIELD_READ_ONLY"},
 		{map[string]any{"display_name": "Pseudo", "avatar_url": "https://exemple.fr/a.png"}, "ACCOUNT_FIELD_READ_ONLY"},
 		{map[string]any{"location": "Paris"}, "ACCOUNT_FIELD_READ_ONLY"},

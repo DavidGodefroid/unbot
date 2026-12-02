@@ -18,8 +18,13 @@ func TestCheckAcceptsAndNormalizes(t *testing.T) {
 		"Computer":             "Computer",
 		"Scunthorpe":           "Scunthorpe",
 		"Niger":                "Niger", // « !nigger » : doublées gardées
-		"Badminton":            "Badminton",
+		"Badminton":            "Badminton", // « admin » au milieu d'un mot
+		"Ladministration":      "Ladministration",
 		"Œdipe":                "Œdipe",
+		"Æsir":                 "Æsir",
+		"Straße":               "Straße",
+		"Çà et là":             "Çà et là",
+		"Ångström":             "Ångström",
 		"abcdefghijklmnopqrst": "abcdefghijklmnopqrst",
 		"":                     "",
 		"   ":                  "",
@@ -58,11 +63,30 @@ func TestCheckCharacters(t *testing.T) {
 	}
 }
 
+// ADR 0013, point 5 : seules les lettres a-z et A-Z, celles dont la décomposition (NFD)
+// donne une lettre ASCII suivie d'accents, et œ æ ß sont admises. Les formes pleine
+// chasse, les petites capitales, les lettres sans décomposition (ı ſ ł ø), les ligatures
+// et les homoglyphes d'autres écritures, qui contourneraient la liste, sont refusés.
+func TestCheckRefusesLookAlikes(t *testing.T) {
+	for _, in := range []string{
+		"ＡＤＭＩＮ", "ᴀᴅᴍɪɴ", "Cønnard", "Hıtler", "Sałope", "ſalope", "ꜱalope", "ɴɪɢɢᴇʀ", "fʋck", "ﬀuck", "Ꞥazi", "admın",
+		"Pseudoꞥ", "Ｐseudo", "Ⓐdmin", "Admᵢn", "Αdmin", // grec : Alpha
+	} {
+		if _, err := Check(in); !errors.Is(err, ErrCharacters) {
+			t.Errorf("Check(%q) : %v, attendu ErrCharacters", in, err)
+		}
+	}
+}
+
 func TestCheckForbidden(t *testing.T) {
 	for _, in := range []string{
 		"Connard", "CONNARD", "le_connard_2", "c.o.n.n.a.r.d", "c0nn4rd", "Fuuuuck", "FuCk", "Gros con", "C.O.N",
 		"con", "Admin", "ADMIN 1", "Unbot", "Enculé", "b4tard", "Bâtard", "Hitler88", "ni gger", "Moderateur", "Modérateur",
 		"P.D", "le pd", "sale pute", "x nazi x",
+		// Noms réservés en tête d'un mot, y compris collés (« TheAdmin ») ou suivis d'autre chose.
+		"UnbotSupport", "TheAdmin", "Admin2", "SuperModo", "4dmin", "le_staff_officiel", "SystemeX", "NakamaFan",
+		// Termes « ! » : répétitions réduites à deux lettres.
+		"niggger", "NIGGGGER", "fagggot",
 	} {
 		if _, err := Check(in); !errors.Is(err, ErrForbidden) {
 			t.Errorf("Check(%q) : %v, attendu ErrForbidden", in, err)
@@ -79,7 +103,7 @@ func TestEveryListedTermIsForbidden(t *testing.T) {
 			continue
 		}
 		count++
-		word := strings.TrimLeft(line, "=!")
+		word := strings.TrimLeft(line, "=!@")
 		if len([]rune(word)) < MinLength {
 			word = word + " " + word // trop court seul : refusé comme mot entier
 		}
