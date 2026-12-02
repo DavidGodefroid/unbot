@@ -91,6 +91,19 @@ namespace Game.Presentation
         /// que son panneau est affiché : une image ordinaire n'alloue rien.</summary>
         public void Apply(HudModel hud, ThreatIndicators threats)
         {
+            PresentationMarkers.Hud.Begin();
+            try
+            {
+                ApplyCore(hud, threats);
+            }
+            finally
+            {
+                PresentationMarkers.Hud.End();
+            }
+        }
+
+        private void ApplyCore(HudModel hud, ThreatIndicators threats)
+        {
             bool scan = hud.Screen == HudScreen.Scan;
             bool pause = hud.Screen == HudScreen.Pause;
             bool recovery = hud.Screen == HudScreen.Recovery;

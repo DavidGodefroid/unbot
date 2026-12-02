@@ -116,7 +116,12 @@ namespace Game.AR.Tiers
         public int FloorLayer(float floor) => (int)MathF.Floor(floor / _voxel);
 
         /// <summary>Ajoute le centre de chaque voxel de la dalle d'un plan vertical.</summary>
-        public void AddWall(in VerticalPlane plane, Vector3 camera, List<Vector3> points)
+        public void AddWall(in VerticalPlane plane, Vector3 camera, List<Vector3> points) => AddWall(plane, camera, points, null);
+
+        /// <summary>Même chose, indices des voxels au lieu de leurs centres (<see cref="PlaneVolumes"/>).</summary>
+        internal void AddWall(in VerticalPlane plane, Vector3 camera, List<VoxelIndex> voxels) => AddWall(plane, camera, null, voxels);
+
+        void AddWall(in VerticalPlane plane, Vector3 camera, List<Vector3> points, List<VoxelIndex> voxels)
         {
             Validate();
             Vector3[] boundary = plane.Boundary;
@@ -170,14 +175,19 @@ namespace Game.AR.Tiers
 
                     for (int iy = First(tLow); tLow <= tHigh && iy <= Last(tHigh); iy++)
                     {
-                        Add(ix, iy, iz, camera, points);
+                        Add(ix, iy, iz, camera, points, voxels);
                     }
                 }
             }
         }
 
         /// <summary>Ajoute le centre de chaque voxel du volume d'un plan horizontal, du sol à sa hauteur.</summary>
-        public void AddColumn(in HorizontalPlane plane, float floor, Vector3 camera, List<Vector3> points)
+        public void AddColumn(in HorizontalPlane plane, float floor, Vector3 camera, List<Vector3> points) => AddColumn(plane, floor, camera, points, null);
+
+        /// <summary>Même chose, indices des voxels au lieu de leurs centres (<see cref="PlaneVolumes"/>).</summary>
+        internal void AddColumn(in HorizontalPlane plane, float floor, Vector3 camera, List<VoxelIndex> voxels) => AddColumn(plane, floor, camera, null, voxels);
+
+        void AddColumn(in HorizontalPlane plane, float floor, Vector3 camera, List<Vector3> points, List<VoxelIndex> voxels)
         {
             int bottom = FloorLayer(floor);
             int top = Last(plane.Height);
@@ -193,7 +203,7 @@ namespace Game.AR.Tiers
 
                     for (int iy = bottom; iy <= top; iy++)
                     {
-                        Add(ix, iy, iz, camera, points);
+                        Add(ix, iy, iz, camera, points, voxels);
                     }
                 }
             }
@@ -213,13 +223,20 @@ namespace Game.AR.Tiers
         /// <summary>Dernier voxel qui mord strictement en deçà de <paramref name="high"/>.</summary>
         int Last(float high) => (int)MathF.Ceiling(high / _voxel) - 1;
 
-        void Add(int ix, int iy, int iz, Vector3 camera, List<Vector3> points)
+        void Add(int ix, int iy, int iz, Vector3 camera, List<Vector3> points, List<VoxelIndex> voxels)
         {
             Visited++;
             var center = new Vector3((ix + 0.5f) * _voxel, (iy + 0.5f) * _voxel, (iz + 0.5f) * _voxel);
             if (Vector3.DistanceSquared(center, camera) <= _keepRadius * _keepRadius)
             {
-                points.Add(center);
+                if (voxels != null)
+                {
+                    voxels.Add(new VoxelIndex(ix, iy, iz));
+                }
+                else
+                {
+                    points.Add(center);
+                }
             }
         }
 

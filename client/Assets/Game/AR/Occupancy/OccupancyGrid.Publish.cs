@@ -29,6 +29,7 @@ namespace Game.AR.Occupancy
             }
 
             _changed.Clear();
+            _changedKey = -1;
             snapshot.EndPublish();
             return true;
         }

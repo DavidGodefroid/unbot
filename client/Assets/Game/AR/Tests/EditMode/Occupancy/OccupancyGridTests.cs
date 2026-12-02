@@ -102,6 +102,25 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void AVoxelSetAfterResetToSnapshotIsPublished()
+        {
+            // Niveau C : une tâche écrit un voxel puis échoue ; la grille repart de l'instantané
+            // et la tâche suivante écrit dans le même bloc. Ce bloc doit être publié.
+            var grid = new OccupancyGrid();
+            Vector3 next = Here + new Vector3(0.1f, 0f, 0f);
+            Assert.IsTrue(grid.SetFull(Here, true));
+            Assert.IsTrue(grid.Publish());
+            Assert.IsTrue(grid.SetFull(next, true), "même bloc que le voxel publié");
+
+            grid.ResetToSnapshot();
+            Assert.IsFalse(grid.Snapshot.IsOccupied(next));
+            Assert.IsTrue(grid.SetFull(next, true));
+            Assert.IsTrue(grid.Publish(), "le bloc changé après la remise à l'instantané est publié");
+            Assert.IsTrue(grid.Snapshot.IsOccupied(Here));
+            Assert.IsTrue(grid.Snapshot.IsOccupied(next));
+        }
+
+        [Test]
         public void DiscardedImageLeavesCountsSnapshotAndBlocksAsTheyWere()
         {
             var grid = new OccupancyGrid();

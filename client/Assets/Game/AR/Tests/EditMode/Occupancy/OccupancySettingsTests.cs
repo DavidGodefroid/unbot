@@ -50,6 +50,8 @@ namespace Game.AR.Tests
             Assert.Throws<ArgumentException>(() => new OccupancySettings { SampleRows = 0 }.ValidatedCopy());
             Assert.Throws<ArgumentException>(() => new OccupancySettings { Rule = (IntegrationRule)3 }.ValidatedCopy());
             Assert.Throws<ArgumentException>(() => new OccupancySettings { HitInset = -0.01f }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { DepthFrameStep = 0 }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { DepthFrameStep = 3 }.ValidatedCopy());
             Assert.Throws<ArgumentException>(() => new OccupancySettings { HitInset = 0.1f }.ValidatedCopy(), "un voxel entier");
             Assert.AreEqual(0f, new OccupancySettings { HitInset = 0f }.ValidatedCopy().HitInset);
         }

@@ -68,13 +68,23 @@ namespace Game.AR.Occupancy
         /// <returns>Vrai si le voxel a changé.</returns>
         public bool SetFull(Vector3 point, bool full)
         {
-            if (!_layout.TryVoxel(point, out int x, out int y, out int z))
+            return _layout.TryVoxel(point, out int x, out int y, out int z) && SetFull(x, y, z, full);
+        }
+
+        /// <summary>Même chose, voxel donné par ses indices (<see cref="VoxelLayout.TryVoxel"/>).
+        /// Le bloc du dernier voxel écrit reste en cache : les voxels d'un plan, voisins, ne
+        /// cherchent leur bloc dans la table qu'une fois par bloc et non une fois par voxel.</summary>
+        internal bool SetFull(int x, int y, int z, bool full)
+        {
+            long key = _layout.Key(x, y, z);
+            if (key != _cachedKey)
             {
-                return false;
+                _cachedKey = key;
+                _blocks.TryGetValue(key, out _cachedBlock);
             }
 
-            long key = _layout.Key(x, y, z);
-            if (!_blocks.TryGetValue(key, out Block block))
+            Block block = _cachedBlock;
+            if (block == null)
             {
                 if (!full)
                 {
@@ -84,6 +94,7 @@ namespace Game.AR.Occupancy
                 block = _pool.Count > 0 ? _pool.Pop() : new Block(_layout.Volume);
                 block.Key = key;
                 _blocks.Add(key, block);
+                _cachedBlock = block;
             }
 
             int index = _layout.Local(x, y, z);
@@ -96,15 +107,20 @@ namespace Game.AR.Occupancy
 
             block.Counts[index] = after;
             block.NonZero += (after != 0 ? 1 : 0) - (before != 0 ? 1 : 0);
-            _changed.Add(key);
+            if (key != _changedKey)
+            {
+                // Une fois par suite de voxels du même bloc, pas une fois par voxel.
+                _changed.Add(key);
+                _changedKey = key;
+            }
+
             if (block.NonZero == 0)
             {
                 _blocks.Remove(key);
                 _pool.Push(block);
+                _cachedBlock = null;
             }
 
-            _cachedKey = -1;
-            _cachedBlock = null;
             return true;
         }
     }
