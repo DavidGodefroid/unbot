@@ -45,6 +45,7 @@ namespace Game.Net.Tests.Squad
             Transport = new MatchTransport(_socket, clock);
             Transport.MatchEnded += _ => Interlocked.Increment(ref _ended);
             Transport.Reconnected += () => Interlocked.Increment(ref _reconnections);
+            Transport.SeatConnectionChanged += (seat, connected) => SeatChanges.Add((seat, connected));
             Frame.Set(localToSquad);
         }
 
@@ -71,6 +72,9 @@ namespace Game.Net.Tests.Squad
         public bool ReturnedToSolo => Volatile.Read(ref _ended) > 0;
 
         public int Reconnections => Volatile.Read(ref _reconnections);
+
+        /// <summary>Drapeaux <c>connected</c> des sièges qui ont changé, dans l'ordre (ADR 0014).</summary>
+        public List<(uint Seat, bool Connected)> SeatChanges { get; } = new List<(uint, bool)>();
 
         public WaveStateMessage Wave { get; private set; }
 

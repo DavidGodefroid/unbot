@@ -89,7 +89,7 @@ namespace Game.Net.Tests.Squad
 
             SyncHealth();
             _events.Clear();
-            Robots.Tick(dt, _geometry, players, _config.Spawn.ThreatDefaultWithoutLocation, _random);
+            Robots.Tick(dt, _geometry, players, wave.ThreatLevel > 0 ? (int)wave.ThreatLevel : _config.Spawn.ThreatDefaultWithoutLocation, _random); // ADR 0014
             foreach (RobotEvent e in _events.Where(e => e.Kind == RobotEventKind.Fired))
             {
                 uint seat = _phone.Transport.SeatOf(e.PlayerId);

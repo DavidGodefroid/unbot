@@ -153,10 +153,9 @@ namespace Game.Net.Tests.Squad
             var state = new PlayerStateMessage
             {
                 Tick = _tick, Position = Camera, Rotation = Quaternion.CreateFromYawPitchRoll(System.MathF.Atan2(aim.X, aim.Z), 0, 0), Weapon = _arsenal.Equipped,
+                InCover = Crouched,
             };
-            PlayerStateMessage squad = SquadFrames.ToSquad(state, ToSquad);
-            squad.InCover = Crouched; // ToSquad ne recopie pas in_cover (ADR 0008, point 2) : voir le compte rendu de #23
-            _phone.Transport.Send(squad);
+            _phone.Transport.Send(SquadFrames.ToSquad(state, ToSquad));
         }
 
         /// <summary>Section 5 : le téléphone visé teste sa ligne de vue locale et déclare touché ou bloqué.</summary>
