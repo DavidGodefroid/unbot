@@ -117,42 +117,71 @@ namespace Game.Net
         }
 
         /// <summary>
-        /// Rejoue les résumés en attente, du plus ancien au plus récent. Rend un résultat sans erreur
-        /// quand la file est vide ; sinon l'erreur qui empêche d'aller plus loin (réseau, session,
-        /// version), et le résumé reste en file. Toute autre réponse règle le résumé : il est retiré
-        /// et annoncé par <see cref="CompletionSettled"/>.
+        /// Rejoue les résumés en attente, du plus ancien au plus récent. Rend l'erreur qui empêche
+        /// tout appel (réseau, session, version), et le résumé reste en file ; sinon un résultat sans
+        /// erreur. Une réponse hors contrat reporte le résumé (<see cref="Replay"/>) et arrête le
+        /// rejeu sans bloquer l'appel qui suit.
         /// </summary>
         private async Task<BackendResult<T>> FlushPending<T>(CancellationToken cancellationToken)
             where T : class
         {
-            while (_pending.TryPeek(out string encounterId, out string payload))
+            while (_pending.TryPeekDue(_clock(), out string encounterId, out string payload))
             {
-                Outcome<EncounterReward> outcome = await Call(RpcIds.CompleteEncounter, payload, RpcCodec.DecodeReward, true, cancellationToken).ConfigureAwait(false);
-                BackendResult<EncounterReward> result = outcome.Result;
-                switch (result.Error)
+                BackendResult<EncounterReward> result = await Replay(encounterId, payload, cancellationToken).ConfigureAwait(false);
+                if (Blocks(result.Error))
                 {
-                    case BackendErrorCode.Offline:
-                    case BackendErrorCode.Unauthenticated:
-                    case BackendErrorCode.VersionMismatch:
-                        return BackendResult<T>.Failure(result.Error, "résumé de rencontre en attente non envoyé : " + result.Message);
-                    case BackendErrorCode.AlreadyCompleted:
-                        result = BackendResult<EncounterReward>.Failure(BackendErrorCode.AlreadyCompleted, SettledWithoutReward);
-                        break;
+                    return BackendResult<T>.Failure(result.Error, "résumé de rencontre en attente non envoyé : " + result.Message);
                 }
 
-                _pending.Remove(encounterId);
-                CompletionSettled?.Invoke(encounterId, result);
+                if (!Settles(result.Error))
+                {
+                    break;
+                }
             }
 
             return default;
         }
 
-        private void Park(string encounterId, string payload)
+        /// <summary>
+        /// Rejoue un résumé de la file. Seule une réponse du contrat le règle : il est alors retiré et
+        /// annoncé par <see cref="CompletionSettled"/>. Un refus hors contrat (4xx d'un
+        /// intermédiaire) ou un corps illisible ne disent rien du sort de la rencontre : le résumé
+        /// reste, avec un essai de plus et un délai croissant borné avant le suivant.
+        /// </summary>
+        private async Task<BackendResult<EncounterReward>> Replay(string encounterId, string payload, CancellationToken cancellationToken)
+        {
+            BackendResult<EncounterReward> result = (await Call(RpcIds.CompleteEncounter, payload, RpcCodec.DecodeReward, true, cancellationToken).ConfigureAwait(false)).Result;
+            if (result.Error == BackendErrorCode.AlreadyCompleted)
+            {
+                result = BackendResult<EncounterReward>.Failure(BackendErrorCode.AlreadyCompleted, SettledWithoutReward);
+            }
+
+            if (Settles(result.Error))
+            {
+                _pending.Remove(encounterId);
+                CompletionSettled?.Invoke(encounterId, result);
+            }
+            else if (!Blocks(result.Error))
+            {
+                _pending.Postpone(encounterId, _clock(), _options.ReplayBaseDelay, _options.ReplayMaxDelay);
+            }
+
+            return result;
+        }
+
+        /// <summary>Met un résumé en file. <paramref name="postpone"/> : il vient de recevoir une réponse
+        /// hors contrat, son rejeu attend. Si la file déborde, le plus ancien est abandonné et annoncé.</summary>
+        private void Park(string encounterId, string payload, bool postpone)
         {
             string dropped = _pending.Add(encounterId, payload);
+            if (postpone)
+            {
+                _pending.Postpone(encounterId, _clock(), _options.ReplayBaseDelay, _options.ReplayMaxDelay);
+            }
+
             if (dropped != null)
             {
-                CompletionSettled?.Invoke(dropped, BackendResult<EncounterReward>.Failure(BackendErrorCode.Expired));
+                CompletionAbandoned?.Invoke(dropped, CompletionAbandonReason.QueueFull);
             }
         }
 

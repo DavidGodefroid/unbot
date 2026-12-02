@@ -4,11 +4,12 @@ using System.Collections.Generic;
 namespace Game.Net
 {
     /// <summary>
-    /// File des résumés de rencontre dont l'envoi a échoué faute de réseau, dans l'ordre des
+    /// File des résumés de rencontre que le serveur n'a pas encore réglés, dans l'ordre des
     /// combats. Bornée : au-delà de la capacité, le plus ancien est abandonné (une rencontre
     /// expire de toute façon une heure après son émission). Un résumé déjà présent pour la même
-    /// rencontre est remplacé sur place. En mémoire seulement : rien n'est écrit sur disque, la
-    /// file est perdue si l'appli est fermée.
+    /// rencontre est remplacé sur place. Chaque résumé porte le nombre d'essais qui ont reçu une
+    /// réponse hors contrat et l'instant avant lequel il n'est pas rejoué. En mémoire seulement :
+    /// rien n'est écrit sur disque, la file est perdue si l'appli est fermée.
     /// </summary>
     public sealed class PendingCompletions
     {
@@ -32,6 +33,19 @@ namespace Game.Net
             }
         }
 
+        /// <summary>Délai avant l'essai suivant : <paramref name="baseDelay"/> doublé à chaque essai, borné
+        /// par <paramref name="maxDelay"/>.</summary>
+        public static TimeSpan DelayAfter(int attempts, TimeSpan baseDelay, TimeSpan maxDelay)
+        {
+            TimeSpan delay = baseDelay;
+            for (int i = 1; i < attempts && delay < maxDelay; i++)
+            {
+                delay += delay;
+            }
+
+            return delay < maxDelay ? delay : maxDelay;
+        }
+
         /// <summary>Ajoute un résumé déjà sérialisé. Rend l'identifiant de la rencontre abandonnée pour
         /// faire de la place, ou <c>null</c>.</summary>
         public string Add(string encounterId, string payload)
@@ -41,11 +55,11 @@ namespace Game.Net
                 int existing = _entries.FindIndex(entry => entry.EncounterId == encounterId);
                 if (existing >= 0)
                 {
-                    _entries[existing] = new Entry(encounterId, payload);
+                    _entries[existing] = new Entry(encounterId, payload, 0, TimeSpan.Zero);
                     return null;
                 }
 
-                _entries.Add(new Entry(encounterId, payload));
+                _entries.Add(new Entry(encounterId, payload, 0, TimeSpan.Zero));
                 if (_entries.Count <= _capacity)
                 {
                     return null;
@@ -60,12 +74,47 @@ namespace Game.Net
         /// <summary>Le plus ancien résumé, sans le retirer.</summary>
         public bool TryPeek(out string encounterId, out string payload)
         {
+            return TryPeekDue(TimeSpan.MaxValue, out encounterId, out payload);
+        }
+
+        /// <summary>Le plus ancien résumé s'il peut être rejoué à l'instant <paramref name="now"/>. Un
+        /// résumé reporté retient ceux qui le suivent : l'ordre des combats est gardé.</summary>
+        public bool TryPeekDue(TimeSpan now, out string encounterId, out string payload)
+        {
             lock (_gate)
             {
-                bool any = _entries.Count > 0;
-                encounterId = any ? _entries[0].EncounterId : null;
-                payload = any ? _entries[0].Payload : null;
-                return any;
+                bool due = _entries.Count > 0 && _entries[0].NotBefore <= now;
+                encounterId = due ? _entries[0].EncounterId : null;
+                payload = due ? _entries[0].Payload : null;
+                return due;
+            }
+        }
+
+        /// <summary>Essais de ce résumé qui ont reçu une réponse hors contrat ; 0 s'il n'est pas en file.</summary>
+        public int AttemptsOf(string encounterId)
+        {
+            lock (_gate)
+            {
+                int index = _entries.FindIndex(entry => entry.EncounterId == encounterId);
+                return index >= 0 ? _entries[index].Attempts : 0;
+            }
+        }
+
+        /// <summary>Compte un essai sans réponse du contrat et reporte le suivant de
+        /// <see cref="DelayAfter"/>. Rend le nombre d'essais, 0 si le résumé n'est plus en file.</summary>
+        public int Postpone(string encounterId, TimeSpan now, TimeSpan baseDelay, TimeSpan maxDelay)
+        {
+            lock (_gate)
+            {
+                int index = _entries.FindIndex(entry => entry.EncounterId == encounterId);
+                if (index < 0)
+                {
+                    return 0;
+                }
+
+                int attempts = _entries[index].Attempts + 1;
+                _entries[index] = new Entry(encounterId, _entries[index].Payload, attempts, now + DelayAfter(attempts, baseDelay, maxDelay));
+                return attempts;
             }
         }
 
@@ -80,15 +129,21 @@ namespace Game.Net
 
         private readonly struct Entry
         {
-            public Entry(string encounterId, string payload)
+            public Entry(string encounterId, string payload, int attempts, TimeSpan notBefore)
             {
                 EncounterId = encounterId;
                 Payload = payload;
+                Attempts = attempts;
+                NotBefore = notBefore;
             }
 
             public string EncounterId { get; }
 
             public string Payload { get; }
+
+            public int Attempts { get; }
+
+            public TimeSpan NotBefore { get; }
         }
     }
 }

@@ -136,7 +136,7 @@ namespace Game.Net.Tests
             Wait(_backend.CompleteEncounterAsync(Summary("c"), CancellationToken.None));
 
             Assert.AreEqual(2, _backend.PendingCompletionCount);
-            CollectionAssert.AreEqual(new[] { "a:Expired/" }, _settled);
+            CollectionAssert.IsEmpty(_settled, "un abandon n'est pas une réponse du serveur : voir CompletionAbandoned (RpcBackendQueueTests)");
         }
 
         [Test]
