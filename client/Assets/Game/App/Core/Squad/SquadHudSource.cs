@@ -2,15 +2,17 @@ using System;
 using System.Collections.Generic;
 using Game.Core.Balance;
 using Game.Core.Contracts;
+using Game.Core.Spawning;
 using Game.Presentation;
 
 namespace Game.App
 {
     /// <summary>
     /// Le HUD d'escouade (annexe C) lu sur <see cref="SquadSession"/> : vie, statut et série d'après le
-    /// serveur, armes et couverture du joueur, coéquipiers avec leur pseudonyme et leur relève.
+    /// serveur, armes et couverture du joueur, coéquipiers avec leur pseudonyme et leur relève ; pour le
+    /// HUD de combat (<see cref="CombatHud"/>) : sélecteur d'armes, groupe, entracte, robots restants.
     /// </summary>
-    public sealed class SquadHudSource : ISquadHudSource
+    public sealed class SquadHudSource : ISquadHudSource, ICombatHudSource
     {
         private readonly BalanceConfig _config;
         private readonly SquadSession _session;
@@ -47,6 +49,27 @@ namespace Game.App
         public float DownedSecondsRemaining => _session.DownedSecondsRemaining;
 
         public float ReviveProgress => _session.ReviveProgress;
+
+        public WeaponId Equipped => _session.Arsenal.Equipped;
+
+        public bool IsSwitchingWeapon => _session.Arsenal.IsSwitching;
+
+        public float ZoomFactor => _session.Arsenal.ZoomFactor;
+
+        public int Wave => _session.Wave;
+
+        public float NextWaveSeconds => _session.NextWaveSeconds;
+
+        public int RobotsLeft => _session.RobotsLeft;
+
+        public IReadOnlyList<PickupEvent> Pickups => _session.Pickups;
+
+        public WeaponAccess AccessOf(WeaponId weapon) => _session.Arsenal.IsLoaned(weapon) ? WeaponAccess.Loaned
+            : _session.Arsenal.IsAvailable(weapon) ? WeaponAccess.Unlocked : WeaponAccess.Locked;
+
+        public int MagazineOf(WeaponId weapon) => _session.Arsenal.Magazine(weapon);
+
+        public int? ReserveOf(WeaponId weapon) => _session.Arsenal.Reserve(weapon);
 
         /// <summary>Coéquipiers à marquer après le dernier pas, repère local.</summary>
         public IReadOnlyList<SquadMate> Mates

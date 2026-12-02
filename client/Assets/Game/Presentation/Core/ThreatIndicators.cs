@@ -43,6 +43,23 @@ namespace Game.Presentation
         public float Strength { get; }
     }
 
+    /// <summary>Un robot en Visée sur le joueur, vu par l'escouade : centre du corps, avancement de 0 à 1.</summary>
+    public readonly struct AimingThreat
+    {
+        public AimingThreat(uint robotId, Vector3 body, float progress)
+        {
+            RobotId = robotId;
+            Body = body;
+            Progress = progress;
+        }
+
+        public uint RobotId { get; }
+
+        public Vector3 Body { get; }
+
+        public float Progress { get; }
+    }
+
     /// <summary>
     /// Flèches au bord de l'écran (annexe C, « HUD de combat » ; section 7, accessibilité : le
     /// signal sonore de visée est doublé d'un indicateur visuel directionnel). Rouges : un robot
@@ -54,7 +71,9 @@ namespace Game.Presentation
     /// quand le joueur tourne, et disparaissent à la mort et à la récupération. Pas de blanche
     /// pour un tireur dans l'axe de la caméra (aucune direction) ni pour un robot qui a déjà sa
     /// rouge : une seule flèche par robot, la rouge d'abord. Une mise à jour sans événement
-    /// n'alloue rien.
+    /// n'alloue rien. En escouade, mêmes règles, nourries par <c>Game.App</c> : robots qui visent le
+    /// joueur local (<see cref="Update(IReadOnlyList{AimingThreat}, Vector3, Quaternion, ViewFrustum, float)"/>),
+    /// dégâts reçus (<see cref="Damaged"/>), mort (<see cref="ClearDamage"/>).
     /// </summary>
     public sealed class ThreatIndicators
     {
@@ -84,6 +103,54 @@ namespace Game.Presentation
             ViewFrustum frustum,
             float deltaSeconds)
         {
+            Decay(deltaSeconds);
+            for (int i = 0; events != null && i < events.Count; i++)
+            {
+                GameEvent gameEvent = events[i];
+                if (gameEvent.Kind == GameEventKind.PlayerDamaged)
+                {
+                    Damaged(gameEvent.Id, gameEvent.Position);
+                }
+                else if (gameEvent.Kind == GameEventKind.PlayerRecovered || gameEvent.Kind == GameEventKind.PlayerDied)
+                {
+                    ClearDamage();
+                }
+            }
+
+            _arrows.Clear();
+            for (int i = 0; robots != null && i < robots.Count; i++)
+            {
+                Robot robot = robots[i];
+                if (robot.State == RobotState.Aiming)
+                {
+                    AddAiming(robot.Id, RobotBody.CenterOf(robot.Config, robot.Position), robot.AimProgress, cameraPosition, cameraRotation, frustum);
+                }
+            }
+
+            AddDamage(cameraPosition, cameraRotation, frustum);
+        }
+
+        /// <summary>Escouade : robots qui visent le joueur local, dégâts déjà signalés par <see cref="Damaged"/>.</summary>
+        public void Update(IReadOnlyList<AimingThreat> aiming, Vector3 cameraPosition, Quaternion cameraRotation, ViewFrustum frustum, float deltaSeconds)
+        {
+            Decay(deltaSeconds);
+            _arrows.Clear();
+            for (int i = 0; aiming != null && i < aiming.Count; i++)
+            {
+                AddAiming(aiming[i].RobotId, aiming[i].Body, aiming[i].Progress, cameraPosition, cameraRotation, frustum);
+            }
+
+            AddDamage(cameraPosition, cameraRotation, frustum);
+        }
+
+        /// <summary>Dégât reçu de <paramref name="robotId"/>, tiré de <paramref name="muzzle"/> : flèche blanche.</summary>
+        public void Damaged(uint robotId, Vector3 muzzle) => Remember(robotId, muzzle);
+
+        /// <summary>Mort ou récupération : les flèches blanches disparaissent.</summary>
+        public void ClearDamage() => _damage.Clear();
+
+        private void Decay(float deltaSeconds)
+        {
             for (int i = _damage.Count - 1; i >= 0; i--)
             {
                 DamageSource source = _damage[i];
@@ -97,45 +164,26 @@ namespace Game.Presentation
                     _damage[i] = source;
                 }
             }
+        }
 
-            for (int i = 0; events != null && i < events.Count; i++)
-            {
-                GameEvent gameEvent = events[i];
-                if (gameEvent.Kind == GameEventKind.PlayerDamaged)
-                {
-                    Remember(gameEvent.Id, gameEvent.Position);
-                }
-                else if (gameEvent.Kind == GameEventKind.PlayerRecovered || gameEvent.Kind == GameEventKind.PlayerDied)
-                {
-                    _damage.Clear();
-                }
-            }
+        private void AddAiming(uint robotId, Vector3 body, float progress, Vector3 cameraPosition, Quaternion cameraRotation, ViewFrustum frustum)
+        {
+            ThreatArrowKind kind = ScreenProjection.TryProject(cameraPosition, cameraRotation, frustum, body, out _)
+                ? ThreatArrowKind.AimingInView
+                : ThreatArrowKind.Aiming;
+            EdgeArrow arrow = ScreenProjection.ArrowTo(cameraPosition, cameraRotation, frustum, body, _settings.ArrowEdgeMargin);
+            _arrows.Add(new ThreatArrow(kind, robotId, arrow, Math.Clamp(progress, 0f, 1f)));
+        }
 
-            _arrows.Clear();
-            float margin = _settings.ArrowEdgeMargin;
-            for (int i = 0; robots != null && i < robots.Count; i++)
-            {
-                Robot robot = robots[i];
-                if (robot.State != RobotState.Aiming)
-                {
-                    continue;
-                }
-
-                Vector3 body = RobotBody.CenterOf(robot.Config, robot.Position);
-                ThreatArrowKind kind = ScreenProjection.TryProject(cameraPosition, cameraRotation, frustum, body, out _)
-                    ? ThreatArrowKind.AimingInView
-                    : ThreatArrowKind.Aiming;
-                EdgeArrow arrow = ScreenProjection.ArrowTo(cameraPosition, cameraRotation, frustum, body, margin);
-                _arrows.Add(new ThreatArrow(kind, robot.Id, arrow, Math.Clamp(robot.AimProgress, 0f, 1f)));
-            }
-
+        private void AddDamage(Vector3 cameraPosition, Quaternion cameraRotation, ViewFrustum frustum)
+        {
             float duration = MathF.Max(_settings.DamageArrowSeconds, 1e-3f);
             int aiming = _arrows.Count;
             for (int i = 0; i < _damage.Count; i++)
             {
                 DamageSource source = _damage[i];
                 if (!HasAimingArrow(source.RobotId, aiming)
-                    && ScreenProjection.TryArrowTo(cameraPosition, cameraRotation, frustum, source.Position, margin, out EdgeArrow arrow))
+                    && ScreenProjection.TryArrowTo(cameraPosition, cameraRotation, frustum, source.Position, _settings.ArrowEdgeMargin, out EdgeArrow arrow))
                 {
                     _arrows.Add(new ThreatArrow(ThreatArrowKind.Damage, source.RobotId, arrow, Math.Clamp(source.SecondsLeft / duration, 0f, 1f)));
                 }

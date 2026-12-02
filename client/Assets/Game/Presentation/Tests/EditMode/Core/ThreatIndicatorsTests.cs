@@ -229,6 +229,30 @@ namespace Game.Presentation.Tests
             Assert.AreEqual(0, Count(onRecovery.Arrows, ThreatArrowKind.Damage), "effacées à la récupération");
         }
 
+        [Test]
+        public void Squad_threats_follow_the_same_rules_from_aiming_robots_and_reported_damage()
+        {
+            var settings = new PresentationSettings();
+            var arrows = new ThreatIndicators(settings);
+            Vector3 eye = new Vector3(0f, 1.6f, 0f);
+            var aiming = new List<AimingThreat> { new AimingThreat(1, new Vector3(0f, 1f, -3f), 0.25f), new AimingThreat(2, new Vector3(0f, 1f, 4f), 0.5f) };
+            arrows.Damaged(1, new Vector3(0f, 1.2f, -3f));
+            arrows.Damaged(3, new Vector3(3f, 1.2f, 0f));
+            arrows.Update(aiming, eye, Quaternion.Identity, Portrait, 0f);
+            Assert.AreEqual((ThreatArrowKind.Aiming, 1u, 0.25f), (arrows.Arrows[0].Kind, arrows.Arrows[0].RobotId, arrows.Arrows[0].Strength), "derrière : flèche rouge");
+            Assert.AreEqual((ThreatArrowKind.AimingInView, 2u), (arrows.Arrows[1].Kind, arrows.Arrows[1].RobotId), "devant : marque au bord");
+            Assert.AreEqual((ThreatArrowKind.Damage, 3u, 1f), (arrows.Arrows[2].Kind, arrows.Arrows[2].RobotId, arrows.Arrows[2].Strength), "la rouge d'abord : pas de blanche pour le robot 1");
+            Assert.AreEqual(3, arrows.Arrows.Count);
+
+            arrows.Update(Array.Empty<AimingThreat>(), eye, Quaternion.Identity, Portrait, settings.DamageArrowSeconds * 0.5f);
+            Assert.AreEqual(2, Count(arrows.Arrows, ThreatArrowKind.Damage), "visée finie : la blanche du robot 1 revient");
+            Assert.AreEqual(0.5f, arrows.Arrows[0].Strength, 1e-4f, "elle s'efface avec le temps");
+
+            arrows.ClearDamage();
+            arrows.Update(aiming, eye, Quaternion.Identity, Portrait, 0f);
+            Assert.AreEqual(0, Count(arrows.Arrows, ThreatArrowKind.Damage), "mise à terre : plus de blanche");
+        }
+
         private static int Count(IReadOnlyList<ThreatArrow> list, ThreatArrowKind kind)
         {
             int count = 0;

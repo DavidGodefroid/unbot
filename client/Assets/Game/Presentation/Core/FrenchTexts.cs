@@ -151,6 +151,7 @@ namespace Game.Presentation
             [TextKey.SquadEntryInProgress] = "Entrée déjà en cours : attendez la fin, puis réessayez.",
             [TextKey.SquadLeaveFirst] = "Vous êtes déjà dans une escouade : quittez-la avant d'en rejoindre une autre.",
             [TextKey.SquadHostResyncLink] = "Vous êtes l'hôte : touchez « Resynchroniser » pour afficher le code aux autres.",
+            [TextKey.SquadHostUnaligned] = "Vous êtes devenu l'hôte avant d'être aligné : personne ne peut plus vous montrer de code. Quittez l'escouade, puis rejoignez-la avec le code du nouvel hôte.",
             [TextKey.SquadResyncReconnecting] = "Connexion perdue, reprise en cours : resynchronisez une fois reconnecté.",
             [TextKey.SquadOffline] = "Escouade indisponible hors connexion : relancez Unbot avec le réseau.",
             [TextKey.SettingsVolume] = "Volume : {0} %",

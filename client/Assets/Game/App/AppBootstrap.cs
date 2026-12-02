@@ -282,9 +282,9 @@ namespace Game.App
             }
 
             _hud.Apply(_squad.Safety.Hud, _squad.Threats);
+            _hud.ApplyCombat(_squad.Combat, null); // pas de fil de série en escouade
             _hud.ApplySquadMarkers(_squad.Markers.Markers);
-            var none = Array.Empty<Game.Core.Spawning.PickupEvent>();
-            _views.Apply(_squad.Robots.Robots, none, _squad.Alpha, _squad.AnimationSeconds, _toScene);
+            _views.Apply(_squad.Robots.Robots, _squad.Session.Pickups, _squad.Alpha, _squad.AnimationSeconds, _toScene);
             return true;
         }
 
@@ -417,6 +417,7 @@ namespace Game.App
                 _squad = new SquadRuntime(_balance, backend, Rig, world, new UriBuilder(endpoint.Scheme, endpoint.Host, endpoint.Port).Uri,
                     Transport().SessionTokens, _presentation, profile?.Level ?? 1);
                 _squad.Screen.Cell = () => session.Cell;
+                _squad.Feedback = session.Feedback;
                 _models.Squad = _squad.Screen;
             }
 

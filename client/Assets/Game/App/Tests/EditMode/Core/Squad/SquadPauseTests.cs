@@ -46,6 +46,59 @@ namespace Game.App.Tests
         }
 
         [Test]
+        public void A_paused_player_does_not_answer_robot_shots_that_the_server_would_ignore()
+        {
+            var rig = new Rig(new YawFrame(0.52f, new Vector3(2f, 0, -1f)));
+            rig.Session.Paused = true;
+            rig.Arrive(new ServerFrameMessage { FireIntents = new[] { Fire(1, 2, 1) } });
+            rig.Step(Standing());
+            Assert.IsEmpty(rig.Match.SentOf<DamageReportMessage>(), "le serveur n'inflige rien à un joueur PAUSED");
+            Assert.IsEmpty(rig.Session.IncomingShots, "ni son ni flèche pour un tir sans effet");
+
+            rig.Session.Paused = false;
+            rig.Step(Standing());
+            Assert.IsEmpty(rig.Match.SentOf<DamageReportMessage>(), "le tir reçu en pause est oublié, pas rejoué à la reprise");
+            rig.Arrive(new ServerFrameMessage { FireIntents = new[] { Fire(1, 2, 2) } });
+            rig.Step(Standing());
+            Assert.AreEqual(2u, rig.Match.SentOf<DamageReportMessage>().Single().ShotSeq, "en jeu, il répond");
+        }
+
+        [Test]
+        public void A_guest_not_yet_aligned_does_not_answer_robot_shots()
+        {
+            var frame = new YawFrame(0.52f, new Vector3(2f, 0, -1f)) { State = ColocalizationState.Aligning };
+            var rig = new Rig(frame);
+            rig.Arrive(new ServerFrameMessage { FireIntents = new[] { Fire(1, 2, 1) } });
+            rig.Step(Standing());
+            Assert.IsEmpty(rig.Match.SentOf<DamageReportMessage>(), "une ligne de vue dans un repère faux ne vaut rien");
+        }
+
+        [Test]
+        public void A_member_promoted_before_its_alignment_simulates_nothing_until_aligned()
+        {
+            var frame = new YawFrame(1.1f, new Vector3(-3f, 0, 2.5f)) { State = ColocalizationState.Aligning };
+            var rig = new Rig(frame, "u2");
+            rig.Match.Disconnected.Add(1);
+            var last = new RobotSnapshotMessage { Robots = new[] { new RobotPoseData { RobotId = 1, Position = new Vector3(0, 0, 2), State = RobotState.InCover } } };
+            rig.Arrive(new HostMigrationMessage { NewHostSeat = 2, NewHostUserId = "u2", LastSnapshot = last });
+            rig.Match.SetHost("u2");
+            rig.Step(Standing());
+            rig.Step(Standing());
+            rig.Step(Standing());
+            Assert.IsFalse(rig.Session.IsHost, "des robots placés dans un repère faux seraient vus ailleurs par tous");
+            Assert.IsTrue(rig.Session.HostAwaitingFrame);
+            Assert.IsEmpty(rig.Match.SentOf<RobotSnapshotMessage>());
+            Assert.IsEmpty(rig.Match.SentOf<PlacementReportMessage>());
+
+            frame.State = ColocalizationState.Aligned;
+            rig.Step(Standing());
+            Assert.IsTrue(rig.Session.IsHost, "aligné : il reprend les robots");
+            Assert.IsFalse(rig.Session.HostAwaitingFrame);
+            Assert.AreEqual(1, rig.Session.Resumed, "depuis le dernier instantané");
+            Assert.IsNotEmpty(rig.Match.SentOf<RobotSnapshotMessage>());
+        }
+
+        [Test]
         public void A_guest_plays_only_once_aligned()
         {
             var frame = new YawFrame(0.52f, new Vector3(2f, 0, -1f)) { State = ColocalizationState.Aligning };

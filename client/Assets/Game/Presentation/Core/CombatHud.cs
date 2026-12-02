@@ -55,8 +55,38 @@ namespace Game.Presentation
     }
 
     /// <summary>
+    /// Ce que <see cref="CombatHud"/> lit : la simulation solo, ou, en escouade, la session d'escouade
+    /// (<c>Game.App</c>). Aucune méthode n'alloue : elles sont appelées à chaque image.
+    /// </summary>
+    public interface ICombatHudSource
+    {
+        WeaponId Equipped { get; }
+
+        bool IsSwitchingWeapon { get; }
+
+        float ZoomFactor { get; }
+
+        WeaponAccess AccessOf(WeaponId weapon);
+
+        int MagazineOf(WeaponId weapon);
+
+        /// <summary>Réserve, <c>null</c> si illimitée.</summary>
+        int? ReserveOf(WeaponId weapon);
+
+        int Wave { get; }
+
+        float NextWaveSeconds { get; }
+
+        int RobotsLeft { get; }
+
+        /// <summary>Objets au sol à marquer, même repère que la caméra.</summary>
+        IReadOnlyList<PickupEvent> Pickups { get; }
+    }
+
+    /// <summary>
     /// Ce que le HUD de combat affiche en plus de <see cref="HudModel"/> (annexe C) : sélecteur des
-    /// trois armes, zoom, marqueurs d'objets avec leur distance, vague, entracte et robots restants.
+    /// trois armes, zoom, marqueurs d'objets avec leur distance, vague, entracte et robots restants,
+    /// lus sur la simulation solo ou, en escouade, sur la session (<see cref="ICombatHudSource"/>).
     /// Tableaux alloués une fois : une image n'alloue rien. Messages brefs et meilleurs kills :
     /// <see cref="StreakFeed"/>.
     /// </summary>
@@ -66,27 +96,33 @@ namespace Game.Presentation
 
         private readonly BalanceConfig _config;
         private readonly PresentationSettings _settings;
-        private readonly GameSimulation _sim;
+        private readonly ICombatHudSource _source;
         private readonly WeaponSlot[] _weapons = new WeaponSlot[3];
         private PickupMarker[] _markers = new PickupMarker[4];
+
         public CombatHud(BalanceConfig config, PresentationSettings settings, GameSimulation simulation)
+            : this(config, settings, new SimulationSource(simulation ?? throw new ArgumentNullException(nameof(simulation))))
+        {
+        }
+
+        public CombatHud(BalanceConfig config, PresentationSettings settings, ICombatHudSource source)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-            _sim = simulation ?? throw new ArgumentNullException(nameof(simulation));
+            _source = source ?? throw new ArgumentNullException(nameof(source));
         }
 
         /// <summary>Pistolet, fusil d'assaut, fusil de précision, dans cet ordre.</summary>
         public IReadOnlyList<WeaponSlot> Weapons => _weapons;
 
-        public WeaponId Equipped => _sim.Weapon;
+        public WeaponId Equipped => _source.Equipped;
 
-        public bool IsSwitching => _sim.IsSwitchingWeapon;
+        public bool IsSwitching => _source.IsSwitchingWeapon;
 
         /// <summary>Bouton de zoom : l'arme en main en a un (fusil de précision).</summary>
-        public bool ZoomAvailable => _config.Weapons[_sim.Weapon].SpreadZoomedDegrees.HasValue;
+        public bool ZoomAvailable => _config.Weapons[_source.Equipped].SpreadZoomedDegrees.HasValue;
 
-        public bool Zoomed => _sim.ZoomFactor > 1f;
+        public bool Zoomed => _source.ZoomFactor > 1f;
 
         /// <summary>Marqueurs des objets au sol : les <see cref="MarkerCount"/> premiers seulement.</summary>
         public IReadOnlyList<PickupMarker> Markers => _markers;
@@ -94,10 +130,10 @@ namespace Game.Presentation
         public int MarkerCount { get; private set; }
 
         /// <summary>Rang du groupe dans la série, à partir de 1 ; 0 avant le premier.</summary>
-        public int Wave => _sim.Wave;
+        public int Wave => _source.Wave;
 
         /// <summary>Secondes, arrondies vers le haut, avant le groupe suivant ; 0 hors entracte.</summary>
-        public int NextWaveSeconds => (int)MathF.Ceiling(_sim.NextGroupSeconds);
+        public int NextWaveSeconds => (int)MathF.Ceiling(_source.NextWaveSeconds);
 
         public int RobotsLeft { get; private set; }
 
@@ -107,38 +143,16 @@ namespace Game.Presentation
             for (int i = 0; i < _weapons.Length; i++)
             {
                 WeaponId weapon = Order[i];
-                WeaponAccess access = Contains(_sim.UnlockedWeapons, weapon) ? WeaponAccess.Unlocked
-                    : _sim.HasWeapon(weapon) ? WeaponAccess.Loaned : WeaponAccess.Locked;
-                _weapons[i] = new WeaponSlot(weapon, access, _config.Weapons[weapon].UnlockLevel, _sim.MagazineOf(weapon), _sim.ReserveOf(weapon) ?? -1);
+                _weapons[i] = new WeaponSlot(weapon, _source.AccessOf(weapon), _config.Weapons[weapon].UnlockLevel, _source.MagazineOf(weapon), _source.ReserveOf(weapon) ?? -1);
             }
 
-            int left = 0;
-            IReadOnlyList<Robot> robots = _sim.Robots;
-            for (int i = 0; i < robots.Count; i++)
-            {
-                left += robots[i].State == RobotState.Destroyed ? 0 : 1;
-            }
-
-            RobotsLeft = left;
+            RobotsLeft = _source.RobotsLeft;
             PlaceMarkers(cameraPosition, cameraRotation, frustum);
-        }
-
-        private static bool Contains(IReadOnlyList<WeaponId> list, WeaponId weapon)
-        {
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (list[i] == weapon)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private void PlaceMarkers(Vector3 eye, Quaternion rotation, ViewFrustum frustum)
         {
-            IReadOnlyList<PickupEvent> pickups = _sim.Pickups;
+            IReadOnlyList<PickupEvent> pickups = _source.Pickups;
             if (pickups.Count > _markers.Length)
             {
                 // Rare : plus d'objets que jamais vus ; la seule allocation, une fois.
@@ -155,6 +169,61 @@ namespace Game.Presentation
             }
 
             MarkerCount = pickups.Count;
+        }
+
+        /// <summary>La simulation solo.</summary>
+        private sealed class SimulationSource : ICombatHudSource
+        {
+            private readonly GameSimulation _sim;
+
+            public SimulationSource(GameSimulation sim) => _sim = sim;
+
+            public WeaponId Equipped => _sim.Weapon;
+
+            public bool IsSwitchingWeapon => _sim.IsSwitchingWeapon;
+
+            public float ZoomFactor => _sim.ZoomFactor;
+
+            public int Wave => _sim.Wave;
+
+            public float NextWaveSeconds => _sim.NextGroupSeconds;
+
+            public IReadOnlyList<PickupEvent> Pickups => _sim.Pickups;
+
+            public int RobotsLeft
+            {
+                get
+                {
+                    int left = 0;
+                    IReadOnlyList<Robot> robots = _sim.Robots;
+                    for (int i = 0; i < robots.Count; i++)
+                    {
+                        left += robots[i].State == RobotState.Destroyed ? 0 : 1;
+                    }
+
+                    return left;
+                }
+            }
+
+            public WeaponAccess AccessOf(WeaponId weapon) => Contains(_sim.UnlockedWeapons, weapon) ? WeaponAccess.Unlocked
+                : _sim.HasWeapon(weapon) ? WeaponAccess.Loaned : WeaponAccess.Locked;
+
+            public int MagazineOf(WeaponId weapon) => _sim.MagazineOf(weapon);
+
+            public int? ReserveOf(WeaponId weapon) => _sim.ReserveOf(weapon);
+
+            private static bool Contains(IReadOnlyList<WeaponId> list, WeaponId weapon)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i] == weapon)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
         }
     }
 }

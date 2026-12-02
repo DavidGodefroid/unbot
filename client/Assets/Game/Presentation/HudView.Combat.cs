@@ -72,6 +72,7 @@ namespace Game.Presentation
             }
         }
 
+        /// <param name="streak">Fil de la série ; nul en escouade.</param>
         public void ApplyCombat(CombatHud combat, StreakFeed streak)
         {
             PresentationMarkers.CombatHud.Begin();
@@ -126,6 +127,13 @@ namespace Game.Presentation
                 _wave.text = next > 0 ? _texts.Format(TextKey.HudNextWave, TextTable.Number(next))
                     : combat.Wave > 0 ? _texts.Format(TextKey.HudWave, TextTable.Number(combat.Wave)) + "  " + _texts.Format(TextKey.HudRobotsLeft, TextTable.Number(combat.RobotsLeft))
                     : string.Empty;
+            }
+
+            // Escouade : pas de fil de série (messages brefs et meilleurs kills du solo).
+            if (streak == null)
+            {
+                Show(_toast, false);
+                return;
             }
 
             // Version : deux messages identiques de suite (même clé, même nombre, autre arme) se voient.
