@@ -197,7 +197,8 @@ namespace Game.Presentation
             SquadScreen squad = _models.Squad;
             if (squad == null)
             {
-                Line(_content, _texts.Get(TextKey.SquadServerUnreachable));
+                // Pas d'écran Escouade sans le backend du serveur (hors connexion, mode test M2).
+                Line(_content, _texts.Get(TextKey.SquadOffline));
                 return;
             }
 
@@ -209,11 +210,7 @@ namespace Game.Presentation
 
             for (int i = 0; i < squad.Seats.Count; i++)
             {
-                SquadSeatRow seat = squad.Seats[i];
-                string text = _texts.Format(TextKey.SquadSeat, TextTable.Number((int)seat.Seat));
-                text = seat.IsLocal ? _texts.Format(TextKey.SquadSeatYou, text) : text;
-                text = seat.IsHost ? _texts.Format(TextKey.SquadSeatHost, text) : text;
-                Line(_content, seat.Connected ? text : _texts.Format(TextKey.SquadSeatAway, text));
+                Line(_content, SquadScreen.SeatText(_texts, squad.Seats[i]));
             }
 
             switch (squad.Phase)

@@ -136,6 +136,11 @@ namespace Game.Presentation
         public const string SquadTokenSpent = "squad.token_spent";
         public const string SquadLinkOutdated = "squad.link_outdated";
         public const string SquadResyncRefused = "squad.resync_refused";
+        public const string SquadEntryInProgress = "squad.entry_in_progress";
+        public const string SquadLeaveFirst = "squad.leave_first";
+        public const string SquadHostResyncLink = "squad.host_resync_link";
+        public const string SquadResyncReconnecting = "squad.resync_reconnecting";
+        public const string SquadOffline = "squad.offline";
         public const string SettingsVolume = "settings.volume";
         public const string SettingsHaptics = "settings.haptics";
         public const string SettingsOn = "settings.on";

@@ -43,16 +43,24 @@ namespace Game.Presentation
             _ => string.Empty,
         };
 
-        /// <summary>Message d'un lien refusé par le routeur : mal formé, d'une autre version, ou
-        /// resynchronisation d'une autre escouade.</summary>
-        public static string LinkMessageKey(bool outdated, bool resyncRefused) =>
-            resyncRefused ? TextKey.SquadResyncRefused : outdated ? TextKey.SquadLinkOutdated : TextKey.SquadLinkInvalid;
+        /// <summary>Message d'un lien refusé par le routeur : mal formé, d'une autre version,
+        /// resynchronisation d'une autre escouade, ou de celle-ci pendant une reprise de connexion.</summary>
+        public static string LinkMessageKey(bool outdated, bool resyncRefused, bool reconnecting = false) =>
+            reconnecting ? TextKey.SquadResyncReconnecting
+            : resyncRefused ? TextKey.SquadResyncRefused : outdated ? TextKey.SquadLinkOutdated : TextKey.SquadLinkInvalid;
 
         /// <summary>Lien d'entrée décodé (<c>SquadLinkRouter</c>) : <c>rpc_join_squad</c>, puis le match.</summary>
         public Task JoinAsync(string matchId, string joinToken, CancellationToken cancellationToken)
         {
-            if (Phase != SquadPhase.Idle || string.IsNullOrEmpty(joinToken))
+            if (string.IsNullOrEmpty(joinToken))
             {
+                return Task.CompletedTask;
+            }
+
+            if (Phase != SquadPhase.Idle)
+            {
+                // Un lien qui ne peut pas servir maintenant le dit, au lieu d'être ignoré.
+                MessageKey = Phase == SquadPhase.Creating || Phase == SquadPhase.Joining ? TextKey.SquadEntryInProgress : TextKey.SquadLeaveFirst;
                 return Task.CompletedTask;
             }
 

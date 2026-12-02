@@ -31,13 +31,19 @@ namespace Game.Presentation
     /// <summary>Un siège de l'escouade, d'après <c>SquadRoster</c>.</summary>
     public readonly struct SquadSeatRow
     {
-        public SquadSeatRow(uint seat, bool isLocal, bool isHost, bool connected)
+        public SquadSeatRow(uint seat, bool isLocal, bool isHost, bool connected, string displayName = null)
         {
             Seat = seat;
             IsLocal = isLocal;
             IsHost = isHost;
             Connected = connected;
+            _displayName = displayName;
         }
+
+        private readonly string _displayName;
+
+        /// <summary>Pseudonyme filtré par le serveur (<c>SeatAssignment.display_name</c>, ADR 0015) ; vide sans pseudonyme.</summary>
+        public string DisplayName => _displayName ?? string.Empty;
 
         public uint Seat { get; }
 
@@ -111,6 +117,7 @@ namespace Game.Presentation
                 {
                     SquadSeatRow seat = _seats[i];
                     hash = (hash * 31) + (int)seat.Seat + (seat.Connected ? 16 : 0) + (seat.IsHost ? 32 : 0) + (seat.IsLocal ? 64 : 0);
+                    hash = (hash * 31) + seat.DisplayName.GetHashCode();
                 }
 
                 return hash;
@@ -142,6 +149,20 @@ namespace Game.Presentation
             SquadPhase.Aligning or SquadPhase.Aligned => AlignKey,
             _ => TextKey.SquadJoinHint,
         };
+
+        /// <summary>Cellule du joueur, même règle qu'en solo (vide sans localisation) : passée à chaque
+        /// <c>rpc_create_squad</c>, renouvellement du jeton compris.</summary>
+        public Func<string> Cell { get; set; } = () => string.Empty;
+
+        /// <summary>« Joueur 2 », ou le pseudonyme ; « (vous) », « · hôte », « · déconnecté ».</summary>
+        public static string SeatText(TextTable texts, SquadSeatRow seat)
+        {
+            _ = texts ?? throw new ArgumentNullException(nameof(texts));
+            string text = seat.DisplayName.Length > 0 ? seat.DisplayName : texts.Format(TextKey.SquadSeat, TextTable.Number(seat.Seat));
+            text = seat.IsLocal ? texts.Format(TextKey.SquadSeatYou, text) : text;
+            text = seat.IsHost ? texts.Format(TextKey.SquadSeatHost, text) : text;
+            return seat.Connected ? text : texts.Format(TextKey.SquadSeatAway, text);
+        }
 
         public Task CreateAsync(string cell, CancellationToken cancellationToken)
         {
@@ -212,6 +233,7 @@ namespace Game.Presentation
             _ = seats ?? throw new ArgumentNullException(nameof(seats));
             _seats.Clear();
             _seats.AddRange(seats);
+            FollowHost();
             OnSeatsChanged(seats.Count);
         }
 

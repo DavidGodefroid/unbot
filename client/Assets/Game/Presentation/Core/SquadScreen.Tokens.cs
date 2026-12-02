@@ -52,7 +52,8 @@ namespace Game.Presentation
 
         partial void TokenReceived(SquadTicket ticket) => _tokenExpiresAt = ticket.JoinTokenExpiresAt;
 
-        /// <summary>Tout membre d'un match ouvert obtient un nouveau jeton du même match (ADR 0008, point 8).</summary>
+        /// <summary>Tout membre d'un match ouvert obtient un nouveau jeton du même match (ADR 0008, point 8) ;
+        /// la cellule suit la même règle qu'à la création.</summary>
         private async Task RefreshTokenAsync(int attempt, CancellationToken cancellationToken)
         {
             if (_refreshing)
@@ -61,7 +62,7 @@ namespace Game.Presentation
             }
 
             _refreshing = true;
-            BackendResult<SquadTicket> ticket = await Call(() => _backend.CreateSquadAsync(string.Empty, cancellationToken)).ConfigureAwait(true);
+            BackendResult<SquadTicket> ticket = await Call(() => _backend.CreateSquadAsync(Cell() ?? string.Empty, cancellationToken)).ConfigureAwait(true);
             _refreshing = false;
             if (attempt == _attempt && Phase == SquadPhase.Hosting && ticket.IsSuccess && ticket.Value.MatchId == MatchId)
             {
