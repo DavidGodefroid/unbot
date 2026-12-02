@@ -105,16 +105,24 @@ namespace Game.Core.Tests.GameLoop
                 Assert.InRange(now.Y, 0.9f - 1e-3f, 1.6f + 1e-3f);
                 previous = now;
                 lowest = Math.Min(lowest, now.Y);
-                bool aimedAt = world.Sim.Robots.Any(r => r.State == RobotState.Aiming);
-                hiddenSteps += world.Player.IsHiding && aimedAt && world.Sim.InCover ? 1 : 0;
+
+                // Un robot en Visée dont la ligne est coupée pendant que le joueur se cache de lui.
+                hiddenSteps += world.Player.IsHiding
+                    && world.Sim.Robots.Any(r => r.State == RobotState.Aiming && !world.Geometry.IsLineClear(r.Muzzle, now)) ? 1 : 0;
             };
 
             world.Play(SimWorld.Steps(60));
 
-            // Il s'est caché, accroupi derrière une voiture (1,5 m de haut), et la ligne des robots était coupée.
+            // Il s'est caché, accroupi derrière une voiture (1,5 m de haut) : la ligne d'un robot qui le visait
+            // a été coupée, et ce robot a dû abandonner sa visée (0,5 s sans ligne), plusieurs fois.
+            int cutAims = world.Of(GameEventKind.RobotAimInterrupted).Count(e => e.Detail == (int)RobotAimInterruption.LineCut);
             Assert.True(hiddenSteps > 30, $"{hiddenSteps} pas à couvert");
+            Assert.True(cutAims >= 2, $"{cutAims} visées coupées");
             Assert.True(lowest < 1.0f);
-            Assert.Equal(GameState.Combat, world.Sim.State);
+
+            // Jamais de pause de sécurité : il ne court pas. Deux Tireurs d'élite finissent par l'avoir,
+            // sa mort n'est pas un échec du test.
+            Assert.Equal(0, world.Count(GameEventKind.Paused));
             Assert.Equal(PauseReason.None, world.Sim.PauseReason);
         }
 

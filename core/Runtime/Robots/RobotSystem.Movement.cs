@@ -141,8 +141,21 @@ namespace Game.Core.Robots
                 return false;
             }
 
-            // Le chemin s'arrête au centre de la dernière case : le dernier pas rejoint le point exact.
-            return robot.PathRange > 0f || robot.Config.Flies || (left > 0f && Step(robot, robot.PathGoal, left) > 0f);
+            if (left <= 0f)
+            {
+                return false;
+            }
+
+            // Le chemin s'arrête au centre de la dernière case. Vers un point précis, le dernier pas
+            // rejoint ce point. Vers une zone, la case a été jugée depuis son centre (distance, ligne
+            // dégagée) : le robot le rejoint aussi quand le chemin ne quitte pas sa case de départ,
+            // sans quoi il resterait à quelques centimètres d'une ligne de tir qu'il croit avoir.
+            if (robot.PathRange > 0f || robot.Config.Flies)
+            {
+                return Step(robot, robot.Path[robot.Path.Count - 1], left) != 0f;
+            }
+
+            return Step(robot, robot.PathGoal, left) > 0f;
         }
 
         private void Plan(Robot robot, Vector3 goal, float range, Vector3 sightTarget)
