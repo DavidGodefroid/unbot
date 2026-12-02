@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Les tests EditMode du cœur pur, exécutés tels quels sous NUnit 3 : sous-ensemble
+       commun avec Unity Test Framework (Assert.AreEqual, IsTrue, Throws, That, TestCase). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Game.Net.Pure.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <!-- Ici seulement : voir Directory.Build.props, « H3 ». -->
+    <DefineConstants>$(DefineConstants);UNBOT_H3</DefineConstants>
+    <UnbotH3Indexer>$(UnbotNet)/Core/Cells/H3CellIndexer.cs</UnbotH3Indexer>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Tous les sous-dossiers de Tests/EditMode/, mais aucun fichier de sa racine : les
+         tests qui dépendent de Unity y restent. -->
+    <Compile Include="$(UnbotNet)/Tests/EditMode/*/**/*.cs" />
+    <Compile Include="$(UnbotH3Indexer)" Condition="Exists('$(UnbotH3Indexer)')" />
+    <ProjectReference Include="../Lib/Game.Net.Pure.csproj" />
+    <!-- Versions figées : Microsoft.NET.Test.Sdk et pocketken.H3 de docs/versions.md ; NUnit
+         et son adaptateur comme tools/ar-pure-tests/. -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+    <PackageReference Include="pocketken.H3" Version="4.5.0.1" />
+  </ItemGroup>
+</Project>

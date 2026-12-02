@@ -35,11 +35,14 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M1 | Vie, série, score, progression | #6 | Fait (PR #42 à #46) |
 | M1 | Directeur d'apparition, objets | #8 | Fait (PR #48 à #58) |
 | M1 | Machine à états des robots, jetons | #7 | Fait (PR #85 à #94). Relu : quatre défauts trouvés par simulation et corrigés ; invariants vérifiés sur 144 simulations de 120 s. La version corrigée n'a pas eu de seconde relecture indépendante : la boucle de simulation (#9) sert de contre-épreuve |
-| M1 | Boucle de simulation, joueur simulé, reproductibilité | #9 | Agent en cours (`core/9-simulation`) |
-| M2 | Grille d'occupation | #10 | Fait (PR #64 à #71). Cœur pur : 76 tests hors Unity. Adaptateurs AR Foundation **non compilés**. Budget de 4 ms non tenu au pire cas sur poste de travail (médiane 4 ms) : risque ouvert, Burst prévu à M3 |
-| M2 | Sol, navigation, `IWorldGeometry`, pose, occlusion | #11 | Agent en cours (`client/11-monde`) |
-| M4 | Module Go, profil, cellules, menace | #17 | Fait (PR #72 à #81, #95). Tests d'intégration contre Nakama 3.42.0 relancés par l'orchestrateur. Relu : un client pouvait forger son profil avant sa création, corrigé |
-| M4 | Rencontres, vraisemblance, classements | #18 | Agent en cours (`server/18-rencontres`) |
+| M1 | Boucle de simulation, joueur simulé, reproductibilité | #9 | Fusionné (PR #135 à #156) : 933 tests. Relu : critère M1 testé sans complaisance, mais un Soldat se fige derrière la bibliothèque (3 sessions sur 12 dans le salon) et le jeu reste sans robots si le serveur ne répond pas |
+| M1 | Clôture : robot figé, serveur muet, score hors connexion, défauts d'assemblage | #9 | Agent en cours (`core/9-cloture`). **M1 n'est pas déclaré tenu avant sa fusion** |
+| M2 | Grille d'occupation | #10 | Fait (PR #64 à #71) |
+| M2 | Sol, navigation, `IWorldGeometry`, pose, occlusion | #11 | PR #119 à #132 et #158 à #162 relues. Règle d'intégration changée (ADR 0004) : les murs longés ne sont plus troués. Trois défauts à corriger (vitesse nulle au-delà de 54 km/h, tir traversant le pied des obstacles, cohérence), agent en cours (`client/11-monde-20`). Adaptateurs Unity **non compilés** |
+| M2 | Boucle de jeu minimale (présentation) | #12 | À lancer après la clôture de M1 et la fusion de #11 |
+| M4 | Module Go, profil, cellules, menace | #17 | Fait (PR #72 à #81, #95) |
+| M4 | Rencontres, vraisemblance, classements | #18 | PR #102 à #118, #133 à #155 : deux relectures. Vraisemblance validée (600 000 combats honnêtes sans rejet, falsifications rejetées). Règlement refait en une transaction SQL (ADR 0005), agent en cours (`server/18-reglement`) |
+| M4 | Client Nakama, hors connexion, cellule H3 | #19 | Agent en cours (`client/19-net`) |
 
 La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR sont fusionnées en un seul squash depuis leur sommet ; les PR inférieures sont fermées avec un renvoi. Avant chaque fusion, l'orchestrateur relance `tools/check.sh` sur `main` fusionné avec la branche, plus un sabotage.
 
@@ -56,9 +59,14 @@ La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR s
 - `server/migrations/0001_init.sql` : appliquée deux fois de suite sur PostgreSQL 16 en conteneur, sans erreur.
 - Non vérifié : compilation de `core/` par Unity (asmdef, `csc.rsp`), faute d'éditeur et de CI Unity.
 
+## Décision attendue de l'humain sur l'équilibrage
+
+- **Limite de 30 demandes de rencontre par heure** (section 6, `balance/progression.json`, `max_requests_per_hour`). Un joueur simulé honnête en fait 9 à 21 en dix minutes, puisqu'un groupe arrive 20 à 40 s après la destruction du précédent : il atteindrait la limite en 15 à 30 minutes et jouerait ensuite sans score. La valeur reste à 30 tant que l'humain ne la change pas ; la redélivrance d'une rencontre en cours (ADR 0005) ne compte pas dans la limite.
+
 ## Points de conception à juger sur appareil
 
-- Grille d'occupation : un mur vu sous une incidence de 65° à 75° n'est plein qu'à 40 % (les rayons qui vont plus loin sur le mur vident ses voxels). Limite de l'algorithme de l'annexe E, connue et testée.
+- Bruit de profondeur réel : avec un bruit d'un écart-type de 1 cm, la règle d'intégration retenue épaissit les murs d'un voxel et un couloir de 1,2 m n'a plus de point d'apparition (ADR 0004). C'est le risque principal du test de M2.
+- Comportement du suivi AR et de l'estimation de vitesse au-delà de 15 km/h.
 - Hypothèses des adaptateurs AR à confirmer : formats de profondeur et de confiance par plateforme, orientation en portrait, intrinsèques sur ARCore, horodatage des images de profondeur. Liste dans `client/README.md`.
 - Petits intérieurs peu peuplés : le salon de test (21,5 m²) ne reçoit que 2 robots sur un groupe prévu de 4 à 6, faute de points d'apparition valides (3 m du joueur, 0,5 m des obstacles, hors de vue ou à plus de 4 m).
 - Objets en extérieur : la spec les place à 15–50 m, la grille d'occupation couvre 15 m. À traiter par le lot #11.
@@ -89,6 +97,8 @@ Constaté le 2026-12-01 en session cloud : `https://dot.net/v1/dotnet-install.sh
 
 ## Décisions prises
 
+- ADR 0005, règlement des rencontres : vérité en SQL, effets dérivés rejouables, demande idempotente : `docs/adr/0005-reglement-des-rencontres-en-sql.md`.
+- ADR 0004, règle d'intégration de la profondeur, écart à l'annexe E (remplace les points 10 et 11 de l'ADR 0003) : `docs/adr/0004-regle-d-integration-de-la-profondeur.md`.
 - ADR 0003, interprétations retenues pour l'IA des robots (annexe B) et la grille d'occupation (annexe E) : `docs/adr/0003-ia-des-robots-et-grille.md`.
 - ADR 0002, valeurs absentes de la spec ajoutées à `balance/` (vie à la relève 50, nouvelle tentative de placement 1 s, portée de tir 200 m) et règles fixées pendant M1 : `docs/adr/0002-valeurs-absentes-de-la-spec.md`.
 - ADR 0001, contrats initiaux : `docs/adr/0001-contrats-initiaux.md`. Trois valeurs d'équilibrage que la spec ne chiffre pas y sont posées par défaut.

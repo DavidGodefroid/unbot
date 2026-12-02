@@ -266,6 +266,15 @@ rm "$F/client/Assets/Game/AR/Grid.cs"
 printf '// UNITY_EDITOR\nusing UnityEditor;\n' >"$F/client/Assets/Game/AR/Comment.cs"
 CASE="client UNITY_EDITOR en commentaire" expect ko 'AR/Comment.cs' client
 rm "$F/client/Assets/Game/AR/Comment.cs"
+# Satori (analyse) est embarqué par le paquet Nakama : aucun fichier du projet ne le cite,
+# même en commentaire ou dans une définition d'assembly.
+mkdir -p "$F/client/Assets/Game/Net"
+echo '// var client = new Satori.Client();' >"$F/client/Assets/Game/Net/Analytics.cs"
+CASE="client référence à Satori" expect ko 'Net/Analytics.cs' client
+rm "$F/client/Assets/Game/Net/Analytics.cs"
+echo '{ "references": [ "SatoriRuntime" ] }' >"$F/client/Assets/Game/Net/Game.Net.asmdef"
+CASE="client Satori dans un asmdef" expect ko 'Net/Game.Net.asmdef' client
+rm "$F/client/Assets/Game/Net/Game.Net.asmdef"
 
 # --- ar : cœur pur de Game.AR, testé hors Unity -------------------------------------------
 AR="$F/client/Assets/Game/AR"
@@ -319,11 +328,56 @@ mkdir -p "$AR/Tracking"
 printf 'namespace Game.AR.Tracking\n{\n    public static class Speed\n    {\n        public static int Zero() => 0;\n    }\n}\n' >"$AR/Tracking/Speed.cs"
 CASE="ar dossier pur sans test" expect 0 'NON TESTÉ : .*Tracking' ar
 
+# --- net : cœur pur de Game.Net, testé hors Unity -----------------------------------------
+NET="$F/client/Assets/Game/Net"
+CASE="net sans Core/" expect 66 'zone net absente' net
+mkdir -p "$NET/Core/Cells" "$NET/Tests/EditMode"
+net_source() {
+  printf 'namespace Game.Net\n{\n    public static class Codec\n    {\n        public static int Twice(int a) => Game.Core.Calc.Add(a, a);\n%s    }\n}\n' "$1" >"$NET/Core/Codec.cs"
+}
+net_test() {
+  printf 'using NUnit.Framework;\n\nnamespace Game.Net.Tests\n{\n    public class CodecTests\n    {\n        [Test]\n        public void Doubles() => Assert.AreEqual(%s, Codec.Twice(2));\n    }\n}\n' "$1" >"$NET/Tests/EditMode/Core/CodecTests.cs"
+}
+net_source ''
+CASE="net sans test" expect ko 'aucun fichier de test' net
+mkdir -p "$NET/Tests/EditMode/Core"
+net_test 4
+CASE="net valide" expect 0 '^OK : net' net
+net_test 5
+CASE="net test en échec" expect ko 'Failed Doubles|Failed!' net
+net_test 4
+net_source $'        public static int Zero()\n        {\n            int unused = 0;\n            return 0;\n        }\n'
+CASE="net avertissement" expect ko 'CS0219' net
+net_source ''
+# H3 : la bibliothèque n'existe que dans le projet de tests, qui définit UNBOT_H3 et compile
+# lui-même H3CellIndexer.cs. Le test croisé tourne donc, et un écart le fait échouer.
+h3_indexer() {
+  printf '#if UNBOT_H3\nnamespace Game.Net\n{\n    public static class H3CellIndexer\n    {\n        public static string Pole() => ((ulong)H3.H3Index.FromLatLng(new H3.Model.LatLng(%s, 0d), 9)).ToString("x");\n    }\n}\n#endif\n' "$1" >"$NET/Core/Cells/H3CellIndexer.cs"
+}
+mkdir -p "$NET/Tests/EditMode/Cells"
+printf '#if UNBOT_H3\nusing NUnit.Framework;\n\nnamespace Game.Net.Tests\n{\n    public class H3Tests\n    {\n        [Test]\n        public void NorthPole() => Assert.AreEqual("890326233abffff", H3CellIndexer.Pole());\n    }\n}\n#endif\n' >"$NET/Tests/EditMode/Cells/H3Tests.cs"
+h3_indexer 'System.Math.PI / 2d'
+CASE="net test croisé H3 lancé" expect 0 'Passed: +2, Skipped' net
+h3_indexer '-System.Math.PI / 2d'
+CASE="net écart H3" expect ko 'Failed NorthPole|Failed!' net
+h3_indexer 'System.Math.PI / 2d'
+# Le code qui dépend de Unity ou du SDK Nakama reste à la racine de Net/ : jamais lié.
+printf 'using UnityEngine;\n\npublic class Transport : MonoBehaviour\n{\n}\n' >"$NET/Transport.cs"
+cp "$NET/Transport.cs" "$NET/Tests/EditMode/TransportTests.cs"
+CASE="net fichiers Unity à la racine" expect 0 'Passed: +2, Skipped' net
+cp "$NET/Transport.cs" "$NET/Core/Transport.cs"
+CASE="net fichier Unity en dossier pur" expect ko 'Net/Core/Transport.cs' net
+rm "$NET/Core/Transport.cs"
+# Editor/ (scripts de build) n'est ni lié ni compté parmi les dossiers purs.
+mkdir -p "$NET/Editor"
+printf 'using UnityEditor;\n\npublic static class BuildCheck\n{\n}\n' >"$NET/Editor/BuildCheck.cs"
+CASE="net dossier Editor/ ignoré" expect 0 'dossiers purs \(Core\)' net
+
 # --- repo et all ------------------------------------------------------------------------
 printf 'bin/\nobj/\n.env\n' >"$F/.gitignore"
 commit tout
 CASE="repo valide, sans asset" expect 0 '0 asset' repo
-CASE="all valide" expect 0 'réussies : core server proto balance client ar repo' all
+CASE="all valide" expect 0 'réussies : core server proto balance client ar net repo' all
 # Faux jeton assemblé à l'exécution pour ne pas déclencher gitleaks sur ce fichier.
 echo "token = \"ghp_$(printf '%s' aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jL5)\"" >"$F/.env"
 CASE="repo secret, fichier ignoré" expect 0 '^OK : repo' repo

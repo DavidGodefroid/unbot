@@ -1,0 +1,36 @@
+<Project>
+  <!-- Tests hors Unity du cœur pur de Game.Net (codec et client des RPC, file des résumés,
+       session, cellule). Lancés par « tools/check.sh net », sur le modèle de
+       tools/ar-pure-tests/. Les sources restent dans client/ : ces projets ne font que les
+       lier, pour les compiler et les tester sans éditeur ni licence Unity.
+
+       Convention, par dossier et non par fichier :
+       - tout sous-dossier de client/Assets/Game/Net/ est du C# pur (ni UnityEngine ni SDK
+         Nakama) et il est lié en entier par Lib/, sauf Tests/ et Editor/ ;
+       - tout sous-dossier de Tests/EditMode/ ne contient que des tests purs (NUnit,
+         Game.Core) et il est lié en entier par Tests/ ;
+       - le code qui dépend de Unity ou du SDK Nakama reste à la racine de Net/, ses tests à
+         la racine de Tests/EditMode/ ou dans Tests/PlayMode/ : ces fichiers ne sont jamais liés.
+       « tools/check.sh net » refuse un fichier Unity rangé dans un dossier pur.
+
+       H3 : Lib/ est compilé SANS le symbole UNBOT_H3 et sans la bibliothèque, comme un projet
+       Unity où les DLL ne sont pas déposées. Seul Tests/ définit UNBOT_H3 et référence
+       pocketken.H3 ; il compile lui-même Core/Cells/H3CellIndexer.cs (vide dans Lib/), pour
+       que le test croisé contre les vecteurs de h3-go tourne.
+
+       UnbotRoot   : racine du dépôt (défaut : deux dossiers au-dessus).
+       UnbotNetOut : dossier des sorties de build (défaut : .build/ ici, ignoré par Git). -->
+  <PropertyGroup>
+    <UnbotRoot Condition="'$(UnbotRoot)' == ''">$(MSBuildThisFileDirectory)../..</UnbotRoot>
+    <UnbotNetOut Condition="'$(UnbotNetOut)' == ''">$(MSBuildThisFileDirectory).build/</UnbotNetOut>
+    <UnbotNet>$(UnbotRoot)/client/Assets/Game/Net</UnbotNet>
+    <BaseOutputPath>$(UnbotNetOut)bin/$(MSBuildProjectName)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(UnbotNetOut)obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <!-- Comme Unity 6.3 : C# 9. Nullable désactivé, comme dans l'assembly Game.Net. -->
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>
