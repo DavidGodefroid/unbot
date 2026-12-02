@@ -20,6 +20,7 @@ namespace Game.Presentation
         private VisualElement _root, _combat, _reticle, _healthFill, _cover, _warning, _permission, _denied, _scan, _pause, _recovery;
         private Label _ammo, _score, _unrecorded, _reloading, _message, _scanText, _pauseText, _recoveryText;
         private Button _resume;
+        private bool _waitingShown;
 
         public event Action AcceptWarning;
         public event Action ContinueCamera;
@@ -53,8 +54,24 @@ namespace Game.Presentation
             Show(_combat, !warning && !permission && !denied);
         }
 
+        /// <summary>Consentement donné, monde AR pas encore prêt : l'écran de scan et sa consigne
+        /// (pas de pourcentage : aucun sol n'est encore mesuré). Sans allocation après le premier appel.</summary>
+        public void ShowWaitingForWorld()
+        {
+            Show(_combat, true);
+            Show(_scan, true);
+            Show(_pause, false);
+            Show(_recovery, false);
+            if (!_waitingShown)
+            {
+                _scanText.text = _texts.Get(TextKey.ScanTitle);
+                _waitingShown = true;
+            }
+        }
+
         public void Apply(HudModel hud, ThreatIndicators threats)
         {
+            _waitingShown = false;
             Show(_scan, hud.Screen == HudScreen.Scan);
             Show(_pause, hud.Screen == HudScreen.Pause);
             Show(_recovery, hud.Screen == HudScreen.Recovery);

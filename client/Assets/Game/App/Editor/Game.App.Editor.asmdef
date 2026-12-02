@@ -2,6 +2,7 @@
     "name": "Game.App.Editor",
     "rootNamespace": "Game.App.Editor",
     "references": [
+        "Game.Core",
         "Unity.XR.Management",
         "Unity.XR.Management.Editor",
         "Unity.XR.ARFoundation",

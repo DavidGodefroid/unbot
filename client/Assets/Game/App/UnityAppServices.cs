@@ -24,12 +24,28 @@ namespace Game.App
         }
     }
 
+    /// <summary>Réponse à la demande système de la caméra.</summary>
+    public enum CameraAnswer
+    {
+        None = 0,
+        Granted = 1,
+        Denied = 2,
+
+        /// <summary>Fenêtre fermée sans réponse (Android) : la demande peut être refaite.</summary>
+        Dismissed = 3,
+    }
+
     /// <summary>
-    /// Permission caméra. Android : <c>UnityEngine.Android.Permission</c> (Camera,
-    /// HasUserAuthorizedPermission, RequestUserPermission avec PermissionCallbacks) ; iOS et éditeur :
+    /// Permission caméra. Android : <c>UnityEngine.Android.Permission</c> (<c>Camera</c>,
+    /// <c>HasUserAuthorizedPermission</c>, <c>RequestUserPermission</c> avec
+    /// <c>PermissionCallbacks</c>). <c>PermissionDeniedAndDontAskAgain</c> est obsolète en 6000.3
+    /// (« Unreliable… use PermissionDenied event ») : sans abonné, Unity renvoie ce cas vers
+    /// <c>PermissionDenied</c>. <c>PermissionRequestDismissed</c> est géré. iOS et éditeur :
     /// <c>Application.HasUserAuthorization</c> / <c>RequestUserAuthorization(UserAuthorization.WebCam)</c>.
-    /// Signatures lues dans UnityCsReference 6000.3.29f1 (Modules/AndroidJNI/AndroidPermissions.cs,
-    /// Runtime/Export/Application/Application.bindings.cs). ÉCRIT SANS ÉDITEUR, NON COMPILÉ.
+    /// Lu dans UnityCsReference 6000.3.29f1 (<c>Modules/AndroidJNI/AndroidPermissions.cs</c>,
+    /// <c>Runtime/Export/Application/Application.bindings.cs</c>). Le fil d'exécution des rappels
+    /// Android n'y est pas lisible : la réponse est seulement déposée, et lue dans <c>Update</c>.
+    /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ.
     /// </summary>
     public static class CameraPermission
     {
@@ -42,33 +58,57 @@ namespace Game.App
 #endif
         }
 
-        /// <summary>Demande système ; <paramref name="done"/> reçoit la réponse sur le thread principal.</summary>
-        public static void Request(MonoBehaviour host, Action<bool> done)
+        /// <summary>Demande système ; <paramref name="done"/> reçoit la réponse, sur un fil quelconque.</summary>
+        public static void Request(Action<CameraAnswer> done)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             var callbacks = new PermissionCallbacks();
-            callbacks.PermissionGranted += _ => done(true);
-            callbacks.PermissionDenied += _ => done(false);
-            callbacks.PermissionDeniedAndDontAskAgain += _ => done(false);
+            callbacks.PermissionGranted += _ => done(CameraAnswer.Granted);
+            callbacks.PermissionDenied += _ => done(CameraAnswer.Denied);
+            callbacks.PermissionRequestDismissed += _ => done(CameraAnswer.Dismissed);
             Permission.RequestUserPermission(Permission.Camera, callbacks);
 #else
             AsyncOperation request = Application.RequestUserAuthorization(UserAuthorization.WebCam);
-            request.completed += _ => done(IsGranted());
+            request.completed += _ => done(IsGranted() ? CameraAnswer.Granted : CameraAnswer.Denied);
 #endif
         }
 
-        /// <summary>Réglages de l'application. iOS : schéma <c>app-settings:</c> ; Android : pas d'API
-        /// Unity directe (intent à écrire), le texte de l'écran guide le joueur. Non confirmé.</summary>
+        /// <summary>
+        /// Réglages de l'application. Android : intent <c>android.settings.APPLICATION_DETAILS_SETTINGS</c>
+        /// sur <c>package:&lt;nom du paquet&gt;</c>, lancé par l'activité courante
+        /// (<c>AndroidApplication.currentActivity</c>, objet possédé par Unity, jamais libéré ici ;
+        /// <c>AndroidJavaObject</c>, <c>AndroidJavaClass</c>, <c>Call</c>, <c>CallStatic</c> lus dans
+        /// <c>Modules/AndroidJNI/AndroidApplication.bindings.cs</c> et <c>AndroidJava.cs</c>). Non
+        /// confirmé : le constructeur <c>Intent(String, Uri)</c> est cherché par la réflexion Java de
+        /// Unity avec le type concret de l'<c>Uri</c> ; en cas d'échec, l'erreur est journalisée et
+        /// le texte de l'écran guide le joueur. iOS : schéma <c>app-settings:</c>.
+        /// </summary>
         public static void OpenSettings()
         {
-#if UNITY_IOS && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                AndroidJavaObject activity = AndroidApplication.currentActivity;
+                string package = activity.Call<string>("getPackageName");
+                using (var uriClass = new AndroidJavaClass("android.net.Uri"))
+                using (AndroidJavaObject uri = uriClass.CallStatic<AndroidJavaObject>("parse", "package:" + package))
+                using (var intent = new AndroidJavaObject("android.content.Intent", "android.settings.APPLICATION_DETAILS_SETTINGS", uri))
+                {
+                    activity.Call("startActivity", intent);
+                }
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning("Réglages de l'application non ouverts : " + exception.Message);
+            }
+#elif UNITY_IOS && !UNITY_EDITOR
             Application.OpenURL("app-settings:");
 #endif
         }
     }
 
     /// <summary>
-    /// <c>balance/*.json</c> embarqués : copiés dans <c>Resources/Balance/</c> par
+    /// <c>balance/*.json</c> embarqués : copiés dans <c>Generated/Resources/Balance/</c> par
     /// <c>Editor/BalanceSync</c> (fichiers ignorés par Git), lus ici. ÉCRIT SANS ÉDITEUR, NON COMPILÉ.
     /// </summary>
     public static class BalanceResources
@@ -89,25 +129,4 @@ namespace Game.App
             });
         }
     }
-
-#if UNBOT_AR_WORLD
-    /// <summary>Adaptateur de <c>Game.AR.ArWorld</c> (pile #11). Compilé seulement avec le symbole
-    /// <c>UNBOT_AR_WORLD</c>, à définir une fois <c>ArWorld</c> fusionné. NON COMPILÉ.</summary>
-    public sealed class ArWorldSource : IArWorldSource
-    {
-        private readonly Game.AR.ArWorld _world;
-
-        public ArWorldSource(Game.AR.ArWorld world) => _world = world;
-
-        public bool IsReady => _world.Geometry != null && _world.PlayerPose != null && _world.Frame.HasFloor;
-
-        public IWorldGeometry Geometry => _world.Geometry;
-
-        public IPlayerPose Pose => _world.PlayerPose;
-
-        public DeviceTier Tier => _world.TryGetDeviceTier(out DeviceTier tier) ? tier : DeviceTier.C;
-
-        public System.Numerics.Vector3 ToScene(System.Numerics.Vector3 game) => _world.Frame.ToSession(game);
-    }
-#endif
 }

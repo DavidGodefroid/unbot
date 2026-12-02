@@ -55,6 +55,27 @@ namespace Game.App.Tests
         }
 
         [Test]
+        public void A_dismissed_camera_request_returns_to_the_explanation_without_consent()
+        {
+            var flow = new AppFlow(new MemoryStore(), "1");
+            var stages = new List<AppStage>();
+            flow.Start(false);
+            flow.AcceptWarning(false);
+            flow.StageChanged += stages.Add;
+            flow.ConfirmCameraExplanation();
+            flow.OnCameraRequestDismissed();
+            Assert.AreEqual(AppStage.Permissions, flow.Stage);
+            Assert.IsFalse(flow.ShouldRequestCamera);
+            Assert.IsNull(flow.Consent);
+            CollectionAssert.AreEqual(new[] { AppStage.Permissions }, stages, "l'écran d'explication est remontré");
+
+            flow.ConfirmCameraExplanation();
+            flow.OnCameraPermission(true);
+            Assert.AreEqual(AppStage.Playing, flow.Stage);
+            Assert.Throws<InvalidOperationException>(() => flow.OnCameraRequestDismissed());
+        }
+
+        [Test]
         public void The_warning_is_skipped_for_the_accepted_version_and_shown_again_after_an_update()
         {
             var store = new MemoryStore();

@@ -46,9 +46,12 @@ namespace Game.App
     }
 
     /// <summary>
-    /// Machine d'états pure : Démarrage → Avertissement → Permissions → Jeu. Rien ne démarre avant
-    /// l'avertissement accepté et la caméra accordée. La version d'avertissement acceptée est
-    /// mémorisée : l'écran revient quand la version de l'application change.
+    /// Machine d'états pure : Démarrage → Avertissement → Permissions → Jeu. La version
+    /// d'avertissement acceptée est mémorisée : l'écran revient quand la version de l'application
+    /// change. Le <see cref="Consent"/> n'existe qu'à l'étape <see cref="AppStage.Playing"/> ; c'est
+    /// <see cref="AppRuntime"/> qui, à cette étape seulement, crée le rig AR (dont la session
+    /// demanderait sinon la caméra elle-même, par-dessus l'avertissement) et le backend (aucune
+    /// authentification ni aucun appel réseau avant). Ce flux ne démarre rien lui-même.
     /// </summary>
     public sealed class AppFlow
     {
@@ -124,6 +127,15 @@ namespace Game.App
             {
                 MoveTo(AppStage.CameraDenied);
             }
+        }
+
+        /// <summary>Demande système fermée sans réponse (Android : <c>PermissionRequestDismissed</c>) :
+        /// retour à l'écran d'explication, d'où le joueur peut relancer la demande.</summary>
+        public void OnCameraRequestDismissed()
+        {
+            Require(AppStage.Permissions);
+            ShouldRequestCamera = false;
+            StageChanged?.Invoke(Stage);
         }
 
         /// <summary>Retour de l'application au premier plan depuis les réglages.</summary>
