@@ -19,8 +19,8 @@ func TestLoadRepoFiles(t *testing.T) {
 	if got := cfg.Progression; got.XPPerLevelFactor != 300 || got.MaxLevel != 30 || got.XPPerPoint != 1 {
 		t.Errorf("progression = %+v, attendu facteur 300, niveau maximal 30, 1 XP par point", got)
 	}
-	if got := cfg.Progression.Plausibility; got.CellStateRetentionDays != 7 || got.MaxRequestsPerHour != 30 {
-		t.Errorf("plausibility = %+v, attendu rétention 7 jours et 30 demandes par heure", got)
+	if got := cfg.Progression.Plausibility; got.CellStateRetentionMinutes != 60 || got.MaxRequestsPerHour != 30 {
+		t.Errorf("plausibility = %+v, attendu rétention de cell_state de 60 minutes (ADR 0013) et 30 demandes par heure", got)
 	}
 	want := Threat{Min: 1, Max: 5, PeriodMinutes: 30, KillsBonusThreshold: 50, DefaultWithoutLocation: 2}
 	if cfg.Spawn.Threat != want {
@@ -111,7 +111,8 @@ func TestLoadErrors(t *testing.T) {
 		{"mauvais type", "progression.json", replace(`"max_level": 30`, `"max_level": "30"`), "progression.json"},
 		{"clé absente", "progression.json", replace(`"max_level"`, `"max_levels"`), "max_level doit être >= 1"},
 		{"facteur nul", "progression.json", replace(`"xp_per_level_factor": 300`, `"xp_per_level_factor": 0`), "xp_per_level_factor"},
-		{"rétention absente", "progression.json", replace(`"cell_state_retention_days": 7`, `"x": 7`), "cell_state_retention_days"},
+		{"rétention absente", "progression.json", replace(`"cell_state_retention_minutes": 60`, `"x": 60`), "cell_state_retention_minutes"},
+		{"rétention plus courte que deux périodes", "progression.json", replace(`"cell_state_retention_minutes": 60`, `"cell_state_retention_minutes": 59`), "deux périodes"},
 		{"menace inversée", "spawn.json", replace(`"max": 5`, `"max": 0`), "1 <= min <= max"},
 		{"menace au-delà de la contrainte SQL", "spawn.json", replace(`"max": 5`, `"max": 6`), "contrainte CHECK de cell_state.threat_level"},
 		{"menace minimale nulle", "spawn.json", replace(`"min": 1`, `"min": 0`), "1 <= min <= max <= 5"},
