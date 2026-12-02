@@ -18,9 +18,12 @@ namespace Game.Net.Match
     /// <item><see cref="TryDecode"/> ne lève jamais. Il rejette un code d'opération inconnu, une
     /// entrée tronquée, un UTF-8 invalide et un réel non fini (NaN, infini). Comme en Go : un
     /// champ inconnu est ignoré (groupes compris), un numéro de champ au-delà de 2^29 − 1 est une
-    /// erreur, et une valeur d'énumération hors contrat est gardée brute (un ajout futur ne fait
-    /// pas rejeter tout le message ; <see cref="Enum.IsDefined(Type, object)"/> la repère).</item>
+    /// erreur, un sous-message répété est fusionné avec le précédent, et une valeur d'énumération
+    /// hors contrat est gardée brute (un ajout futur ne fait pas rejeter tout le message ;
+    /// <see cref="Enum.IsDefined(Type, object)"/> la repère).</item>
     /// <item>Une rotation absente ou nulle est lue comme l'identité (Go rendrait (0, 0, 0, 0)).</item>
+    /// <item>Codes 2 et 14 : lus en <see cref="SeatedRobotSnapshot"/> et <see cref="SeatedHostMigration"/>,
+    /// qui gardent <c>target_seat</c> ; les types de Game.Core s'encodent aussi.</item>
     /// </list>
     /// </summary>
     public static partial class MatchCodec
@@ -57,6 +60,9 @@ namespace Game.Net.Match
 
                     break;
                 case RobotSnapshotMessage m:
+                    WriteSnapshot(w, new SeatedRobotSnapshot { Snapshot = m });
+                    break;
+                case SeatedRobotSnapshot m:
                     WriteSnapshot(w, m);
                     break;
                 case RobotFireIntentMessage m:
@@ -154,6 +160,14 @@ namespace Game.Net.Match
                     w.String(1, m.NewHostUserId);
                     if (m.LastSnapshot != null)
                     {
+                        w.Message(2, new SeatedRobotSnapshot { Snapshot = m.LastSnapshot }, WriteSnapshot);
+                    }
+
+                    break;
+                case SeatedHostMigration m:
+                    w.String(1, m.NewHostUserId);
+                    if (m.LastSnapshot != null)
+                    {
                         w.Message(2, m.LastSnapshot, WriteSnapshot);
                     }
 
@@ -237,19 +251,21 @@ namespace Game.Net.Match
             w.UInt(4, (ulong)p.Weapon);
         }
 
-        private static void WriteSnapshot(ProtoWriter w, RobotSnapshotMessage m)
+        private static void WriteSnapshot(ProtoWriter w, SeatedRobotSnapshot m)
         {
-            w.UInt(1, m.Tick);
-            foreach (RobotPoseData robot in m.Robots)
+            RobotSnapshotMessage snapshot = m.Snapshot ?? new RobotSnapshotMessage();
+            w.UInt(1, snapshot.Tick);
+            for (int i = 0; i < snapshot.Robots.Count; i++)
             {
-                w.Message(2, robot, (rw, r) =>
+                w.Message(2, (Pose: snapshot.Robots[i], Seat: m.TargetSeatAt(i)), (rw, r) =>
                 {
-                    rw.UInt(1, r.RobotId);
-                    rw.Message(2, r.Position, WriteVec3);
-                    rw.Float(3, r.Yaw);
-                    rw.UInt(4, (ulong)r.State);
-                    rw.String(5, r.TargetUserId);
-                    rw.Float(6, r.AimProgress);
+                    rw.UInt(1, r.Pose.RobotId);
+                    rw.Message(2, r.Pose.Position, WriteVec3);
+                    rw.Float(3, r.Pose.Yaw);
+                    rw.UInt(4, (ulong)r.Pose.State);
+                    rw.String(5, r.Pose.TargetUserId);
+                    rw.Float(6, r.Pose.AimProgress);
+                    rw.UInt(7, r.Seat);
                 });
             }
         }

@@ -31,6 +31,7 @@ namespace Game.Net.Match
                     }
 
                     break;
+                case SeatedHostMigration _:
                 case HostMigrationMessage _:
                     Robots.HostChanged(localSeconds);
                     break;

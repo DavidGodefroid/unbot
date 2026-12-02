@@ -177,7 +177,7 @@ namespace Game.Net.Tests.Match
             CollectionAssert.AreEqual(new[] { ("moi", true), ("autre", false) }, changes);
             Assert.AreEqual("autre", _transport.HostUserId);
             Assert.IsTrue(_transport.TryReceive(out ReceivedMatchMessage m));
-            Assert.IsInstanceOf<HostMigrationMessage>(m.Message);
+            Assert.IsInstanceOf<SeatedHostMigration>(m.Message, "lu avec les sièges visés de last_snapshot");
         }
 
         [Test]

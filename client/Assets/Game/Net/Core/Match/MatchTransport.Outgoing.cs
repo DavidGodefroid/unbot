@@ -55,17 +55,9 @@ namespace Game.Net.Match
                 case SeatedPlayerState seated:
                     return new SeatedPlayerState { State = seated.State, InCover = seated.InCover }; // le siège est rempli par le serveur
                 case RobotSnapshotMessage snapshot:
-                    var robots = new List<CompactRobotPose>(snapshot.Robots.Count);
-                    foreach (RobotPoseData r in snapshot.Robots)
-                    {
-                        robots.Add(new CompactRobotPose
-                        {
-                            RobotId = r.RobotId, Position = r.Position, Yaw = r.Yaw, State = r.State, AimProgress = r.AimProgress,
-                            TargetSeat = string.IsNullOrEmpty(r.TargetUserId) ? 0 : SeatOfUser?.Invoke(r.TargetUserId) ?? 0,
-                        });
-                    }
-
-                    return Delta(snapshot.Tick, robots);
+                    return Compacted(new SeatedRobotSnapshot { Snapshot = snapshot });
+                case SeatedRobotSnapshot seated:
+                    return Compacted(seated);
                 case CompactRobotSnapshotMessage compact:
                     return Delta(compact.Tick, compact.Robots);
                 case ShotClaimMessage shot:
@@ -77,6 +69,25 @@ namespace Game.Net.Match
                 default:
                     return message;
             }
+        }
+
+        /// <summary>Forme compacte : le siège visé donné, sinon celui de <see cref="SeatOfUser"/>.</summary>
+        private CompactRobotSnapshotMessage Compacted(SeatedRobotSnapshot seated)
+        {
+            RobotSnapshotMessage snapshot = seated.Snapshot ?? new RobotSnapshotMessage();
+            var robots = new List<CompactRobotPose>(snapshot.Robots.Count);
+            for (int i = 0; i < snapshot.Robots.Count; i++)
+            {
+                RobotPoseData r = snapshot.Robots[i];
+                uint seat = seated.TargetSeatAt(i);
+                robots.Add(new CompactRobotPose
+                {
+                    RobotId = r.RobotId, Position = r.Position, Yaw = r.Yaw, State = r.State, AimProgress = r.AimProgress,
+                    TargetSeat = seat != 0 || string.IsNullOrEmpty(r.TargetUserId) ? seat : SeatOfUser?.Invoke(r.TargetUserId) ?? 0,
+                });
+            }
+
+            return Delta(snapshot.Tick, robots);
         }
 
         private CompactRobotSnapshotMessage Delta(uint tick, IReadOnlyList<CompactRobotPose> robots)

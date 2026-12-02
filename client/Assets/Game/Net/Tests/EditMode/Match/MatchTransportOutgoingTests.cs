@@ -106,6 +106,20 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
+        public void SeatGivenWithTheSnapshotWinsOverTheLookup()
+        {
+            _transport.SeatOfUser = id => 4u;
+            _transport.Send(new SeatedRobotSnapshot
+            {
+                Snapshot = new RobotSnapshotMessage { Robots = new[] { new RobotPoseData { RobotId = 1, TargetUserId = "autre" }, new RobotPoseData { RobotId = 2, TargetUserId = "autre" } } },
+                TargetSeats = new uint[] { 3 },
+            });
+
+            var frame = (CompactRobotSnapshotMessage)_socket.SentMessages()[0];
+            CollectionAssert.AreEqual(new uint[] { 3, 4 }, frame.Robots.Select(r => r.TargetSeat));
+        }
+
+        [Test]
         public void CompactSnapshotFromTheSimulationFollowsTheSameRule()
         {
             var robots = new[] { new CompactRobotPose { RobotId = 4 } };

@@ -14,6 +14,9 @@ namespace Game.Net.Tests.Match
         /// <summary>{"tick":300,"robots":[{"robotId":1,"position":{"x":2,"z":-3},"yaw":-3.1415927,"state":"AIMING","targetUserId":"u-1","aimProgress":0.5},{"robotId":2,"position":{}}]}</summary>
         public const string RobotSnapshot = "08ac02121f0801120a0d000000401d000040c01ddb0f49c020032a03752d31350000003f120408021200";
 
+        /// <summary>{"tick":7,"robots":[{"robotId":1,"position":{},"targetSeat":2},{"robotId":2,"position":{}}]}</summary>
+        public const string RobotSnapshotSeats = "08071206080112003802120408021200";
+
         /// <summary>{"robotId":7,"targetUserId":"joueur-é","muzzle":{"x":0.125,"y":1.25,"z":3.5},"shotSeq":4294967295}</summary>
         public const string RobotFireIntent = "080712096a6f756575722dc3a91a0f0d0000003e150000a03f1d0000604020ffffffff0f";
 
@@ -52,6 +55,9 @@ namespace Game.Net.Tests.Match
 
         /// <summary>{"newHostUserId":"u-3"}</summary>
         public const string HostMigrationEmpty = "0a03752d33";
+
+        /// <summary>{"newHostUserId":"u-3","lastSnapshot":{"tick":42,"robots":[{"robotId":1,"position":{},"targetSeat":3},{"robotId":2,"position":{}}]}}</summary>
+        public const string HostMigrationSeats = "0a03752d331210082a1206080112003803120408021200";
 
         /// <summary>{"fromUserId":"u-1","serverTimeMs":"1764590400123","qrPosition":{"x":0.5,"y":1.25,"z":-2},"qrRotation":{"w":1},"still":true}</summary>
         public const string ColocSample = "0a03752d3110fbe4a2cead331a0f0d0000003f150000a03f1d000000c02205250000803f2801";

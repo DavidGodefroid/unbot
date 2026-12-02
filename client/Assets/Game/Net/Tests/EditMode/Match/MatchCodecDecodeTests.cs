@@ -49,12 +49,19 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(WeaponId.SniperRifle, wave.Pickups[0].Weapon);
 
             MatchCodec.TryDecode(14, Bytes(nameof(MatchVectors.HostMigration)), out m);
-            var migration = (HostMigrationMessage)m;
-            Assert.AreEqual(42u, migration.LastSnapshot.Tick);
-            Assert.AreEqual(RobotState.Firing, migration.LastSnapshot.Robots[0].State);
+            var migration = (SeatedHostMigration)m;
+            Assert.AreEqual(42u, migration.LastSnapshot.Snapshot.Tick);
+            Assert.AreEqual(RobotState.Firing, migration.LastSnapshot.Snapshot.Robots[0].State);
+            Assert.AreEqual("u-3", migration.ToCore().NewHostUserId);
 
             MatchCodec.TryDecode(14, Bytes(nameof(MatchVectors.HostMigrationEmpty)), out m);
-            Assert.IsNull(((HostMigrationMessage)m).LastSnapshot);
+            Assert.IsNull(((SeatedHostMigration)m).LastSnapshot);
+            Assert.IsNull(((SeatedHostMigration)m).ToCore().LastSnapshot);
+
+            MatchCodec.TryDecode(14, Bytes(nameof(MatchVectors.HostMigrationSeats)), out m);
+            CollectionAssert.AreEqual(new uint[] { 3, 0 }, ((SeatedHostMigration)m).LastSnapshot.TargetSeats, "target_seat de last_snapshot");
+            MatchCodec.TryDecode(2, Bytes(nameof(MatchVectors.RobotSnapshotSeats)), out m);
+            CollectionAssert.AreEqual(new uint[] { 2, 0 }, ((SeatedRobotSnapshot)m).TargetSeats);
 
             MatchCodec.TryDecode(6, Bytes(nameof(MatchVectors.RobotDamaged)), out m);
             Assert.AreEqual(-20, ((RobotDamagedMessage)m).Health);

@@ -224,7 +224,7 @@ namespace Game.Net.Match
                 return;
             }
 
-            if (message is HostMigrationMessage migration)
+            if (message is SeatedHostMigration migration)
             {
                 SetHost(migration.NewHostUserId);
             }

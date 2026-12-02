@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
 using Game.Core.Contracts;
 using Game.Net.Match;
 using NUnit.Framework;
@@ -99,6 +101,44 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(7u, ((PlayerStateMessage)m).Tick);
             Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.PlayerState, HexBytes.FromHex("808080801000" + "0807"), out _), "2^29 : hors format");
         }
+
+        [Test]
+        public void RepeatedSubMessagesAreMergedLikeGo()
+        {
+            // Deux messages concaténés se lisent comme leur fusion (google.golang.org/protobuf, vérifié avec buf convert).
+            byte[] state = Concat(
+                MatchCodec.Encode(new PlayerStateMessage { Position = new Vector3(1, 0, 0), Rotation = new Quaternion(0, 0.6f, 0, 0) }),
+                MatchCodec.Encode(new PlayerStateMessage { Position = new Vector3(0, 2, 0), Rotation = new Quaternion(0, 0, 0, 0.8f), Tick = 4 }));
+            Assert.IsTrue(MatchCodec.TryDecode(1, state, out IMatchMessage m));
+            Assert.AreEqual(new Vector3(1, 2, 0), ((PlayerStateMessage)m).Position);
+            Assert.AreEqual(new Quaternion(0, 0.6f, 0, 0.8f), ((PlayerStateMessage)m).Rotation);
+
+            CompactRobotPose Robot(uint id) => new CompactRobotPose { RobotId = id };
+            byte[] frame = Concat(
+                MatchCodec.Encode(new ServerFrameMessage { Robots = new CompactRobotSnapshotMessage { Tick = 3, Robots = new[] { Robot(1) } } }),
+                MatchCodec.Encode(new ServerFrameMessage { Robots = new CompactRobotSnapshotMessage { Robots = new[] { Robot(2) }, Full = true } }));
+            Assert.IsTrue(MatchCodec.TryDecode(17, frame, out m));
+            CompactRobotSnapshotMessage robots = ((ServerFrameMessage)m).Robots;
+            Assert.AreEqual(3u, robots.Tick);
+            Assert.IsTrue(robots.Full);
+            CollectionAssert.AreEqual(new uint[] { 1, 2 }, robots.Robots.Select(r => r.RobotId));
+
+            SeatedRobotSnapshot Last(uint id, uint seat) => new SeatedRobotSnapshot
+            {
+                Snapshot = new RobotSnapshotMessage { Tick = id, Robots = new[] { new RobotPoseData { RobotId = id } } }, TargetSeats = new[] { seat },
+            };
+            byte[] migration = Concat(
+                MatchCodec.Encode(new SeatedHostMigration { NewHostUserId = "a", LastSnapshot = Last(1, 2) }),
+                MatchCodec.Encode(new SeatedHostMigration { LastSnapshot = Last(5, 0) }));
+            Assert.IsTrue(MatchCodec.TryDecode(14, migration, out m));
+            var merged = (SeatedHostMigration)m;
+            Assert.AreEqual("a", merged.NewHostUserId);
+            Assert.AreEqual(5u, merged.LastSnapshot.Snapshot.Tick);
+            CollectionAssert.AreEqual(new uint[] { 1, 5 }, merged.LastSnapshot.Snapshot.Robots.Select(r => r.RobotId));
+            CollectionAssert.AreEqual(new uint[] { 2, 0 }, merged.LastSnapshot.TargetSeats);
+        }
+
+        private static byte[] Concat(byte[] a, byte[] b) => a.Concat(b).ToArray();
 
         [Test]
         public void InfiniteFloatsAreRejected()
