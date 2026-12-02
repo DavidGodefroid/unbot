@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using Game.Core.Contracts;
 using Game.Net.Match;
@@ -22,12 +23,9 @@ namespace Game.Net.Tests.Match
 
             Assert.IsTrue(MatchCodec.TryDecode((long)expected.OpCode, Bytes(name), out IMatchMessage decoded));
 
-            // Le codage est injectif : mêmes octets, mêmes valeurs. Exceptions voulues : la
-            // rotation nulle devient l'identité (MissingOrZeroRotationReadsAsIdentity) ; un
-            // PlayerState seul (code 1) se lit en PlayerStateMessage de Game.Core, qui n'a pas
-            // encore in_cover ni seat (ils ne sont lus que dans ServerFrame).
-            IMatchMessage read = name == nameof(MatchVectors.PlayerStateDefaults) ? new PlayerStateMessage()
-                : expected is SeatedPlayerState seated ? seated.State : expected;
+            // Le codage est injectif : mêmes octets, mêmes valeurs. Exception voulue : la
+            // rotation nulle devient l'identité (MissingOrZeroRotationReadsAsIdentity).
+            IMatchMessage read = name == nameof(MatchVectors.PlayerStateDefaults) ? new PlayerStateMessage() : expected;
             Assert.AreEqual(read.GetType(), decoded.GetType());
             Assert.AreEqual(Hex(MatchCodec.Encode(read)), Hex(MatchCodec.Encode(decoded)));
         }
@@ -49,19 +47,22 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(WeaponId.SniperRifle, wave.Pickups[0].Weapon);
 
             MatchCodec.TryDecode(14, Bytes(nameof(MatchVectors.HostMigration)), out m);
-            var migration = (SeatedHostMigration)m;
-            Assert.AreEqual(42u, migration.LastSnapshot.Snapshot.Tick);
-            Assert.AreEqual(RobotState.Firing, migration.LastSnapshot.Snapshot.Robots[0].State);
-            Assert.AreEqual("u-3", migration.ToCore().NewHostUserId);
+            var migration = (HostMigrationMessage)m;
+            Assert.AreEqual(42u, migration.LastSnapshot.Tick);
+            Assert.AreEqual(RobotState.Firing, migration.LastSnapshot.Robots[0].State);
+            Assert.AreEqual("u-3", migration.NewHostUserId);
 
             MatchCodec.TryDecode(14, Bytes(nameof(MatchVectors.HostMigrationEmpty)), out m);
-            Assert.IsNull(((SeatedHostMigration)m).LastSnapshot);
-            Assert.IsNull(((SeatedHostMigration)m).ToCore().LastSnapshot);
+            Assert.IsNull(((HostMigrationMessage)m).LastSnapshot);
 
             MatchCodec.TryDecode(14, Bytes(nameof(MatchVectors.HostMigrationSeats)), out m);
-            CollectionAssert.AreEqual(new uint[] { 3, 0 }, ((SeatedHostMigration)m).LastSnapshot.TargetSeats, "target_seat de last_snapshot");
+            CollectionAssert.AreEqual(new uint[] { 3, 0 }, ((HostMigrationMessage)m).LastSnapshot.Robots.Select(r => r.TargetSeat), "target_seat de last_snapshot");
             MatchCodec.TryDecode(2, Bytes(nameof(MatchVectors.RobotSnapshotSeats)), out m);
-            CollectionAssert.AreEqual(new uint[] { 2, 0 }, ((SeatedRobotSnapshot)m).TargetSeats);
+            CollectionAssert.AreEqual(new uint[] { 2, 0 }, ((RobotSnapshotMessage)m).Robots.Select(r => r.TargetSeat));
+
+            MatchCodec.TryDecode(1, Bytes(nameof(MatchVectors.SeatedPlayerState)), out m);
+            Assert.IsTrue(((PlayerStateMessage)m).InCover, "in_cover lu aussi dans un PlayerState seul");
+            Assert.AreEqual(3u, ((PlayerStateMessage)m).Seat);
 
             MatchCodec.TryDecode(6, Bytes(nameof(MatchVectors.RobotDamaged)), out m);
             Assert.AreEqual(-20, ((RobotDamagedMessage)m).Health);

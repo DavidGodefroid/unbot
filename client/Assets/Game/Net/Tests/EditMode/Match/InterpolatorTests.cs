@@ -32,7 +32,7 @@ namespace Game.Net.Tests.Match
             {
                 double sent = tick / 30.0;
                 bool full = tick % 30 == 0;
-                var robots = new List<CompactRobotPose> { Pose(1, (float)sent) };
+                var robots = new List<CompactRobotPoseData> { Pose(1, (float)sent) };
                 if (full)
                 {
                     robots.Add(Pose(2, 5));
@@ -182,10 +182,10 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(Math.Sin(yaw), forward.X, 1e-5, "avant du robot : (sin lacet, 0, cos lacet)");
         }
 
-        private static CompactRobotPose Pose(uint id, float x) => new CompactRobotPose { RobotId = id, Position = new Vector3(x, 0, 0), State = RobotState.Advancing };
+        private static CompactRobotPoseData Pose(uint id, float x) => new CompactRobotPoseData { RobotId = id, XCm = Compact.ToCentimeters(x), State = RobotState.Advancing };
 
-        private static SeatedPlayerState Seated(uint seat, uint tick, float x) =>
-            new SeatedPlayerState { Seat = seat, State = new PlayerStateMessage { Tick = tick, Position = new Vector3(x, 0, 0) } };
+        private static PlayerStateMessage Seated(uint seat, uint tick, float x) =>
+            new PlayerStateMessage { Seat = seat, Tick = tick, Position = new Vector3(x, 0, 0) };
 
         private static IEnumerable<double> Frames(double seconds)
         {

@@ -35,7 +35,7 @@ namespace Game.Net.Match
     public sealed partial class MatchTransport : IMatchTransport
     {
         /// <summary>États envoyés à 10 Hz : la pose du joueur, et les robots de l'hôte (code 2 ou 18).</summary>
-        private static readonly MatchOpCode[] Throttled = { MatchOpCode.PlayerState, Adr0008OpCodes.CompactRobotSnapshot };
+        private static readonly MatchOpCode[] Throttled = { MatchOpCode.PlayerState, MatchOpCode.CompactRobotSnapshot };
 
         private readonly IMatchSocket _socket;
         private readonly IClock _clock;
@@ -163,7 +163,7 @@ namespace Game.Net.Match
                 return;
             }
 
-            int slot = Array.IndexOf(Throttled, message.OpCode == MatchOpCode.RobotSnapshot ? Adr0008OpCodes.CompactRobotSnapshot : message.OpCode);
+            int slot = Array.IndexOf(Throttled, message.OpCode == MatchOpCode.RobotSnapshot ? MatchOpCode.CompactRobotSnapshot : message.OpCode);
             if (slot < 0)
             {
                 Transmit(message);
@@ -224,7 +224,7 @@ namespace Game.Net.Match
                 return;
             }
 
-            if (message is SeatedHostMigration migration)
+            if (message is HostMigrationMessage migration)
             {
                 SetHost(migration.NewHostUserId);
             }

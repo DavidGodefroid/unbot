@@ -42,30 +42,39 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(expected, Compact.ToAimByte(progress));
         }
 
+        [TestCase(0u, 0f)]
+        [TestCase(255u, 1f)]
+        [TestCase(300u, 1f)]
+        public void AimFromByteIsBounded(uint aim, float expected)
+        {
+            Assert.AreEqual(expected, Compact.FromAimByte(aim), 1e-7f);
+        }
+
         [Test]
         public void CompactPoseRoundTripIsWithinItsQuantum()
         {
             var random = new Random(8);
             for (int i = 0; i < 500; i++)
             {
-                var pose = new CompactRobotPose
+                var pose = new RobotPoseData
                 {
                     RobotId = (uint)i,
                     Position = new Vector3(Next(random, 30), Next(random, 3), Next(random, 30)),
                     Yaw = Next(random, 10),
                     State = RobotState.Advancing,
-                    TargetSeat = (uint)(i % 5),
                     AimProgress = (float)random.NextDouble(),
                 };
-                var message = new CompactRobotSnapshotMessage { Tick = 1, Robots = new[] { pose } };
+                CompactRobotPoseData compact = Compact.FromPose(pose, (uint)(i % 5));
+                var message = new CompactRobotSnapshotMessage { Tick = 1, Robots = new[] { compact } };
 
                 Assert.IsTrue(MatchCodec.TryDecode(18, MatchCodec.Encode(message), out IMatchMessage m));
-                CompactRobotPose read = ((CompactRobotSnapshotMessage)m).Robots[0];
-                Assert.Less(Vector3.Distance(pose.Position, read.Position), 0.0087f, "5 mm par axe au plus");
-                float yawError = (float)Math.IEEERemainder(pose.Yaw - read.Yaw, 2 * Math.PI);
+                CompactRobotPoseData read = ((CompactRobotSnapshotMessage)m).Robots[0];
+                Assert.Less(Vector3.Distance(pose.Position, Compact.Position(read)), 0.0087f, "5 mm par axe au plus");
+                float yawError = (float)Math.IEEERemainder(pose.Yaw - Compact.FromCentidegrees(read.YawCdeg), 2 * Math.PI);
                 Assert.Less(Math.Abs(yawError), 1e-4f);
-                Assert.AreEqual(pose.AimProgress, read.AimProgress, 0.5f / 255 + 1e-6f);
-                Assert.AreEqual(pose.TargetSeat, read.TargetSeat);
+                Assert.AreEqual(pose.AimProgress, Compact.FromAimByte(read.AimProgress), 0.5f / 255 + 1e-6f);
+                Assert.AreEqual(compact.TargetSeat, read.TargetSeat);
+                Assert.AreEqual((compact.XCm, compact.YCm, compact.ZCm, compact.YawCdeg), (read.XCm, read.YCm, read.ZCm, read.YawCdeg), "entiers relus à l'identique");
             }
         }
 
@@ -77,9 +86,10 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(90u, frame.Tick);
             Assert.AreEqual(2u, frame.Players[0].Seat);
             Assert.IsTrue(frame.Players[0].InCover);
-            Assert.AreEqual(1.5f, frame.Players[0].State.Position.Y);
+            Assert.AreEqual(1.5f, frame.Players[0].Position.Y);
             Assert.IsFalse(frame.Robots.Full);
-            Assert.AreEqual(0.01f, frame.Robots.Robots[0].Position.X, 1e-7f);
+            Assert.AreEqual(1, frame.Robots.Robots[0].XCm);
+            Assert.AreEqual(0.01f, Compact.Position(frame.Robots.Robots[0]).X, 1e-7f);
         }
 
         [Test]

@@ -8,8 +8,7 @@ namespace Game.Net.Match
     /// <summary>
     /// Ce que l'ADR 0008 change aux messages envoyés, sans que la simulation ait à le savoir :
     /// <list type="bullet">
-    /// <item><c>PlayerState</c> part avec <c>in_cover</c> = <see cref="LocalInCover"/>, que
-    /// <c>PlayerStateMessage</c> de Game.Core ne porte pas encore.</item>
+    /// <item><c>PlayerState</c> part avec son <c>in_cover</c> et sans siège (le serveur le remplit).</item>
     /// <item>Les robots de l'hôte partent en <c>CompactRobotSnapshot</c> (code 18) : ceux qui ont
     /// changé depuis l'envoi précédent (comparés une fois arrondis), et tous une fois par seconde,
     /// après chaque connexion ou reconnexion et quand le joueur local devient l'hôte.</item>
@@ -26,14 +25,10 @@ namespace Game.Net.Match
         private int _fullRobotsDue = 1;
         private int _shotSeq;
 
-        /// <summary>Vrai quand la règle de couverture de la section 4 protège le joueur local.
-        /// À tenir à jour par la simulation ; recopié dans chaque <c>PlayerState</c> envoyé.</summary>
-        public bool LocalInCover { get; set; }
-
         /// <summary>
-        /// Siège d'un joueur, pour traduire <c>RobotPoseData.TargetUserId</c> en <c>target_seat</c>.
-        /// Le contrat ne dit pas quel joueur occupe quel siège (voir client/README.md) : sans
-        /// fonction, ou pour un joueur inconnu, la cible part à 0 (aucune).
+        /// Siège d'un joueur, pour traduire <c>RobotPoseData.TargetUserId</c> en <c>target_seat</c>
+        /// quand la simulation n'a pas rempli <c>TargetSeat</c>. Sans fonction, ou pour un joueur
+        /// inconnu, la cible part à 0 (aucune).
         /// </summary>
         public Func<string, uint> SeatOfUser { get; set; }
 
@@ -50,14 +45,14 @@ namespace Game.Net.Match
         {
             switch (message)
             {
-                case PlayerStateMessage state:
-                    return new SeatedPlayerState { State = state, InCover = LocalInCover };
-                case SeatedPlayerState seated:
-                    return new SeatedPlayerState { State = seated.State, InCover = seated.InCover }; // le siège est rempli par le serveur
+                case PlayerStateMessage state when state.Seat != 0:
+                    return new PlayerStateMessage
+                    {
+                        Tick = state.Tick, Position = state.Position, Rotation = state.Rotation, Weapon = state.Weapon, Status = state.Status,
+                        InCover = state.InCover, PositionCm = state.PositionCm, YawCdeg = state.YawCdeg, PitchCdeg = state.PitchCdeg,
+                    }; // le siège est rempli par le serveur
                 case RobotSnapshotMessage snapshot:
-                    return Compacted(new SeatedRobotSnapshot { Snapshot = snapshot });
-                case SeatedRobotSnapshot seated:
-                    return Compacted(seated);
+                    return Compacted(snapshot);
                 case CompactRobotSnapshotMessage compact:
                     return Delta(compact.Tick, compact.Robots);
                 case ShotClaimMessage shot:
@@ -72,36 +67,30 @@ namespace Game.Net.Match
         }
 
         /// <summary>Forme compacte : le siège visé donné, sinon celui de <see cref="SeatOfUser"/>.</summary>
-        private CompactRobotSnapshotMessage Compacted(SeatedRobotSnapshot seated)
+        private CompactRobotSnapshotMessage Compacted(RobotSnapshotMessage snapshot)
         {
-            RobotSnapshotMessage snapshot = seated.Snapshot ?? new RobotSnapshotMessage();
-            var robots = new List<CompactRobotPose>(snapshot.Robots.Count);
-            for (int i = 0; i < snapshot.Robots.Count; i++)
+            var robots = new List<CompactRobotPoseData>(snapshot.Robots.Count);
+            foreach (RobotPoseData r in snapshot.Robots)
             {
-                RobotPoseData r = snapshot.Robots[i];
-                uint seat = seated.TargetSeatAt(i);
-                robots.Add(new CompactRobotPose
-                {
-                    RobotId = r.RobotId, Position = r.Position, Yaw = r.Yaw, State = r.State, AimProgress = r.AimProgress,
-                    TargetSeat = seat != 0 || string.IsNullOrEmpty(r.TargetUserId) ? seat : SeatOfUser?.Invoke(r.TargetUserId) ?? 0,
-                });
+                uint seat = r.TargetSeat != 0 || string.IsNullOrEmpty(r.TargetUserId) ? r.TargetSeat : SeatOfUser?.Invoke(r.TargetUserId) ?? 0;
+                robots.Add(Compact.FromPose(r, seat));
             }
 
             return Delta(snapshot.Tick, robots);
         }
 
-        private CompactRobotSnapshotMessage Delta(uint tick, IReadOnlyList<CompactRobotPose> robots)
+        private CompactRobotSnapshotMessage Delta(uint tick, IReadOnlyList<CompactRobotPoseData> robots)
         {
             double now = _clock.ElapsedSeconds;
             bool full = Interlocked.Exchange(ref _fullRobotsDue, 0) == 1 || now - _lastFullRobots >= FullRobotsPeriodSeconds - 1e-6;
-            var changed = new List<CompactRobotPose>(robots.Count);
+            var changed = new List<CompactRobotPoseData>(robots.Count);
             if (full)
             {
                 _sentRobots.Clear();
                 _lastFullRobots = now;
             }
 
-            foreach (CompactRobotPose robot in robots)
+            foreach (CompactRobotPoseData robot in robots)
             {
                 var key = new RobotKey(robot);
                 if (full || !_sentRobots.TryGetValue(robot.RobotId, out RobotKey sent) || !sent.Equals(key))
@@ -125,15 +114,15 @@ namespace Game.Net.Match
             private readonly uint _seat;
             private readonly uint _aim;
 
-            public RobotKey(CompactRobotPose pose)
+            public RobotKey(CompactRobotPoseData pose)
             {
-                _x = Compact.ToCentimeters(pose.Position.X);
-                _y = Compact.ToCentimeters(pose.Position.Y);
-                _z = Compact.ToCentimeters(pose.Position.Z);
-                _yaw = Compact.ToCentidegrees(pose.Yaw);
+                _x = pose.XCm;
+                _y = pose.YCm;
+                _z = pose.ZCm;
+                _yaw = pose.YawCdeg;
                 _state = pose.State;
                 _seat = pose.TargetSeat;
-                _aim = Compact.ToAimByte(pose.AimProgress);
+                _aim = pose.AimProgress;
             }
 
             public bool Equals(RobotKey other) =>

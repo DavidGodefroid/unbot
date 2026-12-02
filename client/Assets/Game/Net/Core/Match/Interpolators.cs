@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Game.Core.Contracts;
 using Game.Core.Simulation;
 
 namespace Game.Net.Match
@@ -39,7 +40,7 @@ namespace Game.Net.Match
     /// <summary>Un robot tel qu'il faut l'afficher maintenant, dans le repère de l'escouade.</summary>
     public readonly struct RobotView
     {
-        public RobotView(CompactRobotPose data, Vector3 position, float yaw, bool extrapolated)
+        public RobotView(CompactRobotPoseData data, Vector3 position, float yaw, bool extrapolated)
         {
             Data = data;
             Position = position;
@@ -48,7 +49,7 @@ namespace Game.Net.Match
         }
 
         /// <summary>Identifiant, état, siège visé et visée du dernier instantané rendu.</summary>
-        public CompactRobotPose Data { get; }
+        public CompactRobotPoseData Data { get; }
 
         public Vector3 Position { get; }
 
@@ -67,7 +68,7 @@ namespace Game.Net.Match
     /// </summary>
     public sealed class RobotInterpolator
     {
-        private readonly Dictionary<uint, PoseTrack<CompactRobotPose>> _tracks = new Dictionary<uint, PoseTrack<CompactRobotPose>>();
+        private readonly Dictionary<uint, PoseTrack<CompactRobotPoseData>> _tracks = new Dictionary<uint, PoseTrack<CompactRobotPoseData>>();
         private readonly HashSet<uint> _seen = new HashSet<uint>();
         private readonly List<uint> _gone = new List<uint>();
         private int _epoch;
@@ -89,19 +90,19 @@ namespace Game.Net.Match
             bool newBase = Clock.Epoch != _epoch;
             _epoch = Clock.Epoch;
             _seen.Clear();
-            foreach (CompactRobotPose robot in snapshot.Robots)
+            foreach (CompactRobotPoseData robot in snapshot.Robots)
             {
-                if (newBase || !_tracks.TryGetValue(robot.RobotId, out PoseTrack<CompactRobotPose> track))
+                if (newBase || !_tracks.TryGetValue(robot.RobotId, out PoseTrack<CompactRobotPoseData> track))
                 {
-                    _tracks[robot.RobotId] = track = new PoseTrack<CompactRobotPose>();
+                    _tracks[robot.RobotId] = track = new PoseTrack<CompactRobotPoseData>();
                 }
 
-                track.Add(time, robot.Position, Interpolation.FromYaw(robot.Yaw), robot);
+                track.Add(time, Compact.Position(robot), Interpolation.FromYaw(Compact.FromCentidegrees(robot.YawCdeg)), robot);
                 _seen.Add(robot.RobotId);
             }
 
             _gone.Clear();
-            foreach (KeyValuePair<uint, PoseTrack<CompactRobotPose>> entry in _tracks)
+            foreach (KeyValuePair<uint, PoseTrack<CompactRobotPoseData>> entry in _tracks)
             {
                 if (_seen.Contains(entry.Key))
                 {
@@ -138,9 +139,9 @@ namespace Game.Net.Match
             if (Clock.HasEstimate)
             {
                 double time = Clock.ToRemote(localSeconds) - Interpolation.DelaySeconds;
-                foreach (PoseTrack<CompactRobotPose> track in _tracks.Values)
+                foreach (PoseTrack<CompactRobotPoseData> track in _tracks.Values)
                 {
-                    if (track.TrySample(time, out TrackPose<CompactRobotPose> pose))
+                    if (track.TrySample(time, out TrackPose<CompactRobotPoseData> pose))
                     {
                         track.Restart(time, pose);
                     }
@@ -168,9 +169,9 @@ namespace Game.Net.Match
             results.Clear();
             // Sans horloge (juste après HostChanged) : la dernière pose de chaque robot.
             double time = Clock.HasEstimate ? Clock.ToRemote(localSeconds) - Interpolation.DelaySeconds : double.PositiveInfinity;
-            foreach (PoseTrack<CompactRobotPose> track in _tracks.Values)
+            foreach (PoseTrack<CompactRobotPoseData> track in _tracks.Values)
             {
-                if (track.TrySample(time, out TrackPose<CompactRobotPose> pose))
+                if (track.TrySample(time, out TrackPose<CompactRobotPoseData> pose))
                 {
                     results.Add(new RobotView(pose.Payload, pose.Position, Interpolation.ToYaw(pose.Rotation), pose.Extrapolated));
                 }
@@ -184,7 +185,7 @@ namespace Game.Net.Match
     /// <summary>Un coéquipier tel qu'il faut l'afficher maintenant, dans le repère de l'escouade.</summary>
     public readonly struct TeammateView
     {
-        public TeammateView(SeatedPlayerState state, Vector3 position, Quaternion rotation, bool extrapolated)
+        public TeammateView(PlayerStateMessage state, Vector3 position, Quaternion rotation, bool extrapolated)
         {
             State = state;
             Position = position;
@@ -193,7 +194,7 @@ namespace Game.Net.Match
         }
 
         /// <summary>Siège, arme, état et couverture du dernier <c>PlayerState</c> rendu.</summary>
-        public SeatedPlayerState State { get; }
+        public PlayerStateMessage State { get; }
 
         public Vector3 Position { get; }
 
@@ -214,14 +215,14 @@ namespace Game.Net.Match
 
         public IEnumerable<uint> Seats => _seats.Keys;
 
-        public void Add(SeatedPlayerState player, double localSeconds)
+        public void Add(PlayerStateMessage player, double localSeconds)
         {
-            if (player?.State == null || player.Seat == 0)
+            if (player == null || player.Seat == 0)
             {
                 return;
             }
 
-            double time = (double)player.State.Tick / Interpolation.TicksPerSecond;
+            double time = (double)player.Tick / Interpolation.TicksPerSecond;
             if (!_seats.TryGetValue(player.Seat, out Seat seat))
             {
                 _seats[player.Seat] = seat = new Seat();
@@ -238,11 +239,11 @@ namespace Game.Net.Match
             if (seat.Epoch != seat.Clock.Epoch)
             {
                 // Nouvelle base (saccade de l'émetteur, simulation redémarrée) : piste neuve.
-                seat.Track = new PoseTrack<SeatedPlayerState>();
+                seat.Track = new PoseTrack<PlayerStateMessage>();
                 seat.Epoch = seat.Clock.Epoch;
             }
 
-            seat.Track.Add(time, player.State.Position, player.State.Rotation, player);
+            seat.Track.Add(time, player.Position, player.Rotation, player);
         }
 
         public bool TrySample(uint seat, double localSeconds, out TeammateView view)
@@ -254,7 +255,7 @@ namespace Game.Net.Match
             }
 
             double time = entry.Clock.ToRemote(localSeconds) - Interpolation.DelaySeconds;
-            if (!entry.Track.TrySample(time, out TrackPose<SeatedPlayerState> pose))
+            if (!entry.Track.TrySample(time, out TrackPose<PlayerStateMessage> pose))
             {
                 return false;
             }
@@ -272,7 +273,7 @@ namespace Game.Net.Match
         {
             public RemoteClock Clock { get; } = new RemoteClock();
 
-            public PoseTrack<SeatedPlayerState> Track { get; set; } = new PoseTrack<SeatedPlayerState>();
+            public PoseTrack<PlayerStateMessage> Track { get; set; } = new PoseTrack<PlayerStateMessage>();
 
             public int Epoch { get; set; }
 

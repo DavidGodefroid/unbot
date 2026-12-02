@@ -28,13 +28,11 @@ namespace Game.Net.Tests.Match
         [Test]
         public void PlayerStateCarriesTheDeclaredCover()
         {
-            _transport.LocalInCover = true;
-            _transport.Send(new PlayerStateMessage());
+            _transport.Send(new PlayerStateMessage { InCover = true });
             StringAssert.EndsWith("3001", HexBytes.Hex(_socket.Sent[0].Payload), "champ 6, in_cover = vrai");
 
             _clock.Advance(0.1);
-            _transport.LocalInCover = false;
-            _transport.Send(new SeatedPlayerState { State = new PlayerStateMessage(), InCover = true, Seat = 3 });
+            _transport.Send(new PlayerStateMessage { InCover = true, Seat = 3 });
             StringAssert.EndsWith("3001", HexBytes.Hex(_socket.Sent[1].Payload), "siège jamais envoyé : rempli par le serveur");
         }
 
@@ -101,18 +99,17 @@ namespace Game.Net.Tests.Match
 
             var frame = (CompactRobotSnapshotMessage)_socket.SentMessages()[0];
             CollectionAssert.AreEqual(new uint[] { 2, 0, 0 }, frame.Robots.Select(r => r.TargetSeat));
-            Assert.AreEqual(128f / 255, frame.Robots[0].AimProgress, 1e-6f);
-            Assert.AreEqual(1f, frame.Robots[0].Yaw, 1e-4f);
+            Assert.AreEqual(128u, frame.Robots[0].AimProgress);
+            Assert.AreEqual(5730, frame.Robots[0].YawCdeg, "1 rad = 57,30°");
         }
 
         [Test]
         public void SeatGivenWithTheSnapshotWinsOverTheLookup()
         {
             _transport.SeatOfUser = id => 4u;
-            _transport.Send(new SeatedRobotSnapshot
+            _transport.Send(new RobotSnapshotMessage
             {
-                Snapshot = new RobotSnapshotMessage { Robots = new[] { new RobotPoseData { RobotId = 1, TargetUserId = "autre" }, new RobotPoseData { RobotId = 2, TargetUserId = "autre" } } },
-                TargetSeats = new uint[] { 3 },
+                Robots = new[] { new RobotPoseData { RobotId = 1, TargetUserId = "autre", TargetSeat = 3 }, new RobotPoseData { RobotId = 2, TargetUserId = "autre" } },
             });
 
             var frame = (CompactRobotSnapshotMessage)_socket.SentMessages()[0];
@@ -122,7 +119,7 @@ namespace Game.Net.Tests.Match
         [Test]
         public void CompactSnapshotFromTheSimulationFollowsTheSameRule()
         {
-            var robots = new[] { new CompactRobotPose { RobotId = 4 } };
+            var robots = new[] { new CompactRobotPoseData { RobotId = 4 } };
             _transport.Send(new CompactRobotSnapshotMessage { Robots = robots });
             _clock.Advance(0.1);
             _transport.Send(new CompactRobotSnapshotMessage { Robots = robots, Full = true });
