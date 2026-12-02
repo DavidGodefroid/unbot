@@ -90,7 +90,7 @@ func TestSweepFailuresAreIndependent(t *testing.T) {
 		before := profile.State{UserID: player, Streak: score.Streak{Kills: 2, Score: 38, Groups: 1}}
 		f.store.players[player] = cloneState(&before)
 		id := f.issue(player)
-		f.store.pending = []pendingRow{{player, KindProfile}}
+		f.store.pending = []pendingRow{{userID: player, kind: KindProfile}}
 		f.now = f.now.Add(25 * time.Hour)
 		f.store.fail[method] = errBoom
 		expired, cleared, err := f.Sweep(context.Background())

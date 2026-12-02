@@ -32,6 +32,9 @@ services:
   postgres:
     image: postgres:16.16-bookworm
     restart: unless-stopped
+    # Nombre de connexions acceptées. Nakama n'en prend qu'une partie (voir
+    # NAKAMA_DB_MAX_OPEN_CONNS) : le reste sert aux migrations, à la console, à psql.
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-100}"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-unbot}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-postgres}
@@ -96,6 +99,15 @@ services:
       NAKAMA_CONSOLE_PASSWORD: ${NAKAMA_CONSOLE_PASSWORD:-dev-only-console}
       NAKAMA_CONSOLE_SIGNING_KEY: ${NAKAMA_CONSOLE_SIGNING_KEY:-dev-only-signing-key}
       NAKAMA_LOG_LEVEL: ${NAKAMA_LOG_LEVEL:-INFO}
+      # Connexions de Nakama à PostgreSQL : nettement sous POSTGRES_MAX_CONNECTIONS. Avec
+      # la valeur par défaut de Nakama (100, tout le max_connections par défaut de
+      # PostgreSQL), une rafale d'appels se termine en erreurs « too many clients ».
+      NAKAMA_DB_MAX_OPEN_CONNS: ${NAKAMA_DB_MAX_OPEN_CONNS:-50}
+      NAKAMA_DB_MAX_IDLE_CONNS: ${NAKAMA_DB_MAX_IDLE_CONNS:-50}
+      # Durée du jeton de session (défaut de Nakama : 60 s, qui force le client à le
+      # rafraîchir avant chaque appel) et du jeton de rafraîchissement.
+      NAKAMA_SESSION_TOKEN_EXPIRY_SEC: ${NAKAMA_SESSION_TOKEN_EXPIRY_SEC:-3600}
+      NAKAMA_REFRESH_TOKEN_EXPIRY_SEC: ${NAKAMA_REFRESH_TOKEN_EXPIRY_SEC:-604800}
     entrypoint:
       - /bin/sh
       - -ec
@@ -103,6 +115,8 @@ services:
         exec tini -- /nakama/nakama
         --name unbot1
         --database.address "$$PGUSER:$$PGPASSWORD@$$PGHOST:$$PGPORT/$$PGDATABASE"
+        --database.max_open_conns "$$NAKAMA_DB_MAX_OPEN_CONNS"
+        --database.max_idle_conns "$$NAKAMA_DB_MAX_IDLE_CONNS"
         --logger.level "$$NAKAMA_LOG_LEVEL"
         --runtime.path /nakama/data/modules
         --metrics.prometheus_port 9100
@@ -110,6 +124,8 @@ services:
         --runtime.http_key "$$NAKAMA_HTTP_KEY"
         --session.encryption_key "$$NAKAMA_SESSION_KEY"
         --session.refresh_encryption_key "$$NAKAMA_REFRESH_KEY"
+        --session.token_expiry_sec "$$NAKAMA_SESSION_TOKEN_EXPIRY_SEC"
+        --session.refresh_token_expiry_sec "$$NAKAMA_REFRESH_TOKEN_EXPIRY_SEC"
         --console.username "$$NAKAMA_CONSOLE_USER"
         --console.password "$$NAKAMA_CONSOLE_PASSWORD"
         --console.signing_key "$$NAKAMA_CONSOLE_SIGNING_KEY"

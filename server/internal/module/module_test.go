@@ -21,16 +21,24 @@ import (
 )
 
 type (
-	writeHook  = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.WriteStorageObjectsRequest) (*api.WriteStorageObjectsRequest, error)
-	deleteHook = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.DeleteStorageObjectsRequest) (*api.DeleteStorageObjectsRequest, error)
+	writeHook   = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.WriteStorageObjectsRequest) (*api.WriteStorageObjectsRequest, error)
+	deleteHook  = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.DeleteStorageObjectsRequest) (*api.DeleteStorageObjectsRequest, error)
+	accountHook = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule) error
 )
 
 type fakeRegistrar struct {
 	rpcs         map[string]RPCFunc
 	beforeWrite  writeHook
 	beforeDelete deleteHook
+	afterAccount accountHook
 	failWith     error
 	failHooks    error
+	failAccount  error
+}
+
+func (f *fakeRegistrar) RegisterAfterDeleteAccount(fn accountHook) error {
+	f.afterAccount = fn
+	return f.failAccount
 }
 
 func (f *fakeRegistrar) RegisterRpc(id string, fn RPCFunc) error { //nolint:revive // nom imposé par Nakama

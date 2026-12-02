@@ -5,10 +5,12 @@ package module
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/heroiclabs/nakama-common/api"
 	"github.com/heroiclabs/nakama-common/runtime"
 
+	"github.com/davidgodefroid/unbot/server/internal/encounter"
 	"github.com/davidgodefroid/unbot/server/internal/profile"
 )
 
@@ -109,17 +111,84 @@ func (s profileStore) Write(ctx context.Context, userID, value string) error {
 	return err
 }
 
-// accounts lit le pseudonyme dans le compte Nakama. Tant que le joueur n'en a pas choisi,
-// c'est le nom d'utilisateur généré par Nakama à la création du compte.
+// accounts lit les comptes Nakama.
 type accounts struct{ nk Nakama }
 
+// DisplayName rend le pseudonyme. Tant que le joueur n'en a pas choisi, c'est le nom
+// d'utilisateur généré par Nakama à la création du compte.
 func (a accounts) DisplayName(ctx context.Context, userID string) (string, error) {
 	account, err := a.nk.AccountGetId(ctx, userID)
 	if err != nil {
 		return "", err
 	}
-	if name := account.GetUser().GetDisplayName(); name != "" {
-		return name, nil
+	return displayName(account.GetUser()), nil
+}
+
+func displayName(user *api.User) string {
+	if name := user.GetDisplayName(); name != "" {
+		return name
 	}
-	return account.GetUser().GetUsername(), nil
+	return user.GetUsername()
+}
+
+// Account implémente encounter.Accounts : ce que l'export des données dit du compte. Les
+// moyens de connexion sont nommés, jamais leurs identifiants : ni l'identifiant d'appareil,
+// ni ceux d'Apple ou de Google ne sortent d'ici.
+func (a accounts) Account(ctx context.Context, userID string) (encounter.Account, error) {
+	account, err := a.nk.AccountGetId(ctx, userID)
+	if err != nil {
+		return encounter.Account{}, err
+	}
+	user := account.GetUser()
+	out := encounter.Account{DisplayName: displayName(user), Linked: []string{}}
+	if created := user.GetCreateTime(); created != nil {
+		out.CreatedAt = created.AsTime()
+	}
+	if len(account.GetDevices()) > 0 {
+		out.Linked = append(out.Linked, "device")
+	}
+	if user.GetAppleId() != "" {
+		out.Linked = append(out.Linked, "apple")
+	}
+	if user.GetGoogleId() != "" {
+		out.Linked = append(out.Linked, "google")
+	}
+	return out, nil
+}
+
+// AccountHooks est la partie de runtime.Initializer qui suit la suppression d'un compte
+// par l'API client de Nakama (DELETE /v2/account).
+type AccountHooks interface {
+	RegisterAfterDeleteAccount(fn func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule) error) error
+}
+
+// Purger efface ce que le jeu garde d'un joueur (encounter.Service.Purge).
+type Purger interface {
+	Purge(ctx context.Context, userID string) (int64, error)
+}
+
+// purgeTimeout borne le nettoyage qui suit la suppression d'un compte.
+const purgeTimeout = 20 * time.Second
+
+// registerAccountCleanup efface les données de jeu d'un joueur dès que Nakama a supprimé
+// son compte (docs/rpc.md, « Suppression du compte »). Nakama a alors déjà effacé le
+// compte, ses objets de stockage et ses lignes de classement ; le hook ne suit pas la
+// connexion du client. S'il échoue, le compte est supprimé quand même : la tâche de
+// nettoyage des joueurs sans compte reprend ce qui reste.
+func registerAccountCleanup(hooks AccountHooks, purger Purger) error {
+	return hooks.RegisterAfterDeleteAccount(func(ctx context.Context, logger runtime.Logger, _ *sql.DB, _ runtime.NakamaModule) error {
+		userID, _ := ctx.Value(runtime.RUNTIME_CTX_USER_ID).(string)
+		if userID == "" {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), purgeTimeout)
+		defer cancel()
+		rows, err := purger.Purge(ctx, userID)
+		if err != nil {
+			logger.Error("compte supprimé, données de jeu à reprendre par le nettoyage : %v", err)
+			return nil
+		}
+		logger.Info("compte supprimé : %d ligne(s) de données de jeu effacée(s)", rows)
+		return nil
+	})
 }

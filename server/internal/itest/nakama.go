@@ -64,11 +64,23 @@ func MigrateNakama(pg *Postgres) error {
 func StartNakama(pg *Postgres, modulesDir string) (*Nakama, error) {
 	n := &Nakama{Container: pg.Network + "-nakama"}
 	balanceDir := filepath.Join(ServerDir(), "..", "balance")
-	if _, err := Docker(nil, "run", "-d", "--name", n.Container, "--network", pg.Network, "-p", "127.0.0.1::7350",
-		"-v", modulesDir+":/nakama/data/modules:ro", "-v", balanceDir+":/nakama/data/balance:ro",
+	// Réglages de docker-compose.yml : connexions à la base et durées des jetons.
+	args := []string{"run", "-d", "--name", n.Container, "--network", pg.Network, "-p", "127.0.0.1::7350",
+		"-v", modulesDir + ":/nakama/data/modules:ro", "-v", balanceDir + ":/nakama/data/balance:ro",
 		"--entrypoint", "/nakama/nakama", NakamaImage,
 		"--name", "unbot-itest", "--database.address", pg.InternalAddress(),
-		"--runtime.path", "/nakama/data/modules", "--logger.level", "DEBUG"); err != nil {
+		"--runtime.path", "/nakama/data/modules", "--logger.level", "DEBUG"}
+	for option, variable := range map[string]string{
+		"--database.max_open_conns": "NAKAMA_DB_MAX_OPEN_CONNS", "--database.max_idle_conns": "NAKAMA_DB_MAX_IDLE_CONNS",
+		"--session.token_expiry_sec": "NAKAMA_SESSION_TOKEN_EXPIRY_SEC", "--session.refresh_token_expiry_sec": "NAKAMA_REFRESH_TOKEN_EXPIRY_SEC",
+	} {
+		value, err := ComposeDefault(variable)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, option, value)
+	}
+	if _, err := Docker(nil, args...); err != nil {
 		return nil, err
 	}
 	return n, n.awaitHealthy()

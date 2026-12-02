@@ -53,7 +53,7 @@ func (s *Service) Sweep(ctx context.Context) (expired, cleared int64, err error)
 func (s *Service) expire(ctx context.Context, id string, now time.Time) (expired bool, err error) {
 	err = s.Store.Tx(ctx, func(tx Tx) error {
 		expired = false
-		record, found, err := tx.Encounter(id)
+		record, found, err := tx.Encounter(id, "")
 		if err != nil || !found || record.Status != StatusIssued || !now.After(record.ExpiresAt) {
 			return err
 		}

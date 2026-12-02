@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -39,6 +40,20 @@ func Enabled() bool { return os.Getenv("UNBOT_INTEGRATION") == "1" }
 func ServerDir() string {
 	_, file, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(file), "..", "..")
+}
+
+// ComposeDefault rend la valeur par défaut d'une variable de server/docker-compose.yml,
+// écrite « ${NOM:-valeur} » : le harnais règle ses conteneurs comme l'environnement local.
+func ComposeDefault(name string) (string, error) {
+	compose, err := os.ReadFile(filepath.Join(ServerDir(), "docker-compose.yml"))
+	if err != nil {
+		return "", err
+	}
+	match := regexp.MustCompile(`\$\{` + regexp.QuoteMeta(name) + `:-([^}]*)\}`).FindSubmatch(compose)
+	if match == nil {
+		return "", fmt.Errorf("docker-compose.yml : pas de valeur par défaut pour %s", name)
+	}
+	return string(match[1]), nil
 }
 
 // Docker lance « docker args... » et rend sa sortie standard. L'erreur porte la sortie
@@ -89,12 +104,16 @@ func StartPostgres(label string) (*Postgres, error) {
 	if _, err := Docker(nil, "network", "create", p.Network); err != nil {
 		return nil, err
 	}
+	// Même max_connections que docker-compose.yml : rien ici ne masque une saturation que
+	// l'environnement réel connaîtrait. Nakama n'en prend qu'une partie (StartNakama).
+	maxConnections, err := ComposeDefault("POSTGRES_MAX_CONNECTIONS")
+	if err != nil {
+		p.Stop()
+		return nil, err
+	}
 	if _, err := Docker(nil, "run", "-d", "--name", p.Container, "--network", p.Network,
 		"-e", "POSTGRES_PASSWORD="+dbPassword, "-e", "POSTGRES_DB="+dbName,
-		// Nakama garde jusqu'à 100 connexions ouvertes (database.max_open_conns par défaut),
-		// autant que le max_connections par défaut de PostgreSQL : il en faut davantage pour
-		// que psql, par où les tests lisent la base, puisse encore se connecter après une rafale.
-		"-p", "127.0.0.1::5432", PostgresImage, "-c", "max_connections=300"); err != nil {
+		"-p", "127.0.0.1::5432", PostgresImage, "-c", "max_connections="+maxConnections); err != nil {
 		p.Stop()
 		return nil, err
 	}

@@ -93,6 +93,7 @@ func TestLostResponseIsReplayedWithoutASecondCredit(t *testing.T) {
 	if len(f.boards.weekly) != 0 || len(f.store.pending) != 3 {
 		t.Errorf("après le rejeu : classements %v, file %v", f.boards.weekly, f.store.pending)
 	}
+	f.now = f.now.Add(15 * time.Second) // l'échéance de la projection qui a échoué
 	if _, err := f.Drain(context.Background()); err != nil || f.boards.weekly[player] != 38 || f.boards.best[player] != 38 {
 		t.Errorf("rattrapage : %v, classements %v / %v", err, f.boards.weekly, f.boards.best)
 	}

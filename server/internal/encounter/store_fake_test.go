@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -27,8 +28,12 @@ type memoryStore struct {
 	// fail casse une opération, par nom : « Tx » (ouverture), « Commit », ou une méthode.
 	fail map[string]error
 	// commits compte les transactions validées.
-	commits  int
-	deriveMu sync.Mutex
+	commits int
+	// now est l'horloge de la file (now() de PostgreSQL pour SQLStore) ; lastID son compteur.
+	now    func() time.Time
+	lastID int64
+	// gone liste les comptes supprimés (absents de la table users de Nakama).
+	gone map[string]bool
 }
 
 // flag est une ligne de plausibility_flags.
@@ -37,13 +42,20 @@ type flag struct {
 	at                   time.Time
 }
 
-// pendingRow est une ligne de derived_pending.
-type pendingRow struct{ userID, kind string }
+// pendingRow est une ligne de derived_pending. id est donné à la première réclamation ;
+// next est l'instant à partir duquel la ligne est due (zéro : tout de suite).
+type pendingRow struct {
+	userID, kind string
+	id           int64
+	attempts     int
+	next         time.Time
+}
 
 func newMemoryStore() *memoryStore {
 	return &memoryStore{
 		records: map[string]*Record{}, completedAt: map[string]time.Time{}, cellKills: map[string]int{},
 		players: map[string]*profile.State{}, kills: map[string]int{}, fail: map[string]error{},
+		now: time.Now, gone: map[string]bool{},
 	}
 }
 
@@ -91,9 +103,9 @@ func (m *memoryStore) Tx(ctx context.Context, fn func(tx Tx) error) error {
 
 type memoryTx struct{ m *memoryStore }
 
-func (t memoryTx) Encounter(id string) (Record, bool, error) {
+func (t memoryTx) Encounter(id, ownerID string) (Record, bool, error) {
 	record, found := t.m.records[id]
-	if !found || t.m.fail["Encounter"] != nil {
+	if !found || t.m.fail["Encounter"] != nil || (ownerID != "" && record.UserID != ownerID) {
 		return Record{}, false, t.m.fail["Encounter"]
 	}
 	return *record, true, nil
@@ -147,7 +159,7 @@ func (t memoryTx) Insert(record Record) error {
 		return err
 	}
 	if _, open, _ := t.Issued(record.UserID, false); open {
-		return errors.New("index unique encounters_one_issued_per_user")
+		return fmt.Errorf("%w : index unique encounters_one_issued_per_user", ErrOpenEncounter)
 	}
 	t.m.records[record.ID] = &record
 	return nil
@@ -187,7 +199,7 @@ func (t memoryTx) Flag(userID, rule string, detail []byte, at, since time.Time) 
 
 func (t memoryTx) Enqueue(userID string, kinds ...string) error {
 	for _, kind := range kinds {
-		t.m.pending = append(t.m.pending, pendingRow{userID, kind})
+		t.m.pending = append(t.m.pending, pendingRow{userID: userID, kind: kind})
 	}
 	return t.m.fail["Enqueue"]
 }
@@ -238,11 +250,16 @@ func (m *memoryStore) ClearCells(_ context.Context, issuedBefore time.Time) (int
 	return count, m.fail["ClearCells"]
 }
 
+// due dit si une ligne de la file peut être réclamée.
+func (m *memoryStore) due(row pendingRow) bool { return !row.next.After(m.now()) }
+
 func (m *memoryStore) PendingUsers(_ context.Context, limit int) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	rows := slices.DeleteFunc(slices.Clone(m.pending), func(row pendingRow) bool { return !m.due(row) })
+	slices.SortStableFunc(rows, func(a, b pendingRow) int { return a.next.Compare(b.next) })
 	var users []string
-	for _, row := range m.pending {
+	for _, row := range rows {
 		if !slices.Contains(users, row.userID) {
 			users = append(users, row.userID)
 		}
@@ -250,7 +267,7 @@ func (m *memoryStore) PendingUsers(_ context.Context, limit int) ([]string, erro
 	return users[:min(limit, len(users))], m.fail["PendingUsers"]
 }
 
-// pendingKinds rend les projections en attente du joueur, triées et sans doublon.
+// pendingKinds rend les projections en attente du joueur, dues ou non, triées et sans doublon.
 func (m *memoryStore) pendingKinds(userID string) []string {
 	var kinds []string
 	for _, row := range m.pending {
@@ -262,55 +279,132 @@ func (m *memoryStore) pendingKinds(userID string) []string {
 	return slices.Compact(kinds)
 }
 
-// Derive implémente Store comme SQLStore : une application à la fois, les lignes retirées
-// d'abord et remises si fn échoue, les lectures faites sur l'état courant.
-func (m *memoryStore) Derive(ctx context.Context, userID string, fn func(d Derivation) error) error {
-	m.deriveMu.Lock()
-	defer m.deriveMu.Unlock()
+// Claim implémente Store comme SQLStore : les lignes dues du joueur restent dans la file,
+// repoussées de 15 s, 30 s, 1 min… jusqu'à 15 min.
+func (m *memoryStore) Claim(ctx context.Context, userID string) (Claim, error) {
 	m.mu.Lock()
-	if err := cmp.Or(ctx.Err(), m.fail["Derive"]); err != nil {
-		m.mu.Unlock()
+	defer m.mu.Unlock()
+	if err := cmp.Or(ctx.Err(), m.fail["Claim"]); err != nil {
+		return Claim{}, err
+	}
+	var claim Claim
+	for i := range m.pending {
+		row := &m.pending[i]
+		if row.userID != userID || !m.due(*row) {
+			continue
+		}
+		if row.id == 0 { // ligne posée par un test
+			m.lastID++
+			row.id = m.lastID
+		}
+		row.next = m.now().Add(min(15*time.Minute, 15*time.Second<<min(row.attempts, 6)))
+		row.attempts++
+		claim.IDs = append(claim.IDs, row.id)
+		claim.Kinds = append(claim.Kinds, row.kind)
+	}
+	slices.Sort(claim.Kinds)
+	claim.Kinds = slices.Compact(claim.Kinds)
+	return claim, nil
+}
+
+func (m *memoryStore) Release(ctx context.Context, claim Claim) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := cmp.Or(ctx.Err(), m.fail["Release"]); err != nil {
 		return err
 	}
-	kinds := m.pendingKinds(userID)
-	taken := slices.DeleteFunc(slices.Clone(m.pending), func(row pendingRow) bool { return row.userID != userID })
-	m.pending = slices.DeleteFunc(m.pending, func(row pendingRow) bool { return row.userID == userID })
-	m.mu.Unlock()
-	if len(kinds) == 0 {
-		return nil
-	}
-	err := fn(memoryDerivation{m, userID, kinds})
-	if err != nil {
-		m.mu.Lock()
-		m.pending = append(taken, m.pending...)
-		m.mu.Unlock()
-	}
-	return err
+	m.pending = slices.DeleteFunc(m.pending, func(row pendingRow) bool { return row.id != 0 && slices.Contains(claim.IDs, row.id) })
+	return nil
 }
 
-type memoryDerivation struct {
-	m      *memoryStore
-	userID string
-	kinds  []string
-}
-
-func (d memoryDerivation) Kinds() []string { return d.kinds }
-
-func (d memoryDerivation) Read(weekStart time.Time) (*profile.State, int64, error) {
-	d.m.mu.Lock()
-	defer d.m.mu.Unlock()
-	if err := d.m.fail["Read"]; err != nil {
-		return nil, 0, err
+func (m *memoryStore) Snapshot(ctx context.Context, userID string, weekStart time.Time) (Snapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := cmp.Or(ctx.Err(), m.fail["Snapshot"]); err != nil {
+		return Snapshot{}, err
 	}
-	var weekly int64
-	for id, record := range d.m.records {
-		if record.UserID == d.userID && record.Status == StatusCompleted && !d.m.completedAt[id].Before(weekStart) {
-			weekly += decodeOutcome(record.Result).Output.Points
+	snapshot := Snapshot{AccountExists: !m.gone[userID]}
+	for id, record := range m.records {
+		if record.UserID == userID && record.Status == StatusCompleted && !m.completedAt[id].Before(weekStart) {
+			snapshot.WeeklyPoints += decodeOutcome(record.Result).Output.Points
 		}
 	}
-	state, found := d.m.players[d.userID]
-	if !found {
-		return nil, weekly, nil
+	if state, found := m.players[userID]; found {
+		snapshot.State = cloneState(state)
 	}
-	return cloneState(state), weekly, nil
+	return snapshot, nil
+}
+
+// owners rend les joueurs qui ont au moins une ligne dans une table du jeu.
+func (m *memoryStore) owners() []string {
+	owners := slices.Collect(maps.Keys(m.players))
+	for _, record := range m.records {
+		owners = append(owners, record.UserID)
+	}
+	for _, flagged := range m.flags {
+		owners = append(owners, flagged.userID)
+	}
+	for _, row := range m.pending {
+		owners = append(owners, row.userID)
+	}
+	slices.Sort(owners)
+	return slices.DeleteFunc(slices.Compact(owners), func(userID string) bool { return userID == "" })
+}
+
+func (m *memoryStore) PurgePlayer(ctx context.Context, userID string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := cmp.Or(ctx.Err(), m.fail["PurgePlayer"]); err != nil {
+		return 0, err
+	}
+	before := len(m.records) + len(m.players) + len(m.flags) + len(m.pending)
+	for id, record := range m.records {
+		if record.UserID == userID {
+			delete(m.records, id)
+			delete(m.completedAt, id)
+			delete(m.cellKills, id)
+		}
+	}
+	delete(m.players, userID)
+	m.flags = slices.DeleteFunc(m.flags, func(flagged flag) bool { return flagged.userID == userID })
+	m.pending = slices.DeleteFunc(m.pending, func(row pendingRow) bool { return row.userID == userID })
+	return int64(before - len(m.records) - len(m.players) - len(m.flags) - len(m.pending)), nil
+}
+
+func (m *memoryStore) Orphans(_ context.Context, limit int) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	orphans := slices.DeleteFunc(m.owners(), func(userID string) bool { return !m.gone[userID] })
+	return orphans[:min(limit, len(orphans))], m.fail["Orphans"]
+}
+
+func (m *memoryStore) Export(ctx context.Context, userID string) (Export, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := cmp.Or(ctx.Err(), m.fail["Export"]); err != nil {
+		return Export{}, err
+	}
+	var data Export
+	if state, found := m.players[userID]; found {
+		data.State = cloneState(state)
+	}
+	for _, id := range slices.Sorted(maps.Keys(m.records)) {
+		record := m.records[id]
+		if record.UserID != userID {
+			continue
+		}
+		exported := ExportedEncounter{ID: id, IssuedAt: record.IssuedAt, Status: record.Status, Cell: record.Cell}
+		if record.Status == StatusCompleted {
+			points := decodeOutcome(record.Result).Output.Points
+			exported.Points = &points
+		}
+		data.Encounters = append(data.Encounters, exported)
+	}
+	slices.SortStableFunc(data.Encounters, func(a, b ExportedEncounter) int { return a.IssuedAt.Compare(b.IssuedAt) })
+	for _, flagged := range m.flags {
+		if flagged.userID == userID {
+			data.Flags = append(data.Flags, ExportedFlag{Rule: flagged.rule, CreatedAt: flagged.at})
+		}
+	}
+	return data, nil
 }

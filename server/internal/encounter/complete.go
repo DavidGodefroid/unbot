@@ -119,7 +119,8 @@ func (s *Service) HandleCompleteEncounter(ctx context.Context, userID string, pa
 	var settled, excluded bool
 	err = s.Store.Tx(ctx, func(tx Tx) error {
 		refusal, settled, excluded = nil, false, false
-		record, found, err := tx.Encounter(id)
+		// La rencontre d'un autre joueur n'est pas verrouillée : elle est « inconnue ».
+		record, found, err := tx.Encounter(id, userID)
 		if err != nil {
 			return fmt.Errorf("lecture : %w", err)
 		}

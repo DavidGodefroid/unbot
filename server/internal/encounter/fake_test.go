@@ -155,6 +155,7 @@ func newFixture(t *testing.T) *fixture {
 		cells:  &fakeCells{threat: 3},
 		now:    fixtureStart,
 	}
+	f.store.now = func() time.Time { return f.now }
 	f.Service = &Service{
 		Store: f.store, Cells: f.cells, Boards: f.boards, Mirror: f.mirror, Balance: cfg, Table: table, Rules: score.NewRules(cfg),
 		Now: func() time.Time { return f.now }, Entropy: rand.NewChaCha8([32]byte{1}),

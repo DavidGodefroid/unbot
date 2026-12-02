@@ -26,7 +26,15 @@ const soloPlayers = 1
 
 // settleTimeout borne le travail d'un RPC une fois son entrée validée. Ce travail ne
 // suit plus la connexion du client (voir detach) : il lui faut son propre délai.
-const settleTimeout = 20 * time.Second
+//
+// Nakama 3.42.0 ne rend pas la réponse d'un RPC qui a duré plus de 10 s
+// (socket.write_timeout_ms par défaut, gardé par docker-compose.yml) : la connexion est
+// fermée sans réponse. Mesuré par TestNakamaDropsAnAnswerLaterThanTenSeconds : réponse
+// reçue après 9 s, perdue après 11,5 s. Le délai reste donc en dessous, attente des
+// projections comprise (projectWait) : une transaction qui n'a pas abouti à ce terme est
+// annulée et le client reçoit une panne, plutôt qu'un règlement validé derrière une
+// réponse qu'il ne recevra pas.
+const settleTimeout = 7 * time.Second
 
 // requestAttempts borne les reprises d'une demande dont la transaction a croisé celle
 // d'une autre demande du même joueur (voir HandleRequestEncounter).
@@ -61,13 +69,15 @@ type Mirror interface {
 
 // Service délivre et termine les rencontres en solo.
 type Service struct {
-	Store   Store
-	Cells   Cells
-	Boards  Boards
-	Mirror  Mirror
-	Balance *balance.Config
-	Table   *progression.Table
-	Rules   score.Rules
+	Store  Store
+	Cells  Cells
+	Boards Boards
+	Mirror Mirror
+	// Accounts lit le compte Nakama du joueur, pour l'export de ses données.
+	Accounts Accounts
+	Balance  *balance.Config
+	Table    *progression.Table
+	Rules    score.Rules
 	// Now est l'horloge du serveur ; Entropy une source cryptographique (crypto/rand.Reader).
 	Now     func() time.Time
 	Entropy io.Reader
@@ -119,7 +129,9 @@ var errRetry = errors.New("encounter: demande à reprendre")
 //  3. la seconde relit la rencontre en cours : celle que la première vient de créer lui
 //     est redélivrée. Deux demandes simultanées rendent donc la même rencontre ;
 //  4. limite horaire (rencontres créées dans l'heure, lues dans encounters), composition,
-//     insertion.
+//     insertion. Si l'index unique refuse l'insertion (le joueur a déjà une rencontre
+//     « issued », apparue sans passer par ces verrous), la demande repart du début et la
+//     redélivre : ce n'est jamais une panne.
 func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, payload []byte) (any, error) {
 	var input requestInput
 	if err := rpc.Decode(payload, &input); err != nil {
@@ -220,7 +232,11 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 			IssuedAt:    now, ExpiresAt: now.Add(time.Duration(limits.EncounterTTLMinutes) * time.Minute),
 			Status: StatusIssued,
 		}
-		if err := tx.Insert(record); err != nil {
+		if err := tx.Insert(record); errors.Is(err, ErrOpenEncounter) {
+			// Une rencontre « issued » du joueur est apparue hors de l'ordre des verrous
+			// (index unique) : repartir du début, où elle sera relue et redélivrée.
+			return errRetry
+		} else if err != nil {
 			return fmt.Errorf("insertion : %w", err)
 		}
 		return nil

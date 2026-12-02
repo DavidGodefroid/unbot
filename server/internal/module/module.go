@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -37,12 +38,26 @@ const sweepInterval = 10 * time.Minute
 // transaction. La file est vide en temps normal, la passe ne coûte alors qu'une lecture.
 const drainInterval = 15 * time.Second
 
+// orphanInterval espace le nettoyage des données de joueurs sans compte : une passe au
+// démarrage, puis une toutes les dix minutes. Une suppression faite par l'API client est
+// suivie tout de suite par le hook d'après-suppression ; cette passe reprend les autres
+// (console de Nakama, API serveur) et ce qu'un appel en vol aurait écrit juste après.
+const orphanInterval = 10 * time.Minute
+
+// taskTimeout borne une passe d'une tâche périodique : elle ne retient pas la suivante
+// indéfiniment si la base ou Nakama ne répondent plus.
+const taskTimeout = 5 * time.Minute
+
+// codeCanceled est le code gRPC « Canceled » : le client a coupé avant la réponse.
+const codeCanceled = 1
+
 // RPCFunc est la signature d'un RPC Nakama (runtime.Initializer.RegisterRpc).
 type RPCFunc = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, payload string) (string, error)
 
 // Registrar est la partie de runtime.Initializer dont le module a besoin.
 type Registrar interface {
 	StorageHooks
+	AccountHooks
 	RegisterRpc(id string, fn RPCFunc) error
 }
 
@@ -83,7 +98,7 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	}
 	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg)}
 	encounters := &encounter.Service{
-		Store: encounter.SQLStore{DB: db}, Cells: cells, Boards: boards{nk}, Mirror: profiles, Warn: warn,
+		Store: encounter.SQLStore{DB: db}, Cells: cells, Boards: boards{nk}, Mirror: profiles, Accounts: accounts{nk}, Warn: warn,
 		Balance: cfg, Table: table, Rules: score.NewRules(cfg), Now: time.Now, Entropy: rand.Reader,
 	}
 	// L'état du joueur qui fait foi est en SQL (player_state), tenu par les rencontres.
@@ -97,6 +112,11 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		{"rpc_request_encounter", encounters.HandleRequestEncounter},
 		{"rpc_complete_encounter", encounters.HandleCompleteEncounter},
 		{"rpc_get_leaderboard", (&leaderboard.Service{Board: boards{nk}}).HandleGetLeaderboard},
+		{"rpc_export_data", encounters.HandleExportData},
+	}
+	// Avant les RPC : la suppression d'un compte efface tout ce que le jeu garde du joueur.
+	if err := registerAccountCleanup(reg, encounters); err != nil {
+		return fmt.Errorf("module: nettoyage à la suppression d'un compte : %w", err)
 	}
 	for _, h := range handlers {
 		if err := reg.RegisterRpc(h.id, wrap(h.id, h.handler)); err != nil {
@@ -111,6 +131,8 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		}
 	})
 	go every(ctx, sweepInterval, func() {
+		ctx, cancel := context.WithTimeout(ctx, taskTimeout)
+		defer cancel()
 		expired, cleared, err := encounters.Sweep(ctx)
 		if err != nil {
 			logger.Error("rétention des rencontres : %v", err)
@@ -120,8 +142,21 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		}
 	})
 	go every(ctx, drainInterval, func() {
+		ctx, cancel := context.WithTimeout(ctx, taskTimeout)
+		defer cancel()
 		if _, err := encounters.Drain(ctx); err != nil {
 			logger.Error("rattrapage des projections : %v", err)
+		}
+	})
+	go every(ctx, orphanInterval, func() {
+		ctx, cancel := context.WithTimeout(ctx, taskTimeout)
+		defer cancel()
+		purged, err := encounters.PurgeOrphans(ctx)
+		if err != nil {
+			logger.Error("nettoyage des joueurs sans compte : %v", err)
+		}
+		if purged > 0 {
+			logger.Info("nettoyage des joueurs sans compte : %d joueur(s) effacé(s)", purged)
 		}
 	})
 	logger.Info("module Unbot chargé : API %s, réglages lus dans %s, %d RPC", rpc.APIVersion, dir, len(handlers))
@@ -129,11 +164,17 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 }
 
 // wrap adapte un handler à Nakama : joueur lu dans le contexte, enveloppe commune, et
-// panne interne journalisée sans détail pour le client.
+// panne interne journalisée sans détail pour le client. Un appel que le client a coupé
+// avant la réponse (Nakama annule alors son contexte) n'est pas une panne : il est noté au
+// niveau debug, sans l'erreur, dont le texte peut porter une cellule.
 func wrap(id string, handler rpc.Handler) RPCFunc {
 	return func(ctx context.Context, logger runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, payload string) (string, error) {
 		userID, _ := ctx.Value(runtime.RUNTIME_CTX_USER_ID).(string)
 		body, err := rpc.Call(ctx, handler, userID, payload)
+		if err != nil && errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			logger.Debug("%s : appel annulé par le client avant la réponse", id)
+			return "", runtime.NewError("canceled", codeCanceled)
+		}
 		if err != nil {
 			logger.Error("%s : panne interne : %v", id, err)
 			return "", runtime.NewError("internal error", codeInternal)

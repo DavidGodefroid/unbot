@@ -29,6 +29,14 @@ ALTER TABLE encounters ADD COLUMN IF NOT EXISTS cell_kills_applied INT;
 
 -- Un joueur n'a qu'une rencontre « issued » à la fois : la base le garantit. Une demande
 -- qui en trouve une la redélivre.
+-- Une base peuplée avant cette migration peut en porter plusieurs par joueur : seule la
+-- plus récente reste ouverte, les autres sont des abandons et passent à « expired », sans
+-- quoi la création de l'index échouerait.
+UPDATE encounters AS older SET status = 'expired'
+WHERE older.status = 'issued' AND older.user_id IS NOT NULL AND EXISTS (
+  SELECT 1 FROM encounters AS newer
+  WHERE newer.user_id = older.user_id AND newer.status = 'issued'
+    AND (newer.issued_at, newer.id) > (older.issued_at, older.id));
 CREATE UNIQUE INDEX IF NOT EXISTS encounters_one_issued_per_user ON encounters (user_id) WHERE status = 'issued';
 
 -- Classement hebdomadaire : somme des points des rencontres terminées depuis lundi.

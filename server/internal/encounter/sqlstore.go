@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/davidgodefroid/unbot/server/internal/cell"
@@ -69,8 +72,11 @@ func scanRecord(row *sql.Row) (Record, bool, error) {
 	return record, true, nil
 }
 
-func (t sqlTx) Encounter(id string) (Record, bool, error) {
-	return scanRecord(t.tx.QueryRowContext(t.ctx, `SELECT `+recordColumns+` FROM encounters WHERE id = $1::uuid FOR UPDATE`, id))
+// Encounter implémente Tx. Le propriétaire est dans la clause WHERE : FOR UPDATE ne
+// verrouille que les lignes rendues, jamais la rencontre d'un autre joueur.
+func (t sqlTx) Encounter(id, ownerID string) (Record, bool, error) {
+	return scanRecord(t.tx.QueryRowContext(t.ctx, `SELECT `+recordColumns+` FROM encounters
+		WHERE id = $1::uuid AND ($2 = '' OR user_id::text = $2) FOR UPDATE`, id, ownerID))
 }
 
 func (t sqlTx) Issued(userID string, lock bool) (Record, bool, error) {
@@ -162,6 +168,13 @@ func (t sqlTx) IssuedSince(userID string, since time.Time) (int, error) {
 	return count, err
 }
 
+// uniqueViolation est le SQLSTATE d'une violation d'unicité ; oneIssuedIndex est l'index
+// de server/migrations/0003 qui interdit deux rencontres « issued » au même joueur.
+const (
+	uniqueViolation = "23505"
+	oneIssuedIndex  = "encounters_one_issued_per_user"
+)
+
 func (t sqlTx) Insert(record Record) error {
 	composition, err := json.Marshal(record.Composition)
 	if err != nil {
@@ -176,6 +189,10 @@ func (t sqlTx) Insert(record Record) error {
 		 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7, $8, $9)`,
 		record.ID, record.UserID, cellValue, int64(record.Seed), record.Wave, string(composition), //nolint:gosec // graine inférieure à 2^63
 		record.IssuedAt.UTC(), record.ExpiresAt.UTC(), record.Status)
+	var failure interface{ SQLState() string }
+	if errors.As(err, &failure) && failure.SQLState() == uniqueViolation && strings.Contains(err.Error(), oneIssuedIndex) {
+		return fmt.Errorf("%w : %w", ErrOpenEncounter, err)
+	}
 	return err
 }
 
@@ -257,62 +274,151 @@ func (s SQLStore) ClearCells(ctx context.Context, issuedBefore time.Time) (int64
 	return result.RowsAffected()
 }
 
-// PendingUsers implémente Store.
+// retryDelaySQL est le report de la prochaine tentative d'une ligne réclamée, selon le
+// nombre d'essais déjà faits : 15 s, 30 s, 1 min… plafonné à 15 min. Le premier report est
+// aussi le bail de l'application en cours : il dépasse projectTimeout.
+const retryDelaySQL = `make_interval(secs => LEAST(900, 15 * power(2, LEAST(attempts, 6))))`
+
+// PendingUsers implémente Store (index derived_pending_due).
 func (s SQLStore) PendingUsers(ctx context.Context, limit int) ([]string, error) {
-	return queryStrings(ctx, s.DB, `SELECT user_id::text FROM derived_pending GROUP BY user_id ORDER BY min(id) LIMIT $1`, limit)
+	return queryStrings(ctx, s.DB, `SELECT user_id::text FROM derived_pending WHERE next_attempt_at <= now()
+		GROUP BY user_id ORDER BY min(next_attempt_at), min(id) LIMIT $1`, limit)
 }
 
-// Derive implémente Store. Tout se passe dans une transaction qui reste ouverte pendant
-// que fn écrit hors de la base (classements, stockage Nakama) :
-//
-//   - un verrou consultatif de transaction, par joueur, met en file les applications
-//     d'un même joueur : aucune ne peut écrire une valeur plus ancienne après une autre ;
-//   - les lignes de la file sont supprimées d'abord. Une transaction de règlement dont la
-//     ligne est supprimée ici était validée avant : les lectures de fn, faites ensuite, la
-//     voient. Une ligne ajoutée après la suppression reste pour l'application suivante ;
-//   - si fn échoue, ou si le serveur s'arrête, la suppression est annulée : la file
-//     garde ses lignes et la projection sera refaite.
-func (s SQLStore) Derive(ctx context.Context, userID string, fn func(d Derivation) error) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
+// Claim implémente Store : une seule requête, validée à son retour. De deux réclamations
+// simultanées du même joueur, la seconde attend le verrou de ligne, relit l'échéance
+// repoussée par la première et ne prend pas la ligne.
+func (s SQLStore) Claim(ctx context.Context, userID string) (Claim, error) {
+	rows, err := s.DB.QueryContext(ctx, `UPDATE derived_pending SET attempts = attempts + 1, next_attempt_at = now() + `+retryDelaySQL+`
+		WHERE user_id = $1::uuid AND next_attempt_at <= now() RETURNING id, kind`, userID)
 	if err != nil {
-		return err
+		return Claim{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('unbot.derived:' || $1::text, 0))`, userID); err != nil {
-		return fmt.Errorf("verrou des projections : %w", err)
+	defer func() { _ = rows.Close() }()
+	var claim Claim
+	for rows.Next() {
+		var id int64
+		var kind string
+		if err := rows.Scan(&id, &kind); err != nil {
+			return Claim{}, err
+		}
+		claim.IDs = append(claim.IDs, id)
+		claim.Kinds = append(claim.Kinds, kind)
 	}
-	kinds, err := queryStrings(ctx, tx, `DELETE FROM derived_pending WHERE user_id = $1::uuid RETURNING kind`, userID)
-	if err != nil {
-		return err
-	}
-	if len(kinds) == 0 {
+	slices.Sort(claim.Kinds)
+	claim.Kinds = slices.Compact(claim.Kinds)
+	return claim, rows.Err()
+}
+
+// Release implémente Store.
+func (s SQLStore) Release(ctx context.Context, claim Claim) error {
+	if len(claim.IDs) == 0 {
 		return nil
 	}
-	slices.Sort(kinds)
-	if err := fn(sqlDerivation{ctx: ctx, tx: tx, userID: userID, kinds: slices.Compact(kinds)}); err != nil {
-		return err
+	ids := make([]string, len(claim.IDs))
+	for i, id := range claim.IDs {
+		ids[i] = strconv.FormatInt(id, 10)
 	}
-	return tx.Commit()
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM derived_pending WHERE id = ANY(string_to_array($1, ',')::bigint[])`, strings.Join(ids, ","))
+	return err
 }
 
-type sqlDerivation struct {
-	ctx    context.Context
-	tx     *sql.Tx
-	userID string
-	kinds  []string
+// Snapshot implémente Store. Une seule requête : l'état et la somme viennent du même
+// instantané (index partiel encounters_user_completed).
+func (s SQLStore) Snapshot(ctx context.Context, userID string, weekStart time.Time) (Snapshot, error) {
+	account := "true"
+	if present, err := s.usersTable(ctx); err != nil {
+		return Snapshot{}, err
+	} else if present {
+		account = "EXISTS (SELECT 1 FROM users WHERE users.id = u.id)"
+	}
+	var snapshot Snapshot
+	var hasState bool
+	var loaned string
+	state := &profile.State{UserID: userID}
+	err := s.DB.QueryRowContext(ctx, `SELECT `+account+`, p.user_id IS NOT NULL,
+			COALESCE(p.xp, 0), COALESCE(p.streak_kills, 0), COALESCE(p.streak_score, 0), COALESCE(p.streak_groups, 0),
+			COALESCE(p.loaned_weapons::text, '[]'), COALESCE(p.best_streak, 0), COALESCE(p.total_kills, 0),
+			COALESCE(p.excluded_from_leaderboards, false),
+			(SELECT COALESCE(sum((result->'output'->>'points')::bigint), 0) FROM encounters
+			 WHERE user_id = u.id AND status = 'completed' AND completed_at >= $2)
+		FROM (SELECT $1::uuid AS id) AS u LEFT JOIN player_state AS p ON p.user_id = u.id`, userID, weekStart.UTC()).
+		Scan(&snapshot.AccountExists, &hasState, &state.XP, &state.Streak.Kills, &state.Streak.Score, &state.Streak.Groups, &loaned,
+			&state.BestStreak, &state.TotalKills, &state.ExcludedFromLeaderboards, &snapshot.WeeklyPoints)
+	if err != nil || !hasState {
+		return snapshot, err
+	}
+	if err := json.Unmarshal([]byte(loaned), &state.LoanedWeapons); err != nil {
+		return Snapshot{}, fmt.Errorf("armes prêtées de %s illisibles : %w", userID, err)
+	}
+	if len(state.LoanedWeapons) == 0 {
+		state.LoanedWeapons = nil
+	}
+	snapshot.State = state
+	return snapshot, nil
 }
 
-func (d sqlDerivation) Kinds() []string { return d.kinds }
+// usersTables retient les bases où la table users a été vue.
+var usersTables sync.Map
 
-// Read implémente Derivation (index partiel encounters_user_completed).
-func (d sqlDerivation) Read(weekStart time.Time) (*profile.State, int64, error) {
-	state, err := scanState(d.tx.QueryRowContext(d.ctx, `SELECT `+stateColumns+` FROM player_state WHERE user_id = $1::uuid`, d.userID), d.userID)
+// usersTable dit si la table des comptes de Nakama (users) est dans la base. Elle y est
+// toujours en service, où Nakama et le jeu partagent la base ; elle ne manque que dans
+// une base de test sans Nakama, où aucun compte ne peut alors être dit supprimé. Le jeu
+// ne fait que la lire.
+func (s SQLStore) usersTable(ctx context.Context) (bool, error) {
+	if _, seen := usersTables.Load(s.DB); seen {
+		return true, nil
+	}
+	var present bool
+	err := s.DB.QueryRowContext(ctx, `SELECT to_regclass('public.users') IS NOT NULL`).Scan(&present)
+	if present {
+		usersTables.Store(s.DB, true)
+	}
+	return present, err
+}
+
+// PurgePlayer implémente Store. Ordre des verrous du paquet : les rencontres, puis le
+// joueur. Chaque suppression attend la fin d'une transaction qui tient une de ses lignes
+// (un règlement en cours va à son terme, puis ce qu'il a écrit est effacé), et chaque
+// requête voit ce qui est validé à son début : les rencontres sont donc reprises après
+// l'attente du verrou du joueur, sans attendre cette fois (SKIP LOCKED) pour ne pas
+// croiser l'ordre des verrous. Ce qu'un appel encore en vol écrirait après cette
+// transaction est repris par Orphans.
+func (s SQLStore) PurgePlayer(ctx context.Context, userID string) (int64, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
-	var weekly int64
-	err = d.tx.QueryRowContext(d.ctx,
-		`SELECT COALESCE(sum((result->'output'->>'points')::bigint), 0) FROM encounters
-		 WHERE user_id = $1::uuid AND status = 'completed' AND completed_at >= $2`, d.userID, weekStart.UTC()).Scan(&weekly)
-	return state, weekly, err
+	defer func() { _ = tx.Rollback() }()
+	var total int64
+	for _, statement := range []string{
+		`DELETE FROM encounters WHERE user_id = $1::uuid`,
+		`DELETE FROM player_state WHERE user_id = $1::uuid`,
+		`DELETE FROM encounters WHERE id IN (SELECT id FROM encounters WHERE user_id = $1::uuid FOR UPDATE SKIP LOCKED)`,
+		`DELETE FROM plausibility_flags WHERE user_id = $1::uuid`,
+		`DELETE FROM derived_pending WHERE user_id = $1::uuid`,
+	} {
+		result, err := tx.ExecContext(ctx, statement, userID)
+		if err != nil {
+			return 0, err
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		total += rows
+	}
+	return total, tx.Commit()
+}
+
+// Orphans implémente Store. Sans table users (base de test sans Nakama), rien n'est
+// orphelin.
+func (s SQLStore) Orphans(ctx context.Context, limit int) ([]string, error) {
+	if present, err := s.usersTable(ctx); err != nil || !present {
+		return nil, err
+	}
+	return queryStrings(ctx, s.DB, `SELECT o.user_id::text FROM (
+			SELECT user_id FROM player_state UNION SELECT user_id FROM encounters WHERE user_id IS NOT NULL
+			UNION SELECT user_id FROM plausibility_flags UNION SELECT user_id FROM derived_pending) AS o
+		WHERE NOT EXISTS (SELECT 1 FROM users WHERE users.id = o.user_id) ORDER BY 1 LIMIT $1`, limit)
 }

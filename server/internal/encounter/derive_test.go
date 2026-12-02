@@ -72,18 +72,30 @@ func TestProjectionsAreCaughtUpExactly(t *testing.T) {
 		!reflect.DeepEqual(f.store.pendingKinds(player), []string{KindBestStreak, KindProfile, KindWeekly}) {
 		t.Fatalf("pendant la panne : état %+v, classements %v, file %v, avertissements %q", state, f.boards.weekly, f.store.pending, f.warnings)
 	}
+	// Une projection qui vient d'échouer n'est pas reprise tout de suite : elle est due
+	// 15 s plus tard, puis 30 s après l'échec suivant.
+	if done, err := f.Drain(context.Background()); err != nil || done != 0 || len(f.store.pending) != 9 {
+		t.Fatalf("rattrapage avant l'échéance : %d joueur(s), %v, file %v", done, err, f.store.pending)
+	}
+	f.now = f.now.Add(15 * time.Second)
 	if done, err := f.Drain(context.Background()); err == nil || done != 0 || len(f.store.pending) != 9 {
 		t.Fatalf("rattrapage pendant la panne : %d joueur(s), %v, file %v", done, err, f.store.pending)
 	}
 	// Une seule des deux écritures hors base revient : la file reste entière.
 	f.boards.fail = nil
+	f.now = f.now.Add(29 * time.Second)
+	if done, err := f.Drain(context.Background()); err != nil || done != 0 {
+		t.Fatalf("rattrapage une seconde avant la deuxième échéance : %d joueur(s), %v", done, err)
+	}
+	f.now = f.now.Add(time.Second)
 	if _, err := f.Drain(context.Background()); err == nil || len(f.store.pending) != 9 {
 		t.Fatalf("rattrapage à moitié : %v, file %v", err, f.store.pending)
 	}
 	f.mirror.fail = nil
+	f.now = f.now.Add(time.Minute)
 	for round := range 3 { // le rattrapage, puis deux passes de plus : même résultat
 		if round > 0 {
-			f.store.pending = append(f.store.pending, pendingRow{player, KindWeekly}, pendingRow{player, KindBestStreak}, pendingRow{player, KindProfile})
+			f.store.pending = append(f.store.pending, pendingRow{userID: player, kind: KindWeekly}, pendingRow{userID: player, kind: KindBestStreak}, pendingRow{userID: player, kind: KindProfile})
 		}
 		done, err := f.Drain(context.Background())
 		if err != nil || done != 1 || len(f.store.pending) != 0 || f.boards.weekly[player] != total || f.boards.best[player] != state.BestStreak ||
@@ -116,7 +128,7 @@ func TestLateProjectionNeverCreditsTheWrongWeek(t *testing.T) {
 	// La semaine change pendant l'écriture : la projection est refaite pour la nouvelle
 	// semaine, où ces points n'ont rien à faire.
 	f.now = time.Date(2026, 12, 13, 23, 59, 59, 0, time.UTC)
-	f.store.pending = append(f.store.pending, pendingRow{player, KindWeekly})
+	f.store.pending = append(f.store.pending, pendingRow{userID: player, kind: KindWeekly})
 	f.boards.beforeWrite = func() { f.now = time.Date(2026, 12, 14, 0, 0, 1, 0, time.UTC) }
 	if err := f.Project(context.Background(), player); err != nil || len(f.boards.weekly) != 0 || f.boards.writes < 2 {
 		t.Errorf("changement de semaine pendant l'écriture : %v, semaine %v", err, f.boards.weekly)
@@ -136,7 +148,7 @@ func TestExcludedAccountIsNotRelistedByAConcurrentProjection(t *testing.T) {
 	}
 	// Une projection du classement est en cours (elle a lu « pas exclu ») quand le
 	// troisième rejet exclut le compte.
-	f.store.pending = append(f.store.pending, pendingRow{player, KindWeekly})
+	f.store.pending = append(f.store.pending, pendingRow{userID: player, kind: KindWeekly})
 	third := f.issue(player)
 	var excluding sync.WaitGroup
 	var once sync.Once
@@ -164,8 +176,8 @@ func TestExcludedAccountIsNotRelistedByAConcurrentProjection(t *testing.T) {
 func TestProjectFailuresKeepTheQueue(t *testing.T) {
 	f := newFixture(t)
 	f.store.players[player] = &profile.State{UserID: player, BestStreak: 70, Streak: score.Streak{Kills: 1}}
-	f.store.pending = []pendingRow{{player, KindBestStreak}, {otherUser, KindProfile}}
-	for _, method := range []string{"Derive", "Read"} {
+	f.store.pending = []pendingRow{{userID: player, kind: KindBestStreak}, {userID: otherUser, kind: KindProfile}}
+	for _, method := range []string{"Claim", "Snapshot"} {
 		f.store.fail[method] = errBoom
 		if err := f.Project(context.Background(), player); !errors.Is(err, errBoom) || len(f.store.pending) != 2 || !strings.Contains(err.Error(), player) {
 			t.Errorf("panne de %s : %v, file %v", method, err, f.store.pending)
@@ -177,6 +189,7 @@ func TestProjectFailuresKeepTheQueue(t *testing.T) {
 		t.Errorf("file illisible : %v", err)
 	}
 	delete(f.store.fail, "PendingUsers")
+	f.now = f.now.Add(15 * time.Second) // l'échéance de la ligne réclamée avant la panne de lecture
 	// Un joueur sans état n'a rien à projeter : sa ligne est retirée, l'autre est appliquée.
 	if done, err := f.Drain(context.Background()); err != nil || done != 2 || len(f.store.pending) != 0 || f.boards.best[player] != 70 || len(f.mirror.objects) != 0 {
 		t.Errorf("rattrapage : %d joueur(s), %v, meilleure série %v, copies %v", done, err, f.boards.best, f.mirror.objects)

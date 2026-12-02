@@ -42,12 +42,12 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer pg.Stop()
-	if out, err := pg.ApplyMigrations(); err != nil || !strings.Contains(out, "3 appliquée(s)") {
+	if out, err := pg.ApplyMigrations(); err != nil || !strings.Contains(out, "4 appliquée(s)") {
 		fmt.Fprintf(os.Stderr, "migrations : %q, %v\n", out, err)
 		return 1
 	}
 	// Une seconde application ne refait rien : les migrations sont idempotentes.
-	if out, err := pg.ApplyMigrations(); err != nil || !strings.Contains(out, "0 appliquée(s), 3 déjà en place") {
+	if out, err := pg.ApplyMigrations(); err != nil || !strings.Contains(out, "0 appliquée(s), 4 déjà en place") {
 		fmt.Fprintf(os.Stderr, "migrations rejouées : %q, %v\n", out, err)
 		return 1
 	}
@@ -114,7 +114,7 @@ func (f *fixture) fightOnPostgres(t *testing.T, id string) string {
 	t.Helper()
 	var record Record
 	err := f.Store.Tx(context.Background(), func(tx Tx) (err error) {
-		record, _, err = tx.Encounter(id)
+		record, _, err = tx.Encounter(id, "")
 		return err
 	})
 	if err != nil || len(record.Composition.Robots) == 0 {
@@ -158,7 +158,7 @@ func TestSQLStoreTransaction(t *testing.T) {
 	read := func(lock bool) Record {
 		var got Record
 		if err := tx(func(tx Tx) error {
-			byID, found, err := tx.Encounter(record.ID)
+			byID, found, err := tx.Encounter(record.ID, "")
 			open, foundOpen, errOpen := tx.Issued(user, lock)
 			if err != nil || errOpen != nil || !found || !foundOpen || !reflect.DeepEqual(byID, open) {
 				t.Errorf("lecture par identifiant %+v (%v, %v), par joueur %+v (%v, %v)", byID, found, err, open, foundOpen, errOpen)
@@ -254,45 +254,62 @@ func TestSQLStoreTransaction(t *testing.T) {
 	if _, found, _ := issuedOf(t, store, user); found {
 		t.Error("une rencontre terminée est encore rendue comme rencontre en cours")
 	}
-	// Projections : lues une fois, retirées seulement si l'application réussit.
-	var kinds []string
-	apply := func(fail error) error {
-		return store.Derive(ctx, user, func(d Derivation) error {
-			kinds = d.Kinds()
-			state, weekly, err := d.Read(at)
-			if err != nil || state.XP != 931 || weekly != 41 {
-				t.Errorf("lecture d'une projection : %+v, %d points, %v", state, weekly, err)
-			}
-			if _, weekly, _ := d.Read(at.Add(time.Microsecond)); weekly != 0 {
-				t.Errorf("points d'après la complétion : %d", weekly)
-			}
-			return fail
-		})
+	// Projections : réclamées (repoussées de 15 s, puis 30 s), lues, retirées par Release seul.
+	pendingRows := func() string {
+		return query(t, `SELECT string_agg(concat_ws(' ', kind, attempts, round(extract(epoch FROM next_attempt_at - now()))), ', ' ORDER BY kind)
+			FROM derived_pending WHERE user_id = $1::uuid`, user)
 	}
-	if err := apply(errBoom); err != errBoom || fmt.Sprint(kinds) != "[profile weekly]" { //nolint:errorlint // l'erreur de fn, telle quelle
-		t.Fatalf("application en échec : %v, %v", err, kinds)
+	if got := pendingRows(); got != "profile 0 0, weekly 0 0, weekly 0 0" {
+		t.Fatalf("file avant la réclamation : %q", got)
 	}
-	if users, err := store.PendingUsers(ctx, 1000); err != nil || !strings.Contains(fmt.Sprint(users), user) {
-		t.Errorf("file après un échec : %v, %v", users, err)
+	claim, err := store.Claim(ctx, user)
+	if err != nil || len(claim.IDs) != 3 || fmt.Sprint(claim.Kinds) != "[profile weekly]" || pendingRows() != "profile 1 15, weekly 1 15, weekly 1 15" {
+		t.Fatalf("réclamation : %+v, %v, file %q", claim, err, pendingRows())
 	}
-	kinds = nil
-	if err := apply(nil); err != nil || fmt.Sprint(kinds) != "[profile weekly]" {
-		t.Fatalf("application : %v, %v", err, kinds)
+	snapshot, err := store.Snapshot(ctx, user, at)
+	if err != nil || !snapshot.AccountExists || snapshot.State == nil || snapshot.State.XP != 931 || snapshot.WeeklyPoints != 41 ||
+		!reflect.DeepEqual(snapshot.State.LoanedWeapons, []string{"SNIPER_RIFLE"}) {
+		t.Errorf("lecture d'une projection : %+v, %v", snapshot, err)
 	}
-	kinds = nil
-	if err := apply(nil); err != nil || kinds != nil || query(t, `SELECT count(*)::text FROM derived_pending WHERE user_id = $1::uuid`, user) != "0" {
-		t.Errorf("file vide : %v, %v", err, kinds)
+	if later, _ := store.Snapshot(ctx, user, at.Add(time.Microsecond)); later.WeeklyPoints != 0 {
+		t.Errorf("points d'après la complétion : %d", later.WeeklyPoints)
 	}
-	// Un joueur sans état : rien à lire, pas d'erreur.
+	// Une application qui échoue ne retire rien : les lignes ne sont plus dues, donc plus
+	// dans la file des joueurs à servir, et pas réclamées une seconde fois.
+	if again, err := store.Claim(ctx, user); err != nil || len(again.IDs) != 0 {
+		t.Errorf("seconde réclamation avant l'échéance : %+v, %v", again, err)
+	}
+	if users, err := store.PendingUsers(ctx, 100000); err != nil || strings.Contains(fmt.Sprint(users), user) {
+		t.Errorf("joueur repoussé encore dans la file des joueurs dus : %v", err)
+	}
+	// À l'échéance elles sont dues de nouveau, et le report double.
+	exec(t, `UPDATE derived_pending SET next_attempt_at = now() WHERE user_id = $1::uuid`, user)
+	if users, err := store.PendingUsers(ctx, 100000); err != nil || !strings.Contains(fmt.Sprint(users), user) {
+		t.Errorf("file à l'échéance : %v, %v", users, err)
+	}
+	if claim, err = store.Claim(ctx, user); err != nil || len(claim.IDs) != 3 || pendingRows() != "profile 2 30, weekly 2 30, weekly 2 30" {
+		t.Fatalf("réclamation à l'échéance : %+v, %v, file %q", claim, err, pendingRows())
+	}
+	// Une projection demandée après la réclamation reste dans la file après le retrait.
+	exec(t, `INSERT INTO derived_pending (user_id, kind) VALUES ($1::uuid, 'best_streak')`, user)
+	if err := store.Release(ctx, claim); err != nil || pendingRows() != "best_streak 0 0" {
+		t.Fatalf("retrait : %v, file %q", err, pendingRows())
+	}
+	if err := store.Release(ctx, Claim{}); err != nil || pendingRows() != "best_streak 0 0" {
+		t.Errorf("retrait d'une réclamation vide : %v, file %q", err, pendingRows())
+	}
+	// Le report plafonne à 15 min.
+	exec(t, `UPDATE derived_pending SET attempts = 40 WHERE user_id = $1::uuid`, user)
+	if claim, err = store.Claim(ctx, user); err != nil || pendingRows() != "best_streak 41 900" {
+		t.Errorf("report plafonné : %v, file %q", err, pendingRows())
+	}
+	if err := store.Release(ctx, claim); err != nil || query(t, `SELECT count(*)::text FROM derived_pending WHERE user_id = $1::uuid`, user) != "0" {
+		t.Errorf("file vide : %v", err)
+	}
+	// Un joueur sans état : rien à lire, pas d'erreur ; sans table users, son compte est tenu pour présent.
 	ghost := newUser(t, f)
-	exec(t, `INSERT INTO derived_pending (user_id, kind) VALUES ($1::uuid, 'weekly')`, ghost)
-	if err := store.Derive(ctx, ghost, func(d Derivation) error {
-		if state, weekly, err := d.Read(at); state != nil || weekly != 0 || err != nil {
-			t.Errorf("joueur sans état : %+v, %d, %v", state, weekly, err)
-		}
-		return nil
-	}); err != nil {
-		t.Error(err)
+	if snapshot, err := store.Snapshot(ctx, ghost, at); err != nil || snapshot.State != nil || snapshot.WeeklyPoints != 0 || !snapshot.AccountExists {
+		t.Errorf("joueur sans état : %+v, %v", snapshot, err)
 	}
 	// Rencontre inconnue.
 	if _, found, err := read0f(store, newUser(t, f)); found || err != nil {
@@ -302,7 +319,7 @@ func TestSQLStoreTransaction(t *testing.T) {
 
 func read0f(store SQLStore, id string) (record Record, found bool, err error) {
 	err = store.Tx(context.Background(), func(tx Tx) (err error) {
-		record, found, err = tx.Encounter(id)
+		record, found, err = tx.Encounter(id, "")
 		return err
 	})
 	return record, found, err
