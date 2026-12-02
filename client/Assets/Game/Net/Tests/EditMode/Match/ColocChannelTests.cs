@@ -89,6 +89,10 @@ namespace Game.Net.Tests.Match
                 double real = tick / MatchClock.TicksPerSecond;
                 host.AddFrame(tick, hostClockOrigin + real + hostLatency + (0.12 * random.NextDouble()));
                 newcomer.AddFrame(tick, newcomerClockOrigin + real + newcomerLatency + (0.12 * random.NextDouble()));
+                if (tick >= 45) // après 3 s, l'estimation tient à chaque trame, pas seulement à la fin
+                {
+                    Assert.AreEqual(real - hostLatency, host.ToMatchSeconds(hostClockOrigin + real), 0.015, "tick " + tick);
+                }
             }
 
             const double captureReal = 5.5;
@@ -105,9 +109,10 @@ namespace Game.Net.Tests.Match
             Assert.IsNaN(clock.ToMatchSeconds(10));
             clock.AddFrame(15, 10.30);  // décalage 9,30
             clock.AddFrame(30, 11.05);  // 9,05 : le plus petit
+            clock.AddFrame(45, 12.40);  // 9,40 : arrivé en retard, ne change rien
             Assert.AreEqual(1.95, clock.ToMatchSeconds(11), 1e-9);
             clock.AddFrame(105, 16.25); // 9,25 ; les deux premiers sont sortis de la fenêtre de 4 s
-            Assert.AreEqual(1.75, clock.ToMatchSeconds(11), 1e-9);
+            Assert.AreEqual(1.75, clock.ToMatchSeconds(11), 1e-9, "9,25 < 9,40, encore dans la fenêtre");
             clock.AddFrame(0, 17);      // autre match : tick revenu à 0
             Assert.AreEqual(0.5, clock.ToMatchSeconds(17.5), 1e-9);
             Assert.AreEqual(17.5, clock.ToLocalSeconds(0.5), 1e-9);
