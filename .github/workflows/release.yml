@@ -319,3 +319,136 @@ jobs:
             build/ipa/Unbot.ipa.sha256
           if-no-files-found: error
           retention-days: 90
+
+  # Envois : seulement sur demande explicite (workflow_dispatch sur le tag, upload coché),
+  # dans l'environnement « release » approuvé. Rien n'est publié : piste interne en
+  # brouillon, TestFlight sans testeurs externes ni revue.
+  upload-android:
+    name: Envoi vers la piste interne Play (brouillon)
+    needs: [gate, android]
+    if: needs.gate.outputs.upload == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      actions: read # lecture des règles de l'environnement release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/require-approval
+        with:
+          token: ${{ github.token }}
+      - name: Secrets d'envoi Play
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: tools/release/require-env.sh "envoi Play" PLAY_SERVICE_ACCOUNT_JSON
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-aab
+          path: build/Android
+      - name: fastlane android internal
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          (cd build/Android && sha256sum -c Unbot.aab.sha256)
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" >"$RUNNER_TEMP/play.json"
+          export PLAY_JSON_KEY_PATH="$RUNNER_TEMP/play.json" AAB_PATH="$GITHUB_WORKSPACE/build/Android/Unbot.aab"
+          bundle install --quiet
+          cd tools && bundle exec fastlane android internal
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/play.json"
+
+  upload-ios:
+    name: Envoi vers TestFlight (sans testeurs externes)
+    needs: [gate, ios]
+    if: needs.gate.outputs.upload == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      actions: read # lecture des règles de l'environnement release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/require-approval
+        with:
+          token: ${{ github.token }}
+      - name: Secrets d'envoi App Store Connect
+        env:
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_KEY_P8: ${{ secrets.APPSTORE_KEY_P8 }}
+        run: tools/release/require-env.sh "envoi TestFlight" APPSTORE_KEY_ID APPSTORE_ISSUER_ID APPSTORE_KEY_P8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-ipa
+          path: build/ipa
+      - name: fastlane ios upload
+        env:
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_KEY_P8: ${{ secrets.APPSTORE_KEY_P8 }}
+        run: |
+          (cd build/ipa && shasum -a 256 -c Unbot.ipa.sha256)
+          export IPA_PATH="$GITHUB_WORKSPACE/build/ipa/Unbot.ipa"
+          bundle install --quiet
+          cd tools && bundle exec fastlane ios upload
+
+  # Brouillon seulement : la publication de la release GitHub reste un geste humain.
+  draft-release:
+    name: Release GitHub en brouillon, empreintes SHA-256
+    needs: [gate, checks, android, ios]
+    if: needs.gate.outputs.dry_run == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # création du brouillon et de ses fichiers
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-aab
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-ipa
+          path: dist
+      - name: Brouillon de la release ${{ needs.gate.outputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          BUILD: ${{ needs.gate.outputs.build }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cd dist
+          sha256sum -c Unbot.aab.sha256 Unbot.ipa.sha256
+          sha256sum Unbot.aab Unbot.ipa >SHA256SUMS.txt
+          {
+            cat CHANGELOG.md
+            printf '\n### Builds\n\nNuméro de build %s (versionCode et CFBundleVersion), exécution %s.\n' "$BUILD" "$RUN_URL"
+            printf 'AAB et IPA signés : artefacts de cette exécution, conservés 90 jours. Empreintes :\n\n```\n'
+            cat SHA256SUMS.txt
+            printf '```\n'
+          } >notes.md
+          state="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.tag_name == env.TAG) | if .draft then "draft" else "published" end')"
+          case "$state" in
+            "")
+              gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+                --title "Unbot $VERSION" --notes-file notes.md SHA256SUMS.txt ;;
+            draft)
+              gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS.txt
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md ;;
+            *)
+              echo "::error::une release $TAG existe déjà et n'est pas un brouillon : rien n'est modifié."
+              exit 1 ;;
+          esac
+          echo "Release $TAG en BROUILLON, non publiée. SHA256SUMS.txt joint." >>"$GITHUB_STEP_SUMMARY"
