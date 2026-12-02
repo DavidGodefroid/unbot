@@ -20,10 +20,10 @@ namespace Game.App.Tests
 
             public Task<AccountOutcome> DeleteAsync(CancellationToken cancellationToken) => Done("delete");
 
-            public Task<(AccountOutcome Outcome, string Location)> ExportAsync(CancellationToken cancellationToken)
+            public Task<(AccountOutcome Outcome, string Location, string Content)> ExportAsync(CancellationToken cancellationToken)
             {
                 Calls.Add("export");
-                return Task.FromResult((AccountOutcome.Done, "export"));
+                return Task.FromResult((AccountOutcome.Done, "export", "{}"));
             }
 
             private Task<AccountOutcome> Done(string call)

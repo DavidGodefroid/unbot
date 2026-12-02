@@ -98,7 +98,8 @@ namespace Game.Presentation
                 case ScreenId.Leaderboards: return _models.Leaderboards.Version;
                 case ScreenId.Account:
                 case ScreenId.DeleteAccount:
-                    return (_models.Account.IsBusy ? 1 : 0) + (31 * (_models.Account.MessageKey?.GetHashCode() ?? 0));
+                    return (_models.Account.IsBusy ? 1 : 0) + (31 * (_models.Account.MessageKey?.GetHashCode() ?? 0))
+                        + (961 * (_models.Account.ExportContent?.GetHashCode() ?? 0));
                 default: return 0;
             }
         }
@@ -212,6 +213,12 @@ namespace Game.Presentation
                 OpenRequested?.Invoke(ScreenId.DeleteAccount);
             }, !a.IsBusy));
             AccountMessage(a);
+            if (a.ExportContent != null)
+            {
+                // Pas de feuille de partage sans code natif : le contenu s'affiche et se copie.
+                _content.Add(Choice(TextKey.AccountCopy, () => Changed(() => a.CopyExport(text => GUIUtility.systemCopyBuffer = text)), !a.IsBusy));
+                Line(_content, a.ExportContent, 12f);
+            }
         }
 
         private void BuildDeletion()

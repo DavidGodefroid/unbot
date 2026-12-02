@@ -38,9 +38,9 @@ namespace Game.App
             return _warningAccepted() ? Service().DeleteAsync(cancellationToken) : Task.FromResult(AccountOutcome.ConsentRequired);
         }
 
-        public Task<(AccountOutcome Outcome, string Location)> ExportAsync(CancellationToken cancellationToken)
+        public Task<(AccountOutcome Outcome, string Location, string Content)> ExportAsync(CancellationToken cancellationToken)
         {
-            return _warningAccepted() ? Service().ExportAsync(cancellationToken) : Task.FromResult((AccountOutcome.ConsentRequired, (string)null));
+            return _warningAccepted() ? Service().ExportAsync(cancellationToken) : Task.FromResult((AccountOutcome.ConsentRequired, (string)null, (string)null));
         }
 
         private IAccountService Service()

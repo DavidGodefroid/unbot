@@ -39,9 +39,10 @@ namespace Game.Presentation
         /// <summary>Irréversible : n'est appelée qu'après la confirmation explicite du joueur.</summary>
         Task<AccountOutcome> DeleteAsync(CancellationToken cancellationToken);
 
-        /// <summary>Enregistre l'export (<c>rpc_export_data</c>) dans un fichier de l'appareil ;
-        /// rend son emplacement, à afficher.</summary>
-        Task<(AccountOutcome Outcome, string Location)> ExportAsync(CancellationToken cancellationToken);
+        /// <summary>Export (<c>rpc_export_data</c>) : enregistré dans un fichier de l'appareil ; rend son
+        /// emplacement et son contenu, affiché à l'écran et copiable (le dossier privé de l'application
+        /// n'est pas accessible au joueur ; pas de feuille de partage sans code natif).</summary>
+        Task<(AccountOutcome Outcome, string Location, string Content)> ExportAsync(CancellationToken cancellationToken);
     }
 
     /// <summary>
@@ -67,6 +68,9 @@ namespace Game.Presentation
 
         /// <summary>Emplacement du dernier export réussi, argument de <see cref="TextKey.AccountExported"/>.</summary>
         public string ExportLocation { get; private set; }
+
+        /// <summary>Contenu du dernier export réussi (JSON), affiché à l'écran ; <c>null</c> avant.</summary>
+        public string ExportContent { get; private set; }
 
         /// <summary>Le compte est supprimé : plus aucune opération ; l'application attend que le
         /// joueur choisisse de recommencer (<see cref="TextKey.AccountRestart"/>).</summary>
@@ -99,10 +103,26 @@ namespace Game.Presentation
         {
             return Run(async () =>
             {
-                (AccountOutcome outcome, string location) = await _service.ExportAsync(cancellationToken).ConfigureAwait(true);
-                ExportLocation = outcome == AccountOutcome.Done ? location : ExportLocation;
+                (AccountOutcome outcome, string location, string content) = await _service.ExportAsync(cancellationToken).ConfigureAwait(true);
+                if (outcome == AccountOutcome.Done)
+                {
+                    (ExportLocation, ExportContent) = (location, content);
+                }
+
                 return KeyOf(outcome, TextKey.AccountExported);
             });
+        }
+
+        /// <summary>Copie le dernier export dans le presse-papiers du système.</summary>
+        /// <param name="clipboard">Écrit dans le presse-papiers (<c>GUIUtility.systemCopyBuffer</c> dans Unity).</param>
+        public void CopyExport(Action<string> clipboard)
+        {
+            _ = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
+            if (ExportContent != null && !IsBusy)
+            {
+                clipboard(ExportContent);
+                MessageKey = TextKey.AccountCopied;
+            }
         }
 
         /// <summary>Premier geste : l'écran de confirmation s'ouvre.</summary>

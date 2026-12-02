@@ -38,8 +38,10 @@ namespace Game.Presentation
         public static IEnumerable<string> KeysOf(Language language) => Entries(language).Keys;
 
         /// <summary>
-        /// Langue à afficher : celle imposée par les réglages, sinon celle du système si c'est le
-        /// français, sinon l'anglais (annexe F : « anglais par défaut hors France »).
+        /// Langue à afficher : celle imposée par les réglages, sinon le français si la LANGUE du
+        /// système est le français, quel que soit le pays (fr-FR, fr-CA, fr-BE, fr-CH…), sinon
+        /// l'anglais. Comportement voulu : l'annexe F (« anglais par défaut hors France ») se lit
+        /// « hors francophones » ; le pays n'est pas lu, ni la localisation.
         /// </summary>
         /// <param name="preference">Choix des réglages.</param>
         /// <param name="systemLanguage">Langue du système : nom de l'énumération <c>SystemLanguage</c> de Unity

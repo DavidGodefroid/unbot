@@ -100,6 +100,8 @@ namespace Game.Presentation.Tests
         [TestCase("French", Language.French)]
         [TestCase("fr", Language.French)]
         [TestCase("fr-CA", Language.French)]
+        [TestCase("fr-BE", Language.French)]
+        [TestCase("en-FR", Language.English)]
         [TestCase("FR_fr", Language.French)]
         [TestCase("English", Language.English)]
         [TestCase("German", Language.English)]

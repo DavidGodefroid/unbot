@@ -28,10 +28,10 @@ namespace Game.Presentation.Tests
                 return Outcome == AccountOutcome.Cancelled ? throw new InvalidOperationException("panne") : Task.FromResult(Outcome);
             }
 
-            public Task<(AccountOutcome Outcome, string Location)> ExportAsync(CancellationToken cancellationToken)
+            public Task<(AccountOutcome Outcome, string Location, string Content)> ExportAsync(CancellationToken cancellationToken)
             {
                 Calls.Add("export");
-                return Task.FromResult((Outcome, "/data/unbot-export.json"));
+                return Task.FromResult((Outcome, "/data/unbot-export.json", "{\"api_version\": \"1.0\"}"));
             }
         }
 
@@ -85,6 +85,12 @@ namespace Game.Presentation.Tests
             screen.ExportAsync(default).Wait();
             Assert.AreEqual(TextKey.AccountExported, screen.MessageKey);
             Assert.AreEqual("/data/unbot-export.json", screen.ExportLocation);
+            Assert.AreEqual("{\"api_version\": \"1.0\"}", screen.ExportContent, "le contenu s'affiche : le dossier privé est inaccessible");
+            string copied = null;
+            screen.CopyExport(text => copied = text);
+            Assert.AreEqual(screen.ExportContent, copied, "copie dans le presse-papiers");
+            Assert.AreEqual(TextKey.AccountCopied, screen.MessageKey);
+            Assert.Throws<ArgumentNullException>(() => screen.CopyExport(null));
 
             screen.LinkAsync(AccountProvider.Apple, default).Wait();
             Assert.AreEqual(TextKey.AccountLinked, screen.MessageKey);

@@ -188,7 +188,7 @@ Branchement attendu dans `Game.App` (pas encore fait) : `new RpcBackend(NakamaRp
 - **Serveur de développement.** `localhost:7350` et la clé `dev-only-server-key` de `server/docker-compose.yml`, publique par nature. Aucune autre clé n'entre dans le dépôt. Un build de release est refusé par `NetBuildCheck` si un asset `NakamaConfig` a un hôte vide, un schéma autre que `https` (sauf vers `localhost` ou `127.0.0.1`) ou la clé de développement.
 - **Vie privée.** Les coordonnées ne quittent pas l'appareil : `ICellIndexer` rend l'index, seul transmis. Rien n'est journalisé par ce dossier, sauf un message, une fois, quand H3 est absent ; il ne contient aucune coordonnée.
 - **Satori.** Le paquet `com.heroiclabs.nakama-unity` embarque aussi le client de Satori, le service d'analyse de Heroic Labs. Ce projet ne l'instancie jamais et `tools/check.sh client` refuse toute mention de Satori dans `Assets/`. Garder ou retirer ce code du build (il viole au moins l'esprit de la règle « aucun SDK d'analyse ») : décision humaine en attente.
-- **Export des données.** L'API client de Nakama ne sait rendre que le compte (`ReadAccountAsync`) ; l'export complet n'existe que dans l'API de la console. Il faut un RPC serveur, qui n'est pas dans `docs/rpc.md`.
+- **Export des données.** L'API client de Nakama ne sait rendre que le compte (`ReadAccountAsync`) ; l'export complet passe par le RPC serveur `rpc_export_data` (`docs/rpc.md`), appelé par `CallAsync` depuis `App/AccountServices.cs`.
 
 #### H3 : ce qu'il reste à déposer
 
@@ -276,17 +276,21 @@ Tous les écrans de l'annexe C, le HUD de combat complet, les traductions et le 
 
 | Chemin | Rôle |
 |---|---|
-| `Presentation/Core/TextKey.cs`, `FrenchTexts.cs`, `EnglishTexts.cs`, `TextTable.cs` | Clés et tables par langue ; langue du système si c'est le français, sinon l'anglais, ou langue imposée par les réglages. Les tests lisent les sources de `Presentation/` et `App/` (vues comprises) : une clé utilisée et non déclarée, une clé orpheline, une clé absente d'une langue ou un texte en dur dans une vue les font échouer. |
-| `Presentation/Core/CombatHud.cs`, `StreakFeed.cs` | Sélecteur des trois armes (débloquée, prêtée, verrouillée avec son niveau), zoom, marqueurs d'objets avec leur distance, vague, robots restants, entracte ; messages brefs (niveau, déblocage, objet ramassé), meilleurs kills de la série et record pour l'écran de fin de série. Une image n'alloue rien (test). |
+| `Presentation/Core/TextKey.cs`, `FrenchTexts.cs`, `EnglishTexts.cs`, `TextTable.cs` | Clés et tables par langue ; français si la langue du système est le français, **quel que soit le pays** (fr-FR, fr-CA, fr-BE…), sinon l'anglais, ou langue imposée par les réglages. Les tests lisent les sources de `Presentation/` et `App/` (vues comprises) : une clé utilisée et non déclarée, une clé orpheline, une clé absente d'une langue font échouer ; `HardcodedTextTests` refuse tout littéral contenant une lettre dans les vues (liste blanche justifiée), et les aides des vues lèvent une exception sur une clé inconnue (`TextTable.Require`). |
+| `Presentation/Core/CombatHud.cs`, `StreakFeed.cs` | Sélecteur des trois armes (débloquée, prêtée, verrouillée avec son niveau), zoom, marqueurs d'objets avec leur distance, vague, robots restants, entracte ; messages brefs (niveau, déblocage, objet ramassé), meilleurs kills de la série et record pour l'écran de fin de série : « Nouveau record ! » seulement quand le serveur a accepté le résumé qui porte la mort, « à confirmer » avant, retiré sur un refus. Les messages brefs passent par une file. Rien de ce qui tourne par image n'alloue (`PerFrameAllocationTests`, et `Is.Not.AllocatingGCMemory()` dans Unity). |
 | `Presentation/Core/ScreenNavigator.cs` et écrans | Navigation (chaque écran a un parent fixe), `SettingsScreen`, `ZoneInfo`, `Credits`, `ProfileScreen`, `LeaderboardScreen`, `ConnectionScreen` (écran Démarrage), `AccountScreen`. |
-| `Presentation/Core/PlayerSettings.cs`, `FeedbackRouter.cs` | Réglages du joueur gardés sur l'appareil ; événement de jeu → son et haptique (sons du lot #13). |
-| `App/Core/AppScreens.cs`, `AppRuntime.UseConnection` | Aucun écran avant l'avertissement et les permissions, menus en pause seulement ; la session attend la connexion et passe au hors connexion si le joueur le choisit. |
+| `Presentation/Core/PlayerSettings.cs`, `FeedbackRouter.cs` | Réglages du joueur gardés sur l'appareil ; événement de jeu → son et haptique (sons du lot #13) ; sur haut-parleur, tous les tirs (joueur et robots) réduits (ADR 0009) ; son de visée coupé quand le robot est détruit, à la pause et à la mort. |
+| `App/Core/AppScreens.cs`, `AppRuntime`, `DeferredAccountService` | ADR 0009 : aucun appel réseau avant l'avertissement et les permissions (test qui compte les appels) ; Réglages, Compte, Confidentialité et Licences atteignables sans session, dès l'avertissement, les autres menus en pause seulement ; le compte ne se connecte qu'à l'export ou la suppression, avertissement accepté ; après la suppression, tout s'arrête jusqu'à « Recommencer ». |
 | `Presentation/HudView.Combat.cs`, `MenuView.cs`, `App/AccountServices.cs`, `App/AppBootstrap.cs` | Vues UI Toolkit par code et composition. Non compilées. |
 
 Choix à valider par l'humain :
 
 - **Pas d'écran d'accueil ni de carte.** Le monde est permanent, sans menu de partie, et la carte du monde est hors v1 (section 1). L'« accueil » est l'écran Démarrage (logo, connexion, offre du hors connexion) ; les menus (Profil, Classements, Zone, Escouade, Réglages) s'ouvrent depuis la pause ; « Zone » montre la menace de la cellule, sans carte.
-- **Démarrage après l'avertissement.** Pour qu'aucun appel réseau ne parte avant le consentement (décision de M2), la connexion au serveur se fait après l'avertissement et les permissions, pas avant comme l'ordre de la section 4.
+- **Connexion après l'avertissement** : ordre de l'ADR 0009 (Démarrage, avertissement et permissions, connexion).
+- **Boutons du HUD.** Armes et rechargement sont des `Button` à action ; tir et zoom des éléments simples, car le `Clickable` d'un `Button` arrête l'appui avant tout rappel `PointerDownEvent` (`InputView`). Le zoom est une bascule (une main).
+- **Export.** Le fichier écrit dans `persistentDataPath` est inaccessible au joueur : son contenu s'affiche dans l'écran Compte, avec **Copier les données** (`GUIUtility.systemCopyBuffer`). La feuille de partage du système n'existe pas en standard dans Unity 6000.3 : il faudrait un greffon natif (décision humaine).
+- **Écouteurs.** `FeedbackRouter.Headphones` reste faux (tirs réduits) : Unity n'expose pas la sortie audio. Android : `AudioManager.getDevices` par `AndroidJavaObject` ; iOS : `AVAudioSession.currentRoute`, greffon natif (décision humaine).
+- **Mise à jour.** « Version périmée » propose **Mettre à jour** vers `StoreLinks` (`ConnectionScreen.cs`) : URL vides à compléter quand les fiches existeront ; le bouton est inactif d'ici là.
 - **Escouade** : un écran « bientôt » tant que le lot #22 n'a rien livré côté client.
 - **Liaison Apple et Google** : « pas encore disponible ». Le transport sait lier un jeton, mais Sign in with Apple et Google Sign-In sont des services tiers à décider.
 - **Textes juridiques** : l'avertissement et la confidentialité sont des brouillons, marqués « BROUILLON » à l'écran et dans `FrenchTexts.cs`.
@@ -295,12 +299,12 @@ Choix à valider par l'humain :
 À vérifier dans l'éditeur, puis sur appareil (rien n'a été observé) :
 
 1. Compilation de `HudView.Combat.cs`, `MenuView.cs`, `InputView.cs`, `AccountServices.cs` et `AppBootstrap.cs`, sans avertissement.
-2. Premier lancement avec un `NakamaConfig` : avertissement (marqué brouillon), caméra, puis « Connexion au serveur… » ; serveur arrêté : après 5 s, **Jouer hors connexion** et **Réessayer**.
-3. Combat : les trois cases d'armes (verrouillée avec son niveau, prêtée après une caisse), le bouton **Zoom** avec le fusil de précision seulement, les marqueurs « Soin · 6 m » qui suivent l'objet ou restent au bord de l'écran, la vague et les robots restants, le compte à rebours de l'entracte, les messages brefs.
-4. Mort : compte à rebours, score de la série, meilleurs kills, « Nouveau record ! » quand il y a lieu.
+2. Premier lancement avec un `NakamaConfig` : avertissement (marqué brouillon), caméra, puis « Connexion au serveur… » ; serveur arrêté : après 5 s, **Jouer hors connexion** et **Réessayer**. Aucune requête réseau avant la fin des permissions (proxy ou journal du serveur). **Réglages** s'ouvre depuis l'avertissement, les permissions, la caméra refusée et la connexion.
+3. Combat : les trois cases d'armes **répondent au toucher** (verrouillée avec son niveau, prêtée après une caisse), **Recharger** aussi, le bouton **Zoom** avec le fusil de précision seulement, qui bascule le zoom d'une touche, les marqueurs « Soin · 6 m » qui suivent l'objet ou restent au bord de l'écran, la vague et les robots restants, le compte à rebours de l'entracte, les messages brefs.
+4. Mort : compte à rebours, score de la série, meilleurs kills, « Record à confirmer » puis « Nouveau record ! » à la réponse du serveur ; serveur coupé à la mort : reste « à confirmer ».
 5. Pause : boutons des cinq menus ; chaque écran s'ouvre et **Retour** ramène ; **Reprendre** ferme tout.
 6. Réglages : le volume, les vibrations, la langue (les textes changent aussitôt), la main (gaucher : tir, rechargement, armes et munitions passent à gauche). Les réglages survivent à un redémarrage.
-7. Compte : l'export écrit `unbot-export.json` dans le dossier de l'application et affiche son chemin ; **Supprimer mon compte** ouvre la confirmation, **Supprimer définitivement** supprime le compte et relance l'application sur un compte neuf.
+7. Compte : l'export affiche les données et **Copier les données** les met dans le presse-papiers ; **Supprimer mon compte** ouvre la confirmation, **Supprimer définitivement** supprime le compte, arrête le jeu et n'affiche plus que **Recommencer avec un nouveau compte**, qui relance l'application.
 8. Le texte reste lisible (taille, contraste blanc sur fond sombre) sur un petit écran ; la police Inter n'est pas encore là.
 
 ### Ce que fait ProjectSetup
