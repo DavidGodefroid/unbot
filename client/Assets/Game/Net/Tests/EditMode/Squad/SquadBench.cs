@@ -92,6 +92,7 @@ namespace Game.Net.Tests.Squad
                 Assert.IsTrue(phone.JoinAsync(bench.MatchId, i == 0).Wait(15000), "entrée dans le match en 15 s");
                 int index = i;
                 phone.Transport.HostChanged += (_, local) => bench.OnHostChanged(index, local);
+                phone.Transport.Reconnected += () => phone.ReconnectedAt = bench.Now;
                 bench.Bots.Add(new SquadBot(phone, bench.Config, bench.World, SquadArena.Homes[i], 1000UL + (ulong)i));
             }
 
@@ -204,14 +205,14 @@ namespace Game.Net.Tests.Squad
         {
             if (Hosts[i] != null)
             {
-                return Hosts[i].Robots.Robots.Select(r => new SeenRobot(r.Id, r.Type, r.Position, r.State, Phones[i].Transport.SeatOf(r.TargetPlayerId))).ToList();
+                return Hosts[i].Robots.Robots.Select(r => new SeenRobot(r.Id, r.Type, r.Position, r.State, Phones[i].Transport.SeatOf(r.TargetPlayerId), r.AimProgress)).ToList();
             }
 
             Dictionary<uint, RobotType> types = Phones[i].Wave?.Spawns.ToDictionary(s => s.RobotId, s => s.Type) ?? new Dictionary<uint, RobotType>();
             var views = new List<RobotView>();
             Phones[i].Remote.Robots.Sample(now, views);
             return views.Where(v => types.ContainsKey(v.Data.RobotId)).Select(v => SquadFrames.ToLocal(v, Bots[i].ToLocal))
-                .Select(v => new SeenRobot(v.Data.RobotId, types[v.Data.RobotId], v.Position, v.Data.State, v.Data.TargetSeat)).ToList();
+                .Select(v => new SeenRobot(v.Data.RobotId, types[v.Data.RobotId], v.Position, v.Data.State, v.Data.TargetSeat, Compact.FromAimByte(v.Data.AimProgress))).ToList();
         }
 
         /// <summary>Caméras des coéquipiers interpolées, par siège, dans le repère local.</summary>
@@ -233,7 +234,7 @@ namespace Game.Net.Tests.Squad
         /// Cohérence : chaque non-hôte affiche ses robots dans son repère local ; ramenés dans le repère
         /// de l'escouade par la VRAIE transformation de colocalisation, ils sont comparés aux robots de
         /// l'hôte 150 ms plus tôt (retard d'interpolation de la section 5). Mesure tous les 10 pas, hors
-        /// des 2 s qui suivent une migration.
+        /// des 2 s qui suivent une migration ou la reprise de ce téléphone.
         /// </summary>
         private void Measure(double now)
         {
@@ -253,17 +254,27 @@ namespace Game.Net.Tests.Squad
                 return;
             }
 
-            Dictionary<uint, Vector3> truth = _history.OrderBy(h => Math.Abs(h.Time - (now - Interpolation.DelaySeconds))).First().Robots;
+            // Pose de l'hôte à t − 150 ms, interpolée entre les deux pas qui l'encadrent.
+            double at = now - Interpolation.DelaySeconds;
+            var before = _history.LastOrDefault(h => h.Time <= at);
+            var after = _history.FirstOrDefault(h => h.Time > at);
+            if (before.Robots == null || after.Robots == null)
+            {
+                return;
+            }
+
+            float f = (float)((at - before.Time) / (after.Time - before.Time));
             for (int i = 0; i < Players; i++)
             {
-                if (i == host || Phones[i].Transport.State != MatchConnectionState.Connected)
+                if (i == host || Phones[i].Transport.State != MatchConnectionState.Connected || now - Phones[i].ReconnectedAt < SettleAfterMigrationSeconds)
                 {
                     continue;
                 }
 
-                foreach (SeenRobot seen in Seen(i, now).Where(s => s.State != RobotState.Destroyed && truth.ContainsKey(s.Id)))
+                foreach (SeenRobot seen in Seen(i, now).Where(s => s.State != RobotState.Destroyed && before.Robots.ContainsKey(s.Id) && after.Robots.ContainsKey(s.Id)))
                 {
-                    ErrorsCm.Add(Vector3.Distance(SquadArena.LocalToSquad[i].Apply(seen.Position), truth[seen.Id]) * 100);
+                    Vector3 truth = Vector3.Lerp(before.Robots[seen.Id], after.Robots[seen.Id], f);
+                    ErrorsCm.Add(Vector3.Distance(SquadArena.LocalToSquad[i].Apply(seen.Position), truth) * 100);
                 }
             }
         }

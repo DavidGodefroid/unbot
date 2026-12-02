@@ -7,7 +7,7 @@ using Game.Net.Match;
 namespace Game.Net.Tests.Squad
 {
     /// <summary>
-    /// Le lieu commun du banc, exprimé dans le repère de l'escouade : une cour de 10 × 8 m entre
+    /// Le lieu commun du banc, exprimé dans le repère de l'escouade : une cour de 14 × 10 m entre
     /// quatre murs, coupée par un muret de 1,1 m derrière lequel l'escouade se tient. Debout (yeux à
     /// 1,6 m), un joueur voit par-dessus et peut être visé ; accroupi (0,9 m), il est à couvert des
     /// robots qui sont de l'autre côté.
@@ -35,9 +35,9 @@ namespace Game.Net.Tests.Squad
 
         public static FakeWorldGeometry Build()
         {
-            var yard = new FakeWorldGeometry(-5f, -4f, 5f, 4f);
+            var yard = new FakeWorldGeometry(-7f, -4f, 7f, 6f);
             yard.AddWalls(2.5f);
-            yard.AddBox(new Vector3(-4.2f, 0, -2.2f), new Vector3(4.2f, 1.1f, -2.0f));
+            yard.AddBox(new Vector3(-6f, 0, -2.2f), new Vector3(6f, 1.1f, -2.0f));
             yard.PlayerPosition = new Vector3(Homes[0].X, StandingEye, Homes[0].Z);
             return yard;
         }

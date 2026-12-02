@@ -83,7 +83,8 @@ namespace Game.Net.Tests.Squad
                         tookOver = bench.Now;
                     }
 
-                    if (!bench.Phones[1].IsOffline && bench.Now - tookOver >= 5 && bench.Phones[3].RobotHealth.Count(h => h.Value > 0) >= 1)
+                    WaveStateMessage wave = bench.Phones[3].Wave;
+                    if (!bench.Phones[1].IsOffline && bench.Now - tookOver >= 5 && wave.Wave == 1 && wave.Phase == MatchPhase.Encounter)
                     {
                         bench.Phones[1].Cut();
                     }
@@ -119,24 +120,25 @@ namespace Game.Net.Tests.Squad
                 perStep?.Invoke();
             });
             double seconds = bench.Now - startedAt;
-            TestContext.Progress.WriteLine(Report(bench, robots, seconds, start));
+            TestContext.Progress.WriteLine(Report(bench, robots, watcher.FirstEncounter.Spawns.Count, seconds, start));
             Assert.IsTrue(cut, "la coupure a eu lieu au milieu du groupe");
             foreach (SquadPhone phone in bench.Phones)
             {
                 Assert.AreEqual(0, phone.Transport.RejectedMessages + phone.Transport.UnresolvedDeltas, "téléphone " + phone.Index + " : tout se décode, chaque variation a sa base");
             }
 
-            Assert.AreEqual(robots, watcher.Kills.Select(k => k.RobotId).Distinct().Count(), "chaque robot du groupe est détruit");
-            SquadSettlement.Check(bench, users, watcher.Kills);
+            List<KillConfirmedMessage> kills = watcher.Kills.Where(k => k.Wave == 1).Select(k => k.Kill).ToList();
+            CollectionAssert.AreEquivalent(watcher.FirstEncounter.Spawns.Select(s => s.RobotId), kills.Select(k => k.RobotId), "chaque robot placé est détruit, une fois");
+            SquadSettlement.Check(bench, users, kills);
         }
 
-        private static string Report(SquadBench bench, int robots, double seconds, (long In, long Out)[] start)
+        private static string Report(SquadBench bench, int composed, int placed, double seconds, (long In, long Out)[] start)
         {
             var errors = bench.ErrorsCm.OrderBy(e => e).ToList();
             string Pct(double q) => errors.Count == 0 ? "-" : errors[Math.Min(errors.Count - 1, (int)(q * errors.Count))].ToString("F1", CultureInfo.InvariantCulture);
             var lines = new List<string>
             {
-                $"MESURÉ contre Nakama : {robots} robots détruits en {seconds:F1} s",
+                $"MESURÉ contre Nakama : {placed} robots placés et détruits ({composed} composés) en {seconds:F1} s",
                 $"  écart robot affiché / hôte à t − 150 ms, en cm, sur {errors.Count} mesures : médiane {Pct(0.5)}, p95 {Pct(0.95)}, p99 {Pct(0.99)}, max {Pct(1)}",
             };
             foreach (SquadPhone phone in bench.Phones)
@@ -147,7 +149,7 @@ namespace Game.Net.Tests.Squad
 
             foreach (SquadHost host in bench.FormerHosts.Concat(bench.Hosts.Where(h => h != null)))
             {
-                lines.Add($"  hôte : {host.FireIntents} tirs de robots, {host.Resumed} robots repris, écart de lacet à la reprise (rad) [{string.Join(" ", host.ResumeYawErrors.Select(e => e.ToString("F2", CultureInfo.InvariantCulture)))}]");
+                lines.Add($"  hôte : {host.FireIntents} tirs de robots, {host.Resumed} robots repris, écart de lacet à la reprise en rad, yaw lu en radians / en degrés [{string.Join(" ", host.ResumeYawErrors.Select(e => e.Radians.ToString("F2", CultureInfo.InvariantCulture) + "/" + e.Degrees.ToString("F2", CultureInfo.InvariantCulture)))}]");
             }
 
             lines.Add(bench.Describe());

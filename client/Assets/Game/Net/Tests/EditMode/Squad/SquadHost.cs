@@ -54,8 +54,9 @@ namespace Game.Net.Tests.Squad
         /// <summary>Robots repris d'un instantané de migration.</summary>
         public int Resumed { get; private set; }
 
-        /// <summary>Écart de lacet (radians) entre l'instantané de migration et la dernière pose interpolée du même robot.</summary>
-        public List<float> ResumeYawErrors { get; } = new List<float>();
+        /// <summary>Écart de lacet (radians) entre l'instantané de migration et la dernière pose interpolée du
+        /// même robot, <c>RobotPose.yaw</c> lu en radians comme le dit <c>Contracts/Match.cs</c>, puis lu en degrés.</summary>
+        public List<(float Radians, float Degrees)> ResumeYawErrors { get; } = new List<(float, float)>();
 
         public int FireIntents { get; private set; }
 
@@ -111,7 +112,8 @@ namespace Game.Net.Tests.Squad
         private void Place(WaveStateMessage wave, IReadOnlyList<RobotPlayerView> players)
         {
             var missing = wave.Spawns.Where(s => !_placed.Contains(s.RobotId) && !(_phone.RobotHealth.TryGetValue(s.RobotId, out int h) && h == 0))
-                .Select(s => new EncounterRobot { RobotId = s.RobotId, Type = s.Type }).ToList();
+                .Select(s => new EncounterRobot { RobotId = s.RobotId, Type = s.Type })
+                .Take(System.Math.Max(0, _config.Safety.MaxRobotsOnScreen - Robots.Robots.Count)).ToList(); // plafond de GroupSpawner
             if (missing.Count == 0 || players.Count == 0)
             {
                 return;
@@ -166,11 +168,13 @@ namespace Game.Net.Tests.Squad
                 Resumed++;
                 foreach (RobotView view in views.Where(v => v.Data.RobotId == pose.RobotId))
                 {
-                    ResumeYawErrors.Add(System.Math.Abs(Interpolation.ToYaw(Interpolation.FromYaw(pose.Yaw - view.Yaw))));
+                    ResumeYawErrors.Add((Gap(pose.Yaw, view.Yaw), Gap(pose.Yaw * (float)System.Math.PI / 180, view.Yaw)));
                 }
             }
 
             SyncHealth();
         }
+
+        private static float Gap(float a, float b) => System.Math.Abs(Interpolation.ToYaw(Interpolation.FromYaw(a - b)));
     }
 }

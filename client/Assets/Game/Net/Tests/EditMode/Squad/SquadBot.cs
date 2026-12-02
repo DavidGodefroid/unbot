@@ -13,8 +13,9 @@ namespace Game.Net.Tests.Squad
     /// <summary>Un robot tel que le voit un téléphone, dans son repère local.</summary>
     internal readonly struct SeenRobot
     {
-        public SeenRobot(uint id, RobotType type, Vector3 position, RobotState state, uint targetSeat)
+        public SeenRobot(uint id, RobotType type, Vector3 position, RobotState state, uint targetSeat, float aim)
         {
+            Aim = aim;
             Id = id;
             Type = type;
             Position = position;
@@ -31,11 +32,14 @@ namespace Game.Net.Tests.Squad
         public RobotState State { get; }
 
         public uint TargetSeat { get; }
+
+        /// <summary>Avancement de la visée, de 0 à 1.</summary>
+        public float Aim { get; }
     }
 
     /// <summary>
-    /// Le joueur simulé d'escouade d'un téléphone, dans son repère LOCAL : il vise le robot visible le
-    /// plus proche et tire au pistolet (cadence et rechargement de <see cref="PlayerArsenal"/>, touche
+    /// Le joueur simulé d'escouade d'un téléphone, dans son repère LOCAL : il vise le centre du robot
+    /// visible le plus proche, avec un temps de réaction et une erreur de visée, et tire au pistolet (cadence et rechargement de <see cref="PlayerArsenal"/>, touche
     /// par <see cref="ShotResolver"/>), s'accroupit derrière le muret quand un robot le vise, répond à
     /// chaque tir de robot par sa ligne de vue locale, va relever le coéquipier à terre dont il est le
     /// plus proche. Tout ce qui part passe par <see cref="SquadFrames.ToSquad(PlayerStateMessage, SquadTransform)"/>
@@ -46,7 +50,14 @@ namespace Game.Net.Tests.Squad
     {
         private const float WalkSpeed = 1.4f;
         private const float ReviveStop = 1.0f;
-        private const float AimErrorRadians = 0.02f;
+        private const float AimErrorRadians = 0.08f;
+
+        /// <summary>Un joueur humain met un temps à viser une nouvelle cible et ne tire pas à la cadence maximale.</summary>
+        private const float ReactionSeconds = 0.8f;
+        private const float TriggerIntervalSeconds = 0.8f;
+
+        /// <summary>Avancement de la visée d'un robot à partir duquel le joueur se met à couvert (comme <c>SimulatedPlayer</c>).</summary>
+        private const float TakeCoverAtAim = 0.4f;
 
         private readonly SquadPhone _phone;
         private readonly BalanceConfig _config;
@@ -54,7 +65,9 @@ namespace Game.Net.Tests.Squad
         private readonly SeededRandom _random;
         private readonly Vector3 _home;
         private readonly List<ShotTarget> _targets = new List<ShotTarget>();
-        private bool _pressed;
+        private uint? _target;
+        private float _onTarget;
+        private float _sincePress = TriggerIntervalSeconds;
         private uint _tick;
 
         public SquadBot(SquadPhone phone, BalanceConfig config, IWorldGeometry squadGeometry, Vector3 homeInSquad, ulong seed)
@@ -107,13 +120,16 @@ namespace Game.Net.Tests.Squad
                 Feet = Geometry.IsWalkable(next) ? next : Feet;
             }
 
-            bool threatened = robots.Any(r => r.State == RobotState.Aiming && r.TargetSeat == _phone.Seat);
+            bool threatened = robots.Any(r => r.State == RobotState.Aiming && r.TargetSeat == _phone.Seat && r.Aim >= TakeCoverAtAim);
             Crouched = alive && !Careless && (threatened || (reviving && to.Length() <= stop + 0.1f));
             SeenRobot? target = alive && !Crouched ? Nearest(robots) : null;
+            _onTarget = target?.Id == _target ? _onTarget + dt : 0;
+            _target = target?.Id;
+            _sincePress += dt;
             Vector3 aim = target.HasValue ? Aim(target.Value) : Vector3.UnitZ;
-            bool press = target.HasValue && !_pressed;
-            _pressed = press;
-            if (_arsenal.Tick(dt, new WeaponInput(target.HasValue, press, false, null, false)) && target.HasValue)
+            bool press = target.HasValue && _onTarget >= ReactionSeconds && _sincePress >= TriggerIntervalSeconds;
+            _sincePress = press ? 0 : _sincePress;
+            if (_arsenal.Tick(dt, new WeaponInput(press, press, false, null, false)) && target.HasValue)
             {
                 Fire(aim, robots);
             }
@@ -185,7 +201,7 @@ namespace Game.Net.Tests.Squad
 
         private Vector3 Aim(SeenRobot robot)
         {
-            Vector3 point = RobotBody.WeakPointOf(_config.Robots[robot.Type], robot.Position);
+            Vector3 point = RobotBody.CenterOf(_config.Robots[robot.Type], robot.Position);
             Vector3 error = new Vector3(_random.NextFloat() - 0.5f, _random.NextFloat() - 0.5f, _random.NextFloat() - 0.5f) * (2 * AimErrorRadians);
             return Vector3.Normalize(Vector3.Normalize(point - Camera) + error);
         }

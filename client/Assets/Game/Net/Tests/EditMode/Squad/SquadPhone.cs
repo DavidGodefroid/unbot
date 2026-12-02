@@ -74,6 +74,13 @@ namespace Game.Net.Tests.Squad
 
         public WaveStateMessage Wave { get; private set; }
 
+        /// <summary>Dernier <c>WaveState</c> du premier groupe en combat : sa composition après le retrait
+        /// des robots que l'hôte n'a pas placés (ADR 0008, point 4).</summary>
+        public WaveStateMessage FirstEncounter { get; private set; }
+
+        /// <summary>Date (horloge du banc) de la dernière reprise de la connexion.</summary>
+        public double ReconnectedAt { get; set; } = double.NegativeInfinity;
+
         /// <summary>Groupes terminés vus par ce téléphone (<c>WaveState</c> en <c>INTERMISSION</c>).</summary>
         public HashSet<uint> EndedWaves { get; } = new HashSet<uint>();
 
@@ -84,7 +91,8 @@ namespace Game.Net.Tests.Squad
         /// <summary>Vie de chaque robot du groupe d'après le serveur ; 0 : détruit.</summary>
         public Dictionary<uint, int> RobotHealth { get; } = new Dictionary<uint, int>();
 
-        public List<KillConfirmedMessage> Kills { get; } = new List<KillConfirmedMessage>();
+        /// <summary>Kills reçus, avec le rang du groupe en cours à leur réception.</summary>
+        public List<(uint Wave, KillConfirmedMessage Kill)> Kills { get; } = new List<(uint, KillConfirmedMessage)>();
 
         public Dictionary<uint, PlayerStatus> Status { get; } = new Dictionary<uint, PlayerStatus>();
 
@@ -134,15 +142,13 @@ namespace Game.Net.Tests.Squad
             switch (message)
             {
                 case WaveStateMessage wave:
-                    if (Wave == null || wave.Wave != Wave.Wave || wave.Phase != Wave.Phase)
+                    if (wave.Wave != Wave?.Wave)
                     {
-                        if (wave.Phase == MatchPhase.Encounter && (Wave == null || Wave.Wave != wave.Wave || Wave.Phase != MatchPhase.Encounter))
-                        {
-                            RobotHealth.Clear();
-                        }
+                        RobotHealth.Clear(); // nouveau groupe : mêmes identifiants de robots
                     }
 
                     Wave = wave;
+                    FirstEncounter = wave.Wave == 1 && wave.Phase == MatchPhase.Encounter ? wave : FirstEncounter;
                     if (wave.Phase == MatchPhase.Intermission)
                     {
                         EndedWaves.Add(wave.Wave);
@@ -180,7 +186,7 @@ namespace Game.Net.Tests.Squad
             foreach (KillConfirmedMessage kill in frame.Kills)
             {
                 RobotHealth[kill.RobotId] = 0;
-                Kills.Add(kill);
+                Kills.Add((Wave?.Wave ?? 0, kill));
             }
 
             foreach (DownedStateMessage downed in frame.Downed)
