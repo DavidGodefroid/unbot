@@ -58,6 +58,9 @@ namespace Game.Presentation.Tests
         {
             Assert.AreEqual(MathF.PI, RobotViewModel.LerpAngle(3f, -3f, 0.5f) % (2f * MathF.PI), 1e-4f);
             Assert.AreEqual(-3f + (2f * MathF.PI), RobotViewModel.LerpAngle(3f, -3f, 1f), 1e-4f);
+            // Écart supérieur à π dans l'autre sens : on retranche un tour.
+            Assert.AreEqual(-MathF.PI, RobotViewModel.LerpAngle(-3f, 3f, 0.5f), 1e-4f);
+            Assert.AreEqual(4f - (2f * MathF.PI), RobotViewModel.LerpAngle(0f, 4f, 1f), 1e-4f);
             Assert.AreEqual(1f, RobotViewModel.LerpAngle(0f, 1f, 2f));
             Assert.AreEqual(0f, RobotViewModel.LerpAngle(0f, 1f, float.NaN));
         }

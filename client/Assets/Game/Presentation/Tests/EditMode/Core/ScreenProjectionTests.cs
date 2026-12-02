@@ -77,14 +77,26 @@ namespace Game.Presentation.Tests
         }
 
         [Test]
-        public void A_point_exactly_behind_gets_the_fallback_arrow_to_the_right_never_NaN()
+        public void A_point_in_the_axis_or_on_the_camera_has_no_direction_and_the_forced_arrow_points_up()
         {
-            EdgeArrow arrow = Arrow(Eye - (3f * Vector3.UnitZ));
-            Assert.AreEqual(ScreenProjection.FallbackDirection, arrow.Direction);
-            Assert.AreEqual(0.9f, arrow.Position.X, 1e-5f);
-            Assert.AreEqual(0f, arrow.Position.Y, 1e-5f);
+            Vector3 behind = Eye - (3f * Vector3.UnitZ);
+            foreach (Vector3 point in new[] { behind, Eye + (3f * Vector3.UnitZ), Eye })
+            {
+                Assert.IsFalse(ScreenProjection.TryArrowTo(Eye, Quaternion.Identity, Portrait, point, 0.1f, out _), $"{point}");
+            }
+
+            // Flèche rouge d'un robot exactement derrière : vers le haut, au bord haut, jamais NaN.
+            EdgeArrow arrow = Arrow(behind);
+            Assert.AreEqual(new Vector2(0f, 1f), arrow.Direction);
+            Assert.AreEqual(0f, arrow.Position.X, 1e-5f);
+            Assert.AreEqual(0.9f, arrow.Position.Y, 1e-5f);
+            Assert.AreEqual(90f, arrow.AngleDegrees, 1e-4f);
             EdgeArrow atEye = Arrow(Eye);
             Assert.IsFalse(float.IsNaN(atEye.Position.X + atEye.Position.Y + atEye.AngleDegrees));
+
+            // Hors de l'axe, TryArrowTo rend la même flèche qu'ArrowTo.
+            Assert.IsTrue(ScreenProjection.TryArrowTo(Eye, Quaternion.Identity, Portrait, At(-150f, 0f), 0.1f, out EdgeArrow side));
+            Assert.AreEqual(Arrow(At(-150f, 0f)).Direction, side.Direction);
         }
 
         [Test]

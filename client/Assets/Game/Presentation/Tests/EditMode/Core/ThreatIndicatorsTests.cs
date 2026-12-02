@@ -120,6 +120,115 @@ namespace Game.Presentation.Tests
             Assert.AreEqual(1, Count(arrows.Arrows, ThreatArrowKind.Damage));
         }
 
+        /// <summary>Compte les dégâts reçus et garde le dernier.</summary>
+        private static Func<int> TrackDamage(SimRig rig, Action<GameEvent> onHit = null)
+        {
+            int damaged = 0;
+            Action<IReadOnlyList<GameEvent>> track = rig.AfterStep;
+            rig.AfterStep = events =>
+            {
+                track(events);
+                foreach (GameEvent e in events)
+                {
+                    if (e.Kind == GameEventKind.PlayerDamaged)
+                    {
+                        damaged++;
+                        onHit?.Invoke(e);
+                    }
+                }
+            };
+            return () => damaged;
+        }
+
+        [Test]
+        public void No_white_arrow_when_the_shooter_is_in_the_axis_of_the_camera_or_on_it()
+        {
+            var arrows = new ThreatIndicators(new PresentationSettings { DamageArrowSeconds = 100f });
+            SimRig rig = SoldierInOpenRoom(arrows);
+            GameEvent hit = default;
+            Func<int> damaged = TrackDamage(rig, e => hit = e);
+            Assert.IsTrue(rig.StepUntil(() => damaged() > 0, 30));
+            Vector3 eye = rig.Pose.Position;
+
+            // Tireur exactement derrière : aucune direction, donc aucune flèche (pas de côté arbitraire).
+            rig.Pose.LookAt(eye + (eye - hit.Position));
+            arrows.Update(Array.Empty<Robot>(), null, eye, rig.Pose.Rotation, Portrait, 0f);
+            Assert.AreEqual(0, arrows.Arrows.Count);
+
+            // Exactement devant, puis caméra sur le tireur : pas de flèche non plus.
+            rig.Pose.LookAt(hit.Position);
+            arrows.Update(Array.Empty<Robot>(), null, eye, rig.Pose.Rotation, Portrait, 0f);
+            Assert.AreEqual(0, arrows.Arrows.Count);
+            arrows.Update(Array.Empty<Robot>(), null, hit.Position, rig.Pose.Rotation, Portrait, 0f);
+            Assert.AreEqual(0, arrows.Arrows.Count);
+
+            // Le joueur se tourne : la flèche revient, la source n'est pas oubliée.
+            LookBeside(rig, rig.Robot(1), 90f);
+            arrows.Update(Array.Empty<Robot>(), null, eye, rig.Pose.Rotation, Portrait, 0f);
+            Assert.AreEqual(1, Count(arrows.Arrows, ThreatArrowKind.Damage));
+        }
+
+        [Test]
+        public void A_robot_that_aims_again_after_a_hit_shows_only_its_red_arrow()
+        {
+            var arrows = new ThreatIndicators(new PresentationSettings { DamageArrowSeconds = 100f });
+            SimRig rig = SoldierInOpenRoom(arrows);
+            Robot soldier = rig.Robot(1);
+            LookBeside(rig, soldier, 90f);
+            Func<int> damaged = TrackDamage(rig);
+            Assert.IsTrue(rig.StepUntil(() => damaged() > 0, 30));
+            Assert.AreEqual(1, Count(arrows.Arrows, ThreatArrowKind.Damage));
+            Assert.IsTrue(rig.StepUntil(() => soldier.State == RobotState.Aiming, 30), "nouvelle visée");
+
+            ThreatArrow red = Single(arrows.Arrows, ThreatArrowKind.Aiming);
+            Assert.AreEqual(1, arrows.Arrows.Count, "une seule flèche pour ce robot, la rouge");
+            Assert.AreEqual(soldier.Id, red.RobotId);
+
+            // La visée finie, la blanche du même tireur revient tant que sa durée court.
+            Assert.IsTrue(rig.StepUntil(() => soldier.State != RobotState.Aiming, 30));
+            Assert.AreEqual(1, Count(arrows.Arrows, ThreatArrowKind.Damage));
+        }
+
+        [Test]
+        public void White_arrows_are_cleared_when_the_player_dies_and_when_the_player_recovers()
+        {
+            var settings = new PresentationSettings { DamageArrowSeconds = 1000f };
+            var onDeath = new ThreatIndicators(settings);
+            var onRecovery = new ThreatIndicators(settings);
+            SimRig rig = SoldierInOpenRoom(onDeath);
+            bool died = false, recovered = false;
+            Action<IReadOnlyList<GameEvent>> track = rig.AfterStep;
+            rig.AfterStep = events =>
+            {
+                track(events);
+                bool deathStep = false;
+                foreach (GameEvent e in events)
+                {
+                    deathStep |= e.Kind == GameEventKind.PlayerDied;
+                    recovered |= e.Kind == GameEventKind.PlayerRecovered;
+                }
+
+                died |= deathStep;
+
+                // Le second jeu de flèches ne voit pas la mort : seule la récupération peut l'effacer.
+                if (!deathStep)
+                {
+                    onRecovery.Update(rig.Sim.Robots, events, rig.Pose.Position, rig.Pose.Rotation, Portrait, 0f);
+                }
+            };
+            LookBeside(rig, rig.Robot(1), 90f);
+            Func<int> damaged = TrackDamage(rig);
+            Assert.IsTrue(rig.StepUntil(() => damaged() > 0, 30));
+            Assert.AreEqual(1, Count(onDeath.Arrows, ThreatArrowKind.Damage));
+
+            Assert.IsTrue(rig.StepUntil(() => died, 600), "le joueur immobile finit par mourir");
+            Assert.AreEqual(0, Count(onDeath.Arrows, ThreatArrowKind.Damage), "effacées à la mort");
+            Assert.AreEqual(1, Count(onRecovery.Arrows, ThreatArrowKind.Damage), "la mort n'a pas été vue");
+
+            Assert.IsTrue(rig.StepUntil(() => recovered, 120));
+            Assert.AreEqual(0, Count(onRecovery.Arrows, ThreatArrowKind.Damage), "effacées à la récupération");
+        }
+
         private static int Count(IReadOnlyList<ThreatArrow> list, ThreatArrowKind kind)
         {
             int count = 0;

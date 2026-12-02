@@ -52,9 +52,11 @@ namespace Game.Presentation
     /// </summary>
     public static class ScreenProjection
     {
-        /// <summary>Direction rendue pour une cible exactement dans l'axe de la caméra, devant ou
-        /// derrière : il n'y a pas de côté plus court, la flèche pointe à droite.</summary>
-        public static readonly Vector2 FallbackDirection = new Vector2(1f, 0f);
+        /// <summary>Direction de <see cref="ArrowTo"/> pour une cible exactement dans l'axe de la
+        /// caméra (devant, derrière, ou sur la caméra) : aucun côté n'est plus court. Convention :
+        /// la flèche pointe vers le haut de l'écran (« relever le téléphone, se retourner »). Seule
+        /// la flèche rouge s'en sert ; <see cref="TryArrowTo"/> n'en rend pas.</summary>
+        public static readonly Vector2 OnAxisDirection = new Vector2(0f, 1f);
 
         private const float AxisEpsilon = 1e-5f;
 
@@ -83,15 +85,35 @@ namespace Game.Presentation
         /// Flèche de bord d'écran vers le point : sa direction est celle du plus court mouvement du
         /// téléphone qui ramène le point vers le centre (pour un point derrière, le côté où il se
         /// trouve), sa position l'intersection de cette direction avec le cadre réduit de
-        /// <paramref name="margin"/>.
+        /// <paramref name="margin"/>. Rend faux, sans flèche, si le point est dans l'axe de la
+        /// caméra ou sur elle : il n'y a alors aucune direction à montrer.
         /// </summary>
-        public static EdgeArrow ArrowTo(Vector3 cameraPosition, Quaternion cameraRotation, ViewFrustum frustum, Vector3 point, float margin)
+        public static bool TryArrowTo(Vector3 cameraPosition, Quaternion cameraRotation, ViewFrustum frustum, Vector3 point, float margin, out EdgeArrow arrow)
         {
             Vector3 local = ToCameraSpace(cameraPosition, cameraRotation, point);
             var planar = new Vector2(local.X, local.Y);
             float length = planar.Length();
-            Vector2 direction = length > AxisEpsilon * MathF.Max(1f, MathF.Abs(local.Z)) ? planar / length : FallbackDirection;
+            if (!(length > AxisEpsilon * MathF.Max(1f, MathF.Abs(local.Z))))
+            {
+                arrow = default;
+                return false;
+            }
 
+            arrow = Place(frustum, planar / length, margin);
+            return true;
+        }
+
+        /// <summary>Comme <see cref="TryArrowTo"/>, mais toujours une flèche : dans l'axe, elle pointe
+        /// vers <see cref="OnAxisDirection"/>.</summary>
+        public static EdgeArrow ArrowTo(Vector3 cameraPosition, Quaternion cameraRotation, ViewFrustum frustum, Vector3 point, float margin)
+        {
+            return TryArrowTo(cameraPosition, cameraRotation, frustum, point, margin, out EdgeArrow arrow)
+                ? arrow
+                : Place(frustum, OnAxisDirection, margin);
+        }
+
+        private static EdgeArrow Place(ViewFrustum frustum, Vector2 direction, float margin)
+        {
             // Même direction en coordonnées normalisées, puis mise à l'échelle jusqu'au cadre.
             var normalized = new Vector2(direction.X / MathF.Max(frustum.Aspect, 1e-3f), direction.Y);
             float limit = Math.Clamp(1f - margin, 0.1f, 1f);

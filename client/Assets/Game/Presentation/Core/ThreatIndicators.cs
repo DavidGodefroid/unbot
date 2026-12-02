@@ -41,9 +41,13 @@ namespace Game.Presentation
     /// <summary>
     /// Flèches au bord de l'écran (annexe C, « HUD de combat » ; section 7, accessibilité : le
     /// signal sonore de visée est doublé d'un indicateur visuel directionnel). Rouges : un robot
-    /// en Visée dont le corps n'est pas dans le cadre. Blanches : le tireur d'un dégât reçu,
+    /// en Visée dont le corps n'est pas dans le cadre ; exactement derrière, elle pointe vers le
+    /// haut (<see cref="ScreenProjection.OnAxisDirection"/>). Blanches : le tireur d'un dégât reçu,
     /// pendant <see cref="PresentationSettings.DamageArrowSeconds"/> ; elles suivent le tireur
-    /// quand le joueur tourne. Une mise à jour sans événement n'alloue rien.
+    /// quand le joueur tourne, et disparaissent à la mort et à la récupération. Pas de blanche
+    /// pour un tireur dans l'axe de la caméra (aucune direction) ni pour un robot qui a déjà sa
+    /// rouge : une seule flèche par robot, la rouge d'abord. Une mise à jour sans événement
+    /// n'alloue rien.
     /// </summary>
     public sealed class ThreatIndicators
     {
@@ -119,12 +123,30 @@ namespace Game.Presentation
             }
 
             float duration = MathF.Max(_settings.DamageArrowSeconds, 1e-3f);
+            int aiming = _arrows.Count;
             for (int i = 0; i < _damage.Count; i++)
             {
                 DamageSource source = _damage[i];
-                EdgeArrow arrow = ScreenProjection.ArrowTo(cameraPosition, cameraRotation, frustum, source.Position, margin);
-                _arrows.Add(new ThreatArrow(ThreatArrowKind.Damage, source.RobotId, arrow, Math.Clamp(source.SecondsLeft / duration, 0f, 1f)));
+                if (!HasAimingArrow(source.RobotId, aiming)
+                    && ScreenProjection.TryArrowTo(cameraPosition, cameraRotation, frustum, source.Position, margin, out EdgeArrow arrow))
+                {
+                    _arrows.Add(new ThreatArrow(ThreatArrowKind.Damage, source.RobotId, arrow, Math.Clamp(source.SecondsLeft / duration, 0f, 1f)));
+                }
             }
+        }
+
+        /// <summary>Un robot qui vise a déjà sa flèche rouge : la blanche du même tireur attend.</summary>
+        private bool HasAimingArrow(uint robotId, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (_arrows[i].RobotId == robotId)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Une flèche blanche par tireur : une rafale la rallume au lieu d'en empiler trois.</summary>
