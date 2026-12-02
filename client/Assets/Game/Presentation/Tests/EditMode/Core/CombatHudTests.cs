@@ -118,14 +118,41 @@ namespace Game.Presentation.Tests
                 hud.Update(rig.Pose.Position, rig.Pose.Rotation, Portrait);
             }
 
-            long start = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 1000; i++)
+            // Une collecte pendant la mesure comptait 4 488 octets sur ce thread (.NET 10, une fois sur
+            // trois selon l'ordre des tests) : mesure sans collecte quand le moteur le permet.
+            bool noGc = TryStartNoGcRegion();
+            long allocated;
+            try
             {
-                hud.Update(rig.Pose.Position, rig.Pose.Rotation, Portrait);
+                long start = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 1000; i++)
+                {
+                    hud.Update(rig.Pose.Position, rig.Pose.Rotation, Portrait);
+                }
+
+                allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+            }
+            finally
+            {
+                if (noGc && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion)
+                {
+                    GC.EndNoGCRegion();
+                }
             }
 
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
             Assert.AreEqual(0L, allocated);
+        }
+
+        private static bool TryStartNoGcRegion()
+        {
+            try
+            {
+                return GC.TryStartNoGCRegion(16L * 1024 * 1024);
+            }
+            catch (Exception e) when (e is NotImplementedException || e is NotSupportedException || e is InvalidOperationException)
+            {
+                return false; // Mono : pas de région sans collecte.
+            }
         }
     }
 }

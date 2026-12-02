@@ -152,6 +152,11 @@ namespace Game.App.Tests
 
             public DeviceTier Tier => DeviceTier.A;
 
+            /// <summary>Dernière valeur reçue par <see cref="HoldTier"/>.</summary>
+            public bool TierHeld { get; private set; }
+
+            public void HoldTier(bool hold) => TierHeld = hold;
+
             public Vector3 ToScene(Vector3 game) => game;
         }
     }

@@ -119,6 +119,7 @@ namespace Game.Presentation
             [TextKey.SettingsOn] = "activées",
             [TextKey.SettingsOff] = "désactivées",
             [TextKey.SettingsLanguage] = "Langue : {0}",
+            [TextKey.SettingsTextSize] = "Taille du texte : {0} %",
             [TextKey.SettingsHand] = "Main : {0}",
             [TextKey.AccountLinkApple] = "Lier à un compte Apple",
             [TextKey.AccountLinkGoogle] = "Lier à un compte Google",
@@ -142,6 +143,8 @@ namespace Game.Presentation
             [TextKey.PrivacyLocation] = "La localisation, approximative, est convertie sur le téléphone en une zone d'environ 150 m. Seule cette zone est envoyée, jamais vos coordonnées.",
             [TextKey.PrivacyServer] = "Le serveur garde l'identifiant de l'appareil, votre pseudonyme, votre progression et vos scores. La zone d'une partie est effacée après 24 heures.",
             [TextKey.PrivacyNoTracking] = "Aucune publicité, aucun outil d'analyse tiers.",
+            [TextKey.TierLimited] = "Ce téléphone ne mesure pas la profondeur : seuls les murs et les grands meubles vous protègent des tirs et cachent les robots.",
+            [TextKey.PauseSpeedStillFast] = "Arrêtez-vous pour reprendre.",
             [TextKey.PrivacyRights] = "Vous pouvez exporter vos données ou supprimer votre compte depuis Réglages > Compte.",
         };
     }

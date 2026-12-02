@@ -56,11 +56,13 @@ namespace Game.AR.Tests
         }
 
         [Test]
-        public void OriginDetectsHorizontalPlanesOnly()
+        public void OriginDetectsHorizontalPlanesUntilTierCAddsVerticalOnes()
         {
             var planes = _rig.Origin.GetComponent<ARPlaneManager>();
             Assert.IsNotNull(planes);
             Assert.AreSame(planes, _rig.PlaneManager);
+            // Verticaux : murs du niveau C seulement (annexe E), ajoutés par ArWorld quand ce niveau
+            // est retenu ; le niveau n'est pas connu à la création. Jamais les plans quelconques.
             Assert.AreEqual(PlaneDetectionMode.Horizontal, planes.requestedDetectionMode);
             Assert.IsNull(planes.planePrefab, "aucun plan n'est affiché");
         }

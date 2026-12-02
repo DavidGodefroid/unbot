@@ -92,7 +92,7 @@ namespace Game.App.Tests
         public void A_later_launch_with_the_warning_accepted_and_the_camera_granted_starts_at_once_and_only_once()
         {
             var store = new AppFlowTests.MemoryStore();
-            store.Write(AppFlow.AcceptedWarningKey, "1.0.0");
+            AppFlowTests.AcceptedBefore(store, "1.0.0");
             var spies = new Spies { Ready = true };
             var flow = new AppFlow(store, "1.0.0");
             AppRuntime runtime = spies.Runtime(flow);
@@ -108,7 +108,7 @@ namespace Game.App.Tests
         public void A_new_version_shows_the_warning_again_before_anything_starts()
         {
             var store = new AppFlowTests.MemoryStore();
-            store.Write(AppFlow.AcceptedWarningKey, "1.0.0");
+            AppFlowTests.AcceptedBefore(store, "1.0.0");
             var spies = new Spies();
             var flow = new AppFlow(store, "1.1.0");
             spies.Runtime(flow);

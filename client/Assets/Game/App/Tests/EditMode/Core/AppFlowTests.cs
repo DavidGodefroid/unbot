@@ -79,7 +79,7 @@ namespace Game.App.Tests
         public void The_warning_is_skipped_for_the_accepted_version_and_shown_again_after_an_update()
         {
             var store = new MemoryStore();
-            store.Write(AppFlow.AcceptedWarningKey, "1.0.0");
+            AcceptedBefore(store, "1.0.0");
             var same = new AppFlow(store, "1.0.0");
             same.Start(cameraAlreadyGranted: true);
             Assert.AreEqual(AppStage.Playing, same.Stage);
@@ -91,6 +91,55 @@ namespace Game.App.Tests
             updated.AcceptWarning(cameraAlreadyGranted: true);
             Assert.AreEqual(AppStage.Playing, updated.Stage);
             Assert.AreEqual("1.1.0", store.Values[AppFlow.AcceptedWarningKey]);
+        }
+
+        /// <summary>Un lancement précédent a accepté l'avertissement actuel avec cette version de l'application.</summary>
+        internal static void AcceptedBefore(MemoryStore store, string appVersion)
+        {
+            store.Write(AppFlow.AcceptedWarningKey, appVersion);
+            store.Write(AppFlow.AcceptedWarningContentKey, Game.Presentation.SafetyWarning.ContentHash());
+        }
+
+        [Test]
+        public void The_warning_content_version_is_the_hash_of_its_texts()
+        {
+            // Relecture de la PR #445 : versionné à la main, un texte corrigé sans changer la
+            // version n'était pas remontré. L'empreinte des textes change d'elle-même.
+            var store = new MemoryStore();
+            var flow = new AppFlow(store, "1.0.0");
+            flow.Start(cameraAlreadyGranted: true);
+            flow.AcceptWarning(cameraAlreadyGranted: true);
+            Assert.AreEqual(Game.Presentation.SafetyWarning.ContentHash(), store.Values[AppFlow.AcceptedWarningContentKey]);
+
+            var accepted = new MemoryStore();
+            accepted.Write(AppFlow.AcceptedWarningKey, "1.0.0");
+            accepted.Write(AppFlow.AcceptedWarningContentKey, "1");
+            var again = new AppFlow(accepted, "1.0.0");
+            again.Start(cameraAlreadyGranted: true);
+            Assert.AreEqual(AppStage.Warning, again.Stage, "accepté sous une autre empreinte : relu");
+        }
+
+        [Test]
+        public void A_new_warning_content_is_shown_again_without_an_application_update()
+        {
+            var store = new MemoryStore();
+            AcceptedBefore(store, "1.0.0");
+            var unchanged = new AppFlow(store, "1.0.0");
+            Assert.IsTrue(unchanged.WarningAccepted);
+
+            var rewritten = new AppFlow(store, "1.0.0", "texte-2");
+            Assert.IsFalse(rewritten.WarningAccepted);
+            rewritten.Start(cameraAlreadyGranted: true);
+            Assert.AreEqual(AppStage.Warning, rewritten.Stage, "contenu changé : relu avant de jouer");
+            rewritten.AcceptWarning(cameraAlreadyGranted: true);
+            Assert.AreEqual("texte-2", store.Values[AppFlow.AcceptedWarningContentKey]);
+            Assert.AreEqual(AppStage.Playing, rewritten.Stage);
+
+            var onlyAppKey = new MemoryStore();
+            onlyAppKey.Write(AppFlow.AcceptedWarningKey, "1.0.0");
+            var older = new AppFlow(onlyAppKey, "1.0.0");
+            older.Start(cameraAlreadyGranted: true);
+            Assert.AreEqual(AppStage.Warning, older.Stage, "acceptation sans version de contenu : relu une fois");
         }
 
         [Test]

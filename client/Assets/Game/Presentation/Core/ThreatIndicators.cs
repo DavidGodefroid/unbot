@@ -14,6 +14,11 @@ namespace Game.Presentation
 
         /// <summary>Blanche : direction d'un dégât reçu.</summary>
         Damage = 1,
+
+        /// <summary>Marque rouge discrète au bord de l'écran, du côté d'un robot en Visée qui est
+        /// dans le cadre : le signal sonore de visée a toujours son double visuel au bord de
+        /// l'écran (section 7, accessibilité), même son coupé ou robot caché par le décor.</summary>
+        AimingInView = 2,
     }
 
     /// <summary>Une flèche du bord de l'écran.</summary>
@@ -42,7 +47,9 @@ namespace Game.Presentation
     /// Flèches au bord de l'écran (annexe C, « HUD de combat » ; section 7, accessibilité : le
     /// signal sonore de visée est doublé d'un indicateur visuel directionnel). Rouges : un robot
     /// en Visée dont le corps n'est pas dans le cadre ; exactement derrière, elle pointe vers le
-    /// haut (<see cref="ScreenProjection.OnAxisDirection"/>). Blanches : le tireur d'un dégât reçu,
+    /// haut (<see cref="ScreenProjection.OnAxisDirection"/>). Dans le cadre, une marque discrète
+    /// (<see cref="ThreatArrowKind.AimingInView"/>) au bord, de son côté : chaque robot en Visée a
+    /// exactement un indicateur rouge. Blanches : le tireur d'un dégât reçu,
     /// pendant <see cref="PresentationSettings.DamageArrowSeconds"/> ; elles suivent le tireur
     /// quand le joueur tourne, et disparaissent à la mort et à la récupération. Pas de blanche
     /// pour un tireur dans l'axe de la caméra (aucune direction) ni pour un robot qui a déjà sa
@@ -115,11 +122,11 @@ namespace Game.Presentation
                 }
 
                 Vector3 body = RobotBody.CenterOf(robot.Config, robot.Position);
-                if (!ScreenProjection.TryProject(cameraPosition, cameraRotation, frustum, body, out _))
-                {
-                    EdgeArrow arrow = ScreenProjection.ArrowTo(cameraPosition, cameraRotation, frustum, body, margin);
-                    _arrows.Add(new ThreatArrow(ThreatArrowKind.Aiming, robot.Id, arrow, Math.Clamp(robot.AimProgress, 0f, 1f)));
-                }
+                ThreatArrowKind kind = ScreenProjection.TryProject(cameraPosition, cameraRotation, frustum, body, out _)
+                    ? ThreatArrowKind.AimingInView
+                    : ThreatArrowKind.Aiming;
+                EdgeArrow arrow = ScreenProjection.ArrowTo(cameraPosition, cameraRotation, frustum, body, margin);
+                _arrows.Add(new ThreatArrow(kind, robot.Id, arrow, Math.Clamp(robot.AimProgress, 0f, 1f)));
             }
 
             float duration = MathF.Max(_settings.DamageArrowSeconds, 1e-3f);

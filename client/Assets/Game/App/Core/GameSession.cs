@@ -116,29 +116,35 @@ namespace Game.App
             };
         }
 
-        /// <summary>Bouton pause du HUD de combat : met en pause, ou reprend si le joueur l'avait fait.</summary>
+        /// <summary>Bouton pause du HUD de combat : met en pause, ou lève la pause du joueur. Il ne
+        /// lève jamais une pause de sécurité (section 7 : reprise manuelle, par « Reprendre ») : deux
+        /// appuis rapides sur le bouton pause pendant une pause de vitesse laissent le jeu en pause.</summary>
         public void TogglePause()
         {
-            if (UserPaused)
-            {
-                Resume();
-            }
-            else
-            {
-                UserPaused = true;
-            }
+            UserPaused = !UserPaused;
+        }
+
+        /// <summary>L'application passe en arrière-plan (appel, écran verrouillé) : pause du joueur,
+        /// levée seulement par « Reprendre » ou le bouton pause à son retour, jamais d'elle-même.</summary>
+        public void Suspend()
+        {
+            UserPaused = true;
         }
 
         /// <summary>
         /// Bouton « Reprendre » de l'écran de pause : UN appui suffit, quelle que soit la pause. Il
-        /// lève la pause du joueur et remet un front de reprise au prochain pas, que la simulation
-        /// applique à une pause de sécurité dont la cause a cessé (et ignore sinon). Les deux pauses
-        /// sont distinctes : la reprise ne passe jamais par le bouton pause.
+        /// lève la pause du joueur et, si le HUD permet la reprise (<see cref="HudModel.CanResume"/> :
+        /// suivi et lumière revenus, vitesse retombée sous le seuil), remet un front de reprise au
+        /// prochain pas, que la simulation applique à la pause de sécurité. Sinon aucun front n'est
+        /// donné : un appui fait pendant que la cause dure ne reprend rien, ni maintenant ni plus tard.
         /// </summary>
         public void Resume()
         {
             UserPaused = false;
-            _input.PressResume();
+            if (Simulation.State != GameState.Paused || Hud.CanResume)
+            {
+                _input.PressResume();
+            }
         }
 
         public void AddListener(IGameEventListener listener)
@@ -154,9 +160,11 @@ namespace Game.App
             AnimationSeconds = 0f;
             if (UserPaused)
             {
-                // Rien n'avance ; seule la reprise demandée par le bouton pause compte.
+                // Rien n'avance ; seule la reprise demandée par le bouton pause compte. Le HUD reçoit
+                // le temps réel : le temps passé sous le seuil de vitesse avant « Reprendre » compte.
                 _input.ClearEdges();
-                Hud.Update(null, 0f, true, frustum.VerticalFovDegrees);
+                _world.HoldTier(Simulation.Phase != GameState.Scanning);
+                Hud.Update(null, double.IsNaN(deltaSeconds) ? 0f : (float)Math.Max(0d, deltaSeconds), true, frustum.VerticalFovDegrees);
                 Feedback?.ObservePause(true);
                 return 0;
             }
@@ -197,6 +205,8 @@ namespace Game.App
                 Threats.Update(Simulation.Robots, null, pose.Position, pose.Rotation, frustum, 0f);
             }
 
+            // Le niveau d'appareil (source de la grille) ne bascule qu'au scan, jamais en pleine partie.
+            _world.HoldTier(Simulation.Phase != GameState.Scanning);
             Combat.Update(pose.Position, pose.Rotation, frustum);
             Feedback?.ObserveReload(Simulation.IsReloading);
             Feedback?.ObservePause(Simulation.State == GameState.Paused);

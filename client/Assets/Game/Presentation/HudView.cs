@@ -13,12 +13,14 @@ namespace Game.Presentation
     /// </summary>
     public sealed partial class HudView : MonoBehaviour
     {
-        private static readonly Color Panel = new Color(0f, 0f, 0f, 0.55f);
-        private static readonly Color Red = new Color(1f, 0.2f, 0.15f);
+        // Couleurs de HudPalette, vérifiées pour le contraste et les daltonismes (ColorVisionTests).
+        private static readonly Color Panel = ToColor(HudPalette.Panel);
+        private static readonly Color Red = ToColor(HudPalette.AimArrow);
         private readonly List<VisualElement> _arrows = new List<VisualElement>();
         private TextTable _texts;
+        private float _textScale = 1f;
         private VisualElement _root, _combat, _reticle, _healthFill, _cover, _warning, _permission, _denied, _scan, _pause, _recovery;
-        private Label _ammo, _score, _unrecorded, _reloading, _message, _scanText, _pauseText, _recoveryText;
+        private Label _ammo, _score, _unrecorded, _reloading, _message, _scanText, _pauseText, _recoveryText, _tierNotice;
         private Button _resume;
 
         // Dernières valeurs recopiées : une chaîne n'est refaite que si elles changent.
@@ -27,7 +29,7 @@ namespace Game.Presentation
         private int _magazine = -1, _reserve = -1, _messageShown = int.MaxValue, _scanShown = int.MaxValue, _recoverySeconds = -1;
         private long _streak = -1, _lastStreak = -1;
         private bool _unlimited, _canResume = true, _lastUnrecorded;
-        private string _weapon, _pauseKey = string.Empty;
+        private string _weapon, _pauseKey = string.Empty, _resumeHint;
 
         public event Action AcceptWarning;
         public event Action ContinueCamera;
@@ -46,13 +48,15 @@ namespace Game.Presentation
 
         /// <param name="panelSettings">Réglages du panneau : de préférence un asset créé dans l'éditeur,
         /// qui porte le thème par défaut et donc une police.</param>
-        public static HudView Create(PanelSettings panelSettings, TextTable texts)
+        /// <param name="textScale">Taille du texte (<see cref="PlayerSettings.TextScale"/>).</param>
+        public static HudView Create(PanelSettings panelSettings, TextTable texts, float textScale = 1f)
         {
             var go = new GameObject("HUD");
             UIDocument document = go.AddComponent<UIDocument>();
             document.panelSettings = panelSettings;
             HudView view = go.AddComponent<HudView>();
             view._texts = texts;
+            view._textScale = textScale;
             view.Build(document.rootVisualElement);
             return view;
         }
@@ -64,6 +68,9 @@ namespace Game.Presentation
             Show(_denied, denied);
             Show(_combat, !warning && !permission && !denied);
         }
+
+        /// <summary>Message du niveau C sur l'écran de scan (au premier lancement sur cet appareil).</summary>
+        public void ShowTierNotice(bool shown) => Show(_tierNotice, shown);
 
         /// <summary>Consentement donné, monde AR pas encore prêt : l'écran de scan et sa consigne
         /// (pas de pourcentage : aucun sol n'est encore mesuré). Sans allocation après le premier appel.</summary>
@@ -139,10 +146,11 @@ namespace Game.Presentation
                 _scanText.text = _texts.Get(hud.ScanHint ? TextKey.ScanHint : TextKey.ScanTitle) + "\n" + TextTable.Number(percent) + " %";
             }
 
-            if (pause && !ReferenceEquals(hud.PauseReasonKey, _pauseKey))
+            if (pause && (!ReferenceEquals(hud.PauseReasonKey, _pauseKey) || !ReferenceEquals(hud.ResumeHintKey, _resumeHint)))
             {
-                _pauseKey = hud.PauseReasonKey;
-                _pauseText.text = _texts.Get(TextKey.PauseTitle) + (_pauseKey == null ? string.Empty : "\n" + _texts.Get(_pauseKey));
+                (_pauseKey, _resumeHint) = (hud.PauseReasonKey, hud.ResumeHintKey);
+                _pauseText.text = _texts.Get(TextKey.PauseTitle) + (_pauseKey == null ? string.Empty : "\n" + _texts.Get(_pauseKey))
+                    + (_resumeHint == null ? string.Empty : "\n" + _texts.Get(_resumeHint));
             }
 
             if (hud.CanResume != _canResume)
@@ -166,11 +174,18 @@ namespace Game.Presentation
         {
             while (_arrows.Count < arrows.Count)
             {
+                // Contour noir opaque (HudPalette.ArrowOutline), puis le fond de l'élément (liseré
+                // blanc d'une flèche de visée), puis le remplissage, enfant inséré de la même épaisseur.
                 var arrow = Box(_combat, Color.white);
                 arrow.style.position = Position.Absolute;
                 arrow.style.width = 34f;
                 arrow.style.height = 12f;
                 arrow.pickingMode = PickingMode.Ignore;
+                Border(arrow, ToColor(HudPalette.ArrowOutline), HudPalette.ArrowOutlineWidth, 0f);
+                VisualElement fill = Box(arrow, Color.white);
+                fill.pickingMode = PickingMode.Ignore;
+                fill.style.position = Position.Absolute;
+                fill.style.left = fill.style.top = fill.style.right = fill.style.bottom = HudPalette.ArrowOutlineWidth;
                 _arrows.Add(arrow);
             }
 
@@ -186,8 +201,16 @@ namespace Game.Presentation
                     e.style.translate = new Translate(-17f, -6f);
                     // Angle trigonométrique ; l'axe y de l'interface descend.
                     e.style.rotate = new Rotate(Angle.Degrees(-a.Arrow.AngleDegrees));
-                    e.style.backgroundColor = a.Kind == ThreatArrowKind.Aiming ? Red : Color.white;
-                    e.style.opacity = a.Kind == ThreatArrowKind.Aiming ? 0.5f + (0.5f * a.Strength) : a.Strength;
+                    bool aiming = a.Kind != ThreatArrowKind.Damage;
+                    e.style.backgroundColor = aiming ? ToColor(HudPalette.AimArrowInnerOutline) : Color.white;
+                    e[0].style.backgroundColor = aiming ? Red : Color.white;
+                    // Flèches de visée toujours opaques, contours compris (contrastes de ColorVisionTests) :
+                    // la force se lit à la taille. Dans le cadre, le laser se voit : la marque du bord
+                    // reste petite. Seule la flèche de dégât s'efface, avec le temps.
+                    float size = a.Kind == ThreatArrowKind.Aiming ? 0.75f + (0.25f * a.Strength)
+                        : a.Kind == ThreatArrowKind.AimingInView ? 0.6f + (0.2f * a.Strength) : 1f;
+                    e.style.scale = new Scale(new Vector2(size, size));
+                    e.style.opacity = aiming ? 1f : a.Strength;
                 }
             }
         }
@@ -196,6 +219,8 @@ namespace Game.Presentation
         {
             _root = root;
             root.pickingMode = PickingMode.Ignore;
+            // Hérité par les boutons du HUD, qui n'ont pas de taille propre.
+            root.style.fontSize = 18f * _textScale;
             _combat = Layer(root);
             _reticle = Box(_combat, Color.clear);
             _reticle.style.position = Position.Absolute;
@@ -207,7 +232,7 @@ namespace Game.Presentation
             var bar = Box(health, Panel);
             bar.style.width = 160f;
             bar.style.height = 14f;
-            _healthFill = Box(bar, new Color(0.2f, 0.85f, 1f));
+            _healthFill = Box(bar, ToColor(HudPalette.HealthFill));
             _healthFill.style.height = Length.Percent(100f);
             _cover = Text(health, TextKey.HudInCover);
             _score = Text(Corner(_combat, top: true, left: false), string.Empty);
@@ -223,14 +248,16 @@ namespace Game.Presentation
             _ammo = Text(thumb, string.Empty);
             // Rechargement : bouton à action ; tir : élément simple, pas un Button (voir InputView).
             thumb.Add(new Button(() => Input.PressReload()) { text = _texts.Get(TextKey.HudReload) });
-            var fire = Box(thumb, new Color(1f, 0.55f, 0.1f, 0.85f));
+            var fire = Box(thumb, ToColor(HudPalette.Accent));
             fire.style.width = 120f;
             fire.style.height = 120f;
             Border(fire, Color.white, 3f, 60f);
-            Text(fire, TextKey.HudFire).pickingMode = PickingMode.Ignore;
+            Label fireLabel = Text(fire, TextKey.HudFire);
+            fireLabel.pickingMode = PickingMode.Ignore;
+            fireLabel.style.color = ToColor(HudPalette.TextOnAccent);
             Input = new InputView(fire);
 
-            _message = Text(_combat, string.Empty);
+            _message = Plate(Text(_combat, string.Empty));
             _message.style.position = Position.Absolute;
             _message.style.top = Length.Percent(30f);
 
@@ -238,14 +265,17 @@ namespace Game.Presentation
             _scan.style.backgroundColor = Color.clear;
             _scan.pickingMode = PickingMode.Ignore;
             _scan.style.justifyContent = Justify.FlexEnd;
+            // Sur l'image de la caméra : sur une plaque, comme les autres messages.
+            _tierNotice = Plate(Text(_scan, TextKey.TierLimited));
+            _tierNotice.style.unityTextAlign = TextAnchor.MiddleCenter;
+            Show(_tierNotice, false);
             _pause = Modal(root, out _pauseText);
             _resume = new Button(() => ResumeRequested?.Invoke()) { text = _texts.Get(TextKey.PauseResume) };
             _pause.Add(_resume);
             _recovery = Modal(root, out _recoveryText);
             _warning = Modal(root, out Label warning);
-            warning.text = _texts.Get(TextKey.WarningTitle) + "\n\n" + _texts.Get(TextKey.WarningWatchYourStep) + "\n" + _texts.Get(TextKey.WarningNoDriving)
-                + "\n" + _texts.Get(TextKey.WarningNoAimingAtPeople) + "\n" + _texts.Get(TextKey.WarningNoTrespassing)
-                + "\n\n" + _texts.Get(TextKey.LegalDraft);
+            // Les quatre règles de la section 7 et la mention de brouillon (SafetyWarning).
+            warning.text = SafetyWarning.Text(_texts);
             _warning.Add(new Button(() => AcceptWarning?.Invoke()) { text = _texts.Get(TextKey.WarningAccept) });
             _permission = Modal(root, out Label permission);
             permission.text = _texts.Get(TextKey.PermissionTitle) + "\n\n" + _texts.Get(TextKey.PermissionCameraExplain);
@@ -301,6 +331,9 @@ namespace Game.Presentation
             corner.style.alignItems = left ? Align.FlexStart : Align.FlexEnd;
             if (top) { corner.style.top = 24f; } else { corner.style.bottom = 32f; }
             if (left) { corner.style.left = 16f; } else { corner.style.right = 16f; }
+            // Plaque sombre : le texte blanc reste lisible devant un mur blanc (HudPalette.Panel).
+            corner.style.backgroundColor = Panel;
+            corner.style.paddingLeft = corner.style.paddingRight = corner.style.paddingTop = corner.style.paddingBottom = 6f;
             parent.Add(corner);
             return corner;
         }
@@ -311,9 +344,20 @@ namespace Game.Presentation
             // Clé vérifiée : une clé inconnue lève une exception au lieu de s'afficher.
             var label = new Label(key.Length == 0 ? string.Empty : _texts.Require(key)) { pickingMode = PickingMode.Ignore };
             label.style.color = Color.white;
-            label.style.fontSize = 18f;
+            label.style.fontSize = 18f * _textScale;
             label.style.whiteSpace = WhiteSpace.Normal;
             parent.Add(label);
+            return label;
+        }
+
+        private static Color ToColor(Rgba c) => new Color(c.R, c.G, c.B, c.A);
+
+        /// <summary>Fond sombre sous un texte posé directement sur l'image de la caméra.</summary>
+        private static Label Plate(Label label)
+        {
+            label.style.backgroundColor = Panel;
+            label.style.paddingLeft = label.style.paddingRight = 8f;
+            label.style.paddingTop = label.style.paddingBottom = 4f;
             return label;
         }
 
@@ -324,7 +368,7 @@ namespace Game.Presentation
             modal.style.backgroundColor = Panel;
             modal.style.justifyContent = Justify.Center;
             modal.style.alignItems = Align.Center;
-            text = Text(modal, string.Empty);
+            text = Plate(Text(modal, string.Empty));
             text.style.unityTextAlign = TextAnchor.MiddleCenter;
             Show(modal, false);
             return modal;

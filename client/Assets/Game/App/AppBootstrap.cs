@@ -50,6 +50,7 @@ namespace Game.App
         private NakamaRpcTransport _transport;
         private Func<System.Numerics.Vector3, System.Numerics.Vector3> _toScene;
         private int _cameraAnswer;
+        private TierNotice _tierNotice;
 
         /// <summary>Rig AR ; nul avant le consentement.</summary>
         public ArRig Rig { get; private set; }
@@ -93,6 +94,7 @@ namespace Game.App
             var settings = new SettingsScreen(_player, text => _store.Write(PlayerSettings.StoreKey, text));
             settings.LanguageChanged += _ => BuildViews();
             settings.HandChanged += _ => _hud.SetControlsOnLeft(_player.ControlsOnLeft);
+            settings.TextScaleChanged += _ => BuildViews();
             // Compte : aucune connexion pour l'afficher ; export et suppression la demandent, après l'avertissement.
             var account = new AccountScreen(new DeferredAccountService(() => flow.WarningAccepted, ConnectAccount));
             // Compte supprimé : tout s'arrête ; un nouveau compte n'est créé qu'au geste du joueur (MenuView.RestartRequested).
@@ -128,8 +130,19 @@ namespace Game.App
             session.Tick(Time.unscaledDeltaTime, _hud.Input.Read(), frustum);
             _hud.Apply(session.Hud, session.Threats);
             _hud.ApplyCombat(session.Combat, session.Streak);
+            _tierNotice.Update(session.Hud.Screen);
+            _hud.ShowTierNotice(_tierNotice.Visible);
             // Animation au temps du jeu : figée en pause (du joueur ou de sécurité).
             _views.Apply(session.Robots.Robots, session.Pickups, session.Alpha, session.AnimationSeconds, _toScene);
+        }
+
+        /// <summary>Arrière-plan (appel, verrouillage) : pause du joueur, jamais levée d'elle-même.</summary>
+        void OnApplicationPause(bool paused)
+        {
+            if (paused)
+            {
+                _runtime?.Session?.Suspend();
+            }
         }
 
         void OnApplicationFocus(bool focused)
@@ -168,7 +181,7 @@ namespace Game.App
             }
 
             var texts = new TextTable(TextTable.Resolve(_player.Language, Application.systemLanguage.ToString()));
-            _hud = HudView.Create(_panel, texts);
+            _hud = HudView.Create(_panel, texts, _player.TextScale);
             _hud.SetControlsOnLeft(_player.ControlsOnLeft);
             AppFlow flow = _runtime.Flow;
             _hud.AcceptWarning += () => flow.AcceptWarning(CameraPermission.IsGranted());
@@ -192,7 +205,7 @@ namespace Game.App
                     Application.OpenURL(store);
                 }
             };
-            _menu = new MenuView(_hud.Root, texts, _models);
+            _menu = new MenuView(_hud.Root, texts, _models, _player.TextScale);
             _menu.BackRequested += _screens.Back;
             _menu.OpenRequested += screen => _screens.Open(screen);
             _menu.RestartRequested += () => SceneManager.LoadScene(0);
@@ -276,6 +289,7 @@ namespace Game.App
             session.AddListener(new SilentFeedback());
             session.Feedback = new FeedbackRouter(_balance.Robots, _balance.Safety, _player, _sounds);
             _views.Feedback = session.Feedback;
+            _tierNotice = new TierNotice(_store, world.Tier);
             _models.Leaderboards = new LeaderboardScreen(backend);
 
             _models.Zone = () => ZoneInfo.From(session.Simulation, consent.LocationGranted, _balance.Spawn.ThreatDefaultWithoutLocation);

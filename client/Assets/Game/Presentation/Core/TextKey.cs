@@ -112,6 +112,7 @@ namespace Game.Presentation
         public const string SettingsOff = "settings.off";
         public const string SettingsLanguage = "settings.language";
         public const string SettingsHand = "settings.hand";
+        public const string SettingsTextSize = "settings.text_size";
         public const string AccountLinkApple = "account.link.apple";
         public const string AccountLinkGoogle = "account.link.google";
         public const string AccountExport = "account.export";
@@ -135,5 +136,7 @@ namespace Game.Presentation
         public const string PrivacyServer = "privacy.server";
         public const string PrivacyNoTracking = "privacy.no_tracking";
         public const string PrivacyRights = "privacy.rights";
+        public const string TierLimited = "tier.c.notice";
+        public const string PauseSpeedStillFast = "pause.reason.speed.still";
     }
 }

@@ -47,7 +47,90 @@ namespace Game.Presentation.Tests
             rig.Pose.Velocity = new Vector3(5f, 0f, 0f);
             Assert.IsTrue(rig.StepUntil(() => rig.Hud.Screen == HudScreen.Pause, 3.1));
             Assert.AreEqual(TextKey.PauseSpeed, rig.Hud.PauseReasonKey);
-            Assert.IsTrue(rig.Hud.CanResume);
+            Assert.IsFalse(rig.Hud.CanResume, "encore au-dessus du seuil : reprendre ferait repartir en roulant");
+            Assert.AreEqual(TextKey.PauseSpeedStillFast, rig.Hud.ResumeHintKey);
+            rig.Pose.Velocity = Vector3.Zero;
+            rig.Step();
+            Assert.IsFalse(rig.Hud.CanResume, "arrêté depuis un pas seulement : pas encore");
+            Assert.IsTrue(rig.StepUntil(() => rig.Hud.CanResume, HudModel.ResumeSettleSeconds + 0.1));
+            Assert.IsNull(rig.Hud.ResumeHintKey, "arrêté : reprise manuelle permise");
+        }
+
+        private static Vector3 Kmh(float kmh) => new Vector3(kmh / 3.6f, 0f, 0f);
+
+        private static SimRig PausedForSpeedAt(float kmh)
+        {
+            var rig = new SimRig(OpenRoom());
+            rig.StepUntil(() => rig.Sim.Phase == GameState.Combat, 5);
+            rig.Pose.Velocity = Kmh(kmh);
+            Assert.IsTrue(rig.StepUntil(() => rig.Sim.State == GameState.Paused, 3.1));
+            Assert.AreEqual(PauseReason.Speed, rig.Sim.PauseReason);
+            return rig;
+        }
+
+        [Test]
+        public void A_short_tracking_loss_while_still_driving_never_allows_resuming()
+        {
+            // Relecture de la PR #445 : 21,6 km/h, suivi coupé 0,5 s puis rétabli.
+            SimRig rig = PausedForSpeedAt(21.6f);
+            rig.Pose.IsTracking = false;
+            rig.StepUntil(() => false, 0.5);
+            rig.Pose.IsTracking = true;
+            for (int n = 0; n < SimRig.Steps(5); n++)
+            {
+                rig.Step();
+                Assert.IsFalse(rig.Hud.CanResume, "toujours à 21,6 km/h");
+                Assert.AreEqual(TextKey.PauseSpeedStillFast, rig.Hud.ResumeHintKey);
+            }
+        }
+
+        [Test]
+        public void Any_pause_cannot_be_resumed_while_driving()
+        {
+            var rig = new SimRig(OpenRoom());
+            rig.StepUntil(() => rig.Sim.Phase == GameState.Combat, 5);
+            rig.Pose.Velocity = Kmh(21.6f);
+            rig.Pose.IsTracking = false;
+            rig.Step();
+            rig.Pose.IsTracking = true;
+            rig.StepUntil(() => false, 2);
+            Assert.AreEqual(PauseReason.TrackingLost, rig.Sim.PauseReason);
+            Assert.IsFalse(rig.Hud.CanResume);
+
+            rig.UserPaused = true;
+            rig.Pose.IsTracking = true;
+            rig.StepUntil(() => false, 2);
+            Assert.IsFalse(rig.Hud.CanResume, "pause du joueur en roulant : reprendre attend l'arrêt");
+        }
+
+        [Test]
+        public void Hovering_around_15_kmh_never_makes_the_resume_button_blink()
+        {
+            Assert.AreEqual(1f, HudModel.ResumeSettleSeconds, "environ 1 s continue sous le seuil");
+            SimRig rig = PausedForSpeedAt(16f);
+            int changes = 0;
+            bool last = rig.Hud.CanResume;
+            for (int n = 0; n < SimRig.Steps(20); n++)
+            {
+                // 15 ± 0,3 km/h : une demi-seconde dessous, une dessus, puis un pas sur deux.
+                bool below = n < SimRig.Steps(10) ? (n / 15) % 2 == 0 : n % 2 == 0;
+                rig.Pose.Velocity = Kmh(below ? 14.7f : 15.3f);
+                rig.Step();
+                changes += rig.Hud.CanResume != last ? 1 : 0;
+                last = rig.Hud.CanResume;
+            }
+
+            Assert.AreEqual(0, changes, "aucun clignotement");
+            Assert.IsFalse(rig.Hud.CanResume);
+
+            rig.Pose.Velocity = Kmh(14.7f);
+            Assert.IsFalse(rig.StepUntil(() => rig.Hud.CanResume, HudModel.ResumeSettleSeconds - 0.1), "pas avant 1 s sous le seuil");
+            Assert.IsTrue(rig.StepUntil(() => rig.Hud.CanResume, 0.2));
+            for (int n = 0; n < SimRig.Steps(3); n++)
+            {
+                rig.Step();
+                Assert.IsTrue(rig.Hud.CanResume, "reste permis tant que le joueur reste sous le seuil");
+            }
         }
 
         [Test]

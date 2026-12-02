@@ -1,11 +1,13 @@
 using System;
 using System.Threading.Tasks;
 using Game.AR.Occupancy;
+using Game.AR.Tiers;
 using Game.AR.Tracking;
 using Game.AR.World;
 using Game.Core.Contracts;
 using UnityEngine;
 using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
 
 namespace Game.AR
 {
@@ -28,6 +30,9 @@ namespace Game.AR
     public sealed class ArWorld : MonoBehaviour
     {
         AROcclusionManager _occlusion;
+        ARCameraManager _camera;
+        ARPlaneManager _planeManager;
+        PlaneOccluder _occluder;
         OccupancyGridRunner _runner;
         PlaneSource _planes;
         ArWorldGeometry _geometry;
@@ -35,6 +40,7 @@ namespace Game.AR
         Action _buildBack;
         Task _build;
         RetryBackoff _retry;
+        readonly TierTracker _tier = new TierTracker();
 
         /// <summary>Délai minimal entre deux reconstructions de la navigation, en secondes.</summary>
         public float NavigationInterval { get; set; } = 0.25f;
@@ -52,11 +58,24 @@ namespace Game.AR
         /// pour placer à l'écran ce que la simulation exprime dans le second.</summary>
         public FloorFrame Frame => _geometry?.Frame;
 
-        /// <summary>Niveau d'appareil A, B ou C. Faux tant qu'il n'est pas connu ; sur ARCore la
-        /// réponse peut passer de C à B peu après le démarrage de la session.</summary>
+        /// <summary>Niveau d'appareil A, B ou C (<see cref="TierTracker"/>). Faux tant qu'il n'est
+        /// pas connu ; C après 5 s sans réponse, comptées depuis le démarrage de la session AR
+        /// (<c>ARSession.state</c> à <c>SessionInitializing</c> ou <c>SessionTracking</c>) ; sur
+        /// ARCore la réponse peut passer de C à B peu après. Pendant une partie
+        /// (<see cref="HoldTier"/>), le niveau ne change plus : une bascule attend le prochain scan.</summary>
         public bool TryGetDeviceTier(out DeviceTier tier)
         {
-            return DeviceTierDetector.TryDetect(_occlusion, out tier);
+            tier = _tier.Tier;
+            return _tier.IsKnown;
+        }
+
+        /// <summary>Vrai pendant une partie, hors scan : le niveau retenu, donc la source de la
+        /// grille, ne change plus ; faux pendant le scan, où une bascule (C puis B sur ARCore)
+        /// s'applique. Une bascule en pleine partie viderait la grille sous les robots.</summary>
+        public bool HoldTier
+        {
+            get => _tier.Held;
+            set => _tier.Held = value;
         }
 
         /// <summary>Relie le monde aux gestionnaires AR. À appeler une fois, avant la première image.</summary>
@@ -80,7 +99,11 @@ namespace Game.AR
             }
 
             _occlusion = occlusion;
+            _camera = cameraManager;
+            _planeManager = planeManager;
             _runner = new OccupancyGridRunner(occlusion, cameraManager, occupancy);
+            // Mêmes règles et réglages que la grille du niveau C (OccupancyGridRunner).
+            _occluder = PlaneOccluder.Create(new PlaneVoxelizer(occupancy));
             _planes = new PlaneSource(planeManager);
             _geometry = new ArWorldGeometry(_runner.Snapshot, world);
             _pose = new ArPlayerPose(cameraManager, _geometry.Frame, pose);
@@ -97,6 +120,14 @@ namespace Game.AR
 
             _pose.Tick(Time.unscaledTimeAsDouble);
             _geometry.SetPlayer(_pose.SessionPosition);
+            bool classified = DeviceTierDetector.TryDetect(_occlusion, out DeviceTier detected);
+            ARSessionState session = ARSession.state;
+            bool running = session == ARSessionState.SessionInitializing || session == ARSessionState.SessionTracking;
+            if (_tier.Update(classified, detected, Time.unscaledTime, running))
+            {
+                OnTierChanged();
+            }
+
             if (_build != null)
             {
                 if (!_build.IsCompleted)
@@ -121,12 +152,45 @@ namespace Game.AR
                 _build = null;
             }
 
-            _runner.Tick();
+            _runner.Tick(_planes, _pose.SessionPosition);
+            _occluder.Apply(_tier.UsesPlanes, _planes, _pose.SessionPosition);
             if (_retry.IsDue(Time.unscaledTime) && _geometry.IsStale(_planes.Version))
             {
                 _retry.Started(Time.unscaledTime);
                 _geometry.PrepareBuild(_planes.Planes, _planes.Version);
                 _build = Task.Run(_buildBack);
+            }
+        }
+
+        /// <summary>Niveau C : la grille vient des plans, et leurs volumes masquent les robots au
+        /// rendu (<see cref="PlaneOccluder"/>, annexe E). Le fond caméra est alors demandé avant les
+        /// objets opaques (<c>CameraBackgroundRenderingMode.BeforeOpaques</c>, AR Foundation 6.3.5) :
+        /// dessiné après eux, il ne remplirait pas les pixels où l'occlusion a écrit sa profondeur.
+        /// Sur iOS, la segmentation des personnes masque les robots derrière les passants (annexe E) ;
+        /// demandée seulement là, où il n'y a pas de profondeur d'environnement à préférer. NON
+        /// VÉRIFIÉ : que <c>ARCameraBackground</c> applique cette occlusion sans profondeur
+        /// d'environnement.</summary>
+        void OnTierChanged()
+        {
+            bool planes = _tier.UsesPlanes;
+            _runner.UsePlanes = planes;
+            if (_planeManager != null)
+            {
+                // Murs détectés seulement au niveau C, le seul qui les utilise.
+                _planeManager.requestedDetectionMode = planes
+                    ? PlaneDetectionMode.Horizontal | PlaneDetectionMode.Vertical
+                    : PlaneDetectionMode.Horizontal;
+            }
+
+            if (_camera != null)
+            {
+                _camera.requestedBackgroundRenderingMode = planes ? CameraBackgroundRenderingMode.BeforeOpaques : CameraBackgroundRenderingMode.Any;
+            }
+            if (_occlusion != null)
+            {
+                _occlusion.requestedHumanStencilMode = planes ? HumanSegmentationStencilMode.Fastest : HumanSegmentationStencilMode.Disabled;
+                _occlusion.requestedHumanDepthMode = planes ? HumanSegmentationDepthMode.Fastest : HumanSegmentationDepthMode.Disabled;
+                _occlusion.requestedOcclusionPreferenceMode = planes ? OcclusionPreferenceMode.PreferHumanOcclusion : OcclusionPreferenceMode.PreferEnvironmentOcclusion;
             }
         }
 
@@ -143,6 +207,11 @@ namespace Game.AR
 
             _build = null;
             _runner?.Dispose();
+            if (_occluder != null)
+            {
+                Destroy(_occluder.gameObject);
+            }
+
             _planes?.Dispose();
             _pose?.Dispose();
             _runner = null;

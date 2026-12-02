@@ -75,8 +75,11 @@ namespace Game.AR
             // en mode de suivi Device. Le repère du jeu (y = 0 au sol détecté) sera posé par Game.AR.
             origin.CameraYOffset = 0f;
 
-            // Plans horizontaux seulement : ARPlaneManager exige un XROrigin sur le même objet et,
-            // sans prefab, crée pour chaque plan un objet vide portant un ARPlane.
+            // Plans horizontaux (sol, tables) ; les verticaux (murs) ne servent qu'au niveau C
+            // (annexe E) : ArWorld les ajoute quand ce niveau est retenu (PlaneDetectionMode est un
+            // [Flags] en 6.3.5), pour ne pas payer leur détection aux niveaux A et B. ARPlaneManager
+            // exige un XROrigin sur le même objet et, sans prefab, crée pour chaque plan un objet vide
+            // portant un ARPlane.
             var planes = originGo.AddComponent<ARPlaneManager>();
             planes.requestedDetectionMode = PlaneDetectionMode.Horizontal;
             var world = originGo.AddComponent<ArWorld>();
