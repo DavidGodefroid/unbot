@@ -78,15 +78,15 @@ namespace Game.AR.Tests
             }
         }
 
-        // Règle retenue : un voxel plein n'est un obstacle que si son centre est dans la
-        // tranche. Avec des voxels de 10 cm, la hauteur d'un objet n'est connue qu'à 5 cm près :
-        // jusqu'à 14 cm, un objet ne bloque jamais sa case, et à partir de 26 cm il la bloque
-        // toujours, quelle que soit la hauteur du sol dans ses voxels. Avant, tout voxel qui
-        // mordait sur la tranche comptait : un objet de 11 cm pouvait bloquer sa case.
+        // Règle retenue (annexe E, ADR 0004 amendée) : tout voxel plein qui mord sur la tranche
+        // est un obstacle. Avec des voxels de 10 cm, un objet de 10 cm au plus ne bloque jamais
+        // sa case et un objet de plus de 20 cm la bloque toujours, quelle que soit la hauteur
+        // du sol dans ses voxels. Avant, seul le centre du voxel comptait : un objet de 21 à
+        // 25 cm laissait sa case libre une fois sur cinq, et un robot le traversait.
         [Test]
         public void LowObjectBlocksItsCellExactlyAsInTheReferenceOutsideTheQuantization()
         {
-            float[] heights = { 0.11f, 0.13f, 0.14f, 0.26f, 0.3f, 0.5f };
+            float[] heights = { 0.05f, 0.1f, 0.21f, 0.26f, 0.3f, 0.5f };
             for (int k = 0; k < 10; k++)
             {
                 float floor = -1.3f - (0.01f * k) - 0.003f;
@@ -96,29 +96,31 @@ namespace Game.AR.Tests
             }
         }
 
-        // Mesuré sur dix hauteurs de sol, objets de 15 à 20 cm (60 cas) : 15 cases bloquées que
-        // la référence laisse libres (45 avec l'ancienne règle) ; objets de 21 à 25 cm (50 cas) :
-        // 10 cases laissées libres que la référence bloque (aucune avant). L'erreur, de 5 cm au
-        // plus, est maintenant partagée de part et d'autre du seuil de 20 cm.
+        // Mesuré sur dix hauteurs de sol : objets de 21 à 25 cm (50 cas), aucune case laissée
+        // libre (10 avec la règle du centre du voxel) ; objets de 11 à 20 cm (100 cas), 55 cases
+        // bloquées que la référence laisse libres (15 sur les 60 cas de 15 à 20 cm avec la règle
+        // du centre, 45 maintenant). L'erreur, de 10 cm au plus, est toute du côté prudent.
         [Test]
-        public void ObjectsNearTwentyCentimetresAreJudgedWithinFiveCentimetres()
+        public void ObjectsAboveTwentyCentimetresAlwaysBlockAndLowerOnesMayBlock()
         {
-            float[] low = { 0.15f, 0.16f, 0.17f, 0.18f, 0.19f, 0.2f };
+            float[] low = { 0.11f, 0.12f, 0.13f, 0.14f, 0.15f, 0.16f, 0.17f, 0.18f, 0.19f, 0.2f };
             float[] high = { 0.21f, 0.22f, 0.23f, 0.24f, 0.25f };
             int extra = 0;
             int missing = 0;
             for (int k = 0; k < 10; k++)
             {
                 float floor = -1.3f - (0.01f * k) - 0.003f;
-                CompareLowObjects(floor, low, out int e, out _);
-                CompareLowObjects(floor, high, out _, out int m);
+                CompareLowObjects(floor, low, out int e, out int m);
+                Assert.AreEqual(0, m);
                 extra += e;
+                CompareLowObjects(floor, high, out e, out m);
+                Assert.AreEqual(0, e);
                 missing += m;
             }
 
-            Console.WriteLine($"objets de 15 à 20 cm qui bloquent leur case : {extra} sur 60 ; objets de 21 à 25 cm qui ne la bloquent pas : {missing} sur 50");
-            Assert.LessOrEqual(extra, 15);
-            Assert.LessOrEqual(missing, 10);
+            Console.WriteLine($"objets de 11 à 20 cm qui bloquent leur case : {extra} sur 100 ; objets de 21 à 25 cm qui ne la bloquent pas : {missing} sur 50");
+            Assert.AreEqual(0, missing, "un objet de plus de 20 cm laissé libre");
+            Assert.LessOrEqual(extra, 55);
         }
 
         [Test]

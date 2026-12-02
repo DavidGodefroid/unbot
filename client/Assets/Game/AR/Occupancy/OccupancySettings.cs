@@ -97,6 +97,30 @@ namespace Game.AR.Occupancy
         /// la taille d'un voxel.</summary>
         public float HitInset { get; set; } = 0.02f;
 
+        /// <summary>Règle <see cref="IntegrationRule.SurfaceAware"/> : écart de profondeur
+        /// toléré, en mètres, entre un échantillon et le prolongement de ses deux voisins pour
+        /// qu'ils soient sur le même plan (s'y ajoute 1 % de la profondeur). Trois fois le bruit
+        /// de profondeur attendu (1 cm), loin des décimètres d'un pixel mixte. À ajuster au test
+        /// sur appareil (ADR 0004).</summary>
+        public float SameSurfaceTolerance { get; set; } = 0.03f;
+
+        /// <summary>Règle <see cref="IntegrationRule.SurfaceAware"/> : un écart au voisin plus
+        /// grand que ce multiple de l'écart entre les deux voisins du même côté, et que
+        /// <see cref="MinJumpInVoxels"/>, est un saut de profondeur (bord d'objet). Au moins 1.
+        /// À ajuster au test sur appareil (ADR 0004).</summary>
+        public float JumpRatio { get; set; } = 2f;
+
+        /// <summary>Règle <see cref="IntegrationRule.SurfaceAware"/> : plus petit saut de
+        /// profondeur, en côtés de voxel. Strictement positif. À ajuster au test sur appareil
+        /// (ADR 0004).</summary>
+        public float MinJumpInVoxels { get; set; } = 1f;
+
+        /// <summary>Règle <see cref="IntegrationRule.SurfaceAware"/> : une mesure est comptée
+        /// dans le voxel suivant le long de la normale si celui-ci reçoit, dans la même image, au
+        /// moins ce multiple de ses mesures (bruit devant une surface). De 1 à 65 536. À ajuster au
+        /// test sur appareil (ADR 0004).</summary>
+        public int NoisyHitRatio { get; set; } = 4;
+
         /// <summary>Plus petit <see cref="CarveStep"/> accepté, en côtés de voxel.</summary>
         public const float MinCarveStepInVoxels = 0.25f;
 
@@ -107,12 +131,14 @@ namespace Game.AR.Occupancy
             bool blockOk = BlockSize >= 2 && BlockSize <= 64 && (BlockSize & (BlockSize - 1)) == 0;
             bool countersOk = CounterMax >= 1 && CounterMax <= 255 && FullThreshold >= 1 && FullThreshold <= CounterMax;
             // Une somme finie prouve que chaque terme est fini (ni NaN ni infini).
-            float sum = VoxelSize + KeepRadius + LineEndMargin + MinDepth + MaxDepth + CarveStep + CarveStopBeforeHit + HitInset;
+            float sum = VoxelSize + KeepRadius + LineEndMargin + MinDepth + MaxDepth + CarveStep + CarveStopBeforeHit + HitInset
+                + SameSurfaceTolerance + JumpRatio + MinJumpInVoxels;
             bool finite = !float.IsNaN(sum) && !float.IsInfinity(sum);
             bool lengthsOk = finite && VoxelSize > 0f && KeepRadius > 0f && LineEndMargin >= 0f
                 && CarveStep >= MinCarveStepInVoxels * VoxelSize && CarveStopBeforeHit >= 0f && MinDepth >= 0f
                 && MaxDepth > MinDepth && HitInset >= 0f && HitInset < VoxelSize;
-            bool ruleOk = Rule <= IntegrationRule.SurfaceAware;
+            bool surfaceOk = finite && SameSurfaceTolerance >= 0f && JumpRatio >= 1f && MinJumpInVoxels > 0f && NoisyHitRatio >= 1 && NoisyHitRatio <= 65536;
+            bool ruleOk = Rule <= IntegrationRule.SurfaceAware && surfaceOk;
             if (!blockOk || !countersOk || !lengthsOk || !ruleOk || SampleColumns < 1 || SampleRows < 1)
             {
                 throw new ArgumentException("Réglages de grille d'occupation hors domaine.");

@@ -53,24 +53,13 @@ namespace Game.AR.Occupancy
         /// <summary>Ajoute à <paramref name="results"/> les voxels pleins qui mordent sur la
         /// tranche de hauteur [<paramref name="minY"/>, <paramref name="maxY"/>[, en mètres dans
         /// le repère de la grille, sans ordre garanti. Renvoie le nombre de voxels ajoutés.
-        /// Sert à construire la grille de navigation.</summary>
+        /// Sert à construire la grille de navigation : un voxel qui ne fait que mordre sur la
+        /// tranche compte (annexe E, ADR 0004 amendée).</summary>
         public int CopyFullVoxels(float minY, float maxY, List<VoxelIndex> results)
         {
             int first = _layout.Coord(MathF.Max(minY, -_layout.Limit));
             int last = (int)Math.Ceiling(_layout.ToVoxels(MathF.Min(maxY, _layout.Limit))) - 1;
             return CopyFullLayers(first, last, results);
-        }
-
-        /// <summary>Ajoute à <paramref name="results"/> les voxels pleins dont le centre est dans
-        /// la tranche de hauteur [<paramref name="minY"/>, <paramref name="maxY"/>[, en mètres
-        /// dans le repère de la grille, sans ordre garanti. Renvoie le nombre de voxels ajoutés.
-        /// Sert aux obstacles de la navigation : un voxel qui ne fait que mordre sur le bas de la
-        /// tranche (objet de 13 à 20 cm sous un sol hors des limites de voxel) n'en est pas un.</summary>
-        public int CopyFullVoxelCenters(float minY, float maxY, List<VoxelIndex> results)
-        {
-            double low = _layout.ToVoxels(MathF.Max(minY, -_layout.Limit)) - 0.5;
-            double high = _layout.ToVoxels(MathF.Min(maxY, _layout.Limit)) - 0.5;
-            return CopyFullLayers((int)Math.Ceiling(low), (int)Math.Ceiling(high) - 1, results);
         }
 
         int CopyFullLayers(int first, int last, List<VoxelIndex> results)

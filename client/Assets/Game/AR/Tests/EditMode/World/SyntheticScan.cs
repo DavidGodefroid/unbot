@@ -121,6 +121,13 @@ namespace Game.AR.Tests
             return street;
         }
 
+        /// <summary>Sol nu, sans mur ni décalage, à <paramref name="floorHeight"/> dans le repère
+        /// de la session.</summary>
+        public static SyntheticScan Floor(float minX, float minZ, float maxX, float maxZ, float floorHeight)
+        {
+            return new SyntheticScan(minX, minZ, maxX, maxZ, Vector3.Zero, floorHeight, false);
+        }
+
         public static SyntheticScan Corridor(Vector3 offset = default, float floorHeight = 0f, OccupancySettings settings = null)
         {
             var corridor = new SyntheticScan(-0.6f, -4f, 0.6f, 4f, offset, floorHeight, true, settings);

@@ -14,25 +14,14 @@ namespace Game.AR.Occupancy
         /// l'orientation de la surface, en côtés de voxel.</summary>
         const float SurfaceBaselineInVoxels = 0.5f;
 
-        /// <summary>Écart de profondeur toléré entre un échantillon et le prolongement de ses
-        /// voisins pour qu'ils soient sur le même plan : cette valeur en mètres, plus
-        /// <see cref="SameSurfaceRelativeTolerance"/> fois la profondeur. Trois fois le bruit
-        /// de profondeur attendu (1 cm), loin des décimètres d'un pixel mixte.</summary>
-        const float SameSurfaceTolerance = 0.03f;
-
+        /// <summary>Part de la profondeur ajoutée à
+        /// <see cref="OccupancySettings.SameSurfaceTolerance"/>.</summary>
         const float SameSurfaceRelativeTolerance = 0.01f;
-
-        /// <summary>Un écart au voisin plus grand que ce multiple de l'écart entre les deux
-        /// voisins du même côté est un saut de profondeur.</summary>
-        const float JumpRatio = 2f;
 
         const int SideMissing = 0;
         const int SideJump = 1;
         const int SideContinuous = 2;
         const int SideFits = 3;
-
-        /// <summary>Voir <see cref="SettleNoisyHits"/>.</summary>
-        const int NoisyHitRatio = 4;
 
         float[] _samples;
         int[] _hitPairs;
@@ -187,7 +176,7 @@ namespace Game.AR.Occupancy
         /// <summary>
         /// Bruit de profondeur devant une surface : une mesure est comptée dans le voxel situé
         /// un voxel plus loin le long de la normale si, dans la même image, celui-ci reçoit
-        /// <see cref="NoisyHitRatio"/> fois plus de mesures que le sien, ou simplement plus de
+        /// <see cref="OccupancySettings.NoisyHitRatio"/> fois plus de mesures que le sien, ou simplement plus de
         /// mesures alors qu'il est déjà plein et que le sien ne l'est pas encore. Le voxel libre
         /// devant un mur posé sur une limite de voxel ne se remplit donc plus avec la queue du
         /// bruit. Un voxel que la surface entame vraiment reçoit la majorité des mesures et les
@@ -206,7 +195,7 @@ namespace Game.AR.Occupancy
                 int deepZ = _hitPairs[n + 5];
                 int hits = Hits(x, y, z, out int count);
                 int deepHits = Hits(deepX, deepY, deepZ, out int deepCount);
-                bool outnumbered = hits * NoisyHitRatio <= deepHits;
+                bool outnumbered = hits * _settings.NoisyHitRatio <= deepHits;
                 bool inFrontOfAKnownSurface = hits < deepHits && deepCount >= _settings.FullThreshold && count < _settings.FullThreshold;
                 if ((x != deepX || y != deepY || z != deepZ) && hits > 0 && (outnumbered || inFrontOfAKnownSurface))
                 {
@@ -369,10 +358,11 @@ namespace Game.AR.Occupancy
         /// <item><see cref="SideFits"/> : même plan. L'inverse de la profondeur d'un plan varie
         /// linéairement le long d'une ligne de l'image, quelle que soit l'incidence : la
         /// profondeur de l'échantillon est celle que prolongent les deux voisins, à
-        /// <see cref="SameSurfaceTolerance"/> près. Mur rasant, bord net d'un objet (côté objet),
+        /// <see cref="OccupancySettings.SameSurfaceTolerance"/> près. Mur rasant, bord net d'un objet (côté objet),
         /// arête (côté du plan de l'échantillon).</item>
-        /// <item><see cref="SideJump"/> : saut. L'écart au premier voisin dépasse un voxel et
-        /// <see cref="JumpRatio"/> fois l'écart entre les deux voisins : ce côté est une autre
+        /// <item><see cref="SideJump"/> : saut. L'écart au premier voisin dépasse
+        /// <see cref="OccupancySettings.MinJumpInVoxels"/> voxel et
+        /// <see cref="OccupancySettings.JumpRatio"/> fois l'écart entre les deux voisins : ce côté est une autre
         /// surface, devant ou derrière.</item>
         /// <item><see cref="SideContinuous"/> : ni l'un ni l'autre (arête vue de l'autre plan,
         /// bruit de mesure).</item>
@@ -388,18 +378,19 @@ namespace Game.AR.Occupancy
             }
 
             float step = MathF.Abs(d - near);
+            float minJump = _settings.MinJumpInVoxels * _layout.VoxelSize;
             if (far == 0f)
             {
-                return step > _layout.VoxelSize ? SideJump : SideContinuous;
+                return step > minJump ? SideJump : SideContinuous;
             }
 
             float inverse = (1f / near) + (((1f / near) - (1f / far)) * ratio);
-            if (inverse > 0f && MathF.Abs(d - (1f / inverse)) <= SameSurfaceTolerance + (SameSurfaceRelativeTolerance * d))
+            if (inverse > 0f && MathF.Abs(d - (1f / inverse)) <= _settings.SameSurfaceTolerance + (SameSurfaceRelativeTolerance * d))
             {
                 return SideFits;
             }
 
-            return step > _layout.VoxelSize && step > JumpRatio * MathF.Abs(near - far) ? SideJump : SideContinuous;
+            return step > minJump && step > _settings.JumpRatio * MathF.Abs(near - far) ? SideJump : SideContinuous;
         }
 
         /// <summary>Pixel lu par l'échantillon de rang <paramref name="n"/> sur un axe.</summary>

@@ -128,6 +128,43 @@ namespace Game.AR.Tests
             Assert.GreaterOrEqual(actual, expected - ring);
         }
 
+        // Objet posé au sol, de 13 à 30 cm, scanné depuis trois points, sur dix phases (hauteur
+        // du sol et position de l'objet décalées par rapport aux voxels). Mesuré : aucun objet
+        // de plus de 20 cm laissé praticable (19 sur 100 de 21 à 26 cm quand seul le centre du
+        // voxel comptait) ; 37 objets de 13 à 20 cm sur 80 bloquent leur case à tort (6 avant).
+        [Test]
+        public void ScannedObjectTallerThanTwentyCentimetresAlwaysBlocksItsCell()
+        {
+            int freeWrongly = 0;
+            int blockedWrongly = 0;
+            for (int centimetres = 13; centimetres <= 30; centimetres++)
+            {
+                for (int phase = 0; phase < 10; phase++)
+                {
+                    SyntheticScan scan = SyntheticScan.Floor(-2f, -1f, 2f, 4f, -1.3f - (0.01f * phase));
+                    float offset = 0.017f * phase;
+                    var min = new Vector3(-0.15f + offset, 0f, 1.5f + offset);
+                    var max = new Vector3(0.15f + offset, centimetres / 100f, 1.8f + offset);
+                    scan.AddBox(min, max);
+                    scan.Fake.PlayerPosition = new Vector3(0f, 1.6f, 0f);
+                    scan.Sweep(new Vector3(0f, 1.5f, 0f));
+                    scan.Sweep(new Vector3(-1f, 1.5f, 3f));
+                    scan.Sweep(new Vector3(1.2f, 1.5f, 1.6f));
+                    ArWorldGeometry world = scan.BuildWorld();
+                    var center = new Vector3((min.X + max.X) / 2f, 0f, (min.Z + max.Z) / 2f);
+                    bool expected = scan.Fake.IsWalkable(center);
+                    bool actual = world.IsWalkable(center);
+                    Assert.AreEqual(centimetres <= 20, expected, "référence");
+                    freeWrongly += actual && !expected ? 1 : 0;
+                    blockedWrongly += expected && !actual ? 1 : 0;
+                }
+            }
+
+            Console.WriteLine($"objets de 21 à 30 cm laissés praticables : {freeWrongly} sur 100 ; objets de 13 à 20 cm bloqués à tort : {blockedWrongly} sur 80");
+            Assert.AreEqual(0, freeWrongly, "un robot traverserait un objet de plus de 20 cm");
+            Assert.LessOrEqual(blockedWrongly, 37);
+        }
+
         [TestCase(ConformanceRoom.Living)]
         [TestCase(ConformanceRoom.Corridor)]
         [TestCase(ConformanceRoom.Street)]
