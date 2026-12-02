@@ -48,34 +48,53 @@ namespace Game.App.Tests
         }
 
         [Test]
-        public void No_menu_is_reachable_before_the_warning_and_the_permissions_nor_during_combat()
+        public void Before_the_session_only_settings_account_privacy_and_licences_are_reachable_and_in_combat_none()
         {
+            ScreenId[] outOfSession = { ScreenId.Settings, ScreenId.Account, ScreenId.DeleteAccount, ScreenId.Privacy, ScreenId.Credits };
             var (flow, runtime, _) = Runtime(new FakeBackend(SessionRig.Balance, 3));
             var screens = new AppScreens(runtime);
-            void Nothing(string when)
+            void OnlySettings(string when)
             {
                 Assert.IsFalse(screens.MenusAllowed, when);
-                foreach (ScreenId screen in Menus)
+                foreach (ScreenId screen in Menus.Except(outOfSession))
                 {
                     Assert.IsFalse(screens.Open(screen), $"{when} : {screen}");
                 }
 
+                // ADR 0009 point 2 : Réglages, Compte (suppression comprise), Confidentialité, Licences.
+                Assert.IsTrue(screens.Open(ScreenId.Settings) && screens.Open(ScreenId.Account) && screens.Open(ScreenId.DeleteAccount), when);
+                screens.Back();
+                screens.Back();
+                Assert.IsTrue(screens.Open(ScreenId.Privacy), when);
+                screens.Back();
+                Assert.IsTrue(screens.Open(ScreenId.Credits), when);
+                screens.Update();
+                Assert.AreEqual(ScreenId.Credits, screens.Current, $"{when} : reste ouvert sans session");
+                screens.Back();
+                screens.Back();
                 Assert.AreEqual(ScreenId.None, screens.Current, when);
             }
 
-            Nothing("démarrage");
+            OnlySettings("démarrage");
             flow.Start(cameraAlreadyGranted: false);
-            Nothing("avertissement");
+            OnlySettings("avertissement");
             flow.AcceptWarning(cameraAlreadyGranted: false);
-            Nothing("permissions");
+            OnlySettings("permissions");
             flow.ConfirmCameraExplanation();
             flow.OnCameraPermission(false);
-            Nothing("caméra refusée");
+            OnlySettings("caméra refusée");
             flow.OnResumedFromSettings(cameraGranted: true);
-            Nothing("monde pas encore prêt");
+            OnlySettings("monde pas encore prêt");
+
+            Assert.IsTrue(screens.Open(ScreenId.Settings));
             GameSession session = runtime.Update();
             session.Tick(0.1, default, SessionRig.Portrait);
-            Nothing("scan puis combat, sans pause");
+            screens.Update();
+            Assert.AreEqual(ScreenId.None, screens.Current, "la session lancée ferme les réglages");
+            foreach (ScreenId screen in Menus)
+            {
+                Assert.IsFalse(screens.Open(screen), $"combat, sans pause : {screen}");
+            }
 
             session.TogglePause();
             session.Tick(0.1, default, SessionRig.Portrait);

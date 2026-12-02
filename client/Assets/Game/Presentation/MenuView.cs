@@ -57,6 +57,9 @@ namespace Game.Presentation
 
         public event Action BackRequested;
 
+        /// <summary>Compte supprimé : le joueur choisit de recommencer (nouveau compte).</summary>
+        public event Action RestartRequested;
+
         /// <summary>Bouton vers un écran enfant (compte, confidentialité, licences, suppression).</summary>
         public event Action<ScreenId> OpenRequested;
 
@@ -194,6 +197,12 @@ namespace Game.Presentation
         private void BuildAccount()
         {
             AccountScreen a = _models.Account;
+            if (a.IsDeleted)
+            {
+                BuildDeletion();
+                return;
+            }
+
             _content.Add(Choice(TextKey.AccountLinkApple, () => _ = a.LinkAsync(AccountProvider.Apple, default), !a.IsBusy));
             _content.Add(Choice(TextKey.AccountLinkGoogle, () => _ = a.LinkAsync(AccountProvider.Google, default), !a.IsBusy));
             _content.Add(Choice(TextKey.AccountExport, () => _ = a.ExportAsync(default), !a.IsBusy));
@@ -208,6 +217,14 @@ namespace Game.Presentation
         private void BuildDeletion()
         {
             AccountScreen a = _models.Account;
+            if (a.IsDeleted)
+            {
+                // Rien ne repart seul : un nouveau compte n'est créé qu'au geste du joueur.
+                AccountMessage(a);
+                _content.Add(Choice(TextKey.AccountRestart, () => RestartRequested?.Invoke()));
+                return;
+            }
+
             Line(_content, _texts.Get(TextKey.DeleteWarning));
             _content.Add(Choice(TextKey.DeleteConfirm, () => _ = a.ConfirmDeletionAsync(default), !a.IsBusy));
             _content.Add(Choice(TextKey.DeleteCancel, () =>

@@ -32,6 +32,10 @@ namespace Game.Presentation
         public event Action AcceptWarning;
         public event Action ContinueCamera;
         public event Action OpenSettings;
+
+        /// <summary>Bouton « Réglages » des écrans sans session (avertissement, permissions, caméra
+        /// refusée, connexion) : Réglages, Compte, Confidentialité (ADR 0009 point 2).</summary>
+        public event Action SettingsRequested;
         /// <summary>Bouton pause du HUD de combat.</summary>
         public event Action PauseToggled;
 
@@ -249,9 +253,17 @@ namespace Game.Presentation
             _denied = Modal(root, out Label denied);
             denied.text = _texts.Get(TextKey.PermissionCameraDenied);
             _denied.Add(new Button(() => OpenSettings?.Invoke()) { text = _texts.Get(TextKey.PermissionOpenSettings) });
+            foreach (VisualElement modal in new[] { _warning, _permission, _denied })
+            {
+                modal.Add(SettingsButton());
+            }
+
             BuildCombat(root, _score);
             ShowStage(false, false, false);
         }
+
+        /// <summary>Réglages du jeu, pas ceux du système (<see cref="OpenSettings"/>).</summary>
+        private Button SettingsButton() => new Button(() => SettingsRequested?.Invoke()) { text = _texts.Get(TextKey.SettingsTitle) };
 
         private static void Show(VisualElement element, bool visible) => element.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
 

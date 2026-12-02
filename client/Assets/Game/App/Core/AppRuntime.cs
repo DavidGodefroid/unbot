@@ -60,13 +60,17 @@ namespace Game.App
         public GameSession Session { get; private set; }
 
         /// <summary>Consentement donné, monde pas encore prêt : afficher l'écran de scan et sa consigne.</summary>
-        public bool WaitingForWorld => World != null && Session == null;
+        public bool WaitingForWorld => World != null && Session == null && !AccountDeleted;
 
         /// <summary>Écran Démarrage (connexion au serveur), si <see cref="UseConnection"/> l'a branché.</summary>
         public ConnectionScreen Connection { get; private set; }
 
         /// <summary>Consentement donné, connexion pas encore résolue : afficher l'écran Démarrage.</summary>
-        public bool ShowsConnection => World != null && Session == null && Connection != null && !Connection.IsResolved;
+        public bool ShowsConnection => WaitingForWorld && Connection != null && !Connection.IsResolved;
+
+        /// <summary>Compte supprimé : plus de session ni de backend, et rien ne redémarre avant que le
+        /// joueur choisisse de recommencer (aucun compte recréé sans son geste).</summary>
+        public bool AccountDeleted { get; private set; }
 
         /// <summary>Profil reçu à la connexion, pour la session (expérience, meilleure série) ; nul hors connexion.</summary>
         public PlayerProfile Profile => Connection?.Profile;
@@ -87,6 +91,15 @@ namespace Game.App
             _offlineBackend = offlineBackend ?? throw new ArgumentNullException(nameof(offlineBackend));
         }
 
+        /// <summary>Après la suppression du compte : la session s'arrête, le backend (transport,
+        /// session du serveur) est libéré, aucun ne sera recréé.</summary>
+        public void StopAfterDeletion()
+        {
+            AccountDeleted = true;
+            (Backend as IDisposable)?.Dispose();
+            (Backend, Session) = (null, null);
+        }
+
         /// <summary>Choix du backend : le serveur seulement si une configuration Nakama est présente et
         /// que le mode test M2 n'est pas forcé ; sinon <see cref="BackendChoice.M2Test"/>.</summary>
         public static BackendChoice ChooseBackend(bool hasNakamaConfig, bool m2TestMode)
@@ -101,6 +114,11 @@ namespace Game.App
         /// <returns>La session, ou <c>null</c> avant le consentement ou tant que le monde n'est pas prêt.</returns>
         public GameSession Update(float deltaSeconds)
         {
+            if (AccountDeleted)
+            {
+                return null;
+            }
+
             Connection?.Tick(deltaSeconds);
             if (Session == null && World != null && World.IsReady && (Connection == null || Connection.IsResolved))
             {
@@ -120,7 +138,7 @@ namespace Game.App
 
         private void OnStage(AppStage stage)
         {
-            if (stage != AppStage.Playing || World != null)
+            if (stage != AppStage.Playing || World != null || AccountDeleted)
             {
                 return;
             }

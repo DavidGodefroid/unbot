@@ -222,6 +222,7 @@ namespace Game.Presentation
             _update.SetEnabled(StoreLinks.For(Application.platform == RuntimePlatform.IPhonePlayer).Length > 0);
             _connectionChoices.Add(_update);
             _connection.Add(_connectionChoices);
+            _connection.Add(SettingsButton());
         }
     }
 }

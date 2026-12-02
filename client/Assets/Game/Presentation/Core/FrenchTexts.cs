@@ -91,6 +91,8 @@ namespace Game.Presentation
             [TextKey.AccountUnavailable] = "Pas encore disponible dans cette version.",
             [TextKey.AccountAlreadyLinked] = "Ce compte est déjà lié à un autre joueur.",
             [TextKey.AccountFailed] = "L'opération a échoué. Réessayez plus tard.",
+            [TextKey.AccountConsentRequired] = "Acceptez d'abord l'avertissement de sécurité : aucune connexion n'a lieu avant.",
+            [TextKey.AccountRestart] = "Recommencer avec un nouveau compte",
             [TextKey.HudWave] = "Vague {0}",
             [TextKey.HudRobotsLeft] = "Robots : {0}",
             [TextKey.HudNextWave] = "Prochaine vague dans {0} s",

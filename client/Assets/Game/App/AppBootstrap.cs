@@ -18,7 +18,8 @@ namespace Game.App
     /// ne crée le rig AR (donc la session AR, qui sur Android demanderait la caméra elle-même) et le
     /// backend (donc tout appel réseau) qu'une fois le <see cref="Consent"/> produit par
     /// <see cref="AppFlow"/> ; avec un serveur, l'écran Démarrage (<see cref="ConnectionScreen"/>)
-    /// attend alors sa réponse. Les écrans de menu ne s'ouvrent qu'en pause (<see cref="AppScreens"/>).
+    /// attend alors sa réponse. Les écrans de menu s'ouvrent en pause ; Réglages, Compte et
+    /// Confidentialité aussi sans session, dès l'avertissement (<see cref="AppScreens"/>, ADR 0009).
     /// Pas de VContainer : une seule scène et une poignée d'objets construits ici à la main.
     /// Backend : <see cref="M2TestBackend"/> (un Soldat par groupe, aucun réseau) par défaut ;
     /// <c>RpcBackend</c> si un asset <c>NakamaConfig</c> est dans <c>Resources</c>, sauf avec le
@@ -88,7 +89,11 @@ namespace Game.App
             var settings = new SettingsScreen(_player, text => _store.Write(PlayerSettings.StoreKey, text));
             settings.LanguageChanged += _ => BuildViews();
             settings.HandChanged += _ => _hud.SetControlsOnLeft(_player.ControlsOnLeft);
-            _models = new MenuModels { Profile = new ProfileScreen(_balance), Settings = settings };
+            // Compte : aucune connexion pour l'afficher ; export et suppression la demandent, après l'avertissement.
+            var account = new AccountScreen(new DeferredAccountService(() => flow.WarningAccepted, ConnectAccount));
+            // Compte supprimé : tout s'arrête ; un nouveau compte n'est créé qu'au geste du joueur (MenuView.RestartRequested).
+            account.Deleted += _runtime.StopAfterDeletion;
+            _models = new MenuModels { Profile = new ProfileScreen(_balance), Settings = settings, Account = account };
             BuildViews();
             flow.Start(CameraPermission.IsGranted());
             OnStage(flow.Stage);
@@ -99,6 +104,8 @@ namespace Game.App
             ApplyCameraAnswer();
             GameSession session = _runtime.Update(Time.unscaledDeltaTime);
             _hud.ShowConnection(_runtime.ShowsConnection ? _runtime.Connection : null);
+            _screens.Update();
+            _menu.Apply(_screens.Current);
             if (session == null)
             {
                 if (_runtime.WaitingForWorld && !_runtime.ShowsConnection)
@@ -114,8 +121,6 @@ namespace Game.App
             session.Tick(Time.unscaledDeltaTime, _hud.Input.Read(), frustum);
             _hud.Apply(session.Hud, session.Threats);
             _hud.ApplyCombat(session.Combat, session.Streak);
-            _screens.Update();
-            _menu.Apply(_screens.Current);
             _views.Apply(session.Robots.Robots, session.Pickups, session.Alpha, _toScene);
         }
 
@@ -168,6 +173,7 @@ namespace Game.App
             _hud.PauseToggled += () => _runtime.Session?.TogglePause();
             _hud.ResumeRequested += () => _runtime.Session?.Resume();
             _hud.MenuRequested += screen => _screens.Open(screen);
+            _hud.SettingsRequested += () => _screens.Open(ScreenId.Settings);
             _hud.PlayOffline += () => _runtime.Connection?.ChooseOffline();
             _hud.RetryConnection += () => _ = _runtime.Connection?.RetryAsync(default);
             _hud.UpdateRequested += () =>
@@ -181,6 +187,7 @@ namespace Game.App
             _menu = new MenuView(_hud.Root, texts, _models);
             _menu.BackRequested += _screens.Back;
             _menu.OpenRequested += screen => _screens.Open(screen);
+            _menu.RestartRequested += () => SceneManager.LoadScene(0);
             OnStage(flow.Stage);
         }
 
@@ -230,24 +237,27 @@ namespace Game.App
         /// <c>CellIndexers.Create</c> (autre lot), la menace par défaut s'applique.</summary>
         private IBackend StartBackend()
         {
-            if (_nakama == null || AppRuntime.ChooseBackend(true, ForceM2Test) == BackendChoice.M2Test)
+            if (!UsesServer())
             {
-                SetAccount(new OfflineAccountService());
                 return new M2TestBackend(_balance.Spawn.ThreatDefaultWithoutLocation, (ulong)DateTime.UtcNow.Ticks);
             }
 
             // Le profil est demandé par l'écran Démarrage (AppRuntime.UseConnection).
-            _transport = NakamaRpcTransport.Create(_nakama.ToEndpoint(), new PlayerPrefsStore());
-            SetAccount(new NakamaAccountService(_transport));
-            return new RpcBackend(_transport);
+            return new RpcBackend(Transport());
         }
 
-        private void SetAccount(IAccountService service)
+        private bool UsesServer() => _nakama != null && AppRuntime.ChooseBackend(true, ForceM2Test) == BackendChoice.Nakama;
+
+        /// <summary>Un seul transport, créé au premier besoin : la session ou une opération du compte.</summary>
+        private NakamaRpcTransport Transport()
         {
-            var account = new AccountScreen(service);
-            // Compte supprimé : la session et l'identifiant sont oubliés ; l'application repart de zéro.
-            account.Deleted += () => SceneManager.LoadScene(0);
-            _models.Account = account;
+            return _transport ??= NakamaRpcTransport.Create(_nakama.ToEndpoint(), new PlayerPrefsStore());
+        }
+
+        /// <summary>Appelée par <see cref="DeferredAccountService"/>, avertissement accepté seulement.</summary>
+        private IAccountService ConnectAccount()
+        {
+            return UsesServer() ? new NakamaAccountService(Transport()) : (IAccountService)new OfflineAccountService();
         }
 
         private GameSession StartSession(Consent consent, IArWorldSource world, IBackend backend)
@@ -258,10 +268,6 @@ namespace Game.App
             session.AddListener(new SilentFeedback());
             session.Feedback = new FeedbackRouter(_balance.Robots, _presentation, _player, new SilentFeedbackOutput());
             _models.Leaderboards = new LeaderboardScreen(backend);
-            if (!(backend is RpcBackend))
-            {
-                SetAccount(new OfflineAccountService());
-            }
 
             _models.Zone = () => ZoneInfo.From(session.Simulation, consent.LocationGranted, _balance.Spawn.ThreatDefaultWithoutLocation);
             return session;

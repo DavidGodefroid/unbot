@@ -83,6 +83,8 @@ namespace Game.Presentation
         public const string AccountUnavailable = "account.unavailable";
         public const string AccountAlreadyLinked = "account.already_linked";
         public const string AccountFailed = "account.failed";
+        public const string AccountConsentRequired = "account.consent_required";
+        public const string AccountRestart = "account.restart";
         public const string HudWave = "hud.wave";
         public const string HudRobotsLeft = "hud.robots_left";
         public const string HudNextWave = "hud.next_wave";

@@ -26,6 +26,9 @@ namespace Game.Presentation
         AlreadyLinked = 3,
         Failed = 4,
         Cancelled = 5,
+
+        /// <summary>Avertissement de sécurité pas encore accepté : aucune connexion avant (ADR 0009).</summary>
+        ConsentRequired = 6,
     }
 
     /// <summary>Opérations sur le compte, faites par <c>Game.App</c> avec le transport Nakama.</summary>
@@ -65,7 +68,11 @@ namespace Game.Presentation
         /// <summary>Emplacement du dernier export réussi, argument de <see cref="TextKey.AccountExported"/>.</summary>
         public string ExportLocation { get; private set; }
 
-        /// <summary>Le compte est supprimé : l'application repart de zéro.</summary>
+        /// <summary>Le compte est supprimé : plus aucune opération ; l'application attend que le
+        /// joueur choisisse de recommencer (<see cref="TextKey.AccountRestart"/>).</summary>
+        public bool IsDeleted { get; private set; }
+
+        /// <summary>Le compte vient d'être supprimé : arrêter la session et le backend.</summary>
         public event Action Deleted;
 
         /// <summary>Clé du message d'une issue ; <paramref name="done"/> pour une réussite.</summary>
@@ -77,6 +84,7 @@ namespace Game.Presentation
                 case AccountOutcome.Offline: return TextKey.AccountOffline;
                 case AccountOutcome.Unavailable: return TextKey.AccountUnavailable;
                 case AccountOutcome.AlreadyLinked: return TextKey.AccountAlreadyLinked;
+                case AccountOutcome.ConsentRequired: return TextKey.AccountConsentRequired;
                 case AccountOutcome.Cancelled: return null;
                 default: return TextKey.AccountFailed;
             }
@@ -117,6 +125,7 @@ namespace Game.Presentation
                 AccountOutcome outcome = await _service.DeleteAsync(cancellationToken).ConfigureAwait(true);
                 if (outcome == AccountOutcome.Done)
                 {
+                    IsDeleted = true;
                     Deleted?.Invoke();
                 }
 
@@ -126,7 +135,7 @@ namespace Game.Presentation
 
         private async Task Run(Func<Task<string>> operation)
         {
-            if (IsBusy)
+            if (IsBusy || IsDeleted)
             {
                 return;
             }

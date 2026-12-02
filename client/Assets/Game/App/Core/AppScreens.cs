@@ -4,10 +4,12 @@ using Game.Presentation;
 namespace Game.App
 {
     /// <summary>
-    /// Les écrans de menu dans le flux de l'application : aucun n'est atteignable avant
-    /// l'avertissement et les permissions (pas de <see cref="Consent"/>, pas de session), ni en
-    /// combat. Ils s'ouvrent depuis l'écran de pause (annexe C : la pause mène aux réglages) et se
-    /// ferment tous quand la pause cesse. Pas de menu de partie : le monde reste permanent (section 1).
+    /// Les écrans de menu dans le flux de l'application. En jeu, ils s'ouvrent depuis l'écran de pause
+    /// (annexe C : la pause mène aux réglages) et se ferment tous quand la pause cesse. Sans session
+    /// de jeu (avertissement, permissions, caméra refusée, connexion, compte supprimé), seuls Réglages
+    /// et ses enfants (Compte, Confidentialité, Licences) sont atteignables (ADR 0009 point 2) : ils
+    /// n'appellent pas le réseau, sauf l'export et la suppression, que <see cref="DeferredAccountService"/>
+    /// retient jusqu'à l'avertissement accepté. Pas de menu de partie : le monde reste permanent (section 1).
     /// </summary>
     public sealed class AppScreens
     {
@@ -23,7 +25,7 @@ namespace Game.App
 
         public ScreenId Current => Navigator.Current;
 
-        /// <summary>Consentement donné, session en cours et en pause.</summary>
+        /// <summary>Consentement donné, session en cours et en pause : tous les menus.</summary>
         public bool MenusAllowed
         {
             get
@@ -34,17 +36,35 @@ namespace Game.App
             }
         }
 
+        /// <summary>Réglages et ses enfants : atteignables aussi sans session.</summary>
+        public static bool IsSettingsScreen(ScreenId screen)
+        {
+            return screen == ScreenId.Settings || ScreenNavigator.ParentOf(screen) == ScreenId.Settings
+                || ScreenNavigator.ParentOf(ScreenNavigator.ParentOf(screen)) == ScreenId.Settings;
+        }
+
+        /// <summary>L'écran peut être affiché maintenant (sans regarder d'où il s'ouvre).</summary>
+        public bool Allowed(ScreenId screen) => MenusAllowed || (_runtime.Session == null && IsSettingsScreen(screen));
+
         /// <summary>Ouvre l'écran s'il est atteignable d'ici ; rend faux sinon.</summary>
-        public bool Open(ScreenId screen) => MenusAllowed && Navigator.Open(screen);
+        public bool Open(ScreenId screen) => Allowed(screen) && Navigator.Open(screen);
 
         public void Back() => Navigator.Back();
 
-        /// <summary>À chaque image, après la session : hors pause, plus aucun menu.</summary>
+        /// <summary>À chaque image : un menu qui n'est plus permis (reprise du jeu, session lancée) se
+        /// ferme ; compte supprimé, l'écran de suppression reste, avec son seul bouton « Recommencer ».</summary>
         public void Update()
         {
-            if (!MenusAllowed)
+            if (Current != ScreenId.None && !Allowed(Current))
             {
                 Navigator.CloseAll();
+            }
+
+            if (_runtime.AccountDeleted && Current == ScreenId.None)
+            {
+                Navigator.Open(ScreenId.Settings);
+                Navigator.Open(ScreenId.Account);
+                Navigator.Open(ScreenId.DeleteAccount);
             }
         }
     }
