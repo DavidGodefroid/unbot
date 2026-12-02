@@ -21,6 +21,7 @@ namespace Game.Core.Simulation
         private readonly List<EncounterRobot> _unplaced = new List<EncounterRobot>();
         private readonly List<EncounterRobot> _capped = new List<EncounterRobot>();
         private readonly List<Vector3> _cameras = new List<Vector3> { default };
+        private readonly SpawnPlacerScratch _scratch = new SpawnPlacerScratch();
 
         public GroupSpawner(BalanceConfig config)
         {
@@ -48,7 +49,7 @@ namespace Game.Core.Simulation
             _placements.Clear();
             _unplaced.Clear();
             _cameras[0] = camera;
-            SpawnPlacer.Place(_config, group, _cameras, geometry, random, _placements, _unplaced);
+            SpawnPlacer.Place(_config, group, _cameras, geometry, random, _placements, _unplaced, SpawnPlacer.DefaultMaxCandidates, _scratch);
             unplaced += _unplaced.Count;
             int placed = 0;
             for (int i = 0; i < _placements.Count; i++)

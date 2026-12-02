@@ -7,10 +7,13 @@ using Game.Core.Contracts;
 namespace Game.Core.Tests.GameLoop
 {
     /// <summary>Backend à réponses programmées, pour les cas que <c>FakeBackend</c> ne produit pas :
-    /// tâche en échec, récompense qui contredit la prédiction, composition imposée.</summary>
+    /// tâche en échec ou jamais terminée, appel qui lève, récompense qui contredit la prédiction,
+    /// composition imposée.</summary>
     internal sealed class StubBackend : IBackend
     {
-        public bool IsOnline { get; set; } = true;
+        public bool IsOnline => OnIsOnline();
+
+        public Func<bool> OnIsOnline { get; set; } = () => true;
 
         public Func<string, Task<BackendResult<CellInfo>>> OnEnterCell { get; set; } =
             cell => Task.FromResult(BackendResult<CellInfo>.Failure(BackendErrorCode.Unknown));

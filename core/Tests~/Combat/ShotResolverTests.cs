@@ -148,23 +148,31 @@ namespace Game.Core.Tests.Combat
         }
 
         [Fact]
-        public void A_flying_robot_is_a_cylinder_above_its_low_centre()
+        public void A_flying_robot_is_a_cylinder_centred_on_its_position()
         {
-            // Éclaireur : corps de 0,3 m de rayon et 0,4 m de haut, point faible de 0,1 m à 0,2 m du bas.
+            // Éclaireur en (0 ; 2 ; 6), position = centre du corps : cylindre de 0,3 m de rayon entre
+            // 1,8 et 2,2 m de haut, point faible de 0,1 m de rayon à 0,2 m de la base, donc au centre.
             ShotTarget scout = ShotTarget.FromRobot(3, new Vector3(0f, 2f, 6f), Config.Robots[RobotType.Scout], true);
-            Assert.Equal(new Vector3(0f, 2.2f, 6f), scout.WeakPointCenter);
+            Assert.Equal(1.8f, scout.Position.Y, 5);
+            Assert.Equal(2f, scout.WeakPointCenter.Y, 5);
 
-            ShotResult weak = Fire(Open(), new Vector3(0f, 2.2f, 0f), Vector3.UnitZ, WeaponId.Pistol, scout);
-            ShotResult body = Fire(Open(), new Vector3(0f, 2.35f, 0f), Vector3.UnitZ, WeaponId.Pistol, scout);
-            ShotResult under = Fire(Open(), new Vector3(0f, 1.9f, 0f), Vector3.UnitZ, WeaponId.Pistol, scout);
-            ShotResult over = Fire(Open(), new Vector3(0f, 2.5f, 0f), Vector3.UnitZ, WeaponId.Pistol, scout);
+            ShotResult over = Fire(Open(), new Vector3(0f, 2.25f, 0f), Vector3.UnitZ, WeaponId.Pistol, scout);
+            ShotResult top = Fire(Open(), new Vector3(0f, 2.15f, 0f), Vector3.UnitZ, WeaponId.Pistol, scout);
+            ShotResult centre = Fire(Open(), new Vector3(0f, 2f, 0f), Vector3.UnitZ, WeaponId.Pistol, scout);
+            ShotResult bottom = Fire(Open(), new Vector3(0f, 1.85f, 0f), Vector3.UnitZ, WeaponId.Pistol, scout);
+            ShotResult under = Fire(Open(), new Vector3(0f, 1.75f, 0f), Vector3.UnitZ, WeaponId.Pistol, scout);
 
-            Assert.True(weak.WeakPoint);
-            Assert.Equal(5.7f, weak.Distance, 4);
-            Assert.Equal(ShotHitKind.Robot, body.Kind);
-            Assert.False(body.WeakPoint);
-            Assert.Equal(ShotHitKind.None, under.Kind);
+            // Juste au-dessus et juste au-dessous du corps : rien. Au centre : le point faible, dégâts doublés.
             Assert.Equal(ShotHitKind.None, over.Kind);
+            Assert.Equal(ShotHitKind.None, under.Kind);
+            Assert.True(centre.WeakPoint);
+            Assert.Equal(5.7f, centre.Distance, 4);
+            Assert.Equal(40f, centre.Damage);
+            Assert.Equal(ShotHitKind.Robot, top.Kind);
+            Assert.False(top.WeakPoint);
+            Assert.Equal(20f, top.Damage);
+            Assert.Equal(ShotHitKind.Robot, bottom.Kind);
+            Assert.False(bottom.WeakPoint);
         }
 
         [Fact]

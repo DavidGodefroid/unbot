@@ -19,15 +19,18 @@ namespace Game.Core.Tests.GameLoop
         /// <param name="geometry">Monde ; le joueur part de sa <c>PlayerPosition</c>, ou de <paramref name="start"/>.</param>
         /// <param name="seed">Graine de la simulation ; le serveur et le joueur simulés en dérivent la leur.</param>
         /// <param name="backend">Serveur, par défaut un <see cref="FakeBackend"/> en ligne.</param>
+        /// <param name="config">Réglages, par défaut ceux de <c>balance/</c> ; un test peut en changer une valeur.</param>
         public SimWorld(
             FakeWorldGeometry geometry,
             ulong seed = 1,
             FakeBackendMode mode = FakeBackendMode.Online,
             Vector3? start = null,
             GameSimulationOptions? options = null,
-            IBackend? backend = null)
+            IBackend? backend = null,
+            BalanceConfig? config = null)
         {
             _seed = seed;
+            Balance = config ?? Config;
             Geometry = geometry;
             if (start.HasValue)
             {
@@ -35,9 +38,13 @@ namespace Game.Core.Tests.GameLoop
             }
 
             Pose = new FakePlayerPose(geometry.PlayerPosition);
-            Backend = new FakeBackend(Config, seed + 1000, options?.TotalXp ?? 0) { Mode = mode };
-            Sim = new GameSimulation(Config, geometry, Pose, seed, backend ?? Backend, options);
+            geometry.Follow(Pose);
+            Backend = new FakeBackend(Balance, seed + 1000, options?.TotalXp ?? 0) { Mode = mode };
+            Sim = new GameSimulation(Balance, geometry, Pose, seed, backend ?? Backend, options);
         }
+
+        /// <summary>Réglages de ce banc d'essai : ceux de <c>balance/</c> sauf demande contraire.</summary>
+        public BalanceConfig Balance { get; }
 
         public FakeWorldGeometry Geometry { get; }
 
@@ -56,12 +63,11 @@ namespace Game.Core.Tests.GameLoop
 
         public static int Steps(double seconds) => (int)Math.Round(seconds * GameSimulation.StepsPerSecond);
 
-        /// <summary>Place le joueur ici, immobile, et le dit à la géométrie.</summary>
+        /// <summary>Place le joueur ici, immobile. La géométrie suit sa pose.</summary>
         public void Teleport(float x, float z, float y = 1.6f)
         {
             Pose.Position = new Vector3(x, y, z);
             Pose.Velocity = Vector3.Zero;
-            Geometry.PlayerPosition = Pose.Position;
         }
 
         /// <summary>Un pas avec cette entrée.</summary>

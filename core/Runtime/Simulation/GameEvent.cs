@@ -80,8 +80,10 @@ namespace Game.Core.Simulation
         /// <summary>Arme débloquée par le niveau. <c>Weapon</c>.</summary>
         WeaponUnlocked = 19,
 
-        /// <summary>Mort du joueur. <c>Amount</c> : score de la série qui finit (plafonné à
-        /// <see cref="int.MaxValue"/> ; la valeur exacte est dans <c>GameSimulation.LastStreakScore</c>).</summary>
+        /// <summary>Mort du joueur. <c>Amount</c> : score affiché de la série qui finit ; <c>Detail</c> :
+        /// sa part enregistrée (tous deux plafonnés à <see cref="int.MaxValue"/> ; valeurs exactes dans
+        /// <c>GameSimulation.LastStreakScore</c> et <c>LastStreakRecordedScore</c>) ; <c>Flag</c> : vrai
+        /// si tout ou partie du score n'est PAS enregistré (série jouée hors connexion).</summary>
         PlayerDied = 20,
 
         /// <summary>Fin de la récupération : retour au scan.</summary>
@@ -92,12 +94,20 @@ namespace Game.Core.Simulation
 
         /// <summary>Réponse du serveur à un résumé de rencontre. <c>Flag</c> : accepté. Accepté :
         /// <c>Amount</c> : points crédités, <c>Detail</c> : niveau. Refusé : <c>Detail</c> :
-        /// <see cref="BackendErrorCode"/>, la progression prédite pour cette rencontre est retirée.</summary>
+        /// <see cref="BackendErrorCode"/>, la progression prédite pour cette rencontre est retirée ;
+        /// sauf <c>Offline</c> (serveur injoignable ou muet) : elle est gardée, non confirmée, jusqu'à
+        /// la prochaine récompense reçue.</summary>
         RewardReceived = 23,
 
-        /// <summary>Le serveur n'a pas fourni de rencontre : groupe généré localement, sans score ni
-        /// progression. <c>Detail</c> : <see cref="BackendErrorCode"/>.</summary>
+        /// <summary>Le serveur n'a pas fourni de rencontre : groupe généré localement. Son score reste
+        /// affiché mais n'est pas enregistré, et il ne rapporte aucune expérience.
+        /// <c>Detail</c> : <see cref="BackendErrorCode"/>.</summary>
         PlayingOffline = 24,
+
+        /// <summary>Aucun robot de la rencontre n'a de point d'apparition valide : « espace insuffisant,
+        /// déplacez-vous ». Émis une fois par rencontre ; le placement est retenté jusqu'à ce qu'un
+        /// robot apparaisse. <c>Id</c> : rang du groupe ; <c>Amount</c> : robots à placer.</summary>
+        NoRoomToSpawn = 25,
     }
 
     /// <summary>Issue du tir d'un robot.</summary>

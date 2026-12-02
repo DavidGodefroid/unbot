@@ -1,34 +1,51 @@
+using System;
 using System.Collections.Generic;
-using Game.Core.Balance;
 using Game.Core.Contracts;
+using Game.Core.Player;
 
 namespace Game.Core.Simulation
 {
     /// <content>
-    /// Expérience, niveau et déblocages. La récompense du serveur fait foi (<see cref="ProgressionLedger"/>) :
-    /// l'expérience n'est prédite localement que pour une rencontre délivrée par le serveur, et sa
-    /// réponse la remplace ou la retire. Une rencontre générée hors connexion ne rapporte aucune
-    /// expérience. La série et le score affichés (<c>StreakScore</c>, <c>Multiplier</c>) restent ceux
-    /// du calcul local, y compris hors connexion ; ceux que le serveur a enregistrés sont dans
-    /// <see cref="LastReward"/>.
+    /// Expérience, niveau et déblocages : une seule source, la <see cref="Progression"/> du joueur
+    /// (<c>PlayerCombatState</c>). Le serveur fait foi : pendant une rencontre créditée, chaque robot
+    /// détruit y ajoute une prédiction, pour que niveau et déblocages s'affichent sans attendre ; la
+    /// simulation ne garde que deux compteurs, le dernier total confirmé et ce qui est encore prédit.
+    /// À la réponse du serveur, la prédiction de cette rencontre est retirée et remplacée par son
+    /// total ; son niveau est pris tel quel quand plus rien n'est en attente, sinon le plus haut entre
+    /// le sien et celui du total prédit. Un refus retire la prédiction sans rien à la place. Le score
+    /// de série et le multiplicateur sont réconciliés de la même façon (<c>StreakScore.Reconcile</c>).
+    /// Une rencontre générée hors connexion ne rapporte aucune expérience et n'enregistre aucun score.
     /// </content>
     public sealed partial class GameSimulation
     {
-        private readonly List<WeaponId> _unlocked = new List<WeaponId>();
-        private ProgressionLedger _ledger = null!;
-        private int _announcedLevel;
+        private readonly List<GameEvent> _levelEvents = new List<GameEvent>();
+        /// <summary>Borne technique des rencontres gardées « non confirmées ».</summary>
+        private const int MaxUnconfirmed = 8;
+
+        private readonly List<EncounterStake> _unconfirmed = new List<EncounterStake>();
+        private long _confirmedXp;
+        private long _pendingXp;
+        private int _confirmedSequence;
+        private bool _scoring;
 
         /// <summary>Niveau du joueur : celui du serveur, ou sa prédiction pendant une rencontre créditée.</summary>
-        public int Level => _ledger.Level;
+        public int Level => _player.Progression.Level;
 
         /// <summary>Expérience totale : dernier total du serveur plus la prédiction des rencontres en attente.</summary>
-        public long TotalXp => _ledger.TotalXp;
+        public long TotalXp => _player.Progression.TotalXp;
 
         /// <summary>Dernier total d'expérience confirmé par le serveur.</summary>
-        public long ConfirmedXp => _ledger.ServerXp;
+        public long ConfirmedXp => _confirmedXp;
 
         /// <summary>Armes débloquées par le niveau, dans l'ordre de <see cref="WeaponId"/> puis de déblocage.</summary>
-        public IReadOnlyList<WeaponId> UnlockedWeapons => _unlocked;
+        public IReadOnlyList<WeaponId> UnlockedWeapons => _player.Progression.UnlockedWeapons;
+
+        /// <summary>
+        /// Expérience prédite de rencontres créditées dont le résumé a été remis au backend sans que le
+        /// serveur l'ait encore confirmé (réponse <c>Offline</c> ou absente). Comprise dans
+        /// <see cref="TotalXp"/> ; la première récompense reçue ensuite la remplace par le total du serveur.
+        /// </summary>
+        public long UnconfirmedXp { get; private set; }
 
         /// <summary>Dernière récompense rendue par le serveur.</summary>
         public EncounterReward? LastReward { get; private set; }
@@ -38,70 +55,130 @@ namespace Game.Core.Simulation
 
         partial void InitProgression()
         {
-            _ledger = new ProgressionLedger(_config.Progression, _config.Weapons, _options.TotalXp);
-            _announcedLevel = _ledger.Level;
-            foreach (WeaponConfig weapon in _config.Weapons.All)
+            _confirmedXp = _player.Progression.TotalXp;
+            _player.Progression.LevelReached += OnLevelReached;
+            _player.Progression.WeaponUnlocked += OnWeaponUnlocked;
+        }
+
+        /// <summary>Un robot est détruit : points de série, et expérience prédite si la rencontre est
+        /// créditée. Les niveaux gagnés sont annoncés par <see cref="FlushLevelEvents"/>, que l'appelant
+        /// lance après avoir émis la destruction du robot.</summary>
+        /// <returns>Points marqués.</returns>
+        private int ScoreRobot(RobotType type)
+        {
+            long before = TotalXp;
+            _scoring = true;
+            int points = _player.RobotDestroyed(type, _credited);
+            _scoring = false;
+            long gained = TotalXp - before;
+            _predictedXp += gained;
+            _pendingXp += gained;
+            _recordedPoints += _credited ? points : 0;
+            return points;
+        }
+
+        /// <summary>Réponse du serveur à un résumé : sa récompense remplace ce que la rencontre avait
+        /// compté d'avance (expérience, niveau, score de série, multiplicateur) ; un refus le retire.</summary>
+        private void ApplyReward(in BackendResult<EncounterReward> result, in EncounterStake stake)
+        {
+            StreakScore streak = _player.Streak;
+            if (!result.IsSuccess && result.Error == BackendErrorCode.Offline && stake.Sequence > _confirmedSequence)
             {
-                if (weapon.UnlockLevel <= _ledger.Level)
+                // Le backend n'a pas pu joindre le serveur : la prédiction reste, marquée non confirmée.
+                LastBackendError = result.Error;
+                if (_unconfirmed.Count >= MaxUnconfirmed)
                 {
-                    _unlocked.Add(weapon.Id);
+                    Retract(_unconfirmed[0]);
+                    _unconfirmed.RemoveAt(0);
                 }
+
+                _unconfirmed.Add(stake);
+                UnconfirmedXp += stake.PredictedXp;
+                Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
+                return;
             }
-        }
 
-        /// <summary>Points marqués dans une rencontre créditée : expérience prédite, à réconcilier plus tard.</summary>
-        private long PredictXp(int points)
-        {
-            long predicted = _ledger.AddPredicted(points);
-            SyncLevel();
-            return predicted;
-        }
-
-        /// <summary>Réponse du serveur à un résumé : sa récompense remplace la prédiction, un refus la retire.</summary>
-        private void ApplyReward(in BackendResult<EncounterReward> result, long predictedXp)
-        {
+            _pendingXp = Math.Max(0, _pendingXp - stake.PredictedXp);
             if (result.IsSuccess)
             {
+                // Le total du serveur fait foi : il comprend, ou non, les rencontres restées non confirmées
+                // avant celle-ci. Leur expérience prédite est retirée ; leurs points de série sont
+                // corrigés par l'écart avec le score du serveur (Reconcile).
+                _confirmedSequence = Math.Max(_confirmedSequence, stake.Sequence);
+                for (int i = _unconfirmed.Count - 1; i >= 0; i--)
+                {
+                    if (_unconfirmed[i].Sequence < stake.Sequence)
+                    {
+                        _pendingXp = Math.Max(0, _pendingXp - _unconfirmed[i].PredictedXp);
+                        UnconfirmedXp -= _unconfirmed[i].PredictedXp;
+                        _unconfirmed.RemoveAt(i);
+                    }
+                }
+
                 EncounterReward reward = result.Value!;
                 LastReward = reward;
-                _ledger.Confirm(predictedXp, reward);
+                _confirmedXp = Math.Max(0, reward.XpTotal);
+                long total = PredictedTotal();
+                int level = Math.Clamp(reward.Level, 1, _player.Progression.MaxLevel);
+                _player.Progression.SetConfirmed(total, _pendingXp == 0 ? level : Math.Max(level, _player.Progression.LevelForXp(total)));
+                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier);
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, amount: reward.Points, detail: reward.Level, flag: true));
             }
             else
             {
                 LastBackendError = result.Error;
-                _ledger.Reject(predictedXp);
+                _player.Progression.SetConfirmed(PredictedTotal());
+                streak.Unrecord(stake.Streak, stake.Points);
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
             }
 
-            SyncLevel();
+            if (stake.Streak != streak.Generation)
+            {
+                LastStreakRecordedScore = streak.LastEndedRecordedScore;
+            }
         }
 
-        /// <summary>Annonce les niveaux gagnés et débloque leurs armes. Un niveau corrigé à la baisse
-        /// par le serveur n'est pas annoncé, et une arme déjà débloquée le reste.</summary>
-        private void SyncLevel()
+        /// <summary>Abandonne une rencontre non confirmée : sa prédiction et ses points de série sont retirés.</summary>
+        private void Retract(in EncounterStake stake)
         {
-            int level = _ledger.Level;
-            if (level <= _announcedLevel)
+            _pendingXp = Math.Max(0, _pendingXp - stake.PredictedXp);
+            UnconfirmedXp -= stake.PredictedXp;
+            _player.Progression.SetConfirmed(PredictedTotal());
+            _player.Streak.Unrecord(stake.Streak, stake.Points);
+        }
+
+        private long PredictedTotal()
+        {
+            return _confirmedXp > long.MaxValue - _pendingXp ? long.MaxValue : _confirmedXp + _pendingXp;
+        }
+
+        private void FlushLevelEvents()
+        {
+            for (int i = 0; i < _levelEvents.Count; i++)
             {
-                _announcedLevel = level;
-                return;
+                Emit(_levelEvents[i]);
             }
 
-            while (_announcedLevel < level)
-            {
-                _announcedLevel++;
-                Emit(new GameEvent(GameEventKind.LevelUp, _step, amount: _announcedLevel));
-            }
+            _levelEvents.Clear();
+        }
 
+        private void OnLevelReached(int level)
+        {
+            Announce(new GameEvent(GameEventKind.LevelUp, _step, amount: level));
             OnLevelGained(level);
-            foreach (WeaponConfig weapon in _config.Weapons.All)
+        }
+
+        private void OnWeaponUnlocked(WeaponId weapon) => Announce(new GameEvent(GameEventKind.WeaponUnlocked, _step, weapon: weapon));
+
+        private void Announce(in GameEvent gameEvent)
+        {
+            if (_scoring)
             {
-                if (weapon.UnlockLevel <= level && !_unlocked.Contains(weapon.Id))
-                {
-                    _unlocked.Add(weapon.Id);
-                    Emit(new GameEvent(GameEventKind.WeaponUnlocked, _step, weapon: weapon.Id));
-                }
+                _levelEvents.Add(gameEvent);
+            }
+            else
+            {
+                Emit(gameEvent);
             }
         }
 

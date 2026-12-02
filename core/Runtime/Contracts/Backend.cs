@@ -112,6 +112,11 @@ namespace Game.Core.Contracts
         public float PlayableAreaM2 { get; set; }
 
         public DeviceTier DeviceTier { get; set; }
+
+        /// <summary>Vrai quand le joueur est mort depuis sa dernière rencontre réglée par le serveur
+        /// sans que celui-ci l'ait appris (mort dans un groupe généré hors connexion) : le serveur
+        /// termine la série avant de délivrer la rencontre (ADR 0006).</summary>
+        public bool StreakEnded { get; set; }
     }
 
     public sealed class EncounterRobot

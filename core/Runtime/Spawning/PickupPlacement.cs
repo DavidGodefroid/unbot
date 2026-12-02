@@ -13,6 +13,7 @@ namespace Game.Core.Spawning
     public sealed class PickupPlayerState
     {
         private readonly int[] _reserves = new int[Enum.GetValues(typeof(WeaponId)).Length];
+        private readonly bool[] _loaned = new bool[Enum.GetValues(typeof(WeaponId)).Length];
 
         /// <summary>Faux pour un joueur mort, à terre ou en récupération : il ne déclenche ni ne ramasse rien.</summary>
         public bool IsAlive { get; set; } = true;
@@ -24,8 +25,11 @@ namespace Game.Core.Spawning
 
         public IReadOnlyList<WeaponId> UnlockedWeapons { get; set; } = Array.Empty<WeaponId>();
 
-        /// <summary>Arme prêtée par une caisse d'arme, jusqu'à la mort du joueur.</summary>
-        public WeaponId? LoanedWeapon { get; set; }
+        /// <summary>Vrai si cette arme est prêtée par une caisse d'arme. Plusieurs armes peuvent
+        /// l'être à la fois, chacune jusqu'à la mort du joueur.</summary>
+        public bool IsLoaned(WeaponId weapon) => _loaned[(int)weapon];
+
+        public void SetLoaned(WeaponId weapon, bool loaned) => _loaned[(int)weapon] = loaned;
 
         /// <summary>Munitions en réserve, hors chargeur.</summary>
         public int GetReserve(WeaponId weapon) => _reserves[(int)weapon];
@@ -35,7 +39,7 @@ namespace Game.Core.Spawning
         /// <summary>Arme équipée : débloquée ou prêtée.</summary>
         public bool Carries(WeaponId weapon)
         {
-            if (LoanedWeapon == weapon)
+            if (_loaned[(int)weapon])
             {
                 return true;
             }

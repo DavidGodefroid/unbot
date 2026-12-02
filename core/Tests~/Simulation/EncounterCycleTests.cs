@@ -192,40 +192,96 @@ namespace Game.Core.Tests.GameLoop
         [Theory]
         [InlineData(FakeBackendMode.Online)]
         [InlineData(FakeBackendMode.Offline)]
-        public void A_group_with_no_robot_placed_ends_at_once_and_the_next_one_comes_after_20_to_40_seconds(FakeBackendMode mode)
+        public void An_encounter_with_no_room_to_spawn_is_kept_and_placed_again_every_2_seconds_without_asking_the_server(FakeBackendMode mode)
         {
-            Assert.Equal(20f, SimWorld.Config.Spawn.NextGroupDelaySeconds.Min);
-            Assert.Equal(40f, SimWorld.Config.Spawn.NextGroupDelaySeconds.Max);
-            SimWorld world = Closet(mode);
+            // Réduit de 2 × 2 m, cloisonné, au milieu d'une pièce de 12 × 12 m : aucun point à 3 m du joueur.
+            Assert.Equal(2.0, new GameSimulationOptions().SpawnRetrySeconds);
+            var room = new FakeWorldGeometry(-6f, -6f, 6f, 6f);
+            room.AddBox(new Vector3(-1.2f, 0f, -1.2f), new Vector3(1.2f, 2.5f, -1f));
+            room.AddBox(new Vector3(-1.2f, 0f, 1f), new Vector3(1.2f, 2.5f, 1.2f));
+            room.AddBox(new Vector3(-1.2f, 0f, -1f), new Vector3(-1f, 2.5f, 1f));
+            int door = room.AddBox(new Vector3(1f, 0f, -1f), new Vector3(1.2f, 2.5f, 1f));
+            room.PlayerPosition = new Vector3(0f, 1.6f, 0f);
+            var world = new SimWorld(room, mode: mode);
 
             world.Step(92);
-
-            GameEvent started = Assert.Single(world.Of(GameEventKind.GroupStarted));
-            GameEvent ended = Assert.Single(world.Of(GameEventKind.GroupEnded));
-            Assert.Equal(0, started.Amount);
-            Assert.InRange(started.Detail, 2, 3);
-            Assert.False(ended.Flag);
-            Assert.Equal(started.Step, ended.Step);
-            Assert.Equal(EncounterPhase.Intermission, world.Sim.EncounterPhase);
-            Assert.InRange(world.Sim.NextGroupSeconds, 19.9f, 40f);
-            Assert.Equal(started.Detail, world.Sim.UnplacedRobots);
+            GameEvent noRoom = Assert.Single(world.Of(GameEventKind.NoRoomToSpawn));
+            Assert.Equal(1u, noRoom.Id);
+            Assert.InRange(noRoom.Amount, 2, 3);
+            Assert.Equal(EncounterPhase.Placing, world.Sim.EncounterPhase);
+            Assert.Equal(noRoom.Amount, world.Sim.UnplacedRobots);
             Assert.Empty(world.Sim.Robots);
 
+            // Cinq minutes sans bouger : la rencontre est gardée, rien n'est redemandé, le message n'est pas répété.
             world.Step(SimWorld.Steps(300));
-
-            var groups = world.Of(GameEventKind.GroupStarted);
-            Assert.InRange(groups.Count, 8, 16);
-            for (int i = 1; i < groups.Count; i++)
-            {
-                Assert.InRange((groups[i].Step - groups[i - 1].Step) / 30.0, 20.0, 40.1);
-            }
-
-            // Un groupe vide ne compte pas dans la série et n'envoie aucun résumé.
-            Assert.Equal(0, world.Sim.GroupsDestroyedInStreak);
+            Assert.Equal(EncounterPhase.Placing, world.Sim.EncounterPhase);
+            Assert.Equal(mode == FakeBackendMode.Online ? 1 : 0, world.Backend.EncounterRequests);
+            Assert.Single(world.Of(GameEventKind.NoRoomToSpawn));
+            Assert.Equal(0, world.Count(GameEventKind.GroupStarted));
+            Assert.Equal(0, world.Count(GameEventKind.GroupEnded));
             Assert.Equal(0, world.Backend.CompleteCalls);
-            Assert.Null(world.Sim.LastSummary);
-            Assert.True(world.Sim.UnplacedRobotsTotal >= 2 * groups.Count);
-            Assert.Equal(GameState.Combat, world.Sim.State);
+            Assert.Equal(0, world.Sim.UnplacedRobotsTotal);
+            Assert.Equal(mode == FakeBackendMode.Online, world.Sim.IsEncounterCredited);
+
+            // Une cloison tombe : au placement suivant, 2 s plus tard au plus, le groupe commence.
+            uint opened = world.Sim.StepCount;
+            room.RemoveBox(door);
+            Assert.True(world.StepUntil(() => world.Count(GameEventKind.GroupStarted) == 1, 2.1));
+            GameEvent started = world.Of(GameEventKind.GroupStarted)[0];
+            Assert.InRange(started.Step - opened, 1u, 60u);
+            Assert.Equal(noRoom.Amount, started.Amount + started.Detail);
+            Assert.True(started.Amount > 0);
+            Assert.Equal(EncounterPhase.Active, world.Sim.EncounterPhase);
+            Assert.Equal(started.Amount, world.Sim.Robots.Count);
+            Assert.Equal(mode == FakeBackendMode.Online ? 1 : 0, world.Backend.EncounterRequests);
+        }
+
+        [Fact]
+        public void A_partly_placed_group_is_completed_once_its_placed_robots_are_destroyed()
+        {
+            // Salon : 2 robots placés sur un groupe prévu de 5 (ADR 0002). Ils sont détruits : le groupe
+            // est terminé et réglé normalement, les 3 autres restant comptés comme non placés.
+            var world = new SimWorld(FakeWorldGeometry.LivingRoom());
+            world.Backend.QueueEncounter(new[] { RobotType.Scout, RobotType.Scout, RobotType.Scout, RobotType.Scout, RobotType.Scout });
+            world.StartFirstGroup();
+            GameEvent started = Assert.Single(world.Of(GameEventKind.GroupStarted));
+            Assert.InRange(started.Amount, 1, 4);
+            Assert.Equal(5, started.Amount + started.Detail);
+            Assert.Equal(started.Detail, world.Sim.UnplacedRobots);
+
+            Assert.True(world.PlayUntil(() => world.Count(GameEventKind.GroupEnded) == 1, 60));
+
+            GameEvent ended = world.Of(GameEventKind.GroupEnded)[0];
+            Assert.True(ended.Flag);
+            Assert.Equal(started.Amount, ended.Amount);
+            Assert.Equal(started.Amount, Assert.Single(world.Backend.Summaries).Kills.Count);
+            Assert.Equal(1, world.Sim.GroupsDestroyedInStreak);
+            Assert.Equal(EncounterPhase.Intermission, world.Sim.EncounterPhase);
+            Assert.Equal(0, world.Count(GameEventKind.NoRoomToSpawn));
+        }
+
+        [Fact]
+        public void A_simulated_player_told_there_is_no_room_walks_away_until_robots_can_appear()
+        {
+            // Milieu du couloir de 8 m : aucun point à 3 m et hors de vue, ni à plus de 4 m. Au bout, si.
+            var world = new SimWorld(FakeWorldGeometry.Corridor(), start: new Vector3(0.1f, 1.6f, 0.1f));
+
+            Assert.True(world.PlayUntil(() => world.Count(GameEventKind.GroupStarted) == 1, 30));
+
+            Assert.Single(world.Of(GameEventKind.NoRoomToSpawn));
+            Assert.True(MathF.Abs(world.Pose.Position.Z) > 1f, $"joueur resté en {world.Pose.Position}");
+            Assert.Equal(1, world.Backend.EncounterRequests);
+            Assert.Equal(0, world.Count(GameEventKind.Paused));
+        }
+
+        [Fact]
+        public void The_delay_between_two_placements_must_be_positive()
+        {
+            foreach (double seconds in new[] { 0.0, -1.0, double.NaN, double.PositiveInfinity })
+            {
+                var options = new GameSimulationOptions { SpawnRetrySeconds = seconds };
+                Assert.Throws<ArgumentOutOfRangeException>(() => new SimWorld(SimWorld.OpenRoom(), options: options));
+            }
         }
     }
 }

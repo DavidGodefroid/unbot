@@ -124,10 +124,15 @@ namespace Game.Core.Tests.GameLoop
         {
             Task<BackendResult<EncounterReward>> call = Task.FromResult(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline));
 
-            var pending = new PendingReward(call, 42);
+            PendingReward pending = new PendingReward(call, new EncounterStake(42, 3, 25, 60, 4)).AfterOneMoreStep();
 
             Assert.Same(call, pending.Call);
-            Assert.Equal(42, pending.PredictedXp);
+            Assert.Equal(42, pending.Stake.PredictedXp);
+            Assert.Equal(3, pending.Stake.Streak);
+            Assert.Equal(25, pending.Stake.Points);
+            Assert.Equal(60, pending.Stake.RecordedScore);
+            Assert.Equal(4, pending.Stake.Kills);
+            Assert.Equal(1, pending.WaitedSteps);
         }
     }
 }
