@@ -161,11 +161,12 @@ Les assemblies AR, Presentation et Net dépendent de Core. Seul Net parle au ser
 
 ### États de l'application
 
-1. Démarrage et connexion.
-2. Avertissement de sécurité et permissions (caméra, localisation approximative).
-3. Scan de l'espace, 3 à 5 s.
-4. Combat, avec passage en Pause si la vitesse dépasse le seuil ou si le suivi AR est perdu.
-5. À terre ou Récupération, puis retour au scan.
+1. Démarrage.
+2. Avertissement de sécurité et permissions (caméra, localisation approximative). Aucun appel réseau avant la fin de cet état (ADR 0009).
+3. Connexion, ou mode hors connexion.
+4. Scan de l'espace, 3 à 5 s.
+5. Combat, avec passage en Pause si la vitesse dépasse le seuil ou si le suivi AR est perdu.
+6. À terre ou Récupération, puis retour au scan.
 
 ### Budget de performance
 
@@ -306,7 +307,7 @@ Le jeu se joue dans des lieux réels, au milieu de vraies personnes : les garde-
 - Pause automatique si le suivi AR est perdu ou si la luminosité est trop faible pour la profondeur.
 - Aucun objet à ramasser n'est placé hors du sol détecté ou à plus de 50 m.
 - Les robots ne ressemblent jamais à des humains : silhouettes mécaniques, matériaux métalliques, lumière émissive.
-- Sur haut-parleur, le volume des tirs est réduit par défaut. Volume plein avec des écouteurs.
+- Sur haut-parleur, le volume de tous les tirs, du joueur et des robots, est réduit par défaut. Volume plein avec des écouteurs (ADR 0009).
 - Rappel de pause après 30 minutes de jeu continu.
 
 ### Vie privée
