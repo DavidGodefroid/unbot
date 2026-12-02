@@ -27,6 +27,11 @@ namespace Game.Presentation
     public readonly struct RobotSample
     {
         public RobotSample(uint id, RobotConfig config, RobotState state, Vector3 position, float yaw, float aimProgress, float stateSeconds)
+            : this(id, config, state, position, yaw, aimProgress, stateSeconds, config?.Health ?? 0)
+        {
+        }
+
+        public RobotSample(uint id, RobotConfig config, RobotState state, Vector3 position, float yaw, float aimProgress, float stateSeconds, int health)
         {
             Id = id;
             Config = config ?? throw new ArgumentNullException(nameof(config));
@@ -35,6 +40,7 @@ namespace Game.Presentation
             Yaw = yaw;
             AimProgress = aimProgress;
             StateSeconds = stateSeconds;
+            Health = health;
         }
 
         public uint Id { get; }
@@ -52,9 +58,12 @@ namespace Game.Presentation
 
         public float StateSeconds { get; }
 
+        /// <summary>Vie restante : sa baisse déclenche l'éclat d'impact sur le robot.</summary>
+        public int Health { get; }
+
         public static RobotSample Of(Robot robot)
         {
-            return new RobotSample(robot.Id, robot.Config, robot.State, robot.Position, robot.Yaw, robot.AimProgress, robot.StateSeconds);
+            return new RobotSample(robot.Id, robot.Config, robot.State, robot.Position, robot.Yaw, robot.AimProgress, robot.StateSeconds, robot.Health);
         }
     }
 
@@ -85,6 +94,12 @@ namespace Game.Presentation
 
         /// <summary>De 0 à 1 : largage, visée ou explosion ; 0 pour les autres animations.</summary>
         public float Progress { get; internal set; }
+
+        /// <summary>Secondes passées dans l'état de la simulation (tir : moment de chaque balle d'une rafale).</summary>
+        public float StateSeconds { get; internal set; }
+
+        /// <summary>Vie restante au dernier pas.</summary>
+        public int Health { get; internal set; }
 
         /// <summary>Laser de visée affiché (animation <see cref="RobotAnimation.Aiming"/>).</summary>
         public bool LaserVisible => Animation == RobotAnimation.Aiming;
@@ -186,6 +201,8 @@ namespace Game.Presentation
                 : display.Animation == RobotAnimation.Destroyed ? Ratio(sample.StateSeconds, _config.DestroyedDurationSeconds)
                 : 0f;
             display.LaserEnd = laserTarget;
+            display.StateSeconds = sample.StateSeconds;
+            display.Health = sample.Health;
             display.Seen = true;
         }
 
