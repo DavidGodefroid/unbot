@@ -27,6 +27,7 @@ type Realtime struct {
 	cid    int
 	acks   map[string]chan *rtapi.Envelope
 	data   []*rtapi.MatchData
+	at     []time.Time // heure d'arrivée de chaque message de data
 	closed chan struct{}
 	// Octets de charge utile WebSocket reçus et envoyés, par code d'opération de match (0 :
 	// message qui n'est pas une donnée de match).
@@ -68,7 +69,7 @@ func (r *Realtime) read() {
 		r.mu.Lock()
 		r.bytesIn[envelope.GetMatchData().GetOpCode()] += len(raw)
 		if data := envelope.GetMatchData(); data != nil {
-			r.data = append(r.data, data)
+			r.data, r.at = append(r.data, data), append(r.at, time.Now())
 		} else if ack := r.acks[envelope.GetCid()]; ack != nil {
 			ack <- envelope
 		}
@@ -112,20 +113,32 @@ func (r *Realtime) Join(matchID string) error {
 	}
 }
 
-// Send envoie un message de match.
+// Send envoie un message de match, en mode fiable.
 func (r *Realtime) Send(matchID string, op int64, msg proto.Message) error {
+	return r.SendMode(matchID, op, msg, true)
+}
+
+// SendMode envoie un message de match ; les états partent avec reliable à faux (ADR 0010,
+// point 1), ce qui retire 2 octets de l'enveloppe.
+func (r *Realtime) SendMode(matchID string, op int64, msg proto.Message, reliable bool) error {
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		return err
 	}
-	return r.send(&rtapi.Envelope{Message: &rtapi.Envelope_MatchDataSend{MatchDataSend: &rtapi.MatchDataSend{MatchId: matchID, OpCode: op, Data: data, Reliable: true}}})
+	return r.send(&rtapi.Envelope{Message: &rtapi.Envelope_MatchDataSend{MatchDataSend: &rtapi.MatchDataSend{MatchId: matchID, OpCode: op, Data: data, Reliable: reliable}}})
 }
 
 // Received rend une copie des messages de match reçus jusqu'ici.
 func (r *Realtime) Received() []*rtapi.MatchData {
+	data, _ := r.ReceivedAt()
+	return data
+}
+
+// ReceivedAt rend une copie des messages de match reçus jusqu'ici et de leur heure d'arrivée.
+func (r *Realtime) ReceivedAt() ([]*rtapi.MatchData, []time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]*rtapi.MatchData(nil), r.data...)
+	return append([]*rtapi.MatchData(nil), r.data...), append([]time.Time(nil), r.at...)
 }
 
 // Traffic rend une copie des octets reçus et envoyés jusqu'ici, par code d'opération.

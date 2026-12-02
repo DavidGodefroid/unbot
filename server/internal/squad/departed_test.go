@@ -28,7 +28,7 @@ func TestDownedPlayerWhoLeavesStillDies(t *testing.T) {
 	h.advance(15 * time.Second)
 	died := false
 	for _, state := range downedStates(h, h.drain()) {
-		died = died || (state.UserId == "p2" && state.RemainingMs == 0 && state.ReviveProgress == 0)
+		died = died || (state.Seat == 2 && state.RemainingMs == 0 && state.ReviveProgress == 0)
 	}
 	if !died || h.s.members["p2"] != nil || !slices.Equal(h.s.log.events["p2"], []encounter.SquadEvent{{Kind: encounter.SquadDied}}) {
 		t.Fatalf("mort annoncée %v, membre %v, événements %v", died, h.s.members["p2"], h.s.log.events["p2"])
