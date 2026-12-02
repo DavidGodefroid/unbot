@@ -103,13 +103,20 @@ namespace Game.AR.Tests
         // rasant, conformité du couloir décalé). Risque à confirmer sur appareil : au-delà d'un
         // centimètre de bruit réel, un mur posé sur une limite de voxel peut s'épaissir d'un
         // voxel par endroits.
+        // À σ = 2 cm, les chiffres ci-dessus valent pour une seule graine du bruit (20261201).
+        // Sur cinq graines (20261201, 1, 7, 12345, 987654321), au pire : surface jouable min
+        // 0,833 (graine 1), moyenne 0,976, 5 points d'apparition, 7 décalages sur 10 qui gardent
+        // leurs 20 points (graines 1 et 12345), 0,06 % de rayons à travers un mur. Les seuils
+        // de σ = 2 cm sont ceux qui tiennent pour les cinq : la surface minimale passe de 0,84 à
+        // 0,83 et les décalages complets de 8 à 7, parce que la graine d'origine n'était pas le
+        // pire cas, pas parce que le code a changé.
         [TestCase(0.005f, 0.99f, 1.0f, 20, 10, 0.005, Seed)]
         [TestCase(0.01f, 0.9f, 0.99f, 11, 9, 0.005, Seed)]
-        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, Seed)]
-        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, 1u)]
-        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, 7u)]
-        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, 12345u)]
-        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, 987654321u)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, Seed)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, 1u)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, 7u)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, 12345u)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, 987654321u)]
         public void GaussianDepthNoiseThickensTheCorridorWallsOnlyThatMuch(
             float sigma, float minArea, float minMeanArea, int minSpawns, int shiftsWithAllSpawns, double maxThrough, uint seed)
         {

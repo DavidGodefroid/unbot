@@ -106,15 +106,16 @@ namespace Game.AR.Tests
             Assert.AreEqual(PauseSeconds, pausedAt - firstFast, Render + 1e-6, "pause 3 s après, à une image de rendu près");
         }
 
-        // Avant la correction, la pose était datée par le rendu : mesuré sur ce scénario (5
-        // graines), pas de pause de 50 à 300 km/h, la vitesse rendue retombant sous le seuil
-        // une image de rendu sur deux environ. Ce test vérifie que le scénario discrimine.
+        // Avant la correction, la pose était datée par le rendu : mesuré sur ce scénario, la
+        // vitesse rendue ne passe jamais le seuil de 50 à 300 km/h (chaque pas rapide, suivi
+        // d'un pas nul, est pris pour un saut du suivi) et la pause ne vient jamais. Ce test
+        // vérifie que le scénario discrimine.
         [Test]
         public void SameTripDatedByTheRenderIsWhatTheFixPrevents([Values(50f, 90f, 300f)] float kmh)
         {
             Drive(kmh, 1u, false, out double firstFast, out double pausedAt, out int slowAfter, out _);
             Console.WriteLine($"{kmh} km/h daté par le rendu : seuil passé à {firstFast - 50.0:F3} s, pause à {pausedAt - 50.0:F3} s, {slowAfter} rendus sous le seuil ensuite");
-            Assert.IsTrue(double.IsNaN(pausedAt) || slowAfter > 0);
+            Assert.IsTrue(double.IsNaN(pausedAt), "sans la correction, pas de pause");
         }
 
         [Test]
