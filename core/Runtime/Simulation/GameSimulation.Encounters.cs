@@ -107,6 +107,8 @@ namespace Game.Core.Simulation
 
         partial void OnScanCompleted()
         {
+            // Hors combat : les tampons de recherche de chemin sont alloués ici, pas au premier robot qui marche.
+            _robots.Prepare(_geometry);
             if (BackendCalls.IsOnline(_backend) && _options.Cell.Length > 0)
             {
                 _cellCall = BackendCalls.EnterCell(_backend, _options.Cell, _options.CancellationToken);
@@ -217,16 +219,11 @@ namespace Game.Core.Simulation
             ResetRobots();
         }
 
-        /// <summary>Retire tous les robots. Le système est gardé s'il est déjà vide (cas normal entre deux
-        /// groupes : ses tampons de recherche de chemin resservent) ; sinon il est remplacé, faute
-        /// de moyen de le vider.</summary>
+        /// <summary>Retire tous les robots. Le système est gardé, avec tous ses tampons.</summary>
         private void ResetRobots()
         {
             _robotEvents.Clear();
-            if (_robots.Robots.Count > 0)
-            {
-                _robots = new RobotSystem(_config.Robots, _robotEvents, _options.Robots);
-            }
+            _robots.Clear();
         }
 
         private void RequestEncounter()

@@ -22,6 +22,7 @@ namespace Game.Core.Robots
         private readonly RobotSystemOptions _options;
         private readonly IList<RobotEvent> _events;
         private readonly List<Robot> _robots = new List<Robot>();
+        private readonly List<List<Vector3>> _freePaths = new List<List<Vector3>>();
         private IWorldGeometry _geometry = null!;
         private IReadOnlyList<RobotPlayerView> _players = Array.Empty<RobotPlayerView>();
         private IRandom _random = null!;
@@ -61,9 +62,42 @@ namespace Game.Core.Robots
                 position.Y = Math.Clamp(position.Y, flight.Min, flight.Max);
             }
 
-            var robot = new Robot(id, config, position);
+            // La liste de chemin d'un robot retiré ressert : elle a déjà sa capacité.
+            List<Vector3>? path = null;
+            if (_freePaths.Count > 0)
+            {
+                path = _freePaths[_freePaths.Count - 1];
+                _freePaths.RemoveAt(_freePaths.Count - 1);
+            }
+
+            var robot = new Robot(id, config, position, path);
             _robots.Insert(index, robot);
             return robot;
+        }
+
+        /// <summary>
+        /// Retire tous les robots, sans événement : mort du joueur, fin de partie. Le système reste
+        /// utilisable et garde ses tampons (recherche de chemin, listes de travail, listes de chemin
+        /// des robots) ; rien n'est réalloué au groupe suivant. Le numéro de séquence des tirs continue.
+        /// </summary>
+        public void Clear()
+        {
+            for (int n = 0; n < _robots.Count; n++)
+            {
+                _freePaths.Add(_robots[n].Path);
+            }
+
+            _robots.Clear();
+        }
+
+        /// <summary>
+        /// Alloue d'avance les tampons de recherche de chemin pour cette géométrie. À appeler hors
+        /// combat (fin du scan) : sinon ils sont alloués à la première recherche, en plein combat.
+        /// </summary>
+        public void Prepare(IWorldGeometry geometry)
+        {
+            _pathfinder.Reserve(geometry);
+            _rangePathfinder.Reserve(geometry);
         }
 
         public Robot? Find(uint id)
@@ -146,6 +180,7 @@ namespace Game.Core.Robots
             {
                 if (_robots[n].State == RobotState.Destroyed && Elapsed(_robots[n].StateSeconds, _config.DestroyedDurationSeconds))
                 {
+                    _freePaths.Add(_robots[n].Path);
                     _robots.RemoveAt(n);
                 }
             }

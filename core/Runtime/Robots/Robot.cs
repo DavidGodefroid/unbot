@@ -8,7 +8,7 @@ namespace Game.Core.Robots
     /// <summary>État d'un robot. Seul <see cref="RobotSystem"/> le modifie.</summary>
     public sealed class Robot
     {
-        internal readonly List<Vector3> Path = new List<Vector3>();
+        internal readonly List<Vector3> Path;
         internal float TargetAge;
         internal float TargetEvalTimer;
         internal bool LineClear;
@@ -47,8 +47,14 @@ namespace Game.Core.Robots
         internal int FlankStage;
         internal float FlankLength = float.PositiveInfinity;
 
-        internal Robot(uint id, RobotConfig config, Vector3 position)
+        /// <param name="id">Identifiant du robot.</param>
+        /// <param name="config">Réglages de son type.</param>
+        /// <param name="position">Position, au sens de <see cref="RobotBody"/>.</param>
+        /// <param name="path">Liste de chemin à réutiliser (vidée ici), ou <c>null</c> pour une neuve.</param>
+        internal Robot(uint id, RobotConfig config, Vector3 position, List<Vector3>? path = null)
         {
+            Path = path ?? new List<Vector3>();
+            Path.Clear();
             Id = id;
             Config = config;
             Position = position;

@@ -56,11 +56,12 @@ namespace Game.Core.Balance
         {
             get
             {
-                foreach (WeaponConfig weapon in All)
+                // Boucle indexée : un foreach sur l'interface alloue un énumérateur à chaque appel.
+                for (int n = 0; n < All.Count; n++)
                 {
-                    if (weapon.Id == id)
+                    if (All[n].Id == id)
                     {
-                        return weapon;
+                        return All[n];
                     }
                 }
 

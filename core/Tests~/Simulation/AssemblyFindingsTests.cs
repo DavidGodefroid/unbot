@@ -90,7 +90,7 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
-        public void A_robot_system_cannot_be_emptied_so_a_player_death_replaces_it()
+        public void A_player_death_empties_the_robot_system_instead_of_replacing_it()
         {
             var world = new SimWorld(SimWorld.OpenRoom());
             world.Backend.QueueEncounter(new[] { RobotType.Brute });
@@ -100,11 +100,10 @@ namespace Game.Core.Tests.GameLoop
 
             Assert.True(world.StepUntil(() => world.Sim.State == GameState.Recovering, 120));
 
-            // RobotSystem n'a ni Clear ni Remove : la liste d'avant la mort contient toujours la Brute,
-            // la simulation en expose une autre, vide.
-            Assert.Single(before);
-            Assert.Empty(world.Sim.Robots);
-            Assert.NotSame(before, world.Sim.Robots);
+            // Corrigé dans Robots/ : RobotSystem.Clear vide le système, qui garde ses tampons. La liste
+            // exposée par la simulation est la même avant et après la mort.
+            Assert.Empty(before);
+            Assert.Same(before, world.Sim.Robots);
         }
     }
 }
