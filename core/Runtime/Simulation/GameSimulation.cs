@@ -167,14 +167,71 @@ namespace Game.Core.Simulation
 
         public int StreakKills => _player.Streak.Kills;
 
-        /// <summary>Meilleur score de série enregistré. Une série jouée hors connexion ne le change pas.</summary>
-        public long BestStreakScore => _player.Streak.BestScore;
+        /// <summary>Meilleur score de série CONFIRMÉ par le serveur : celui du profil, ou le plus haut score
+        /// de série rendu par une récompense acceptée (<c>EncounterReward.StreakScore</c>). Il ne monte que
+        /// sur une réponse acceptée : une série jouée hors connexion, refusée, ou dont aucune réponse n'est
+        /// arrivée ne le change pas (annexe A : seules les rencontres validées par le serveur comptent).</summary>
+        public long BestStreakScore => _confirmedBestStreak;
+
+        /// <summary>Meilleur score de série PRÉDIT : <see cref="BestStreakScore"/> ou plus, en comptant les
+        /// rencontres créditées dont la réponse n'est pas encore arrivée ou s'est perdue. Revu à la baisse
+        /// quand le serveur refuse une rencontre ; ce n'est pas un record tant qu'il dépasse
+        /// <see cref="BestStreakScore"/>.</summary>
+        public long PredictedBestStreakScore => Math.Max(_confirmedBestStreak, _player.Streak.BestScore);
+
+        /// <summary>Part CONFIRMÉE de la série en cours : plus haut score de série rendu par une récompense
+        /// acceptée pour une rencontre de cette série. <see cref="RecordedStreakScore"/> en est la prédiction.</summary>
+        public long ConfirmedStreakScore => _confirmedStreakScore;
 
         /// <summary>Score affiché de la dernière série terminée par une mort.</summary>
         public long LastStreakScore { get; private set; }
 
-        /// <summary>Part enregistrée de <see cref="LastStreakScore"/> : zéro pour une série jouée hors connexion.</summary>
+        /// <summary>Part CONFIRMÉE par le serveur de <see cref="LastStreakScore"/> : ce que valait
+        /// <see cref="ConfirmedStreakScore"/> à la mort, relevé par les récompenses acceptées qui arrivent
+        /// ensuite pour cette série (celle du résumé qui porte la mort en tête). Zéro pour une série jouée
+        /// hors connexion, ou dont aucun résumé n'a été accepté.</summary>
         public long LastStreakRecordedScore { get; private set; }
+
+        /// <summary>Part PRÉDITE comme enregistrée de <see cref="LastStreakScore"/> : points marqués dans des
+        /// rencontres créditées, moins ceux que le serveur a refusés. C'est elle que porte l'événement
+        /// <see cref="GameEventKind.PlayerDied"/>.</summary>
+        public long PredictedLastStreakRecordedScore => _predictedLastStreakRecorded;
+
+        /// <summary>Meilleur score de série CONFIRMÉ avant la dernière série terminée par une mort : relevé
+        /// à la fin de cette série, puis par les récompenses acceptées qui arrivent ensuite pour des
+        /// séries plus anciennes, ou qui montrent que le serveur avait recommencé sa série en cours de
+        /// route (la part d'avant compte alors comme une série antérieure).</summary>
+        public long BestStreakScoreBeforeLastStreak { get; private set; }
+
+        /// <summary>
+        /// Record de la dernière série terminée par une mort, prudent : il n'est annoncé que si le serveur
+        /// a accepté tout ce qu'il a répondu pour cette série depuis la mort. <see cref="StreakRecordState.None"/>
+        /// dès qu'une de ces réponses est un refus ou une erreur. Sinon, tant qu'une réponse à un résumé de
+        /// cette série est attendue, ou perdue sans qu'une récompense plus récente l'ait remplacée :
+        /// <see cref="StreakRecordState.Pending"/> si sa part prédite ou confirmée dépasse
+        /// <see cref="BestStreakScoreBeforeLastStreak"/>. Ensuite : <see cref="StreakRecordState.Confirmed"/>
+        /// si sa part confirmée (<see cref="LastStreakRecordedScore"/>) le dépasse. Calculé à la lecture,
+        /// sans allocation.
+        /// </summary>
+        public StreakRecordState LastStreakRecord
+        {
+            get
+            {
+                if (_lastStreakDenied)
+                {
+                    return StreakRecordState.None;
+                }
+
+                if (AwaitsStakeOfStreak(_player.Streak.Generation - 1))
+                {
+                    return Math.Max(_predictedLastStreakRecorded, LastStreakRecordedScore) > BestStreakScoreBeforeLastStreak
+                        ? StreakRecordState.Pending
+                        : StreakRecordState.None;
+                }
+
+                return LastStreakRecordedScore > BestStreakScoreBeforeLastStreak ? StreakRecordState.Confirmed : StreakRecordState.None;
+            }
+        }
 
         /// <summary>Événements de jeu en attente, du plus ancien au plus récent. L'appelant les lit
         /// puis appelle <see cref="ClearEvents"/>.</summary>
@@ -260,8 +317,8 @@ namespace Game.Core.Simulation
                         _phase = GameState.Recovering;
                         OnPlayerDied();
                         int score = (int)Math.Min(int.MaxValue, LastStreakScore);
-                        int recorded = (int)Math.Min(int.MaxValue, LastStreakRecordedScore);
-                        Emit(new GameEvent(GameEventKind.PlayerDied, _step, amount: score, detail: recorded, flag: LastStreakRecordedScore < LastStreakScore));
+                        int recorded = (int)Math.Min(int.MaxValue, _predictedLastStreakRecorded);
+                        Emit(new GameEvent(GameEventKind.PlayerDied, _step, amount: score, detail: recorded, flag: _predictedLastStreakRecorded < LastStreakScore));
                     }
 
                     break;
@@ -320,7 +377,12 @@ namespace Game.Core.Simulation
         private void OnStreakEnded(long score)
         {
             LastStreakScore = score;
-            LastStreakRecordedScore = _player.Streak.LastEndedRecordedScore;
+            _predictedLastStreakRecorded = _player.Streak.LastEndedRecordedScore;
+            LastStreakRecordedScore = _confirmedStreakScore;
+            _confirmedStreakScore = 0;
+            BestStreakScoreBeforeLastStreak = _bestBeforeCurrentStreak;
+            _bestBeforeCurrentStreak = _confirmedBestStreak;
+            _lastStreakDenied = false;
         }
 
         private void Emit(in GameEvent gameEvent) => _events.Add(gameEvent);

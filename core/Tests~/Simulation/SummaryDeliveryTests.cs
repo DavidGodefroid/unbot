@@ -68,7 +68,11 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(10, world.Sim.UnconfirmedXp);
             Assert.Equal(0, world.Sim.ConfirmedXp);
             Assert.Equal(10, world.Sim.RecordedStreakScore);
-            Assert.Equal(10, world.Sim.BestStreakScore);
+            Assert.Equal(10, world.Sim.PredictedBestStreakScore);
+
+            // Non confirmée, elle ne fait pas un record (#328).
+            Assert.Equal(0, world.Sim.ConfirmedStreakScore);
+            Assert.Equal(0, world.Sim.BestStreakScore);
         }
 
         [Fact]
