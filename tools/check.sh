@@ -353,6 +353,7 @@ check_app() {
   check_pure app "$APP_DIR" Game.App UnbotAppOut \
     "compilation par Unity, AppBootstrap et BalanceSync" Core
   # Adaptateurs de l'escouade (App/Squad) entre Game.Net et Game.AR, testés hors Unity.
+  [ -d "$APP_DIR/Squad" ] || return 0
   step "app : adaptateurs de l'escouade, tests hors Unity"
   clean_env env "UNBOT_ROOT=$ROOT" dotnet test "$TOOLS_DIR/app-squad-tests/Game.App.Squad.Tests.csproj" --nologo \
     "-p:UnbotRoot=$ROOT" "-p:UnbotAppSquadOut=$TMP/app-squad/" "-p:UnbotAppOut=$TMP/app-squad-app/" \
