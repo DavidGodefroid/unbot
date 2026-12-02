@@ -142,11 +142,19 @@ func TestOrphanedProjectionsDoNotStarveLivePlayersEndToEnd(t *testing.T) {
 	start := time.Now()
 	drained(t, members)
 	took := time.Since(start)
-	// Les orphelines passent avant (échéance plus ancienne) : quand les 5 sont servies,
-	// dans la même passe, il n'en reste aucune.
-	if left := sqlExec(t, `SELECT count(*) FROM derived_pending WHERE user_id IN (`+orphans+`)`); left != "0" || took > 20*time.Second {
-		t.Errorf("après %v : %s projection(s) orpheline(s) encore dans la file ; attendu la file vide dès la première passe (15 s au plus)", took, left)
+	// Les 5, jamais tentées et plus récentes, passent avant les orphelines ; celles-ci
+	// partent dans la même passe, juste après.
+	orphansGone := func() error {
+		left, err := pg.SQL(`SELECT count(*) FROM derived_pending WHERE user_id IN (` + orphans + `)`)
+		if err == nil && left != "0" {
+			err = fmt.Errorf("%s projection(s) orpheline(s) encore dans la file", left)
+		}
+		return err
 	}
+	if err := WaitFor(max(20*time.Second-took, 0), orphansGone); err != nil || took > 20*time.Second {
+		t.Errorf("5 comptes servis après %v ; %v ; attendu la file vide dès la première passe (15 s au plus)", took, err)
+	}
+	took = time.Since(start)
 	audit(t, members, "want_xp, want_best", func(*member) string { return "1234, 777" },
 		`copy_xp IS DISTINCT FROM want_xp OR best IS DISTINCT FROM want_best`)
 	t.Logf("520 projections orphelines et 5 légitimes servies en %v", took.Round(100*time.Millisecond))
