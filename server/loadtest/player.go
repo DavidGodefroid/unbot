@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -36,14 +37,14 @@ func NewGame(cfg *balance.Config) (*Game, error) {
 	var raw struct {
 		Delay struct{ Min, Max float64 } `json:"next_group_delay_s"`
 	}
-	if err := json.Unmarshal(cfg.Raw["spawn.json"], &raw); err != nil || raw.Delay.Max < raw.Delay.Min || raw.Delay.Min <= 0 {
-		return nil, fmt.Errorf("spawn.json : next_group_delay_s illisible (%v)", err)
-	}
 	var player struct {
 		MaxHealth int `json:"max_health"`
 	}
-	if err := json.Unmarshal(cfg.Raw["player.json"], &player); err != nil || player.MaxHealth <= 0 {
-		return nil, fmt.Errorf("player.json : max_health illisible (%v)", err)
+	if err := errors.Join(json.Unmarshal(cfg.Raw["spawn.json"], &raw), json.Unmarshal(cfg.Raw["player.json"], &player)); err != nil {
+		return nil, fmt.Errorf("réglages illisibles : %w", err)
+	}
+	if raw.Delay.Max < raw.Delay.Min || raw.Delay.Min <= 0 || player.MaxHealth <= 0 {
+		return nil, errors.New("spawn.json next_group_delay_s ou player.json max_health absent ou incohérent")
 	}
 	g := &Game{
 		health: map[string]int{},

@@ -153,8 +153,9 @@ func Run(ctx context.Context, c Config) (*Report, error) {
 		if c.Players > 1 && !sleep(runCtx, time.Until(start.Add(c.Ramp*time.Duration(i)/time.Duration(c.Players-1)))) {
 			break
 		}
-		player := &Player{Client: client, Game: game, Behavior: behavior,
-			DeviceID: fmt.Sprintf("%s-%06d", prefix, i), RNG: rand.New(rand.NewPCG(c.Seed, uint64(i)))}
+		// Tirages reproductibles d'une simulation, sans rôle de sécurité.
+		rng := rand.New(rand.NewPCG(c.Seed, uint64(i))) //nolint:gosec // voir ci-dessus
+		player := &Player{Client: client, Game: game, Behavior: behavior, DeviceID: fmt.Sprintf("%s-%06d", prefix, i), RNG: rng}
 		wg.Go(func() { player.Run(runCtx) })
 	}
 	wg.Wait()
@@ -202,8 +203,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	_, _ = io.WriteString(stdout, markdown)
 	if c.Out != "" {
 		data, _ := json.MarshalIndent(report, "", "  ")
-		if err := errors.Join(os.WriteFile(c.Out+".md", []byte(markdown), 0o600),
-			os.WriteFile(c.Out+".json", append(data, '\n'), 0o600)); err != nil {
+		if err := errors.Join(os.WriteFile(c.Out+".md", []byte(markdown), 0o600), //nolint:gosec // chemin choisi par l'exploitant
+			os.WriteFile(c.Out+".json", append(data, '\n'), 0o600)); err != nil { //nolint:gosec // idem
 			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
