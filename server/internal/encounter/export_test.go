@@ -26,7 +26,7 @@ func exporting(t *testing.T) *fixture {
 	f := newFixture(t)
 	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.FixedZone("CET", 3600))
 	f.Accounts = fakeAccounts{accounts: map[string]Account{
-		player:    {DisplayName: "Pseudo", CreatedAt: created, Linked: []string{"device", "apple"}},
+		player:    {Username: "genere", DisplayName: "Pseudo", CreatedAt: created, UpdatedAt: created.Add(time.Hour), Linked: []string{"device", "apple"}, DeviceIDs: []string{"appareil"}, AppleID: "apple-id"},
 		otherUser: {DisplayName: "Autre", CreatedAt: created.Add(time.Hour)},
 	}}
 	return f
@@ -49,7 +49,8 @@ func TestExportDataNominal(t *testing.T) {
 	commits := f.store.commits
 	body, err := rpc.Call(context.Background(), f.HandleExportData, player, `{"champ_inconnu":1}`)
 	want := `{"api_version":"1.0","exported_at":"2026-12-02T12:01:04Z",` +
-		`"account":{"user_id":"` + player + `","display_name":"Pseudo","created_at":"2026-11-30T08:00:00Z","linked":["device","apple"]},` +
+		`"account":{"user_id":"` + player + `","display_name":"Pseudo","created_at":"2026-11-30T08:00:00Z","linked":["device","apple"],` +
+		`"username":"genere","updated_at":"2026-11-30T09:00:00Z","device_ids":["appareil"],"apple_id":"apple-id"},` +
 		`"profile":{"level":1,"xp":38,"unlocked_weapons":["PISTOL"],"best_streak":38,"total_kills":2,"excluded_from_leaderboards":false,` +
 		`"streak":{"kills":0,"score":0,"groups":0,"loaned_weapons":[]}},` +
 		`"encounters":[{"encounter_id":"` + first + `","issued_at":"2026-12-01T11:00:00Z","status":"completed","points":38,"seed":1,"wave":1,` +
@@ -60,7 +61,7 @@ func TestExportDataNominal(t *testing.T) {
 		`{"encounter_id":"` + third + `","issued_at":"2026-12-02T12:00:04Z","status":"issued","cell":"` + sampleCell + `","seed":1,"wave":1,` +
 		`"composition":{"robots":[{"robot_id":1,"type":"SOLDIER"},{"robot_id":2,"type":"SCOUT"}],"pickups":[]},"expires_at":"2026-12-02T13:00:04Z"}],` +
 		`"plausibility_flags":[{"rule":"shots_fired","created_at":"2026-12-01T11:00:04Z",` +
-		`"detail":{"detail":{"min_shots":4,"shots_fired":1},"encounter_id":"` + second + `"}}]}`
+		`"detail":{"detail":{"min_shots":4,"shots_fired":1},"encounter_id":"` + second + `"}}],"leaderboard_records":[],"storage_objects":[]}`
 	if err != nil || body != want {
 		t.Errorf("corps %s, %v\nattendu %s", body, err, want)
 	}
@@ -105,7 +106,7 @@ func TestExportDataOfAPlayerWithoutState(t *testing.T) {
 	f := exporting(t)
 	body, err := rpc.Call(context.Background(), f.HandleExportData, player, "{}")
 	want := `"profile":{"level":1,"xp":0,"unlocked_weapons":["PISTOL"],"best_streak":0,"total_kills":0,"excluded_from_leaderboards":false,` +
-		`"streak":{"kills":0,"score":0,"groups":0,"loaned_weapons":[]}},"encounters":[],"plausibility_flags":[]}`
+		`"streak":{"kills":0,"score":0,"groups":0,"loaned_weapons":[]}},"encounters":[],"plausibility_flags":[],"leaderboard_records":[],"storage_objects":[]}`
 	if err != nil || !strings.HasSuffix(body, want) || len(f.store.players) != 0 || f.store.commits != 0 {
 		t.Errorf("corps %s, %v ; %d état(s) créé(s)", body, err, len(f.store.players))
 	}

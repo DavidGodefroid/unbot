@@ -87,22 +87,28 @@ func TestInitRegistersAccountCleanup(t *testing.T) {
 	}
 }
 
-// Ce que l'export dit du compte : pseudonyme, date de création, moyens de connexion
-// nommés. Aucun identifiant de connexion ne sort, et surtout pas celui de l'appareil.
-func TestAccountForExportNamesLinksWithoutIdentifiers(t *testing.T) {
-	created := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+// Ce que l'export dit du compte, au joueur lui-même (issue #273 ; ce test vérifiait
+// l'absence des identifiants) : noms, dates, moyens de connexion et leurs identifiants.
+// L'adresse et l'identifiant libre n'en font pas partie : le jeu ne les enregistre pas
+// (hooks Apple et Google, API fermées) et le test de bout en bout vérifie qu'ils sont vides.
+func TestAccountForExportNamesLinksAndIdentifiers(t *testing.T) {
+	created, updated := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 	nk := &fakeNakama{account: &api.Account{
-		User:     &api.User{Username: "généré", CreateTime: timestamppb.New(created), AppleId: "apple-secret", GoogleId: "google-secret"},
-		Devices:  []*api.AccountDevice{{Id: "appareil-secret"}},
+		User: &api.User{Username: "généré", CreateTime: timestamppb.New(created), UpdateTime: timestamppb.New(updated),
+			AppleId: "apple-id", GoogleId: "google-id"},
+		Devices:  []*api.AccountDevice{{Id: "appareil-id"}},
 		Email:    "courriel-secret@example.org",
 		CustomId: "custom-secret",
 	}}
 	got, err := accounts{nk}.Account(context.Background(), userID)
-	want := encounter.Account{DisplayName: "généré", CreatedAt: created, Linked: []string{"device", "apple", "google"}}
-	if err != nil || got.DisplayName != want.DisplayName || !got.CreatedAt.Equal(created) || strings.Join(got.Linked, ",") != "device,apple,google" {
+	want := encounter.Account{
+		Username: "généré", DisplayName: "généré", CreatedAt: created, UpdatedAt: updated, Linked: []string{"device", "apple", "google"},
+		DeviceIDs: []string{"appareil-id"}, AppleID: "apple-id", GoogleID: "google-id",
+	}
+	if err != nil || fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
 		t.Errorf("compte : %+v, %v ; attendu %+v", got, err, want)
 	}
-	for _, secret := range []string{"appareil-secret", "apple-secret", "google-secret", "courriel-secret", "custom-secret"} {
+	for _, secret := range []string{"courriel-secret", "custom-secret"} {
 		if strings.Contains(fmt.Sprintf("%+v", got), secret) {
 			t.Errorf("identifiant %q dans ce que l'export reçoit du compte : %+v", secret, got)
 		}

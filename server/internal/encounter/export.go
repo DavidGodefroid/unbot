@@ -12,11 +12,13 @@ import (
 
 // Account est ce que l'export des données dit du compte Nakama d'un joueur.
 type Account struct {
-	DisplayName string
-	CreatedAt   time.Time
-	// Linked nomme les moyens de connexion (« device », « apple », « google »), sans aucun
-	// identifiant.
+	Username, DisplayName string
+	CreatedAt, UpdatedAt  time.Time
+	// Linked nomme les moyens de connexion (« device », « apple », « google »).
 	Linked []string
+	// Identifiants de connexion : appareils, comptes Apple et Google (vides sans liaison).
+	DeviceIDs         []string
+	AppleID, GoogleID string
 }
 
 // Accounts lit un compte Nakama.
@@ -33,6 +35,9 @@ type Export struct {
 	StateCreatedAt, StateUpdatedAt *time.Time
 	Encounters                     []ExportedEncounter
 	Flags                          []ExportedFlag
+	// Records et Objects viennent des tables de Nakama (vides sans elles).
+	Records []ExportedRecord
+	Objects []ExportedObject
 }
 
 // ExportedEncounter est une rencontre du joueur dans l'export : toutes les colonnes de sa
@@ -73,6 +78,8 @@ type exportOutput struct {
 	Profile    exportProfile   `json:"profile"`
 	Encounters []exportEntry   `json:"encounters"`
 	Flags      []exportFlagRow `json:"plausibility_flags"`
+	Records    []exportRecord  `json:"leaderboard_records"`
+	Objects    []exportObject  `json:"storage_objects"`
 }
 
 type exportAccount struct {
@@ -80,6 +87,11 @@ type exportAccount struct {
 	DisplayName string   `json:"display_name"`
 	CreatedAt   string   `json:"created_at"`
 	Linked      []string `json:"linked"`
+	Username    string   `json:"username"`
+	UpdatedAt   string   `json:"updated_at"`
+	DeviceIDs   []string `json:"device_ids"`
+	AppleID     string   `json:"apple_id,omitempty"`
+	GoogleID    string   `json:"google_id,omitempty"`
 }
 
 type exportProfile struct {
@@ -169,9 +181,17 @@ func (s *Service) HandleExportData(ctx context.Context, userID string, _ []byte)
 	if loaned == nil {
 		loaned = []string{}
 	}
+	devices := account.DeviceIDs
+	if devices == nil {
+		devices = []string{}
+	}
 	out := exportOutput{
 		ExportedAt: s.Now().UTC().Format(time.RFC3339),
-		Account:    exportAccount{UserID: userID, DisplayName: account.DisplayName, CreatedAt: account.CreatedAt.UTC().Format(time.RFC3339), Linked: linked},
+		Account: exportAccount{
+			UserID: userID, DisplayName: account.DisplayName, CreatedAt: account.CreatedAt.UTC().Format(time.RFC3339), Linked: linked,
+			Username: account.Username, UpdatedAt: account.UpdatedAt.UTC().Format(time.RFC3339), DeviceIDs: devices,
+			AppleID: account.AppleID, GoogleID: account.GoogleID,
+		},
 		Profile: exportProfile{
 			Level: level, XP: state.XP, UnlockedWeapons: s.Table.UnlockedWeapons(level),
 			BestStreak: state.BestStreak, TotalKills: state.TotalKills, ExcludedFromLeaderboards: state.ExcludedFromLeaderboards,
@@ -191,6 +211,7 @@ func (s *Service) HandleExportData(ctx context.Context, userID string, _ []byte)
 	for _, flagged := range data.Flags {
 		out.Flags = append(out.Flags, exportFlagRow{Rule: flagged.Rule, CreatedAt: flagged.CreatedAt.UTC().Format(time.RFC3339), Detail: flagged.Detail})
 	}
+	out.Records, out.Objects = exportNakama(data)
 	return out, nil
 }
 
@@ -205,9 +226,10 @@ func (s SQLStore) Export(ctx context.Context, userID string) (Export, error) {
 	defer func() { _ = tx.Rollback() }()
 	var data Export
 	account := "$1::uuid IS NOT NULL" // sans table users : tout compte existe
-	if present, err := s.usersTable(ctx); err != nil {
+	nakama, err := s.usersTable(ctx)
+	if err != nil {
 		return Export{}, err
-	} else if present {
+	} else if nakama {
 		account = "EXISTS (SELECT 1 FROM users WHERE id = $1::uuid)"
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT `+account, userID).Scan(&data.AccountExists); err != nil || !data.AccountExists {
@@ -240,7 +262,11 @@ func (s SQLStore) Export(ctx context.Context, userID string) (Export, error) {
 		flagged.Detail = raw(detail)
 		data.Flags = append(data.Flags, flagged)
 	}
-	return data, flags.Err()
+	if err := flags.Err(); err != nil || !nakama {
+		return data, err
+	}
+	data.Records, data.Objects, err = readNakama(ctx, tx, userID)
+	return data, err
 }
 
 // raw rend un JSON lu en base, nil s'il est NULL ou vaut l'objet vide.

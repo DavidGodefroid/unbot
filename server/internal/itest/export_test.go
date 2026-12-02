@@ -90,18 +90,18 @@ func TestExportDataEndToEnd(t *testing.T) {
 	if len(out.Flags) != 1 || out.Flags[0].Rule != "shots_fired" || !recent(out.Flags[0].CreatedAt) {
 		t.Errorf("signalements exportés : %s", body)
 	}
-	// Rien de l'autre joueur. Issue #273 : la graine des rencontres et le détail des
-	// signalements sont rendus (ce test vérifiait leur absence, docs/rpc.md à recaler).
+	// Rien de l'autre joueur. Issue #273 : la graine, le détail des signalements et l'identifiant
+	// d'appareil sont rendus (ce test vérifiait leur absence, docs/rpc.md à recaler).
 	for label, secret := range map[string]string{
-		"l'identifiant d'appareil": me.device, "l'identifiant de l'autre joueur": other.session.UserID,
+		"l'identifiant de l'autre joueur": other.session.UserID, "l'appareil de l'autre joueur": other.device,
 		"la rencontre de l'autre joueur": other.e.id, "le nom de l'autre joueur": other.session.Username,
 	} {
 		if strings.Contains(body, secret) {
 			t.Errorf("l'export contient %s : %s", label, body)
 		}
 	}
-	if strings.Count(body, `"seed":`) != 3 || !strings.Contains(body, `"detail":{`) {
-		t.Errorf("graines et détail des signalements dans l'export : %s", body)
+	if strings.Count(body, `"seed":`) != 3 || !strings.Contains(body, `"detail":{`) || !strings.Contains(body, `"device_ids":["`+me.device+`"]`) {
+		t.Errorf("graines, détail des signalements et identifiant d'appareil dans l'export : %s", body)
 	}
 	if strings.Count(body, `"cell"`) != 2 || strings.Contains(body, `"cell":""`) || strings.Contains(body, `"cell":null`) {
 		t.Errorf("cellules dans l'export : %s", body)

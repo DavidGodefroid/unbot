@@ -133,18 +133,27 @@ func displayName(user *api.User) string {
 	return user.GetUsername()
 }
 
-// Account implémente encounter.Accounts : ce que l'export des données dit du compte. Les
-// moyens de connexion sont nommés, jamais leurs identifiants : ni l'identifiant d'appareil,
-// ni ceux d'Apple ou de Google ne sortent d'ici.
+// Account implémente encounter.Accounts : ce que l'export des données dit du compte, au
+// joueur lui-même (issue #273) : noms, dates, moyens de connexion et leurs identifiants
+// (appareils, comptes Apple et Google).
 func (a accounts) Account(ctx context.Context, userID string) (encounter.Account, error) {
 	account, err := a.nk.AccountGetId(ctx, userID)
 	if err != nil {
 		return encounter.Account{}, err
 	}
 	user := account.GetUser()
-	out := encounter.Account{DisplayName: displayName(user), Linked: []string{}}
+	out := encounter.Account{
+		Username: user.GetUsername(), DisplayName: displayName(user), Linked: []string{}, DeviceIDs: []string{},
+		AppleID: user.GetAppleId(), GoogleID: user.GetGoogleId(),
+	}
 	if created := user.GetCreateTime(); created != nil {
 		out.CreatedAt = created.AsTime()
+	}
+	if updated := user.GetUpdateTime(); updated != nil {
+		out.UpdatedAt = updated.AsTime()
+	}
+	for _, device := range account.GetDevices() {
+		out.DeviceIDs = append(out.DeviceIDs, device.GetId())
 	}
 	if len(account.GetDevices()) > 0 {
 		out.Linked = append(out.Linked, "device")

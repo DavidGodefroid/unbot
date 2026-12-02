@@ -366,7 +366,7 @@ func TestExportDataOnPostgres(t *testing.T) {
 	// Un joueur sans aucune ligne : listes vides, et toujours pas d'état créé.
 	ghost := newUser(t, f)
 	body, err = rpc.Call(context.Background(), f.HandleExportData, ghost, "")
-	if err != nil || !strings.HasSuffix(body, `"encounters":[],"plausibility_flags":[]}`) || tableRows(t, ghost) != "0 0 0 0" {
+	if err != nil || !strings.HasSuffix(body, `"encounters":[],"plausibility_flags":[],"leaderboard_records":[],"storage_objects":[]}`) || tableRows(t, ghost) != "0 0 0 0" {
 		t.Errorf("export d'un joueur sans données : %s, %v, lignes %q", body, err, tableRows(t, ghost))
 	}
 }

@@ -7,34 +7,68 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// exportedColumns dit, pour chaque table du jeu qui porte un joueur, où l'export rend
-// chaque colonne d'une de ses lignes : chemin dans l'export (points entre les champs),
-// « = » pour l'identifiant du joueur, ou « - » suivi de la raison pour laquelle elle
-// n'est pas rendue. Une colonne absente d'ici fait échouer le test : toute colonne ajoutée
-// doit être exportée ou justifiée.
-var exportedColumns = map[string]map[string]string{
-	"player_state": {
+// exportedTable dit où l'export rend les lignes du joueur d'une table : owner est la
+// colonne qui porte le joueur, order l'ordre des lignes, list la liste de l'export qui les
+// rend dans cet ordre (vide : un seul objet, l'export entier). columns donne pour chaque
+// colonne son chemin dans l'objet (points entre les champs), « = » pour le joueur, « ∈ »
+// pour une valeur rendue dans une liste (chemin après le signe), « 0 » suivi de la raison
+// pour une colonne non rendue qui doit rester vide ou à sa valeur par défaut, « - » suivi
+// de la raison pour une colonne non rendue. Une colonne absente d'ici fait échouer le
+// test : toute colonne ajoutée doit être exportée ou justifiée.
+type exportedTable struct {
+	owner, order, list string
+	columns            map[string]string
+}
+
+const notUsed = "0 le jeu ne l'enregistre pas (API fermée ou hook)"
+
+var exportedTables = map[string]exportedTable{
+	"player_state": {"user_id", "user_id", "", map[string]string{
 		"user_id": "=", "xp": "profile.xp", "streak_kills": "profile.streak.kills", "streak_score": "profile.streak.score",
 		"streak_groups": "profile.streak.groups", "loaned_weapons": "profile.streak.loaned_weapons", "best_streak": "profile.best_streak",
 		"total_kills": "profile.total_kills", "excluded_from_leaderboards": "profile.excluded_from_leaderboards",
 		"created_at": "profile.created_at", "updated_at": "profile.updated_at",
-	},
-	"encounters": {
+	}},
+	"encounters": {"user_id", "issued_at, id", "encounters", map[string]string{
 		"id": "encounter_id", "user_id": "=", "match_id": "match_id", "cell": "cell", "seed": "seed", "wave": "wave",
 		"composition": "composition", "issued_at": "issued_at", "expires_at": "expires_at", "status": "status", "result": "result",
 		"completed_at": "completed_at", "cell_kills_applied": "cell_kills_applied",
-	},
-	"plausibility_flags": {
+	}},
+	"plausibility_flags": {"user_id", "created_at, id", "plausibility_flags", map[string]string{
 		"id": "- numéro de ligne interne, sans donnée", "user_id": "=", "rule": "rule", "detail": "detail", "created_at": "created_at",
-	},
+	}},
+	"users": {"id", "id", "", map[string]string{
+		"id": "=", "username": "account.username", "create_time": "account.created_at",
+		"display_name": "- rendu dans account.display_name, qui vaut le nom d'utilisateur quand il est vide (docs/rpc.md)",
+		"wallet":       notUsed,
+		"update_time":  "account.updated_at", "apple_id": "account.apple_id", "google_id": "account.google_id",
+		"avatar_url": notUsed, "lang_tag": "0 « en », valeur par défaut de Nakama : le joueur ne la change pas", "location": notUsed,
+		"timezone": notUsed, "metadata": notUsed, "email": notUsed, "password": notUsed, "facebook_id": notUsed,
+		"facebook_instant_game_id": notUsed, "gamecenter_id": notUsed, "steam_id": notUsed, "custom_id": notUsed,
+		"edge_count": notUsed, "verify_time": "0 date de Nakama sans objet (epoch)", "disable_time": "0 date de bannissement (epoch : jamais)",
+	}},
+	"user_device": {"user_id", "id", "", map[string]string{
+		"id": "∈ account.device_ids", "user_id": "=", "preferences": notUsed, "provider": notUsed, "push_token_android": notUsed,
+		"push_token_ios": notUsed, "push_token_amazon": notUsed, "push_token_huawei": notUsed, "push_token_web": notUsed,
+	}},
+	"leaderboard_record": {"owner_id", "leaderboard_id, expiry_time", "leaderboard_records", map[string]string{
+		"leaderboard_id": "leaderboard_id", "owner_id": "=", "username": "username", "score": "score", "subscore": "subscore",
+		"num_score": "num_score", "max_num_score": "max_num_score", "metadata": "metadata", "create_time": "created_at",
+		"update_time": "updated_at", "expiry_time": "expires_at",
+	}},
+	"storage": {"user_id", "collection, key", "storage_objects", map[string]string{
+		"collection": "collection", "key": "key", "user_id": "=", "value": "value", "read": "permission_read", "write": "permission_write",
+		"version": "- empreinte (MD5) de la valeur, calculée par Nakama", "create_time": "created_at", "update_time": "updated_at",
+	}},
 }
 
-// Tables du jeu qui portent un joueur et ne sont pas exportées.
+// Tables qui portent un joueur et ne sont pas exportées.
 var unexportedTables = map[string]string{
 	"derived_pending": "file interne des projections à recalculer (classements, copie du profil), vidée en quelques secondes",
 }
@@ -65,15 +99,33 @@ func at(value any, path string) (any, bool) {
 	return value, true
 }
 
+// empty dit si une colonne non rendue est vide ou à une valeur par défaut de Nakama.
+func empty(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return v == "" || v == "en" || v == "{}" || strings.HasPrefix(v, "1970-01-01T00:00:00")
+	case json.Number:
+		return v == "0"
+	case map[string]any:
+		return len(v) == 0
+	}
+	return false
+}
+
 // sameValue compare une colonne lue par row_to_json à sa valeur exportée. NULL et l'objet
-// vide (composition effacée) sont absents de l'export ; les dates sont comparées à la
-// seconde, l'export étant en RFC 3339 sans fraction.
+// vide (composition effacée) sont absents de l'export, comme l'échéance « epoch » d'une
+// ligne de classement ; les dates sont comparées à la seconde (RFC 3339 sans fraction).
 func sameValue(column any, exported any, found bool) bool {
 	if column == nil || reflect.DeepEqual(column, map[string]any{}) {
 		return !found || exported == nil
 	}
 	if text, ok := column.(string); ok {
 		if stamp, err := time.Parse("2006-01-02T15:04:05.999999Z07:00", text); err == nil {
+			if stamp.Unix() == 0 {
+				return !found
+			}
 			out, _ := exported.(string)
 			parsed, err := time.Parse(time.RFC3339, out)
 			return err == nil && strings.HasSuffix(out, "Z") && parsed.Equal(stamp.Truncate(time.Second))
@@ -82,9 +134,10 @@ func sameValue(column any, exported any, found bool) bool {
 	return found && reflect.DeepEqual(column, exported)
 }
 
-// Issue #273 : l'export rend chaque colonne de chaque ligne du joueur dans les tables du
-// jeu, relue en base par row_to_json, sauf celles que exportedColumns justifie.
-func TestExportMatchesEveryGameRowEndToEnd(t *testing.T) {
+// Issue #273 : l'export rend chaque colonne de chaque ligne du joueur, relue en base par
+// row_to_json, dans les tables du jeu et dans celles de Nakama, sauf celles que
+// exportedTables justifie. Toute autre table qui porte le joueur doit être vide pour lui.
+func TestExportMatchesEveryRowEndToEnd(t *testing.T) {
 	awayFromBoundary()
 	members := crowd(t, "export-lignes", 1)
 	playAll(t, members, encounterCell(t, cellExportRows))
@@ -96,28 +149,24 @@ func TestExportMatchesEveryGameRowEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	export := decodeJSON(t, body)
-	for table, reason := range unexportedTables {
-		if reason == "" {
-			t.Errorf("%s : raison manquante", table)
-		}
-	}
-	for table, columns := range exportedColumns {
-		rows := decodeJSON(t, sqlExec(t, fmt.Sprintf(`SELECT COALESCE(json_agg(row_to_json(t) ORDER BY %s), '[]') FROM %s t WHERE user_id = '%s'`,
-			map[string]string{"player_state": "user_id", "encounters": "issued_at, id", "plausibility_flags": "created_at, id"}[table], table, me.session.UserID))).([]any)
-		// La ligne correspondante de l'export : le profil, ou l'élément de même rang de la liste.
+	for table, spec := range exportedTables {
+		rows := decodeJSON(t, sqlExec(t, fmt.Sprintf(`SELECT COALESCE(json_agg(row_to_json(t) ORDER BY %s), '[]') FROM %s t WHERE %s = '%s'`,
+			spec.order, table, spec.owner, me.session.UserID))).([]any)
 		targets := []any{export}
-		if table != "player_state" {
-			items, _ := at(export, table)
+		if spec.list != "" {
+			items, _ := at(export, spec.list)
 			targets, _ = items.([]any)
 		}
-		if len(rows) == 0 || len(rows) != len(targets) {
+		if len(rows) == 0 || (spec.list != "" && len(rows) != len(targets)) {
 			t.Errorf("%s : %d ligne(s) du joueur en base, %d dans l'export", table, len(rows), len(targets))
 			continue
 		}
 		for i, row := range rows {
-			target := targets[i]
+			target := targets[min(i, len(targets)-1)]
 			for column, value := range row.(map[string]any) {
-				path, known := columns[column]
+				path, known := spec.columns[column]
+				exported, found := at(target, strings.TrimPrefix(path, "∈ "))
+				list, _ := exported.([]any)
 				switch {
 				case !known:
 					t.Errorf("%s.%s : colonne ni exportée ni justifiée", table, column)
@@ -126,13 +175,30 @@ func TestExportMatchesEveryGameRowEndToEnd(t *testing.T) {
 						t.Errorf("%s.%s = %v : ligne d'un autre joueur", table, column, value)
 					}
 				case strings.HasPrefix(path, "- "):
-				default:
-					exported, found := at(target, path)
-					if !sameValue(value, exported, found) {
-						t.Errorf("%s.%s, ligne %d : %v en base, %v (%v) dans l'export", table, column, i, value, exported, found)
+				case strings.HasPrefix(path, "0 "):
+					if !empty(value) {
+						t.Errorf("%s.%s = %v : non exportée, elle devrait être vide (%s)", table, column, value, path)
 					}
+				case strings.HasPrefix(path, "∈ "):
+					if !slices.Contains(list, value) {
+						t.Errorf("%s.%s = %v : absent de %s", table, column, value, path)
+					}
+				case !sameValue(value, exported, found):
+					t.Errorf("%s.%s, ligne %d : %v en base, %v (%v) dans l'export", table, column, i, value, exported, found)
 				}
 			}
+		}
+	}
+	// Toute autre table qui désigne un joueur n'a aucune ligne pour lui.
+	tables := sqlExec(t, `SELECT string_agg(table_name || '.' || column_name, ' ') FROM information_schema.columns
+		WHERE table_schema = 'public' AND data_type = 'uuid' AND column_name IN ('user_id', 'owner_id', 'source_id', 'destination_id', 'sender_id', 'creator_id')`)
+	for _, ref := range strings.Fields(tables) {
+		table, column, _ := strings.Cut(ref, ".")
+		if _, exported := exportedTables[table]; exported || unexportedTables[table] != "" {
+			continue
+		}
+		if n := sqlExec(t, fmt.Sprintf(`SELECT count(*) FROM %s WHERE %s = '%s'`, table, column, me.session.UserID)); n != "0" {
+			t.Errorf("%s : %s ligne(s) du joueur, ni exportées ni justifiées", table, n)
 		}
 	}
 }
