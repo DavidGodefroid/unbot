@@ -152,6 +152,46 @@ namespace Game.AR.Occupancy
             _cachedBlock = null;
         }
 
+        /// <summary>
+        /// Jette la grille de travail et repart de l'instantané : compteurs, blocs et mesures en
+        /// attente redeviennent ceux de la dernière publication. À appeler quand une intégration
+        /// a échoué, peut-être au milieu de <see cref="Commit"/> : des compteurs à moitié
+        /// modifiés ne sont ainsi jamais publiés. Les images terminées mais pas encore publiées
+        /// sont perdues ; <c>OccupancyGridRunner</c> publie après chaque image, il n'en a pas.
+        /// L'instantané n'est pas touché et <see cref="Publish"/> n'a rien à publier ensuite.
+        /// </summary>
+        public void ResetToSnapshot()
+        {
+            foreach (Block block in _blocks.Values)
+            {
+                Array.Clear(block.Counts, 0, block.Counts.Length);
+                Array.Clear(block.Marks, 0, block.Marks.Length);
+                block.NonZero = 0;
+                block.Touched = false;
+                _pool.Push(block);
+            }
+
+            _blocks.Clear();
+            _touched.Clear();
+            _removed.Clear();
+            _changed.Clear();
+            _hitPairCount = 0;
+            _cachedKey = -1;
+            _cachedBlock = null;
+            foreach (KeyValuePair<long, byte[]> pair in Snapshot.Blocks)
+            {
+                Block block = _pool.Count > 0 ? _pool.Pop() : new Block(_layout.Volume);
+                block.Key = pair.Key;
+                Buffer.BlockCopy(pair.Value, 0, block.Counts, 0, pair.Value.Length);
+                for (int i = 0; i < block.Counts.Length; i++)
+                {
+                    block.NonZero += block.Counts[i] != 0 ? 1 : 0;
+                }
+
+                _blocks.Add(pair.Key, block);
+            }
+        }
+
         /// <summary>Nombre de mesures « touché » de l'image en cours pour ce voxel, et son
         /// compteur d'avant l'image.</summary>
         int Hits(int x, int y, int z, out int count)

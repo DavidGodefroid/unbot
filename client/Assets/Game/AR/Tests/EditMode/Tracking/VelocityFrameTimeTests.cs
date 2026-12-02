@@ -41,14 +41,23 @@ namespace Game.AR.Tests
             slowAfter = 0;
             repeated = 0;
             long shownFrame = -1;
+            long decidedFrame = -1;
+            bool lost = false;
             Vector3 shownPosition = Vector3.Zero;
             for (int n = 0; n < 360; n++)
             {
                 double renderTime = 50.0 + (n * Render);
 
-                // Image caméra la plus récente à ce rendu : une sur deux, sauf si elle est perdue.
+                // Image caméra la plus récente à ce rendu : une nouvelle tous les deux rendus,
+                // sauf si elle est perdue (tirage une fois par image caméra).
                 long frame = n / 2;
-                if (frame != shownFrame && (shownFrame < 0 || NextUnit(ref seed) >= 0.05f))
+                if (frame != decidedFrame)
+                {
+                    decidedFrame = frame;
+                    lost = shownFrame >= 0 && NextUnit(ref seed) < 0.05f;
+                }
+
+                if (frame != shownFrame && !lost)
                 {
                     shownFrame = frame;
                     var shake = new Vector3(NextUnit(ref seed), NextUnit(ref seed), NextUnit(ref seed)) * 0.004f;

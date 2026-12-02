@@ -17,7 +17,9 @@ namespace Game.AR
     /// reconstruction du sol et de la navigation dans une tâche. Une reconstruction en échec
     /// est abandonnée et relancée après un délai qui double à chaque échec consécutif, jusqu'à
     /// <see cref="MaxRetryDelay"/> secondes, avec un seul journal par cause
-    /// (<see cref="RetryBackoff"/>).
+    /// (<see cref="RetryBackoff"/>). Après une reconstruction réussie, la suivante peut partir
+    /// <see cref="NavigationInterval"/> après le lancement de celle-ci, quel que soit le délai
+    /// accumulé par les échecs d'avant.
     /// <para>Tant qu'une reconstruction tourne, la grille d'occupation n'est pas publiée : la
     /// tâche lit son instantané. Les lignes de vue ont alors une ou deux images de retard, le
     /// temps de la reconstruction (1,6 ms mesurés hors Unity sur la rue de test).</para>
@@ -32,7 +34,6 @@ namespace Game.AR
         ArPlayerPose _pose;
         Action _buildBack;
         Task _build;
-        float _nextBuild;
         RetryBackoff _retry;
 
         /// <summary>Délai minimal entre deux reconstructions de la navigation, en secondes.</summary>
@@ -106,12 +107,10 @@ namespace Game.AR
                 if (_build.IsFaulted)
                 {
                     _geometry.CancelBuild();
-                    if (_retry.Failed(_build.Exception))
+                    if (_retry.Failed(_build.Exception, Time.unscaledTime))
                     {
                         Debug.LogException(_build.Exception);
                     }
-
-                    _nextBuild = Time.unscaledTime + _retry.Delay;
                 }
                 else
                 {
@@ -123,9 +122,9 @@ namespace Game.AR
             }
 
             _runner.Tick();
-            if (Time.unscaledTime >= _nextBuild && _geometry.IsStale(_planes.Version))
+            if (_retry.IsDue(Time.unscaledTime) && _geometry.IsStale(_planes.Version))
             {
-                _nextBuild = Time.unscaledTime + _retry.Delay;
+                _retry.Started(Time.unscaledTime);
                 _geometry.PrepareBuild(_planes.Planes, _planes.Version);
                 _build = Task.Run(_buildBack);
             }
