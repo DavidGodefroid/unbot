@@ -115,6 +115,30 @@ namespace Game.Net.Tests.EndToEnd
             Wait(hostTransport.LeaveAsync(CancellationToken.None));
         }
 
+        /// <summary>ADR 0015 : le SquadRoster reçu porte, siège par siège, le pseudonyme que rend rpc_get_profile.</summary>
+        [Test]
+        public void RosterCarriesEachMembersDisplayName()
+        {
+            (HttpRpcTransport host, string matchId, string joinToken) = CreateSquad();
+            HttpRpcTransport guest = Player();
+            Call(guest, "rpc_join_squad", "{\"join_token\":\"" + joinToken + "\"}");
+            string hostName = JsonValue.Parse(Call(host, "rpc_get_profile", "{}")).Get("display_name").AsString();
+            string guestName = JsonValue.Parse(Call(guest, "rpc_get_profile", "{}")).Get("display_name").AsString();
+            Assert.IsNotEmpty(hostName);
+            Assert.IsNotEmpty(guestName);
+
+            var guestTransport = new MatchTransport(Socket(guest), new StopwatchClock());
+            var names = new ConcurrentQueue<(uint Seat, string Name)>();
+            guestTransport.SeatDisplayNameChanged += (seat, name) => names.Enqueue((seat, name));
+            Wait(guestTransport.JoinAsync(matchId, CancellationToken.None));
+            Assert.IsTrue(Until(guestTransport, () => guestTransport.DisplayNameOfSeat(2).Length > 0, 5), "pseudonymes reçus");
+            Assert.AreEqual((hostName, guestName), (guestTransport.DisplayNameOfSeat(1), guestTransport.DisplayNameOfSeat(2)));
+            CollectionAssert.AreEqual(new[] { (1u, hostName), (2u, guestName) }, names.Take(2), "un événement par siège, à l'entrée");
+            Assert.AreEqual(0, guestTransport.RejectedMessages);
+
+            Wait(guestTransport.LeaveAsync(CancellationToken.None));
+        }
+
         /// <summary>ADR 0012 : l'instant de capture part dans l'horloge du match et revient tel quel au nouveau joueur.</summary>
         [Test]
         public void ColocSampleKeepsItsMatchTimeThroughTheServer()

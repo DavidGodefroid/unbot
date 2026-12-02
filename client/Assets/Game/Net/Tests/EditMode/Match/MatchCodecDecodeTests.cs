@@ -47,6 +47,11 @@ namespace Game.Net.Tests.Match
             var roster = (SquadRosterMessage)m;
             Assert.AreEqual(1u, roster.HostSeat);
             Assert.AreEqual(("u-2", false), (roster.Seats[1].UserId, roster.Seats[1].Connected));
+            Assert.AreEqual(string.Empty, roster.Seats[0].DisplayName, "roster d'avant l'ADR 0015 : pas de pseudonyme");
+
+            MatchCodec.TryDecode(19, Bytes(nameof(MatchVectors.SquadRosterNames)), out m);
+            roster = (SquadRosterMessage)m;
+            Assert.AreEqual(("Zoé_42", string.Empty), (roster.Seats[0].DisplayName, roster.Seats[1].DisplayName), "ADR 0015 : display_name, UTF-8");
         }
 
         [Test]

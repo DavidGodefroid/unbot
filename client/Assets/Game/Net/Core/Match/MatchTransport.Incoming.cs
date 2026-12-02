@@ -20,7 +20,9 @@ namespace Game.Net.Match
     /// <item><c>SquadRoster</c> (code 19) donne les sièges et l'hôte ; <c>HostMigration.new_host_seat</c>
     /// désigne le nouvel hôte quand <c>new_host_user_id</c> est vide. Son drapeau <c>connected</c>
     /// est exposé siège par siège (<see cref="IsSeatConnected"/>, <see cref="SeatConnectionChanged"/>,
-    /// ADR 0014) : un siège gardé 30 s pour un joueur coupé reste au roster, non connecté.</item>
+    /// ADR 0014) : un siège gardé 30 s pour un joueur coupé reste au roster, non connecté. Son
+    /// <c>display_name</c> l'est aussi (<see cref="DisplayNameOfSeat"/>, <see cref="SeatDisplayNameChanged"/>,
+    /// ADR 0015).</item>
     /// </list>
     /// Tout se passe sur le thread de réception du socket, un message à la fois.
     /// </summary>
@@ -31,7 +33,9 @@ namespace Game.Net.Match
         private readonly Dictionary<uint, PlayerStateMessage> _seatBases = new Dictionary<uint, PlayerStateMessage>();
         private readonly Dictionary<uint, string> _users = new Dictionary<uint, string>();
         private readonly Dictionary<uint, bool> _connected = new Dictionary<uint, bool>();
+        private readonly Dictionary<uint, string> _names = new Dictionary<uint, string>();
         private readonly ConcurrentQueue<(uint Seat, bool Connected)> _seatChanges = new ConcurrentQueue<(uint, bool)>();
+        private readonly ConcurrentQueue<(uint Seat, string Name)> _nameChanges = new ConcurrentQueue<(uint, string)>();
         private int _unresolved;
 
         /// <summary>Variations reçues sans pose de base sur la connexion, jetées.</summary>
@@ -41,6 +45,21 @@ namespace Game.Net.Match
         /// successifs ; un siège qui quitte le roster compte comme déconnecté. Levé par <see cref="Update"/>,
         /// sur le thread de la simulation, jamais sur celui du socket.</summary>
         public event Action<uint, bool> SeatConnectionChanged;
+
+        /// <summary>Le pseudonyme d'un siège a changé d'un <c>SquadRoster</c> au suivant (ADR 0015) : nouveau
+        /// pseudonyme, vide si le siège n'en a plus ou quitte le roster. Levé par <see cref="Update"/>, après
+        /// <see cref="SeatConnectionChanged"/>, sur le thread de la simulation.</summary>
+        public event Action<uint, string> SeatDisplayNameChanged;
+
+        /// <summary>Pseudonyme du joueur d'un siège d'après le dernier <c>SquadRoster</c> (ADR 0015), vide s'il
+        /// n'en a pas ou si le siège est inconnu.</summary>
+        public string DisplayNameOfSeat(uint seat)
+        {
+            lock (_incoming)
+            {
+                return _names.TryGetValue(seat, out string name) ? name : string.Empty;
+            }
+        }
 
         /// <summary>Vrai si le dernier <c>SquadRoster</c> dit ce siège occupé par un joueur connecté.</summary>
         public bool IsSeatConnected(uint seat)
@@ -89,7 +108,12 @@ namespace Game.Net.Match
             {
                 _users.Clear();
                 _connected.Clear();
+                _names.Clear();
                 while (_seatChanges.TryDequeue(out _))
+                {
+                }
+
+                while (_nameChanges.TryDequeue(out _))
                 {
                 }
             }
@@ -102,18 +126,26 @@ namespace Game.Net.Match
             {
                 SeatConnectionChanged?.Invoke(change.Seat, change.Connected);
             }
+
+            while (_nameChanges.TryDequeue(out (uint Seat, string Name) change))
+            {
+                SeatDisplayNameChanged?.Invoke(change.Seat, change.Name);
+            }
         }
 
         /// <summary>Sous <c>_incoming</c> : remplace les sièges et met en file chaque drapeau changé.</summary>
         private void SetSeats(SquadRosterMessage roster)
         {
             var before = new Dictionary<uint, bool>(_connected);
+            var namesBefore = new Dictionary<uint, string>(_names);
             _users.Clear();
             _connected.Clear();
+            _names.Clear();
             foreach (SeatAssignmentData seat in roster.Seats)
             {
                 _users[seat.Seat] = seat.UserId;
                 _connected[seat.Seat] = seat.Connected;
+                _names[seat.Seat] = seat.DisplayName;
             }
 
             foreach (uint seat in before.Keys.Union(_connected.Keys).OrderBy(n => n))
@@ -123,6 +155,16 @@ namespace Game.Net.Match
                 if (was != now)
                 {
                     _seatChanges.Enqueue((seat, now));
+                }
+            }
+
+            foreach (uint seat in namesBefore.Keys.Union(_names.Keys).OrderBy(n => n))
+            {
+                string was = namesBefore.TryGetValue(seat, out string b) ? b : string.Empty;
+                string now = _names.TryGetValue(seat, out string c) ? c : string.Empty;
+                if (was != now)
+                {
+                    _nameChanges.Enqueue((seat, now));
                 }
             }
         }

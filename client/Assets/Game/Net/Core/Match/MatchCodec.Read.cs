@@ -130,6 +130,7 @@ namespace Game.Net.Match
             (1, WireType.Varint) => U32(ref r, v => m.Seat = v),
             (2, WireType.LengthDelimited) => Str(ref r, v => m.UserId = v),
             (3, WireType.Varint) => Bool(ref r, v => m.Connected = v),
+            (4, WireType.LengthDelimited) => Str(ref r, v => m.DisplayName = v),
             _ => r.Skip(f, t),
         };
 
