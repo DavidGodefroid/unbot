@@ -60,12 +60,6 @@ func (s *Squad) stepPlayers(dt float64, now time.Time) {
 			})
 		}
 	}
-	// Mise à terre résolue d'un joueur qui n'a plus de place : il quitte l'escouade.
-	for _, id := range slices.Clone(s.order) {
-		if m := s.members[id]; m.departed && m.life.status != matchpb.PlayerStatus_DOWNED {
-			s.remove(id)
-		}
-	}
 }
 
 // nearestTeammate rend le coéquipier connecté et en jeu le plus proche de m, et sa

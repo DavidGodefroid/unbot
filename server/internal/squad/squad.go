@@ -80,9 +80,6 @@ type member struct {
 	warned        time.Time // dernier MatchError RATE_LIMITED envoyé
 	lastScore     time.Time // dernier ScoreUpdate de régénération
 	shownHealth   int32
-	// departed : place libérée pendant une mise à terre ; la mise à terre se résout quand
-	// même, relève ou mort (ADR 0008, point 7), puis le joueur est retiré.
-	departed bool
 }
 
 // Squad est l'état d'un match d'escouade. Toutes ses méthodes sont appelées par la seule
@@ -100,9 +97,6 @@ type Squad struct {
 	emptySince time.Time
 	lastStep   time.Time
 	out        []Outgoing
-	// pending garde les événements survenus hors d'un groupe (mort pendant l'entracte) :
-	// ils sont réglés avec le groupe suivant, ou seuls à la fermeture du match.
-	pending map[string][]encounter.SquadEvent
 	*encounterState
 }
 
@@ -110,7 +104,7 @@ type Squad struct {
 func New(deps Deps, id, creator, cell string, now time.Time) *Squad {
 	s := &Squad{
 		deps: deps, id: id, cell: cell, members: map[string]*member{}, tokens: map[string]time.Time{},
-		emptySince: now, lastStep: now, encounterState: newEncounterState(), pending: map[string][]encounter.SquadEvent{},
+		emptySince: now, lastStep: now, encounterState: newEncounterState(),
 	}
 	s.seat(creator, now)
 	return s
@@ -183,7 +177,7 @@ func (s *Squad) Signal(data string, now time.Time) string {
 func (s *Squad) signal(in signal, now time.Time) SignalReply {
 	switch in.Op {
 	case "token":
-		if !s.CanJoin(in.UserID) {
+		if s.members[in.UserID] == nil {
 			return SignalReply{Error: "NOT_FOUND"}
 		}
 		token := fmt.Sprintf("%016x%016x.%s", s.deps.Random(), s.deps.Random(), s.id)
@@ -197,14 +191,10 @@ func (s *Squad) signal(in signal, now time.Time) SignalReply {
 			return SignalReply{Error: "NOT_FOUND"}
 		case now.After(expires):
 			return SignalReply{Error: "EXPIRED"}
-		case s.CanJoin(in.UserID):
+		case s.members[in.UserID] != nil:
 			return SignalReply{} // déjà membre : rejouer l'appel ne coûte rien
-		case s.seats() >= s.deps.Config.Player.Squad.MaxPlayers:
+		case len(s.members) >= s.deps.Config.Player.Squad.MaxPlayers:
 			return SignalReply{Error: "SQUAD_FULL"}
-		}
-		if m := s.members[in.UserID]; m != nil { // parti à terre : il reprend sa place
-			m.departed, m.leftAt = false, now
-			return SignalReply{}
 		}
 		s.seat(in.UserID, now)
 		return SignalReply{}
@@ -222,34 +212,18 @@ func MatchIDOfToken(token string) string {
 }
 
 // CanJoin dit si userID peut ouvrir une connexion au match : il faut une place.
-func (s *Squad) CanJoin(userID string) bool {
-	m := s.members[userID]
-	return m != nil && !m.departed
-}
+func (s *Squad) CanJoin(userID string) bool { return s.members[userID] != nil }
 
-// seats compte les places occupées.
-func (s *Squad) seats() int {
-	n := 0
-	for _, m := range s.members {
-		if !m.departed {
-			n++
-		}
-	}
-	return n
-}
-
-// Connect note la connexion de userID ; à la première, son état est chargé. Les numéros
-// de tir repartent de zéro à chaque connexion (ADR 0008, point 6).
+// Connect note la connexion de userID ; à la première, son état est chargé.
 func (s *Squad) Connect(userID string, now time.Time) {
-	if !s.CanJoin(userID) {
+	m := s.members[userID]
+	if m == nil {
 		return
 	}
-	m := s.members[userID]
 	if !m.everConnected {
 		s.load(m)
 	}
 	m.connected, m.everConnected = true, true
-	m.lastShotSeq, m.shot = 0, false
 	s.emptySince = time.Time{}
 	s.electHost()
 	// Le nouveau venu reçoit l'état du match ; les autres, son score.
@@ -352,14 +326,9 @@ func (s *Squad) Step(now time.Time) bool {
 	for _, id := range slices.Clone(s.order) {
 		m := s.members[id]
 		gone := m.everConnected && !m.connected && now.Sub(m.leftAt) >= seatHold
-		unclaimed := !m.everConnected && now.Sub(m.seatedAt) >= JoinTokenTTL
-		if m.departed || (!gone && !unclaimed) {
-			continue
-		}
-		if m.life != nil && m.life.status == matchpb.PlayerStatus_DOWNED {
-			m.departed = true // place libérée, mise à terre en cours (ADR 0008, point 7)
-		} else {
-			s.remove(id)
+		if gone || (!m.everConnected && now.Sub(m.seatedAt) >= JoinTokenTTL) {
+			delete(s.members, id)
+			s.order = slices.DeleteFunc(s.order, func(other string) bool { return other == id })
 		}
 	}
 	// Un jeton échu reste connu une heure : rpc_join_squad répond EXPIRED, pas NOT_FOUND.
@@ -373,12 +342,6 @@ func (s *Squad) Step(now time.Time) bool {
 		return false
 	}
 	return true
-}
-
-// remove retire un joueur de l'escouade.
-func (s *Squad) remove(id string) {
-	delete(s.members, id)
-	s.order = slices.DeleteFunc(s.order, func(other string) bool { return other == id })
 }
 
 func (s *Squad) scoreOf(m *member) *matchpb.ScoreUpdate {

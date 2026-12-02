@@ -3,7 +3,6 @@
 package itest
 
 import (
-	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -13,15 +12,6 @@ import (
 
 // Scénarios de la relecture du match d'escouade (issue #20), joués contre Nakama et
 // corrigés selon l'ADR 0008.
-
-// seedState pose l'état d'un joueur en base avant ses RPC d'escouade.
-func seedState(t *testing.T, userID string, xp, kills, score, groups int64) {
-	t.Helper()
-	sqlExec(t, fmt.Sprintf(`INSERT INTO player_state (user_id, xp, streak_kills, streak_score, streak_groups, best_streak)
-		VALUES ('%[1]s', %[2]d, %[3]d, %[4]d, %[5]d, %[4]d)
-		ON CONFLICT (user_id) DO UPDATE SET xp = %[2]d, streak_kills = %[3]d, streak_score = %[4]d, streak_groups = %[5]d, best_streak = %[4]d`,
-		userID, xp, kills, score, groups))
-}
 
 func (p *squadPlayer) id() string { return p.session.UserID }
 
@@ -40,34 +30,6 @@ func toward(from, to *matchpb.Vec3) *matchpb.Vec3 {
 	return &matchpb.Vec3{X: d.X / n, Y: d.Y / n, Z: d.Z / n}
 }
 
-// shootAt déclare un tir de p sur le robot posé en at, dans la direction donnée, sans point
-// faible, distance calculée depuis la position de p.
-func (p *squadPlayer) shootAt(t *testing.T, matchID string, robotID uint32, weapon matchpb.WeaponId, at, direction *matchpb.Vec3) {
-	t.Helper()
-	p.seq++
-	p.send(t, matchID, matchpb.OpCode_OP_CODE_SHOT_CLAIM, &matchpb.ShotClaim{
-		ShotSeq: p.seq, Weapon: weapon, Origin: p.pos, Direction: direction, RobotId: robotID, Distance: float32(length(sub(at, p.pos))),
-	})
-}
-
-func errorCodes(t *testing.T, p *squadPlayer) []string {
-	var codes []string
-	for _, e := range received(t, p, matchpb.OpCode_OP_CODE_MATCH_ERROR, func() *matchpb.MatchError { return &matchpb.MatchError{} }) {
-		codes = append(codes, e.Code)
-	}
-	return codes
-}
-
-func damagedBy(t *testing.T, p *squadPlayer, userID string) int {
-	n := 0
-	for _, d := range received(t, p, matchpb.OpCode_OP_CODE_ROBOT_DAMAGED, func() *matchpb.RobotDamaged { return &matchpb.RobotDamaged{} }) {
-		if d.ByUserId == userID {
-			n++
-		}
-	}
-	return n
-}
-
 // healthOf rend la dernière vie de userID annoncée à p, -1 sans annonce.
 func healthOf(t *testing.T, p *squadPlayer, userID string) int32 {
 	health := int32(-1)
@@ -77,16 +39,6 @@ func healthOf(t *testing.T, p *squadPlayer, userID string) int32 {
 		}
 	}
 	return health
-}
-
-func downedStates(t *testing.T, p *squadPlayer, userID string) []*matchpb.DownedState {
-	var out []*matchpb.DownedState
-	for _, d := range received(t, p, matchpb.OpCode_OP_CODE_DOWNED_STATE, func() *matchpb.DownedState { return &matchpb.DownedState{} }) {
-		if d.UserId == userID {
-			out = append(out, d)
-		}
-	}
-	return out
 }
 
 // robotShot fait tirer le robot sur target ; target déclare le tir touché ou bloqué.
@@ -113,47 +65,6 @@ func hurt(t *testing.T, matchID string, host, target *squadPlayer, spawns []*mat
 	t.Fatalf("vie de %s toujours à %d", target.id(), healthOf(t, target, target.id()))
 }
 
-// B1 : un joueur à terre qui coupe son socket reste à terre ; il meurt au bout de 45 s, sa
-// série se termine et le règlement du groupe l'enregistre (ADR 0008, point 7).
-func TestSquadDownedPlayerWhoLeavesStillDiesEndToEnd(t *testing.T) {
-	t.Parallel()
-	matchID, players := openSquadWith(t, "downed-leaves", func(i int, s *Session) {
-		if i == 1 {
-			seedState(t, s.UserID, 0, 5, 500, 2)
-		}
-	})
-	host, downed := players[0], players[1]
-	spawns := startEncounter(t, matchID, host)
-	time.Sleep(time.Second)
-	hurt(t, matchID, host, downed, spawns, 1)
-	downed.rt.Close()
-	err := WaitFor(60*time.Second, func() error {
-		for _, d := range downedStates(t, host, downed.id()) {
-			if d.RemainingMs == 0 && d.ReviveProgress == 0 {
-				return nil
-			}
-		}
-		return fmt.Errorf("mort de %s jamais annoncée", downed.id())
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, spawn := range spawns {
-		destroy(t, matchID, players[[]int{0, 2, 3}[i%3]], spawn)
-	}
-	query := fmt.Sprintf(`SELECT streak_kills, streak_score, streak_groups,
-		(SELECT count(*) FROM encounters WHERE user_id = '%[1]s' AND match_id = '%[2]s' AND status = 'completed')
-		FROM player_state WHERE user_id = '%[1]s'`, downed.id(), matchID)
-	if err := WaitFor(20*time.Second, func() error {
-		if got := sqlExec(t, query); got != "0|0|0|1" {
-			return fmt.Errorf("série et règlement du joueur mort hors ligne : %s, attendu 0|0|0|1", got)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // PlayerState.in_cover : la vie ne remonte qu'à couvert (ADR 0008, point 2).
 func TestSquadRegenerationNeedsCoverEndToEnd(t *testing.T) {
 	t.Parallel()
@@ -175,34 +86,5 @@ func TestSquadRegenerationNeedsCoverEndToEnd(t *testing.T) {
 	stream(true, 3*time.Second)
 	if health := healthOf(t, target, target.id()); health <= hurtAt {
 		t.Fatalf("vie %d → %d à couvert", hurtAt, health)
-	}
-}
-
-// N5 : shot_seq repart à chaque connexion, y compris une reconnexion dans les 30 s (ADR
-// 0008, point 6).
-func TestSquadShotSeqRestartsOnReconnectEndToEnd(t *testing.T) {
-	t.Parallel()
-	matchID, players := openSquad(t, "reconnect-seq")
-	spawns := startEncounter(t, matchID, players[0])
-	p := players[1]
-	for i := 0; i < 2; i++ {
-		p.shootAt(t, matchID, spawns[i].RobotId, matchpb.WeaponId_PISTOL, robotTarget, toward(p.pos, robotTarget))
-		time.Sleep(400 * time.Millisecond)
-	}
-	p.rt.Close()
-	rt, err := nakama.Connect(p.session)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(rt.Close)
-	if p.rt = rt; rt.Join(matchID) != nil {
-		t.Fatal("reconnexion refusée")
-	}
-	p.send(t, matchID, matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Position: p.pos})
-	p.seq = 0 // appli redémarrée
-	p.shootAt(t, matchID, spawns[2].RobotId, matchpb.WeaponId_PISTOL, robotTarget, toward(p.pos, robotTarget))
-	time.Sleep(time.Second)
-	if damagedBy(t, p, p.id()) != 1 {
-		t.Errorf("tir n° 1 après reconnexion : erreurs %v", errorCodes(t, p))
 	}
 }

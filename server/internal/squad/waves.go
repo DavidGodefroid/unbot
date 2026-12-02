@@ -146,8 +146,7 @@ func (s *Squad) compose(area float32, now time.Time) error {
 		return err
 	}
 	s.log = &waveLog{seed: seed, composition: encounter.Composition{Robots: group.Robots, Pickups: group.Pickups},
-		started: now, events: s.pending}
-	s.pending = map[string][]encounter.SquadEvent{}
+		started: now, events: map[string][]encounter.SquadEvent{}}
 	for _, r := range group.Robots {
 		id := uint32(r.RobotID) //nolint:gosec // 12 robots au plus
 		s.robots[id] = &robot{id: id, kind: r.Type, health: s.deps.Config.Robots.Robots[r.Type].Health}
@@ -184,7 +183,7 @@ func (s *Squad) settle(now time.Time, destroyed bool) {
 	seen := map[string]bool{}
 	var ids []string
 	for _, id := range s.order {
-		if s.members[id].life != nil && len(s.log.composition.Robots) > 0 { // connecté au moins une fois
+		if s.members[id].life != nil { // connecté au moins une fois
 			ids = append(ids, id)
 		}
 	}
@@ -198,26 +197,12 @@ func (s *Squad) settle(now time.Time, destroyed bool) {
 	s.deps.Settle(wave)
 }
 
-// Close règle le groupe en cours tel qu'il est : le match se ferme. Hors d'un groupe, les
-// événements en attente (mort pendant l'entracte) sont réglés seuls, sous le rang du
-// groupe qui aurait suivi.
-func (s *Squad) Close(now time.Time) {
-	if s.log == nil && len(s.pending) > 0 {
-		if s.phase == matchpb.MatchPhase_INTERMISSION {
-			s.wave++
-		}
-		s.log = &waveLog{started: now, events: s.pending}
-		s.pending = map[string][]encounter.SquadEvent{}
-	}
-	s.settle(now, false)
-}
+// Close règle le groupe en cours tel qu'il est : le match se ferme.
+func (s *Squad) Close(now time.Time) { s.settle(now, false) }
 
-// record note un événement dans le groupe en cours ; hors d'un groupe, il attend le suivant.
 func (s *Squad) record(userID string, event encounter.SquadEvent) {
 	if s.log != nil {
 		s.log.events[userID] = append(s.log.events[userID], event)
-	} else {
-		s.pending[userID] = append(s.pending[userID], event)
 	}
 }
 
