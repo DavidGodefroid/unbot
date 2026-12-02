@@ -42,19 +42,6 @@ namespace Game.Net.Match
         /// sur le thread de la simulation, jamais sur celui du socket.</summary>
         public event Action<uint, bool> SeatConnectionChanged;
 
-        /// <summary>Sièges du dernier <c>SquadRoster</c>, par numéro croissant (copies).</summary>
-        public IReadOnlyList<SeatAssignmentData> Seats
-        {
-            get
-            {
-                lock (_incoming)
-                {
-                    return _users.OrderBy(e => e.Key)
-                        .Select(e => new SeatAssignmentData { Seat = e.Key, UserId = e.Value, Connected = _connected[e.Key] }).ToList();
-                }
-            }
-        }
-
         /// <summary>Vrai si le dernier <c>SquadRoster</c> dit ce siège occupé par un joueur connecté.</summary>
         public bool IsSeatConnected(uint seat)
         {

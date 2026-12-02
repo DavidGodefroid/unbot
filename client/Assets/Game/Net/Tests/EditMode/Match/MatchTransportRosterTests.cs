@@ -34,10 +34,7 @@ namespace Game.Net.Tests.Match
         {
             _socket.Receive(Roster((1, Me, true), (2, Other, false), (3, Third, true)));
             Assert.AreEqual((true, false, true, false), (_transport.IsSeatConnected(1), _transport.IsSeatConnected(2), _transport.IsSeatConnected(3), _transport.IsSeatConnected(4)));
-            Assert.AreEqual(
-                new[] { (1u, Me, true), (2u, Other, false), (3u, Third, true) },
-                _transport.Seats.Select(s => (s.Seat, s.UserId, s.Connected)).ToArray(),
-                "sièges dans l'ordre, avec leur joueur");
+            Assert.AreEqual((Me, Other, Third), (_transport.UserOfSeat(1), _transport.UserOfSeat(2), _transport.UserOfSeat(3)));
             Assert.IsFalse(_transport.IsSeatConnected(0));
         }
 
@@ -75,7 +72,7 @@ namespace Game.Net.Tests.Match
             _transport.Update();
             Assert.IsEmpty(_changes, "changements d'un match quitté jetés");
             Assert.IsFalse(_transport.IsSeatConnected(1));
-            Assert.IsEmpty(_transport.Seats);
+            Assert.AreEqual(string.Empty, _transport.UserOfSeat(1));
 
             _socket.Receive(Roster((1, Me, true)));
             _transport.Update();

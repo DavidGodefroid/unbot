@@ -28,6 +28,13 @@ namespace Game.Net.Tests.Match
             ["WaveState.ToLocal"] = (m, t) => SquadFrames.ToLocal((WaveStateMessage)m, t),
         };
 
+        /// <summary>Valeurs non nulles par type ; les enums prennent leur dernière valeur, les chaînes leur chemin.</summary>
+        private static readonly Dictionary<Type, object> Samples = new Dictionary<Type, object>
+        {
+            [typeof(bool)] = true, [typeof(uint)] = 7u, [typeof(int)] = 1234, [typeof(ulong)] = 9UL, [typeof(long)] = 9L, [typeof(float)] = 0.5f,
+            [typeof(Vector3)] = new Vector3(1.25f, -0.5f, 3f), [typeof(Quaternion)] = Quaternion.Normalize(new Quaternion(0.1f, 0.7f, 0.1f, 0.7f)),
+        };
+
         private static IEnumerable<string> Names => Conversions.Keys;
 
         [TestCaseSource(nameof(Names))]
@@ -94,47 +101,25 @@ namespace Game.Net.Tests.Match
         private static object Value(Type type, string path)
         {
             Type t = Nullable.GetUnderlyingType(type) ?? type;
-            if (t.IsEnum)
+            if (Samples.TryGetValue(t, out object sample))
             {
-                return Enum.GetValues(t).Cast<object>().Last();
+                return sample;
             }
 
-            switch (Type.GetTypeCode(t))
+            if (t.IsEnum || t == typeof(string))
             {
-                case TypeCode.Boolean: return true;
-                case TypeCode.UInt32: return 7u;
-                case TypeCode.Int32: return 1234;
-                case TypeCode.UInt64: return 9UL;
-                case TypeCode.Int64: return 9L;
-                case TypeCode.Single: return 0.5f;
-                case TypeCode.String: return path;
-            }
-
-            if (t == typeof(Vector3))
-            {
-                return new Vector3(1.25f, -0.5f, 3f);
-            }
-
-            if (t == typeof(Quaternion))
-            {
-                return Quaternion.Normalize(new Quaternion(0.1f, 0.7f, 0.1f, 0.7f));
+                return t.IsEnum ? Enum.GetValues(t).Cast<object>().Last() : path;
             }
 
             if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IReadOnlyList<>))
             {
-                Type item = t.GetGenericArguments()[0];
-                Array array = Array.CreateInstance(item, 1);
-                array.SetValue(Value(item, path + "[0]"), 0);
+                Array array = Array.CreateInstance(t.GetGenericArguments()[0], 1);
+                array.SetValue(Value(t.GetGenericArguments()[0], path + "[0]"), 0);
                 return array;
             }
 
-            if (t.IsClass && t.Namespace == typeof(IMatchMessage).Namespace)
-            {
-                return Filled(t, path);
-            }
-
-            Assert.Fail($"{path} : type {t} non géré, à ajouter à ce test");
-            return null;
+            Assert.IsTrue(t.IsClass && t.Namespace == typeof(IMatchMessage).Namespace, $"{path} : type {t} non géré, à ajouter à ce test");
+            return Filled(t, path);
         }
 
         private static void AssertSame(object expected, object actual, string path)
