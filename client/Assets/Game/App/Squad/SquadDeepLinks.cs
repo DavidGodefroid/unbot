@@ -25,21 +25,21 @@ namespace Game.App
     }
 
     /// <summary>
-    /// Liens profonds du système vers <see cref="SquadLinkRouter"/> : <c>Application.absoluteURL</c> au
+    /// Liens profonds du système, remis au fil du jeu (<c>SquadLinkTarget.Offer</c>) : <c>Application.absoluteURL</c> au
     /// lancement (application ouverte par le lien), <c>Application.deepLinkActivated</c> ensuite (API lues
     /// dans UnityCsReference 6000.3.29f1, <c>Runtime/Export/Application/Application.cs</c> et
-    /// <c>Application.bindings.cs</c>). Le rappel est mis en file et remis au routeur par
-    /// <see cref="Drain"/>, sur le fil du jeu. Aucun réseau ici : le routeur attend le consentement.
+    /// <c>Application.bindings.cs</c>). Le rappel est mis en file et remis par <see cref="Drain"/>,
+    /// sur le fil du jeu. Aucun réseau ici : le routeur attend le consentement.
     /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ.
     /// </summary>
     public sealed class DeepLinkSource : IDisposable
     {
-        private readonly SquadLinkRouter _router;
+        private readonly Action<string> _offer;
         private readonly ConcurrentQueue<string> _received = new ConcurrentQueue<string>();
 
-        public DeepLinkSource(SquadLinkRouter router)
+        public DeepLinkSource(Action<string> offer)
         {
-            _router = router ?? throw new ArgumentNullException(nameof(router));
+            _offer = offer ?? throw new ArgumentNullException(nameof(offer));
             Application.deepLinkActivated += OnDeepLink;
             if (!string.IsNullOrEmpty(Application.absoluteURL))
             {
@@ -47,12 +47,12 @@ namespace Game.App
             }
         }
 
-        /// <summary>À chaque image, avant <see cref="SquadLinkRouter.Update"/>.</summary>
+        /// <summary>À chaque image, avant <c>SquadLinkRouter.Update</c>.</summary>
         public void Drain()
         {
             while (_received.TryDequeue(out string url))
             {
-                _router.Offer(url);
+                _offer(url);
             }
         }
 
