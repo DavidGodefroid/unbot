@@ -72,7 +72,7 @@ namespace Game.Presentation.Tests
             RobotConfig config = SimRig.Balance.Robots[type];
             RobotModel model = Model(type);
             ModelPart core = model.Parts.Single(p => p.Role == PartRole.WeakPoint);
-            Assert.AreEqual(Surface.Glow, core.Surface);
+            Assert.AreEqual(Surface.Weak, core.Surface);
 
             // Même point que Game.Core : position du robot + décalage de la base + hauteur du point faible.
             Vector3 position = new Vector3(2f, config.Flies ? 1.8f : 0f, -3f);
@@ -100,6 +100,16 @@ namespace Game.Presentation.Tests
             }
         }
 
+        [Test]
+        public void The_marksman_head_is_a_sensor_rig_much_wider_than_a_human_head()
+        {
+            RobotModel model = Model(RobotType.Marksman);
+            ModelPart[] head = model.Parts.Where(p => p.Min.Y >= model.Config.MuzzleHeightMeters + 0.02f).ToArray();
+            float width = head.Max(p => p.Max.X) - head.Min(p => p.Min.X);
+            Assert.Greater(width, 0.45f, "tête de capteurs de plus de 45 cm");
+            Assert.GreaterOrEqual(head.Count(p => p.Role == PartRole.Housing), 4, "plateau, boîtiers, parabole, lunette, antenne");
+        }
+
         [TestCaseSource(nameof(Types))]
         public void Only_eyes_and_the_weak_point_glow_and_the_body_is_dark_metal(RobotType type)
         {
@@ -107,11 +117,12 @@ namespace Game.Presentation.Tests
             Assert.IsTrue(model.Parts.Any(p => p.Role == PartRole.Eye), "yeux");
             foreach (ModelPart part in model.Parts)
             {
-                bool light = part.Role == PartRole.Eye || part.Role == PartRole.WeakPoint;
-                Assert.AreEqual(light, part.Surface == Surface.Glow, part.Role.ToString());
+                // Deux lumières séparées : un impact ne fait briller que la gemme, pas les yeux.
+                Assert.AreEqual(part.Role == PartRole.Eye, part.Surface == Surface.Glow, part.Role.ToString());
+                Assert.AreEqual(part.Role == PartRole.WeakPoint, part.Surface == Surface.Weak, part.Role.ToString());
             }
 
-            int glow = model.Parts.Where(p => p.Surface == Surface.Glow).Sum(p => p.TriangleCount);
+            int glow = model.Parts.Where(p => p.Surface == Surface.Glow || p.Surface == Surface.Weak).Sum(p => p.TriangleCount);
             Assert.Less(glow, model.TriangleCount / 4, "le métal domine");
         }
 

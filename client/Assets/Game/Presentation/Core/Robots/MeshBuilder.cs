@@ -13,8 +13,11 @@ namespace Game.Presentation
         /// <summary>Blindage, métal un peu plus clair pour détacher les volumes.</summary>
         Plate = 1,
 
-        /// <summary>Lumière émissive orange : yeux et point faible.</summary>
+        /// <summary>Lumière émissive orange des yeux.</summary>
         Glow = 2,
+
+        /// <summary>Lumière émissive orange du point faible, à part : un impact ne fait briller qu'elle.</summary>
+        Weak = 3,
     }
 
     /// <summary>
@@ -31,11 +34,11 @@ namespace Game.Presentation
     public sealed class MeshBuilder
     {
         /// <summary>Nombre de valeurs de <see cref="Surface"/>.</summary>
-        public const int SurfaceCount = 3;
+        public const int SurfaceCount = 4;
 
         private readonly List<Vector3> _positions = new List<Vector3>();
         private readonly List<Vector3> _normals = new List<Vector3>();
-        private readonly List<int>[] _triangles = { new List<int>(), new List<int>(), new List<int>() };
+        private readonly List<int>[] _triangles = { new List<int>(), new List<int>(), new List<int>(), new List<int>() };
         private readonly Vector3[] _ring = new Vector3[2 * MaxSides];
 
         /// <summary>Côtés d'un prisme au plus.</summary>
@@ -48,7 +51,7 @@ namespace Game.Presentation
 
         public int VertexCount => _positions.Count;
 
-        public int TriangleCount => (_triangles[0].Count + _triangles[1].Count + _triangles[2].Count) / 3;
+        public int TriangleCount => (_triangles[0].Count + _triangles[1].Count + _triangles[2].Count + _triangles[3].Count) / 3;
 
         /// <summary>Indices des triangles d'une surface, trois par triangle.</summary>
         public IReadOnlyList<int> Triangles(Surface surface) => _triangles[(int)surface];

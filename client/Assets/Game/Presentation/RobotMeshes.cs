@@ -6,8 +6,8 @@ using UnityEngine;
 namespace Game.Presentation
 {
     /// <summary>
-    /// Maillages Unity des modèles purs de <see cref="RobotModels"/> : un par segment, trois
-    /// sous-maillages (métal, blindage, lumière), construits une fois par type de robot et partagés
+    /// Maillages Unity des modèles purs de <see cref="RobotModels"/> : un par segment, quatre
+    /// sous-maillages (métal, blindage, yeux, point faible), construits une fois par type de robot et partagés
     /// par tous les robots de ce type. Aucun asset : tout vient de <see cref="MeshBuilder"/>.
     /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ.
     /// </summary>

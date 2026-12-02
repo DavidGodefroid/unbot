@@ -14,7 +14,8 @@ namespace Game.Presentation
     {
         private static readonly int EmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly Color ImpactWhite = new Color(1f, 0.95f, 0.85f);
-        private MaterialPropertyBlock _block;
+        private MaterialPropertyBlock _eyes;
+        private MaterialPropertyBlock _weak;
         private RobotAnimator _animator;
         private RobotEffects _effects;
         private Transform _body;
@@ -54,14 +55,16 @@ namespace Game.Presentation
             System.Numerics.Vector3 position = display.DisplayPosition(alpha);
             transform.SetPositionAndRotation(SceneShapes.ToUnity(toScene(position)), Quaternion.Euler(0f, display.DisplayYaw(alpha) * Mathf.Rad2Deg, 0f));
             _body.localScale = Vector3.one * _animator.Scale;
-            Color glow = SceneShapes.Accent * (2f * _animator.EyeGlow * _animator.WeakGlow);
-            _block.SetColor(EmissionColor, glow);
+            // Deux lumières : les yeux suivent EyeGlow, la gemme seule flamboie à l'impact (WeakGlow).
+            _eyes.SetColor(EmissionColor, SceneShapes.Accent * (2f * _animator.EyeGlow));
+            _weak.SetColor(EmissionColor, SceneShapes.Accent * (2f * _animator.WeakGlow));
             for (int i = 0; i < _segments.Length; i++)
             {
                 SegmentPose pose = _animator.Segments[i];
                 _segments[i].localPosition = SceneShapes.ToUnity(pose.Position);
                 _segments[i].localRotation = ToUnity(pose.Rotation);
-                _renderers[i].SetPropertyBlock(_block, (int)Surface.Glow);
+                _renderers[i].SetPropertyBlock(_eyes, (int)Surface.Glow);
+                _renderers[i].SetPropertyBlock(_weak, (int)Surface.Weak);
             }
 
             LaserEffect laser = _effects.Laser;
@@ -132,13 +135,14 @@ namespace Game.Presentation
             var (model, meshes) = RobotMeshes.Of(display.Config);
             _animator = new RobotAnimator(model, display.Robots);
             _effects = new RobotEffects(model, display.Robots);
-            _block = new MaterialPropertyBlock();
+            _eyes = new MaterialPropertyBlock();
+            _weak = new MaterialPropertyBlock();
 
             // Toutes les formes partent de la base du corps (sol, ou dessous de l'Éclaireur) ; +z devant.
             _body = new GameObject("Body").transform;
             _body.SetParent(transform, false);
             _body.localPosition = new Vector3(0f, display.BaseOffset, 0f);
-            Material[] materials = { SceneShapes.Metal(SceneShapes.DarkMetal), SceneShapes.Metal(SceneShapes.DarkMetal * 1.4f), SceneShapes.Glow(SceneShapes.Accent) };
+            Material[] materials = { SceneShapes.Metal(SceneShapes.DarkMetal), SceneShapes.Metal(SceneShapes.DarkMetal * 1.4f), SceneShapes.Glow(SceneShapes.Accent), SceneShapes.Glow(SceneShapes.Accent) };
             _segments = new Transform[meshes.Length];
             _renderers = new MeshRenderer[meshes.Length];
             for (int i = 0; i < meshes.Length; i++)
