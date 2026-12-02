@@ -32,6 +32,25 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
+        public void YawIsExtrapolatedLikeThePosition()
+        {
+            // 180°/s : sans prolongation du lacet, la rotation sautait de 9° à chaque instantané en retard de 50 ms.
+            var track = new PoseTrack<int>();
+            track.Add(0, Vector3.Zero, Interpolation.FromYaw(Rad(170)), 0);
+            track.Add(0.1, new Vector3(0.1f, 0, 0), Interpolation.FromYaw(Rad(-172)), 1); // +18°, par-delà ±180°
+            Assert.IsTrue(track.TrySample(0.15, out TrackPose<int> ahead));
+            Assert.AreEqual(0.15f, ahead.Position.X, 1e-5f);
+            Assert.AreEqual(Rad(-163), Interpolation.ToYaw(ahead.Rotation), 1e-4f);
+
+            track.Add(0.2, new Vector3(0.2f, 0, 0), Interpolation.FromYaw(Rad(-154)), 2);
+            Assert.IsTrue(track.TrySample(0.15 + (1.0 / 60), out TrackPose<int> next));
+            Assert.AreEqual(Rad(-160), Interpolation.ToYaw(next.Rotation), 1e-4f, "pas de saut à l'arrivée de l'instantané");
+
+            Assert.IsTrue(track.TrySample(10, out TrackPose<int> frozen));
+            Assert.AreEqual(Rad(-154 + 36), Interpolation.ToYaw(frozen.Rotation), 1e-4f, "prolongé pendant MaxExtrapolationSeconds seulement");
+        }
+
+        [Test]
         public void HoldsTheFirstPoseBeforeTheFirstSnapshot()
         {
             PoseTrack<int> track = Track((5, 3f), (6, 4f));

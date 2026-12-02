@@ -112,6 +112,44 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
+        public void TeammateSeenByTheJoinerIsConvertedInPositionAndRotation()
+        {
+            // Vue rendue dans le repère de l'escouade (celui de l'hôte), affichée dans celui du joueur.
+            SquadTransform hostToJoiner = JoinerToHost.Inverse();
+            var squad = new TeammateView(new SeatedPlayerState { Seat = 2 }, new Vector3(3, 1.5f, -2), Interpolation.FromYaw(0.9f), true);
+            TeammateView local = SquadFrames.ToLocal(squad, hostToJoiner);
+
+            Assert.Less(Vector3.Distance(hostToJoiner.Apply(squad.Position), local.Position), 1e-6f, "position convertie");
+            Assert.AreEqual(Interpolation.ToYaw(Interpolation.FromYaw(0.9f - Rad(37))), Interpolation.ToYaw(local.Rotation), 1e-5f, "rotation convertie");
+            Assert.Less(Vector3.Distance(squad.Position, JoinerToHost.Apply(local.Position)), 1e-5f, "retour au repère de l'hôte");
+            Assert.AreEqual(2u, local.State.Seat);
+            Assert.IsTrue(local.Extrapolated);
+        }
+
+        [Test]
+        public void RobotShotsAndWaveObjectsAreShownInTheLocalFrame()
+        {
+            SquadTransform hostToJoiner = JoinerToHost.Inverse();
+            var intent = new RobotFireIntentMessage { RobotId = 4, TargetUserId = "u-2", Muzzle = new Vector3(1, 1.2f, 3), ShotSeq = 9 };
+            RobotFireIntentMessage localIntent = SquadFrames.ToLocal(intent, hostToJoiner);
+            Assert.Less(Vector3.Distance(hostToJoiner.Apply(intent.Muzzle), localIntent.Muzzle), 1e-6f);
+            Assert.AreEqual((4u, "u-2", 9u), (localIntent.RobotId, localIntent.TargetUserId, localIntent.ShotSeq));
+
+            var wave = new WaveStateMessage
+            {
+                Phase = MatchPhase.Encounter, Wave = 2, Seed = 7, NextWaveInMs = 5,
+                Spawns = new[] { new RobotSpawnData { RobotId = 1, Type = RobotType.Brute } },
+                Pickups = new[] { new PickupData { PickupId = 3, Type = PickupType.WeaponCrate, Position = new Vector3(-2, 0, 4), Weapon = WeaponId.SniperRifle } },
+            };
+            WaveStateMessage localWave = SquadFrames.ToLocal(wave, hostToJoiner);
+            Assert.Less(Vector3.Distance(hostToJoiner.Apply(wave.Pickups[0].Position), localWave.Pickups[0].Position), 1e-6f);
+            Assert.AreEqual((3u, PickupType.WeaponCrate, WeaponId.SniperRifle), (localWave.Pickups[0].PickupId, localWave.Pickups[0].Type, localWave.Pickups[0].Weapon));
+            Assert.AreEqual((MatchPhase.Encounter, 2u, 7UL, 5u), (localWave.Phase, localWave.Wave, localWave.Seed, localWave.NextWaveInMs));
+            Assert.AreSame(wave.Spawns, localWave.Spawns);
+            Assert.AreEqual(new Vector3(-2, 0, 4), wave.Pickups[0].Position, "le message reçu n'est pas modifié");
+        }
+
+        [Test]
         public void FramesAnnounceTheirChanges()
         {
             var frame = new FixedSquadFrame();

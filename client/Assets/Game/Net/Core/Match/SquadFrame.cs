@@ -170,6 +170,41 @@ namespace Game.Net.Match
             };
         }
 
+        /// <summary>Tir d'un robot reçu de l'hôte : la bouche du canon, dans le repère local.</summary>
+        public static RobotFireIntentMessage ToLocal(RobotFireIntentMessage squad, SquadTransform squadToLocal)
+        {
+            if (squad == null)
+            {
+                throw new ArgumentNullException(nameof(squad));
+            }
+
+            return new RobotFireIntentMessage
+            {
+                RobotId = squad.RobotId, TargetUserId = squad.TargetUserId, ShotSeq = squad.ShotSeq, Muzzle = squadToLocal.Apply(squad.Muzzle),
+            };
+        }
+
+        /// <summary>État du groupe reçu : les objets à ramasser, dans le repère local. Le reste est repris tel quel.</summary>
+        public static WaveStateMessage ToLocal(WaveStateMessage squad, SquadTransform squadToLocal)
+        {
+            if (squad == null)
+            {
+                throw new ArgumentNullException(nameof(squad));
+            }
+
+            var pickups = new PickupData[squad.Pickups.Count];
+            for (int i = 0; i < pickups.Length; i++)
+            {
+                PickupData p = squad.Pickups[i];
+                pickups[i] = new PickupData { PickupId = p.PickupId, Type = p.Type, Weapon = p.Weapon, Position = squadToLocal.Apply(p.Position) };
+            }
+
+            return new WaveStateMessage
+            {
+                Phase = squad.Phase, Wave = squad.Wave, Seed = squad.Seed, Spawns = squad.Spawns, Pickups = pickups, NextWaveInMs = squad.NextWaveInMs,
+            };
+        }
+
         public static RobotView ToLocal(RobotView squad, SquadTransform squadToLocal) =>
             new RobotView(squad.Data, squadToLocal.Apply(squad.Position), squadToLocal.ApplyYaw(squad.Yaw), squad.Extrapolated);
 

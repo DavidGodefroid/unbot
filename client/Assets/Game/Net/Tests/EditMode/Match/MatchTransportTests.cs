@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
@@ -98,6 +99,38 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(100, sent.Count);
             // Chaque envoi porte l'état le plus récent du moment : un tous les trois pas.
             CollectionAssert.AreEqual(Enumerable.Range(0, 100).Select(i => (uint)(3 * i)), sent.Select(s => s.Tick));
+        }
+
+        [TestCase(7, 70)]
+        [TestCase(13, 100)]
+        [TestCase(25, 100)]
+        [TestCase(45, 100)]
+        [TestCase(60, 100)]
+        public void PlayerStateKeepsTenHertzOnAverageWhateverTheFrameRate(int framesPerSecond, int expected)
+        {
+            // Un état par image, Update à chaque image : au plus un envoi par image, 10 par seconde en
+            // moyenne quand l'image est plus rapide (pas de dérive vers 9 Hz par arrondi à l'image).
+            Join();
+            var sentAt = new List<double>();
+            for (int frame = 0; frame < 10 * framesPerSecond; frame++)
+            {
+                int before = _socket.Sent.Count;
+                _transport.Send(new PlayerStateMessage { Tick = (uint)frame });
+                _transport.Update();
+                Assert.LessOrEqual(_socket.Sent.Count - before, 1, "jamais deux envois dans une image");
+                if (_socket.Sent.Count > before)
+                {
+                    sentAt.Add(_clock.ElapsedSeconds);
+                }
+
+                _clock.Advance(1.0 / framesPerSecond);
+            }
+
+            Assert.AreEqual(expected, sentAt.Count, 1);
+            for (int i = 1; i < sentAt.Count; i++)
+            {
+                Assert.GreaterOrEqual(sentAt[i] - sentAt[i - 1], Math.Min(0.1, 1.0 / framesPerSecond) - 1e-6, "pas de rafale de rattrapage");
+            }
         }
 
         [Test]

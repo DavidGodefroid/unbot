@@ -29,7 +29,7 @@ namespace Game.Net.Match
     /// <summary>
     /// Instantanés datés d'une entité (un robot, un coéquipier), rendus à une date donnée :
     /// interpolation linéaire de la position, sphérique de la rotation (chemin le plus court),
-    /// prolongation à vitesse constante pendant <see cref="MaxExtrapolationSeconds"/> au plus
+    /// prolongation à vitesse (linéaire et angulaire) constante pendant <see cref="MaxExtrapolationSeconds"/> au plus
     /// puis gel quand les instantanés manquent. Un instantané en double, ou plus ancien que la
     /// dernière date rendue, est ignoré : la pose rendue ne revient jamais en arrière quand les
     /// paquets arrivent dans le désordre.
@@ -151,9 +151,31 @@ namespace Game.Net.Match
             }
 
             Sample before = _samples[_samples.Count - 2];
-            Vector3 velocity = (last.Position - before.Position) / (float)(last.Time - before.Time);
+            float span = (float)(last.Time - before.Time);
+            Vector3 velocity = (last.Position - before.Position) / span;
             float ahead = (float)Math.Min(time - last.Time, MaxExtrapolationSeconds);
-            return new TrackPose<TPayload>(last.Position + (velocity * ahead), last.Rotation, last.Payload, time > last.Time);
+            return new TrackPose<TPayload>(last.Position + (velocity * ahead), Turn(before.Rotation, last.Rotation, ahead / span), last.Payload, time > last.Time);
+        }
+
+        /// <summary>Prolonge la rotation de <paramref name="from"/> à <paramref name="to"/> de <paramref name="fraction"/>
+        /// fois sa valeur, par le chemin le plus court : vitesse angulaire constante, comme la position.</summary>
+        private static Quaternion Turn(Quaternion from, Quaternion to, float fraction)
+        {
+            Quaternion delta = to * Quaternion.Inverse(from);
+            if (delta.W < 0)
+            {
+                delta = Quaternion.Negate(delta);
+            }
+
+            float sinHalf = new Vector3(delta.X, delta.Y, delta.Z).Length();
+            if (sinHalf < 1e-6f)
+            {
+                return to;
+            }
+
+            float angle = 2 * (float)Math.Atan2(sinHalf, delta.W);
+            var axis = new Vector3(delta.X, delta.Y, delta.Z) / sinHalf;
+            return Quaternion.Normalize(Quaternion.CreateFromAxisAngle(axis, angle * fraction) * to);
         }
 
         /// <summary>Garde le dernier instantané antérieur à la date rendue, et celui d'avant pour la vitesse.</summary>
