@@ -159,3 +159,13 @@ func TestClientCancellationIsNotLoggedAsAFailure(t *testing.T) {
 		t.Errorf("erreur du contrat : %s, %v, journal %q", body, err, logger.lines)
 	}
 }
+
+// Le nettoyage tourne dans la requête de suppression : Nakama ne rend pas une réponse
+// écrite après 10 s (socket.write_timeout_ms). purgeTimeout reste en dessous, avec une
+// marge d'au moins 2 s pour la suppression du compte par Nakama et l'écriture de la réponse.
+func TestPurgeTimeoutStaysUnderNakamaWriteTimeout(t *testing.T) {
+	const nakamaWriteTimeout, margin = 10 * time.Second, 2 * time.Second
+	if purgeTimeout+margin > nakamaWriteTimeout {
+		t.Errorf("purgeTimeout = %v : plus de %v - %v", purgeTimeout, nakamaWriteTimeout, margin)
+	}
+}
