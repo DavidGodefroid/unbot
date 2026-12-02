@@ -39,12 +39,18 @@ type pickup struct {
 	placedAt time.Time // zéro : pas encore placé
 }
 
-type shotKey struct{ robot, seq uint32 }
+// shotKey désigne un tir de robot en attente : shot_seq ne numérote les tirs que chez
+// l'hôte qui les émet (un nouvel hôte repart de 1), d'où l'hôte dans la clé.
+type shotKey struct {
+	host       string
+	robot, seq uint32
+}
 
 type robotShot struct {
 	target string
 	muzzle *matchpb.Vec3
 	at     time.Time
+	order  uint64 // rang d'acceptation : le plus petit est le plus ancien
 }
 
 // waveLog garde ce qu'il faut pour régler un groupe : sa composition et, par joueur, ses
@@ -61,6 +67,7 @@ type encounterState struct {
 	robots     map[uint32]*robot
 	pickups    map[uint32]*pickup
 	shots      map[shotKey]robotShot
+	shotOrder  uint64 // tirs de robots acceptés depuis le début du groupe
 	log        *waveLog
 	phaseEnds  time.Time
 	lastDowned time.Time

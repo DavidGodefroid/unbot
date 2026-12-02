@@ -159,18 +159,49 @@ func (s *Squad) robotFire(userID string, intent *matchpb.RobotFireIntent, now ti
 	case !s.robotMayFire(r, now):
 		s.fail(userID, ErrFireRate, "cadence ou temps de visée du robot")
 	default:
-		s.shots[shotKey{intent.GetRobotId(), intent.GetShotSeq()}] = robotShot{target: target.userID, muzzle: intent.GetMuzzle(), at: now}
+		s.shotOrder++
+		s.shots[shotKey{userID, intent.GetRobotId(), intent.GetShotSeq()}] = robotShot{target: target.userID, muzzle: intent.GetMuzzle(), at: now, order: s.shotOrder}
+		s.fired(r, target.seat)
 		intent.TargetSeat, intent.TargetUserId = target.seat, ""
 		s.send(matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, intent, nil, userID)
 	}
 }
 
+// fired retient que r vient de tirer sur le siège seat : sa pose, relayée et rendue par
+// HostMigration.last_snapshot, passe en Tir, visée à zéro. Un nouvel hôte qui reprend r
+// (RobotSystem.Resume) finit alors la rafale et compte sa pause pleine avant de viser à
+// nouveau, au lieu de reprendre une visée déjà tirée. La pose de base des variations de
+// l'hôte (hostPose) ne change pas : il les calcule depuis ce qu'il a envoyé.
+func (s *Squad) fired(r *robot, seat uint32) {
+	pose := proto.CloneOf(r.pose)
+	pose.State, pose.AimProgress, pose.TargetSeat = matchpb.RobotState_FIRING, 0, seat
+	r.pose = pose
+}
+
+// pendingShot rend la clé du plus ancien tir en attente du robot robotID, numéroté seq,
+// vers userID. DamageReport ne nomme pas l'hôte émetteur : après une migration, un tir de
+// l'ancien hôte et un du nouveau peuvent porter le même numéro ; la cible les reçoit
+// relayés dans l'ordre et y répond dans cet ordre.
+func (s *Squad) pendingShot(userID string, robotID, seq uint32) (shotKey, bool) {
+	var best shotKey
+	found := false
+	for key, shot := range s.shots {
+		if key.robot != robotID || key.seq != seq || shot.target != userID {
+			continue
+		}
+		if !found || shot.order < s.shots[best].order {
+			best, found = key, true
+		}
+	}
+	return best, found
+}
+
 // damageReport applique le tir d'un robot que sa cible déclare non bloqué. Les dégâts
 // sont ceux du type du robot ; hors de la portée de son arme, le tir manque.
 func (s *Squad) damageReport(m *member, report *matchpb.DamageReport, now time.Time) {
-	key := shotKey{report.GetRobotId(), report.GetShotSeq()}
-	shot, found := s.shots[key]
-	if !found || shot.target != m.userID {
+	key, found := s.pendingShot(m.userID, report.GetRobotId(), report.GetShotSeq())
+	shot := s.shots[key]
+	if !found {
 		s.fail(m.userID, ErrUnknownShot, "aucun tir de robot en attente vers ce joueur")
 		return
 	}
