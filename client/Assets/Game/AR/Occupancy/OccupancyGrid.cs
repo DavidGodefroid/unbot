@@ -127,6 +127,22 @@ namespace Game.AR.Occupancy
             _cachedKey = -1;
         }
 
+        /// <summary>Nombre de mesures « touché » de l'image en cours pour ce voxel, et son
+        /// compteur d'avant l'image.</summary>
+        int Hits(int x, int y, int z, out int count)
+        {
+            long key = _layout.Key(x, y, z);
+            if (key != _cachedKey)
+            {
+                _cachedKey = key;
+                _blocks.TryGetValue(key, out _cachedBlock);
+            }
+
+            int index = _layout.Local(x, y, z);
+            count = _cachedBlock != null ? _cachedBlock.Counts[index] : 0;
+            return _cachedBlock != null ? _cachedBlock.Marks[index] >> 16 : 0;
+        }
+
         void Add(int x, int y, int z, int mark)
         {
             long key = _layout.Key(x, y, z);
@@ -139,7 +155,7 @@ namespace Game.AR.Occupancy
             Block block = _cachedBlock;
             if (block == null)
             {
-                if (mark == FreeMark)
+                if (mark != HitMark)
                 {
                     // Rien à vider dans un bloc qui n'existe pas.
                     return;
@@ -156,8 +172,9 @@ namespace Game.AR.Occupancy
             // dizaines de milliers de points vise un seul voxel.
             int index = _layout.Local(x, y, z);
             int marks = block.Marks[index];
-            if ((mark == FreeMark ? marks & FreeMask : marks >> 16) < MaxMarks)
+            if (mark == -HitMark || (mark == FreeMark ? marks & FreeMask : marks >> 16) < MaxMarks)
             {
+                // Retirer un touché (-HitMark) n'est demandé que pour un voxel qui en a un.
                 block.Marks[index] = marks + mark;
             }
 

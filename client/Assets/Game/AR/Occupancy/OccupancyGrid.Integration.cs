@@ -31,7 +31,12 @@ namespace Game.AR.Occupancy
         const int SideContinuous = 2;
         const int SideFits = 3;
 
+        /// <summary>Voir <see cref="SettleNoisyHits"/>.</summary>
+        const int NoisyHitRatio = 4;
+
         float[] _samples;
+        int[] _hitPairs;
+        int _hitPairCount;
 
         /// <summary>
         /// Intègre une image : échantillonne la grille de points des réglages, écarte les mesures
@@ -94,12 +99,18 @@ namespace Game.AR.Occupancy
                     Vector3 hit = camera + (ray * d);
                     float stop = _settings.CarveStopBeforeHit;
                     bool mixed = false;
-                    if (surfaceAware && TrySurface(in frame, i, j, columns, rows, out Vector3 normal, out float cosine, out mixed))
+                    bool oriented = false;
+                    Vector3 inward = default;
+                    if (surfaceAware && TrySurface(in frame, i, j, columns, rows, out Vector3 normal, out float cosine, out bool acrossJump, out mixed))
                     {
                         // À la distance s de la mesure le long du rayon, on est à s × cosinus du
-                        // plan de la surface : la marge d'arrêt est comptée depuis ce plan.
-                        stop /= cosine;
-                        hit += ((right * normal.X) + (up * normal.Y) + (forward * normal.Z)) * _settings.HitInset;
+                        // plan de la surface : la marge d'arrêt est comptée depuis ce plan. Avec
+                        // un voisin pris à travers un saut de profondeur, la normale est
+                        // incertaine : elle n'allonge pas la marge.
+                        oriented = !acrossJump;
+                        stop /= oriented ? cosine : 1f;
+                        inward = (right * normal.X) + (up * normal.Y) + (forward * normal.Z);
+                        hit += inward * _settings.HitInset;
                     }
 
                     if (!_layout.TryVoxel(hit, out int hitX, out int hitY, out int hitZ))
@@ -116,6 +127,10 @@ namespace Game.AR.Occupancy
                     else
                     {
                         Add(hitX, hitY, hitZ, HitMark);
+                        if (oriented && _layout.TryVoxel(hit + (inward * _layout.VoxelSize), out int deepX, out int deepY, out int deepZ))
+                        {
+                            RememberHit(hitX, hitY, hitZ, deepX, deepY, deepZ);
+                        }
                     }
 
                     // Parcours en unités de voxel (même conversion que partout ailleurs), décalées
@@ -144,7 +159,59 @@ namespace Game.AR.Occupancy
                 }
             }
 
+            SettleNoisyHits();
             Commit(camera);
+        }
+
+        /// <summary>Note, pour <see cref="SettleNoisyHits"/>, le voxel touché par une mesure et
+        /// celui qui est un voxel plus loin dans la surface, le long de sa normale.</summary>
+        void RememberHit(int x, int y, int z, int deepX, int deepY, int deepZ)
+        {
+            if (_hitPairs == null || _hitPairCount + 6 > _hitPairs.Length)
+            {
+                Array.Resize(ref _hitPairs, Math.Max(6 * _settings.SampleColumns * _settings.SampleRows, 2 * (_hitPairCount + 6)));
+            }
+
+            _hitPairs[_hitPairCount++] = x;
+            _hitPairs[_hitPairCount++] = y;
+            _hitPairs[_hitPairCount++] = z;
+            _hitPairs[_hitPairCount++] = deepX;
+            _hitPairs[_hitPairCount++] = deepY;
+            _hitPairs[_hitPairCount++] = deepZ;
+        }
+
+        /// <summary>
+        /// Bruit de profondeur devant une surface : une mesure est comptée dans le voxel situé
+        /// un voxel plus loin le long de la normale si, dans la même image, celui-ci reçoit
+        /// <see cref="NoisyHitRatio"/> fois plus de mesures que le sien, ou simplement plus de
+        /// mesures alors qu'il est déjà plein et que le sien ne l'est pas encore. Le voxel libre
+        /// devant un mur posé sur une limite de voxel ne se remplit donc plus avec la queue du
+        /// bruit. Un voxel que la surface entame vraiment reçoit la majorité des mesures et les
+        /// garde ; un objet qui apparaît devant un mur le cache, donc le voxel du mur ne reçoit
+        /// plus rien et rien n'est déplacé.
+        /// </summary>
+        void SettleNoisyHits()
+        {
+            for (int n = 0; n < _hitPairCount; n += 6)
+            {
+                int x = _hitPairs[n];
+                int y = _hitPairs[n + 1];
+                int z = _hitPairs[n + 2];
+                int deepX = _hitPairs[n + 3];
+                int deepY = _hitPairs[n + 4];
+                int deepZ = _hitPairs[n + 5];
+                int hits = Hits(x, y, z, out int count);
+                int deepHits = Hits(deepX, deepY, deepZ, out int deepCount);
+                bool outnumbered = hits * NoisyHitRatio <= deepHits;
+                bool inFrontOfAKnownSurface = hits < deepHits && deepCount >= _settings.FullThreshold && count < _settings.FullThreshold;
+                if ((x != deepX || y != deepY || z != deepZ) && hits > 0 && (outnumbered || inFrontOfAKnownSurface))
+                {
+                    Add(x, y, z, -HitMark);
+                    Add(deepX, deepY, deepZ, HitMark);
+                }
+            }
+
+            _hitPairCount = 0;
         }
 
         /// <summary>Range dans <see cref="_samples"/> la profondeur de chaque échantillon retenu
@@ -182,14 +249,16 @@ namespace Game.AR.Occupancy
         /// </summary>
         /// <param name="normal">Normale unitaire qui s'éloigne de la caméra, repère de l'image.</param>
         /// <param name="cosine">Cosinus de l'angle entre le rayon et la normale, au moins
-        /// <see cref="MinCosine"/> : 1 de face, proche de 0 en incidence rasante. Vaut 1 si un
-        /// des voisins est de l'autre côté d'un saut de profondeur : la normale est alors
-        /// incertaine et la marge d'arrêt n'est pas allongée.</param>
+        /// <see cref="MinCosine"/> : 1 de face, proche de 0 en incidence rasante.</param>
+        /// <param name="acrossJump">Vrai si un des voisins est de l'autre côté d'un saut de
+        /// profondeur (bord net d'un objet mince, mesure isolée) : la normale est incertaine,
+        /// elle ne sert qu'à enfoncer la mesure vers l'intérieur de l'objet.</param>
         /// <param name="mixed">Vrai pour un pixel mixte : au bord d'un objet, une profondeur
         /// intermédiaire entre l'objet et le fond, qui n'est celle d'aucune surface. L'appelant
         /// ne touche alors aucun voxel. Limite : des pixels mixtes de même profondeur sur
         /// plusieurs lignes ou colonnes voisines ne se distinguent pas d'un objet mince.</param>
-        bool TrySurface(in DepthFrame frame, int i, int j, int columns, int rows, out Vector3 normal, out float cosine, out bool mixed)
+        bool TrySurface(
+            in DepthFrame frame, int i, int j, int columns, int rows, out Vector3 normal, out float cosine, out bool acrossJump, out bool mixed)
         {
             int index = (j * columns) + i;
             float d = _samples[index];
@@ -204,6 +273,7 @@ namespace Game.AR.Occupancy
             int dj = Neighbour(index, j, rows, kj, columns, frame.Height, out int columnSides, out bool columnAcrossJump);
             normal = default;
             cosine = 1f;
+            acrossJump = rowAcrossJump || columnAcrossJump;
 
             // Un saut des deux côtés sur un axe, sans plan reconnu dans aucune autre direction :
             // pixel mixte. Un objet mince (poteau) ou une face vue en biais (bande étroite
@@ -229,11 +299,7 @@ namespace Game.AR.Occupancy
 
             float dot = Vector3.Dot(cross, point) / (length * point.Length());
             normal = cross * ((dot < 0f ? -1f : 1f) / length);
-
-            // Voisin pris de l'autre côté d'un saut (bord net d'un objet mince, mesure isolée) :
-            // la normale ne sert qu'à enfoncer la mesure vers l'intérieur de l'objet, la marge
-            // d'arrêt reste comptée depuis le point.
-            cosine = rowAcrossJump || columnAcrossJump ? 1f : MathF.Max(MathF.Abs(dot), MinCosine);
+            cosine = MathF.Max(MathF.Abs(dot), MinCosine);
             return true;
         }
 

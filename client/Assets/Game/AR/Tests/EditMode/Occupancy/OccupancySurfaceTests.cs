@@ -151,5 +151,62 @@ namespace Game.AR.Tests
             Assert.Greater(measured, 15);
             Assert.AreEqual(measured, filled, "chaque colonne du mur rasant remplit son voxel");
         }
+
+        /// <summary>Somme des compteurs de la couche de voxels 19 (z de 1,9 à 2 m), devant un
+        /// mur mesuré à 2,03 m, au centre de l'image.</summary>
+        static int InFrontOfTheWall(OccupancyGrid grid)
+        {
+            int sum = 0;
+            for (float x = -0.15f; x < 0.2f; x += 0.1f)
+            {
+                sum += grid.GetCount(new Vector3(x, -0.05f, 1.95f)) + grid.GetCount(new Vector3(x, 0.05f, 1.95f));
+            }
+
+            return sum;
+        }
+
+        [Test]
+        public void NoisyMeasuresInFrontOfAWallAreCountedInTheWall()
+        {
+            // Mur de face à 2,03 m ; un échantillon sur 36 tombe 7 cm devant, dans la couche de
+            // voxels précédente. Le voxel du mur, un voxel plus loin le long de la normale,
+            // reçoit bien plus de quatre fois plus de mesures : c'est du bruit du même mur.
+            Func<int, int, float> scene = (u, v) => u % 6 == 3 && v % 6 == 3 ? 1.96f : 2.03f;
+            var grid = new OccupancyGrid(new OccupancySettings { Rule = IntegrationRule.SurfaceAware });
+            grid.Integrate(Frame(scene));
+            Assert.AreEqual(0, InFrontOfTheWall(grid), "rien devant le mur");
+            Assert.Greater(grid.GetCount(new Vector3(0.05f, 0.05f, 2.05f)), 0);
+
+            var plain = new OccupancyGrid(new OccupancySettings { Rule = IntegrationRule.HitProtects });
+            plain.Integrate(Frame(scene));
+            Assert.Greater(InFrontOfTheWall(plain), 0, "les autres règles remplissent le voxel de devant");
+        }
+
+        [Test]
+        public void MinorityInFrontOfAFullVoxelIsCountedInItButNotInFrontOfAnUnknownOne()
+        {
+            // Une colonne d'échantillons sur trois à 1,97 m, les deux autres à 2,03 m : le voxel
+            // de devant reçoit moitié moins de mesures que celui du mur, pas quatre fois moins.
+            Func<int, float> scene = u => u % 3 == 2 ? 1.97f : 2.03f;
+            OccupancyGrid unknown = Integrate(IntegrationRule.SurfaceAware, scene);
+            Assert.Greater(InFrontOfTheWall(unknown), 0, "mur inconnu : les deux couches se remplissent");
+
+            // Même image devant un mur déjà plein : la minorité est comptée dans le mur.
+            var known = new OccupancyGrid(new OccupancySettings { Rule = IntegrationRule.SurfaceAware });
+            for (float x = -0.45f; x < 0.5f; x += 0.1f)
+            {
+                for (float y = -0.45f; y < 0.5f; y += 0.1f)
+                {
+                    for (int n = 0; n < 3; n++)
+                    {
+                        known.MarkHit(new Vector3(x, y, 2.05f));
+                    }
+                }
+            }
+
+            known.Commit(Vector3.Zero);
+            known.Integrate(Frame(scene));
+            Assert.AreEqual(0, InFrontOfTheWall(known), "rien devant un mur connu");
+        }
     }
 }
