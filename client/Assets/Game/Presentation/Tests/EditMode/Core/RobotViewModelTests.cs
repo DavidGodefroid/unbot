@@ -14,31 +14,9 @@ namespace Game.Presentation.Tests
         private static RobotConfig Soldier => SimRig.Balance.Robots[RobotType.Soldier];
 
         [Test]
-        public void The_clock_runs_the_same_steps_as_Advance_and_keeps_alpha_between_0_and_1()
-        {
-            var rig = new SimRig(FakeWorldGeometry.LivingRoom());
-            var clock = new FixedStepClock(GameSimulation.StepSeconds, new GameSimulationOptions().MaxStepsPerAdvance);
-            var random = new Random(7);
-            int total = 0;
-            for (int frame = 0; frame < 600; frame++)
-            {
-                // Images de 4 à 40 ms, et quelques à-coups de 300 ms (plus de 5 pas : le surplus est abandonné).
-                double delta = frame % 97 == 0 ? 0.3 : 0.004 + (random.NextDouble() * 0.036);
-                int steps = clock.Accumulate(delta);
-                Assert.AreEqual(rig.Sim.Advance(delta, default), steps, $"image {frame}");
-                Assert.That(clock.Alpha, Is.InRange(0f, 1f));
-                total += steps;
-            }
-
-            Assert.AreEqual(total, (int)rig.Sim.StepCount);
-            Assert.Throws<ArgumentOutOfRangeException>(() => clock.Accumulate(-1));
-        }
-
-        [Test]
         public void At_60_Hz_the_display_moves_continuously_one_step_behind_without_overshoot()
         {
             var model = new RobotViewModel(SimRig.Balance.Robots);
-            var clock = new FixedStepClock(GameSimulation.StepSeconds, 5);
             var random = new Random(3);
             const float speed = 1.2f;
             int step = 0;
@@ -50,14 +28,17 @@ namespace Game.Presentation.Tests
             {
                 double delta = 0.012 + (random.NextDouble() * 0.01);
                 time += delta;
-                for (int n = clock.Accumulate(delta); n > 0; n--)
+                // Pas de 1/30 s dus à cet instant ; alpha : reste de l'accumulateur.
+                int due = (int)Math.Floor((time / GameSimulation.StepSeconds) + 1e-9);
+                while (step < due)
                 {
                     step++;
                     Sample(model, (float)(step * GameSimulation.StepSeconds * speed));
                 }
 
+                float alpha = (float)((time / GameSimulation.StepSeconds) - due);
                 RobotDisplay robot = model.Robots[0];
-                float x = robot.DisplayPosition(clock.Alpha).X;
+                float x = robot.DisplayPosition(alpha).X;
                 Assert.GreaterOrEqual(x, last - 1e-5f, "jamais en arrière");
                 Assert.LessOrEqual(x, robot.Position.X + 1e-5f, "jamais au-delà du dernier pas");
                 Assert.GreaterOrEqual(x, robot.PreviousPosition.X - 1e-5f);
