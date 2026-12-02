@@ -19,7 +19,10 @@ namespace Game.App.Tests
         public static readonly ViewFrustum Portrait = new ViewFrustum(60f, 0.5f);
         public static readonly BalanceConfig Balance = LoadBalance();
 
-        public SessionRig(FakeWorldGeometry geometry, FakeBackendMode mode = FakeBackendMode.Online)
+        /// <param name="geometry">Monde simulé.</param>
+        /// <param name="mode">Mode du <see cref="FakeBackend"/>.</param>
+        /// <param name="backend">Backend de la session à la place du <see cref="FakeBackend"/>.</param>
+        public SessionRig(FakeWorldGeometry geometry, FakeBackendMode mode = FakeBackendMode.Online, IBackend backend = null)
         {
             Geometry = geometry;
             Pose = new FakePlayerPose(geometry.PlayerPosition);
@@ -31,7 +34,7 @@ namespace Game.App.Tests
             flow.AcceptWarning(cameraAlreadyGranted: false);
             flow.ConfirmCameraExplanation();
             flow.OnCameraPermission(true);
-            Session = new GameSession(flow.Consent, Balance, World, Backend, 1UL);
+            Session = new GameSession(flow.Consent, Balance, World, backend ?? Backend, 1UL);
             Session.AddListener(this);
         }
 
@@ -132,13 +135,16 @@ namespace Game.App.Tests
 
         internal sealed class FakeArWorld : IArWorldSource
         {
-            public FakeArWorld(IWorldGeometry geometry, IPlayerPose pose)
+            private readonly Func<bool> _ready;
+
+            public FakeArWorld(IWorldGeometry geometry, IPlayerPose pose, Func<bool> ready = null)
             {
                 Geometry = geometry;
                 Pose = pose;
+                _ready = ready;
             }
 
-            public bool IsReady => true;
+            public bool IsReady => _ready == null || _ready();
 
             public IWorldGeometry Geometry { get; }
 
