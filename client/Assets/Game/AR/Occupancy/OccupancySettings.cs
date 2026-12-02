@@ -10,9 +10,34 @@ namespace Game.AR.Occupancy
         High = 2,
     }
 
+    /// <summary>Règle d'intégration d'une image de profondeur dans les compteurs.</summary>
+    public enum IntegrationRule : byte
+    {
+        /// <summary>Annexe E à la lettre : +1 par mesure sur le voxel touché, -1 par rayon sur
+        /// chaque voxel traversé jusqu'à <see cref="OccupancySettings.CarveStopBeforeHit"/> de
+        /// la mesure. Un mur vu en incidence rasante est vidé par les rayons qui le longent.</summary>
+        Literal = 0,
+
+        /// <summary>Comme <see cref="Literal"/>, mais un voxel qui reçoit au moins une mesure
+        /// dans l'image n'est pas décrémenté par les rayons de cette image.</summary>
+        HitProtects = 1,
+
+        /// <summary><see cref="HitProtects"/>, plus deux corrections tirées de l'orientation
+        /// locale de la surface, estimée sur les mesures voisines : le rayon s'arrête aussi à un
+        /// voxel au moins du plan de la surface touchée, en plus de la marge
+        /// <see cref="OccupancySettings.CarveStopBeforeHit"/> le long du rayon (un rayon rasant
+        /// s'arrête donc bien avant sa mesure et ne vide pas les voxels du mur qu'il longe), et
+        /// la mesure est enfoncée de
+        /// <see cref="OccupancySettings.HitInset"/> dans la surface avant de choisir le voxel
+        /// touché. Une mesure isolée entre deux sauts de profondeur (pixel mixte au bord d'un
+        /// objet) ne touche aucun voxel ; son rayon vide quand même ce qu'il traverse.</summary>
+        SurfaceAware = 2,
+    }
+
     /// <summary>
     /// Réglages de la grille d'occupation. Les valeurs par défaut sont celles de l'annexe E de
-    /// la spec. La grille en garde une copie à sa construction : les modifier ensuite est sans effet.
+    /// la spec, sauf la règle d'intégration : <see cref="IntegrationRule.SurfaceAware"/> par
+    /// défaut (ADR 0004), la lecture littérale restant disponible. La grille en garde une copie à sa construction : les modifier ensuite est sans effet.
     /// </summary>
     public sealed class OccupancySettings
     {
@@ -54,8 +79,23 @@ namespace Game.AR.Occupancy
         /// sans vider un voxel de plus.</summary>
         public float CarveStep { get; set; } = 0.1f;
 
-        /// <summary>Le parcours s'arrête à cette distance avant la mesure, en mètres.</summary>
+        /// <summary>Le parcours s'arrête à cette distance avant la mesure, le long du rayon, en
+        /// mètres. Avec <see cref="IntegrationRule.SurfaceAware"/>, il s'arrête aussi à un voxel
+        /// au moins du plan de la surface touchée (ADR 0004).</summary>
         public float CarveStopBeforeHit { get; set; } = 0.15f;
+
+        /// <summary>Règle d'intégration. <see cref="IntegrationRule.SurfaceAware"/> par défaut
+        /// (ADR 0004) ; <see cref="IntegrationRule.Literal"/> rend la lecture littérale de
+        /// l'annexe E.</summary>
+        public IntegrationRule Rule { get; set; } = IntegrationRule.SurfaceAware;
+
+        /// <summary>Règle <see cref="IntegrationRule.SurfaceAware"/> : profondeur dont la mesure
+        /// est enfoncée dans la surface, le long de sa normale, en mètres. La matière est
+        /// derrière la surface mesurée : sans cela, une face posée sur une limite de voxel
+        /// remplit aussi le voxel libre devant elle, et le bruit de mesure fait de même pour une
+        /// face proche d'une limite. À garder au-dessus du bruit de profondeur attendu, et sous
+        /// la taille d'un voxel.</summary>
+        public float HitInset { get; set; } = 0.02f;
 
         /// <summary>Plus petit <see cref="CarveStep"/> accepté, en côtés de voxel.</summary>
         public const float MinCarveStepInVoxels = 0.25f;
@@ -67,12 +107,13 @@ namespace Game.AR.Occupancy
             bool blockOk = BlockSize >= 2 && BlockSize <= 64 && (BlockSize & (BlockSize - 1)) == 0;
             bool countersOk = CounterMax >= 1 && CounterMax <= 255 && FullThreshold >= 1 && FullThreshold <= CounterMax;
             // Une somme finie prouve que chaque terme est fini (ni NaN ni infini).
-            float sum = VoxelSize + KeepRadius + LineEndMargin + MinDepth + MaxDepth + CarveStep + CarveStopBeforeHit;
+            float sum = VoxelSize + KeepRadius + LineEndMargin + MinDepth + MaxDepth + CarveStep + CarveStopBeforeHit + HitInset;
             bool finite = !float.IsNaN(sum) && !float.IsInfinity(sum);
             bool lengthsOk = finite && VoxelSize > 0f && KeepRadius > 0f && LineEndMargin >= 0f
                 && CarveStep >= MinCarveStepInVoxels * VoxelSize && CarveStopBeforeHit >= 0f && MinDepth >= 0f
-                && MaxDepth > MinDepth;
-            if (!blockOk || !countersOk || !lengthsOk || SampleColumns < 1 || SampleRows < 1)
+                && MaxDepth > MinDepth && HitInset >= 0f && HitInset < VoxelSize;
+            bool ruleOk = Rule <= IntegrationRule.SurfaceAware;
+            if (!blockOk || !countersOk || !lengthsOk || !ruleOk || SampleColumns < 1 || SampleRows < 1)
             {
                 throw new ArgumentException("Réglages de grille d'occupation hors domaine.");
             }

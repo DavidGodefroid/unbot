@@ -1,0 +1,152 @@
+using System;
+using System.Threading.Tasks;
+using Game.AR.Occupancy;
+using Game.AR.Tracking;
+using Game.AR.World;
+using Game.Core.Contracts;
+using UnityEngine;
+using UnityEngine.XR.ARFoundation;
+
+namespace Game.AR
+{
+    /// <summary>
+    /// Racine du monde réel vu par le jeu : possède la grille d'occupation et son alimentation
+    /// par la profondeur, la liste des plans, la géométrie et la pose du joueur. À chaque
+    /// image : pose, publication de la grille, puis, au plus toutes les
+    /// <see cref="NavigationInterval"/> secondes et seulement si quelque chose a changé,
+    /// reconstruction du sol et de la navigation dans une tâche. Une reconstruction en échec
+    /// est abandonnée et relancée après un délai qui double à chaque échec consécutif, jusqu'à
+    /// <see cref="MaxRetryDelay"/> secondes, avec un seul journal par cause
+    /// (<see cref="RetryBackoff"/>).
+    /// <para>Tant qu'une reconstruction tourne, la grille d'occupation n'est pas publiée : la
+    /// tâche lit son instantané. Les lignes de vue ont alors une ou deux images de retard, le
+    /// temps de la reconstruction (1,6 ms mesurés hors Unity sur la rue de test).</para>
+    /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. Créé et initialisé par <see cref="ArRig"/>.</para>
+    /// </summary>
+    public sealed class ArWorld : MonoBehaviour
+    {
+        AROcclusionManager _occlusion;
+        OccupancyGridRunner _runner;
+        PlaneSource _planes;
+        ArWorldGeometry _geometry;
+        ArPlayerPose _pose;
+        Action _buildBack;
+        Task _build;
+        float _nextBuild;
+        RetryBackoff _retry;
+
+        /// <summary>Délai minimal entre deux reconstructions de la navigation, en secondes.</summary>
+        public float NavigationInterval { get; set; } = 0.25f;
+
+        /// <summary>Plafond du délai avant de relancer une reconstruction en échec, en secondes.</summary>
+        public float MaxRetryDelay { get; set; } = 8f;
+
+        /// <summary>Géométrie du monde réel, repère du jeu. Nulle avant <see cref="Initialize"/>.</summary>
+        public IWorldGeometry Geometry => _geometry;
+
+        /// <summary>Pose de la caméra du joueur, repère du jeu. Nulle avant <see cref="Initialize"/>.</summary>
+        public IPlayerPose PlayerPose => _pose;
+
+        /// <summary>Passage du repère de la session (celui des objets Unity) au repère du jeu,
+        /// pour placer à l'écran ce que la simulation exprime dans le second.</summary>
+        public FloorFrame Frame => _geometry?.Frame;
+
+        /// <summary>Niveau d'appareil A, B ou C. Faux tant qu'il n'est pas connu ; sur ARCore la
+        /// réponse peut passer de C à B peu après le démarrage de la session.</summary>
+        public bool TryGetDeviceTier(out DeviceTier tier)
+        {
+            return DeviceTierDetector.TryDetect(_occlusion, out tier);
+        }
+
+        /// <summary>Relie le monde aux gestionnaires AR. À appeler une fois, avant la première image.</summary>
+        /// <param name="occlusion">Gestionnaire d'occlusion de la caméra AR.</param>
+        /// <param name="cameraManager">Gestionnaire de la caméra AR.</param>
+        /// <param name="planeManager">Gestionnaire de plans de l'origine XR.</param>
+        /// <param name="occupancy">Réglages de la grille ; <c>null</c> pour les valeurs par défaut (annexe E, règle d'intégration de l'ADR 0004).</param>
+        /// <param name="world">Réglages du sol et de la navigation ; <c>null</c> pour ceux de l'annexe E.</param>
+        /// <param name="pose">Réglages de la pose ; <c>null</c> pour les valeurs par défaut.</param>
+        public void Initialize(
+            AROcclusionManager occlusion,
+            ARCameraManager cameraManager,
+            ARPlaneManager planeManager,
+            OccupancySettings occupancy = null,
+            WorldSettings world = null,
+            PoseSettings pose = null)
+        {
+            if (_runner != null)
+            {
+                throw new InvalidOperationException("ArWorld est déjà initialisé.");
+            }
+
+            _occlusion = occlusion;
+            _runner = new OccupancyGridRunner(occlusion, cameraManager, occupancy);
+            _planes = new PlaneSource(planeManager);
+            _geometry = new ArWorldGeometry(_runner.Snapshot, world);
+            _pose = new ArPlayerPose(cameraManager, _geometry.Frame, pose);
+            _buildBack = _geometry.BuildBack;
+            _retry = new RetryBackoff(NavigationInterval, Mathf.Max(NavigationInterval, MaxRetryDelay));
+        }
+
+        void Update()
+        {
+            if (_runner == null)
+            {
+                return;
+            }
+
+            _pose.Tick(Time.unscaledTimeAsDouble);
+            _geometry.SetPlayer(_pose.SessionPosition);
+            if (_build != null)
+            {
+                if (!_build.IsCompleted)
+                {
+                    return;
+                }
+
+                if (_build.IsFaulted)
+                {
+                    _geometry.CancelBuild();
+                    if (_retry.Failed(_build.Exception))
+                    {
+                        Debug.LogException(_build.Exception);
+                    }
+
+                    _nextBuild = Time.unscaledTime + _retry.Delay;
+                }
+                else
+                {
+                    _geometry.Swap();
+                    _retry.Succeeded();
+                }
+
+                _build = null;
+            }
+
+            _runner.Tick();
+            if (Time.unscaledTime >= _nextBuild && _geometry.IsStale(_planes.Version))
+            {
+                _nextBuild = Time.unscaledTime + _retry.Delay;
+                _geometry.PrepareBuild(_planes.Planes, _planes.Version);
+                _build = Task.Run(_buildBack);
+            }
+        }
+
+        void OnDestroy()
+        {
+            try
+            {
+                _build?.Wait();
+            }
+            catch (AggregateException exception)
+            {
+                Debug.LogException(exception);
+            }
+
+            _build = null;
+            _runner?.Dispose();
+            _planes?.Dispose();
+            _pose?.Dispose();
+            _runner = null;
+        }
+    }
+}

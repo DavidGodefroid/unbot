@@ -21,13 +21,24 @@ namespace Game.AR.Occupancy
             }
 
             Vector3 unit = direction / length;
-            if (!Cast(origin, unit, 0f, maxDistance, out float distance))
+            if (!Cast(origin, unit, 0f, maxDistance, out float distance, out _))
             {
                 return false;
             }
 
             hit = new GeometryHit(origin + (unit * distance), distance);
             return true;
+        }
+
+        /// <summary>Comme <see cref="Raycast"/>, à partir de la distance <paramref name="from"/>
+        /// le long d'une direction déjà normalisée, et en rendant le voxel touché : permet à
+        /// l'appelant de classer ce voxel puis de reprendre le parcours derrière lui.</summary>
+        public bool RaycastVoxel(Vector3 origin, Vector3 unitDirection, float from, float maxDistance, out float distance, out VoxelIndex voxel)
+        {
+            distance = 0f;
+            voxel = default;
+            float length = unitDirection.Length();
+            return length > 1e-6f && !float.IsInfinity(length) && Cast(origin, unitDirection, from, maxDistance, out distance, out voxel);
         }
 
         /// <summary>Vrai si aucun voxel plein ne coupe le segment, marge de fin de ligne exclue à
@@ -48,7 +59,7 @@ namespace Game.AR.Occupancy
                 return false;
             }
 
-            return !Cast(a, delta / length, _lineEndMargin, length - _lineEndMargin, out _);
+            return !Cast(a, delta / length, _lineEndMargin, length - _lineEndMargin, out _, out _);
         }
 
         static bool Clip(float origin, float direction, float min, float max, ref float near, ref float far)
@@ -68,9 +79,10 @@ namespace Game.AR.Occupancy
         /// <summary>Premier voxel plein entre les distances <paramref name="from"/> et
         /// <paramref name="to"/> le long d'une direction unitaire. Le rayon est d'abord réduit à
         /// la boîte englobante des blocs, ce qui borne le parcours même pour une portée infinie.</summary>
-        bool Cast(Vector3 origin, Vector3 unit, float from, float to, out float distance)
+        bool Cast(Vector3 origin, Vector3 unit, float from, float to, out float distance, out VoxelIndex voxel)
         {
             distance = 0f;
+            voxel = default;
             bool finite = !float.IsNaN(origin.X + origin.Y + origin.Z) && !float.IsInfinity(origin.X + origin.Y + origin.Z);
             if (_blocks.Count == 0 || !finite || !(to >= from)
                 || !Clip(origin.X, unit.X, _boundsMin.X, _boundsMax.X, ref from, ref to)
@@ -113,6 +125,7 @@ namespace Game.AR.Occupancy
                 if (counts != null && counts[_layout.Local(x, y, z)] >= _fullThreshold)
                 {
                     distance = (float)t;
+                    voxel = new VoxelIndex(x, y, z);
                     return true;
                 }
 
