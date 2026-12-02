@@ -283,12 +283,12 @@ func TestSQLStoreTransaction(t *testing.T) {
 	if again, err := store.Claim(ctx, user); err != nil || len(again.IDs) != 0 {
 		t.Errorf("seconde réclamation avant l'échéance : %+v, %v", again, err)
 	}
-	if users, err := store.PendingUsers(ctx, 100000); err != nil || strings.Contains(fmt.Sprint(users), user) {
+	if users, err := store.PendingUsers(ctx, 100000, nil); err != nil || strings.Contains(fmt.Sprint(users), user) {
 		t.Errorf("joueur repoussé encore dans la file des joueurs dus : %v", err)
 	}
 	// À l'échéance elles sont dues de nouveau, et le report double.
 	exec(t, `UPDATE derived_pending SET next_attempt_at = now() WHERE user_id = $1::uuid`, user)
-	if users, err := store.PendingUsers(ctx, 100000); err != nil || !strings.Contains(fmt.Sprint(users), user) {
+	if users, err := store.PendingUsers(ctx, 100000, nil); err != nil || !strings.Contains(fmt.Sprint(users), user) {
 		t.Errorf("file à l'échéance : %v, %v", users, err)
 	}
 	if claim, err = store.Claim(ctx, user); err != nil || len(claim.IDs) != 3 || pendingRows() != "profile 2 30, weekly 2 30, weekly 2 30" {

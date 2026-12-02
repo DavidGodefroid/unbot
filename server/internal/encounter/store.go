@@ -29,9 +29,11 @@ type Store interface {
 	// ClearCells efface la cellule des rencontres délivrées avant issuedBefore, et leur
 	// composition, qui en dérive par le niveau de menace. Rend leur nombre.
 	ClearCells(ctx context.Context, issuedBefore time.Time) (int64, error)
-	// PendingUsers rend au plus limit joueurs qui ont des projections dues, ceux dont
-	// l'échéance est la plus ancienne d'abord.
-	PendingUsers(ctx context.Context, limit int) ([]string, error)
+	// PendingUsers rend au plus limit joueurs qui ont des projections dues, hors ceux de
+	// skip, dans l'ordre où les servir : d'abord ceux dont aucune projection n'a encore été
+	// réclamée (Failed faux), la projection la plus récente en tête ; puis les autres,
+	// l'échéance la plus ancienne en tête.
+	PendingUsers(ctx context.Context, limit int, skip []string) ([]Pending, error)
 	// Claim réclame les projections dues du joueur : leur prochaine tentative est repoussée
 	// d'un délai qui croît avec le nombre d'essais, et ce report est validé avant le
 	// retour. Les lignes restent dans la file tant que Release ne les retire pas : si
@@ -57,6 +59,14 @@ type Store interface {
 	// Export rend ce que ces tables gardent du joueur, et de lui seul : son état, ses
 	// rencontres et ses signalements, les plus anciens d'abord.
 	Export(ctx context.Context, userID string) (Export, error)
+}
+
+// Pending est un joueur qui a des projections dues (Store.PendingUsers).
+type Pending struct {
+	UserID string
+	// Failed : une de ses projections a déjà été réclamée sans être retirée de la file.
+	// Son application a échoué, ou n'a pas fini.
+	Failed bool
 }
 
 // Claim désigne des lignes de derived_pending réclamées par Store.Claim.

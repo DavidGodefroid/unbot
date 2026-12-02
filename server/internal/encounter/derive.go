@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -16,12 +17,17 @@ import (
 // écrire Nakama, qui prend ses propres connexions à la base.
 const projectors = 8
 
-// drainBatch borne les joueurs lus à la fois dans la file par une passe de rattrapage,
-// drainRounds le nombre de lectures d'une passe, drainWorkers les joueurs servis à la fois.
+// Rattrapage (Drain). drainWorkers joueurs sont servis à la fois ; au plus failedWorkers
+// d'entre eux sont des joueurs déjà en échec, pour qu'un travailleur au moins reste libre
+// pour ceux qui n'ont jamais échoué. Un travailleur qui n'a rien le droit de prendre
+// relit la file toutes les drainPoll tant qu'une application est en cours.
 const (
-	drainBatch   = 500
-	drainRounds  = 20
-	drainWorkers = 4
+	drainWorkers  = 4
+	failedWorkers = drainWorkers - 1
+	drainPoll     = 200 * time.Millisecond
+	// drainRetakes borne les applications d'un même joueur dans une passe : il revient
+	// s'il a de nouvelles projections dues, pas indéfiniment.
+	drainRetakes = 3
 )
 
 // projectTimeout borne une application de projections, attente d'une place comprise :
@@ -180,41 +186,102 @@ func (s *Service) project(ctx context.Context, userID string) {
 }
 
 // Drain rattrape les projections dues restées dans la file : celles qu'un RPC n'a pas pu
-// appliquer (panne de Nakama, arrêt du serveur juste après la validation). À lancer
-// régulièrement. Rend le nombre de joueurs traités sans erreur.
+// appliquer (panne de Nakama, arrêt du serveur juste après la validation, places de
+// projection toutes prises). À lancer régulièrement. Rend le nombre d'applications faites
+// sans erreur.
 //
-// Chaque joueur lu est réclamé, donc appliqué, abandonné ou repoussé : il ne revient pas
-// dans la lecture suivante de la même passe, qui sert ainsi tous les joueurs dus, même
-// derrière des centaines de lignes en échec.
+// Un joueur dont la projection échoue ne retarde pas ceux dont la projection n'a jamais
+// échoué, que son échec soit rapide (compte supprimé) ou lent (ligne de stockage
+// verrouillée : chaque essai attend projectTimeout) :
+//
+//   - la file est relue avant chaque prise (Store.PendingUsers) : un joueur noté pendant
+//     la passe est servi à la prise suivante, pas à la passe suivante ;
+//   - les joueurs qui n'ont jamais échoué passent d'abord, les plus récents en tête : des
+//     lignes plus anciennes, jamais tentées, qui échouent lentement, ne passent pas devant
+//     une ligne qui vient d'arriver ;
+//   - au plus failedWorkers joueurs déjà en échec sont servis à la fois : un travailleur
+//     reste libre pour les autres ;
+//   - un joueur pris est réclamé (Store.Claim), donc repoussé, avant d'être écrit : une
+//     passe coupée par son délai ne le remet pas en tête ; un joueur en échec n'est plus
+//     repris dans la même passe.
 func (s *Service) Drain(ctx context.Context) (int, error) {
-	var mu sync.Mutex
-	var errs []error
-	done := 0
-	for range drainRounds {
-		users, err := s.Store.PendingUsers(ctx, drainBatch)
-		if err != nil {
-			return done, errors.Join(append(errs, fmt.Errorf("encounter: file des projections : %w", err))...)
+	var (
+		mu         sync.Mutex
+		errs       []error
+		done       int
+		skip       = map[string]bool{} // en cours, ou en échec dans cette passe
+		inFlight   int
+		failedBusy int
+		stopped    bool
+		applied    = map[string]int{}
+	)
+	// take choisit le joueur suivant, sous mu. wait : rien à prendre pour l'instant, mais
+	// une application en cours peut encore en libérer le droit.
+	take := func() (next Pending, ok, wait bool) {
+		if stopped || ctx.Err() != nil {
+			return Pending{}, false, false
 		}
-		var workers sync.WaitGroup
-		slots := make(chan struct{}, drainWorkers)
-		for _, userID := range users {
-			slots <- struct{}{}
-			workers.Go(func() {
-				defer func() { <-slots }()
-				err := s.Project(ctx, userID)
-				mu.Lock()
-				defer mu.Unlock()
-				if err != nil {
-					errs = append(errs, err)
+		pending, err := s.Store.PendingUsers(ctx, 1, slices.Collect(maps.Keys(skip)))
+		if err != nil {
+			stopped = true
+			errs = append(errs, fmt.Errorf("encounter: file des projections : %w", err))
+			return Pending{}, false, false
+		}
+		// Les joueurs qui n'ont jamais échoué sont en tête : si le premier a déjà échoué,
+		// il n'y en a pas d'autre.
+		if len(pending) == 0 || (pending[0].Failed && failedBusy >= failedWorkers) {
+			return Pending{}, false, inFlight > 0
+		}
+		return pending[0], true, false
+	}
+	worker := func() {
+		timer := time.NewTimer(0)
+		defer timer.Stop()
+		for {
+			mu.Lock()
+			next, ok, wait := take()
+			if ok {
+				skip[next.UserID] = true
+				inFlight++
+				if next.Failed {
+					failedBusy++
+				}
+			}
+			mu.Unlock()
+			if !ok {
+				if !wait {
 					return
 				}
+				timer.Reset(drainPoll)
+				select {
+				case <-ctx.Done():
+					return
+				case <-timer.C:
+				}
+				continue
+			}
+			err := s.Project(ctx, next.UserID)
+			mu.Lock()
+			inFlight--
+			if next.Failed {
+				failedBusy--
+			}
+			if err != nil {
+				errs = append(errs, err)
+			} else {
+				// Appliqué : il ne revient que si une nouvelle projection est notée.
 				done++
-			})
-		}
-		workers.Wait()
-		if len(users) < drainBatch || ctx.Err() != nil {
-			break
+				if applied[next.UserID]++; applied[next.UserID] < drainRetakes {
+					delete(skip, next.UserID)
+				}
+			}
+			mu.Unlock()
 		}
 	}
+	var workers sync.WaitGroup
+	for range drainWorkers {
+		workers.Go(worker)
+	}
+	workers.Wait()
 	return done, errors.Join(errs...)
 }

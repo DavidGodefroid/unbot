@@ -253,18 +253,56 @@ func (m *memoryStore) ClearCells(_ context.Context, issuedBefore time.Time) (int
 // due dit si une ligne de la file peut être réclamée.
 func (m *memoryStore) due(row pendingRow) bool { return !row.next.After(m.now()) }
 
-func (m *memoryStore) PendingUsers(_ context.Context, limit int) ([]string, error) {
+// PendingUsers implémente Store comme SQLStore : jamais tentés d'abord, les plus
+// récents en tête (position dans la file) ; puis ceux en échec, l'échéance la plus
+// ancienne en tête.
+func (m *memoryStore) PendingUsers(_ context.Context, limit int, skip []string) ([]Pending, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rows := slices.DeleteFunc(slices.Clone(m.pending), func(row pendingRow) bool { return !m.due(row) })
-	slices.SortStableFunc(rows, func(a, b pendingRow) int { return a.next.Compare(b.next) })
-	var users []string
-	for _, row := range rows {
-		if !slices.Contains(users, row.userID) {
-			users = append(users, row.userID)
-		}
+	type user struct {
+		Pending
+		due    time.Time
+		newest int
 	}
-	return users[:min(limit, len(users))], m.fail["PendingUsers"]
+	byID := map[string]*user{}
+	var users []*user
+	for i, row := range m.pending {
+		u := byID[row.userID]
+		if u == nil {
+			u = &user{Pending: Pending{UserID: row.userID}, newest: -1}
+			byID[row.userID] = u
+		}
+		u.Failed = u.Failed || row.attempts > 0
+		if !m.due(row) || slices.Contains(skip, row.userID) {
+			continue
+		}
+		if u.newest < 0 {
+			users, u.due = append(users, u), row.next
+		}
+		u.newest, u.due = i, minTime(u.due, row.next)
+	}
+	slices.SortStableFunc(users, func(a, b *user) int {
+		switch {
+		case a.Failed != b.Failed:
+			return map[bool]int{false: -1, true: 1}[a.Failed]
+		case !a.Failed:
+			return b.newest - a.newest
+		default:
+			return a.due.Compare(b.due)
+		}
+	})
+	out := make([]Pending, 0, len(users))
+	for _, u := range users[:min(limit, len(users))] {
+		out = append(out, u.Pending)
+	}
+	return out, m.fail["PendingUsers"]
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }
 
 // pendingKinds rend les projections en attente du joueur, dues ou non, triées et sans doublon.
