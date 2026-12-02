@@ -357,3 +357,9 @@ Les deux commentaires d'en-tête de l'ADR 0008 (« 10 Hz : dernier PlayerState d
 - **Retard d'interpolation.** 150 ms. Le passage à 200 ms, écart à la section 5, est une décision humaine, à prendre seulement si le test sur appareil mesure plus de 5 % d'images extrapolées. Il est ajouté aux demandes en attente de `docs/status.md`.
 - **Contrat C#.** `core/Runtime/Contracts/Match.cs` reçoit dans la même PR les codes 19 et 20 et les types correspondants (ajouts seulement).
 - **Client de socket.** Le client Protobuf sur `ClientWebSocket` n'ajoute aucun service ni dépendance ; son fonctionnement sous IL2CPP reste à observer en CI puis sur appareil.
+
+## Amendement du 2026-12-03 : sièges seuls dans les événements
+
+Aucun client de l'ancienne forme n'a été publié. Le serveur ne remplit donc plus que les sièges dans les événements (`target_seat`, `by_seat`, `assist_seats`, `seat`, `reviver_seat`, `new_host_seat`) et laisse vides les champs d'identifiant correspondants, qui restent au contrat. Le client retrouve l'identifiant d'un siège par `SquadRoster`. Mesure du serveur (#412) en profil soutenu, reçu par un non-hôte : 22,3 à 23,6 kbit/s avec les deux formes, 18,1 avec les sièges seuls.
+
+Le profil soutenu se mesure sur la durée où des robots restent en vie, au moins 15 s : avec les points de vie de `balance/robots.json`, l'escouade les détruit en 16 à 27 s.
