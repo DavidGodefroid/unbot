@@ -3,20 +3,23 @@ using System.Threading;
 using Game.AR;
 using Game.Core.Balance;
 using Game.Core.Contracts;
+using Game.Core.Simulation;
 using Game.Net;
 using Game.Presentation;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UIElements;
 
 namespace Game.App
 {
     /// <summary>
-    /// Point de composition de la scène Main (boucle M2). À l'éveil : HUD, écrans d'avertissement
-    /// et de permission, lecture des réglages de <c>balance/</c> embarqués, et rien d'autre.
-    /// <see cref="AppRuntime"/> ne crée le rig AR (donc la session AR, qui sur Android demanderait
-    /// la caméra elle-même) et le backend (donc tout appel réseau) qu'une fois le
-    /// <see cref="Consent"/> produit par <see cref="AppFlow"/>. Pas de VContainer : une seule
-    /// scène et une poignée d'objets construits ici à la main.
+    /// Point de composition de la scène Main. À l'éveil : réglages du joueur, HUD et écrans,
+    /// lecture des réglages de <c>balance/</c> embarqués, et rien d'autre. <see cref="AppRuntime"/>
+    /// ne crée le rig AR (donc la session AR, qui sur Android demanderait la caméra elle-même) et le
+    /// backend (donc tout appel réseau) qu'une fois le <see cref="Consent"/> produit par
+    /// <see cref="AppFlow"/> ; avec un serveur, l'écran Démarrage (<see cref="ConnectionScreen"/>)
+    /// attend alors sa réponse. Les écrans de menu ne s'ouvrent qu'en pause (<see cref="AppScreens"/>).
+    /// Pas de VContainer : une seule scène et une poignée d'objets construits ici à la main.
     /// Backend : <see cref="M2TestBackend"/> (un Soldat par groupe, aucun réseau) par défaut ;
     /// <c>RpcBackend</c> si un asset <c>NakamaConfig</c> est dans <c>Resources</c>, sauf avec le
     /// symbole <c>UNBOT_M2_TEST</c>, qui force le mode test M2.
@@ -30,10 +33,19 @@ namespace Game.App
         private const bool ForceM2Test = false;
 #endif
 
+        private readonly PresentationSettings _presentation = new PresentationSettings();
+        private PlayerPrefsAppStore _store;
+        private PlayerSettings _player;
+        private PanelSettings _panel;
         private HudView _hud;
+        private MenuView _menu;
         private WorldViews _views;
         private BalanceConfig _balance;
         private AppRuntime _runtime;
+        private AppScreens _screens;
+        private MenuModels _models;
+        private NakamaConfig _nakama;
+        private NakamaRpcTransport _transport;
         private Func<System.Numerics.Vector3, System.Numerics.Vector3> _toScene;
         private int _cameraAnswer;
 
@@ -45,9 +57,9 @@ namespace Game.App
 
         void Awake()
         {
-            var texts = new TextTable(Application.systemLanguage == SystemLanguage.French ? Language.French : Language.English);
-            var panel = Resources.Load<PanelSettings>("HudPanelSettings") ?? ScriptableObject.CreateInstance<PanelSettings>();
-            _hud = HudView.Create(panel, texts);
+            _store = new PlayerPrefsAppStore();
+            _player = PlayerSettings.Parse(_store.TryRead(PlayerSettings.StoreKey, out string saved) ? saved : null);
+            _panel = Resources.Load<PanelSettings>("HudPanelSettings") ?? ScriptableObject.CreateInstance<PanelSettings>();
             _views = new GameObject("World Views").AddComponent<WorldViews>();
             try
             {
@@ -61,18 +73,23 @@ namespace Game.App
                 return;
             }
 
-            var flow = new AppFlow(new PlayerPrefsAppStore(), Application.version);
+            // Charger l'asset ne contacte rien : le réseau attend le consentement.
+            _nakama = Resources.Load<NakamaConfig>("NakamaConfig");
+            var flow = new AppFlow(_store, Application.version);
             flow.StageChanged += OnStage;
             _runtime = new AppRuntime(flow, StartWorld, StartBackend, StartSession);
-            _hud.AcceptWarning += () => flow.AcceptWarning(CameraPermission.IsGranted());
-            _hud.ContinueCamera += () =>
+            if (AppRuntime.ChooseBackend(_nakama != null, ForceM2Test) == BackendChoice.Nakama)
             {
-                flow.ConfirmCameraExplanation();
-                CameraPermission.Request(answer => Interlocked.Exchange(ref _cameraAnswer, (int)answer));
-            };
-            _hud.OpenSettings += CameraPermission.OpenSettings;
-            _hud.PauseToggled += () => _runtime.Session?.TogglePause();
-            _hud.ResumeRequested += () => _runtime.Session?.Resume();
+                _runtime.UseConnection(new ConnectionScreen(_presentation), () => new OfflineBackend());
+            }
+
+            _screens = new AppScreens(_runtime);
+            _screens.Navigator.Changed += OnScreen;
+            var settings = new SettingsScreen(_player, text => _store.Write(PlayerSettings.StoreKey, text));
+            settings.LanguageChanged += _ => BuildViews();
+            settings.HandChanged += _ => _hud.SetControlsOnLeft(_player.ControlsOnLeft);
+            _models = new MenuModels { Profile = new ProfileScreen(_balance), Settings = settings };
+            BuildViews();
             flow.Start(CameraPermission.IsGranted());
             OnStage(flow.Stage);
         }
@@ -80,10 +97,11 @@ namespace Game.App
         void Update()
         {
             ApplyCameraAnswer();
-            GameSession session = _runtime.Update();
+            GameSession session = _runtime.Update(Time.unscaledDeltaTime);
+            _hud.ShowConnection(_runtime.ShowsConnection ? _runtime.Connection : null);
             if (session == null)
             {
-                if (_runtime.WaitingForWorld)
+                if (_runtime.WaitingForWorld && !_runtime.ShowsConnection)
                 {
                     _hud.ShowWaitingForWorld();
                 }
@@ -95,6 +113,9 @@ namespace Game.App
             var frustum = new ViewFrustum(camera.fieldOfView, camera.aspect);
             session.Tick(Time.unscaledDeltaTime, _hud.Input.Read(), frustum);
             _hud.Apply(session.Hud, session.Threats);
+            _hud.ApplyCombat(session.Combat, session.Streak);
+            _screens.Update();
+            _menu.Apply(_screens.Current);
             _views.Apply(session.Robots.Robots, session.Pickups, session.Alpha, _toScene);
         }
 
@@ -122,6 +143,50 @@ namespace Game.App
             if (_views != null)
             {
                 Destroy(_views.gameObject);
+            }
+        }
+
+        /// <summary>HUD et écrans dans la langue des réglages ; refaits quand elle change.</summary>
+        private void BuildViews()
+        {
+            if (_hud != null)
+            {
+                Destroy(_hud.gameObject);
+            }
+
+            var texts = new TextTable(TextTable.Resolve(_player.Language, Application.systemLanguage.ToString()));
+            _hud = HudView.Create(_panel, texts);
+            _hud.SetControlsOnLeft(_player.ControlsOnLeft);
+            AppFlow flow = _runtime.Flow;
+            _hud.AcceptWarning += () => flow.AcceptWarning(CameraPermission.IsGranted());
+            _hud.ContinueCamera += () =>
+            {
+                flow.ConfirmCameraExplanation();
+                CameraPermission.Request(answer => Interlocked.Exchange(ref _cameraAnswer, (int)answer));
+            };
+            _hud.OpenSettings += CameraPermission.OpenSettings;
+            _hud.PauseToggled += () => _runtime.Session?.TogglePause();
+            _hud.ResumeRequested += () => _runtime.Session?.Resume();
+            _hud.MenuRequested += screen => _screens.Open(screen);
+            _hud.PlayOffline += () => _runtime.Connection?.ChooseOffline();
+            _hud.RetryConnection += () => _ = _runtime.Connection?.RetryAsync(default);
+            _menu = new MenuView(_hud.Root, texts, _models);
+            _menu.BackRequested += _screens.Back;
+            _menu.OpenRequested += screen => _screens.Open(screen);
+            OnStage(flow.Stage);
+        }
+
+        /// <summary>Un écran qui lit le serveur se charge à son ouverture.</summary>
+        private void OnScreen(ScreenId screen)
+        {
+            GameSession session = _runtime.Session;
+            if (screen == ScreenId.Profile && session != null)
+            {
+                _ = _models.Profile.LoadAsync(_runtime.Backend, session.Simulation, default);
+            }
+            else if (screen == ScreenId.Leaderboards && _models.Leaderboards != null)
+            {
+                _ = _models.Leaderboards.SelectAsync(_models.Leaderboards.Kind, default);
             }
         }
 
@@ -153,25 +218,44 @@ namespace Game.App
             return world;
         }
 
-        /// <summary>Après le consentement seulement. Pas de cellule en M2 : la localisation arrive
-        /// avec M4 (<c>CellIndexers.Create</c>), la menace par défaut s'applique.</summary>
+        /// <summary>Après le consentement seulement. Pas de cellule : la localisation arrive avec
+        /// <c>CellIndexers.Create</c> (autre lot), la menace par défaut s'applique.</summary>
         private IBackend StartBackend()
         {
-            NakamaConfig config = Resources.Load<NakamaConfig>("NakamaConfig");
-            if (AppRuntime.ChooseBackend(config != null, ForceM2Test) == BackendChoice.M2Test)
+            if (_nakama == null || AppRuntime.ChooseBackend(true, ForceM2Test) == BackendChoice.M2Test)
             {
+                SetAccount(new OfflineAccountService());
                 return new M2TestBackend(_balance.Spawn.ThreatDefaultWithoutLocation, (ulong)DateTime.UtcNow.Ticks);
             }
 
-            IBackend backend = new RpcBackend(NakamaRpcTransport.Create(config.ToEndpoint(), new PlayerPrefsStore()));
-            _ = backend.GetProfileAsync(default);
-            return backend;
+            // Le profil est demandé par l'écran Démarrage (AppRuntime.UseConnection).
+            _transport = NakamaRpcTransport.Create(_nakama.ToEndpoint(), new PlayerPrefsStore());
+            SetAccount(new NakamaAccountService(_transport));
+            return new RpcBackend(_transport);
+        }
+
+        private void SetAccount(IAccountService service)
+        {
+            var account = new AccountScreen(service);
+            // Compte supprimé : la session et l'identifiant sont oubliés ; l'application repart de zéro.
+            account.Deleted += () => SceneManager.LoadScene(0);
+            _models.Account = account;
         }
 
         private GameSession StartSession(Consent consent, IArWorldSource world, IBackend backend)
         {
-            var session = new GameSession(consent, _balance, world, backend, (ulong)DateTime.UtcNow.Ticks);
+            PlayerProfile profile = _runtime.Profile;
+            var options = new GameSimulationOptions { TotalXp = profile?.Xp ?? 0, BestStreakScore = profile?.BestStreak ?? 0 };
+            var session = new GameSession(consent, _balance, world, backend, (ulong)DateTime.UtcNow.Ticks, _presentation, options);
             session.AddListener(new SilentFeedback());
+            session.Feedback = new FeedbackRouter(_balance.Robots, _presentation, _player, new SilentFeedbackOutput());
+            _models.Leaderboards = new LeaderboardScreen(backend);
+            if (!(backend is RpcBackend))
+            {
+                SetAccount(new OfflineAccountService());
+            }
+
+            _models.Zone = () => ZoneInfo.From(session.Simulation, consent.LocationGranted, _balance.Spawn.ThreatDefaultWithoutLocation);
             return session;
         }
     }

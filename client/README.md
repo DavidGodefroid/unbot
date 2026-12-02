@@ -238,7 +238,7 @@ Règles tenues par le code :
 - **Pas à pas.** `GameSession.Tick` compte les pas de 1/30 s dus par la même règle qu'`Advance` et exécute chacun, pour que l'affichage interpole entre les deux derniers pas (rendu à 60 Hz). Les fronts d'entrée vont au premier pas seulement.
 - **Occlusion et matériaux.** Sur téléphone, `ARCameraBackground` applique l'occlusion d'`AROcclusionManager` (documentation d'AR Foundation 6.3.5, « Configure occlusion »). Les robots doivent être **opaques et écrire la profondeur**. Hors éditeur, URP ne fournit pas de matériau par défaut et `Shader.Find` peut rendre `null` : les formes prennent les matériaux de `Presentation/Materials/` (Lit et Unlit par GUID, `_Surface` = 0, `_ZWrite` = 1, file 2000, `_EMISSION` pour la lumière), embarqués par `Resources/PresentationAssets.asset`. Asset absent : un message d'erreur, robots magenta, aucune exception.
 - **Silhouette.** Engin à chenilles : coque basse et large, caisson d'un bloc, bandeau capteur encastré, canon central, cœur orange du point faible (un cube sur arête) entre deux montants sous un toit plat. Ni tête, ni bras, ni jambes (section 7, `docs/art-direction.md`). Les volumes suivent l'emprise de `balance/robots.json`, qui place le point faible du Soldat à 1,55 m.
-- **Son et haptique.** Interface `IGameEventListener` en place, implémentation vide (`SilentFeedback`) : jalon M3.
+- **Son et haptique.** Routage pur par `FeedbackRouter` (M3, voir [Écrans et HUD](#écrans-et-hud-m3)) ; sortie muette (`SilentFeedbackOutput`) jusqu'aux sons du lot #13.
 
 Tester le cœur pur hors Unity : un projet .NET calqué sur `tools/net-pure-tests/` lie `Presentation/Core` et `Presentation/Tests/EditMode/Core`, un autre `App/Core` et `App/Tests/EditMode/Core` (zones `tools/check.sh presentation` et `app`, apportées par devops). Les tests retrouvent `balance/` depuis le chemin de leur propre source : ni `UNBOT_ROOT` ni dossier de lancement à fournir quand ils tournent depuis le dépôt.
 
@@ -269,6 +269,39 @@ Rien de ce qui suit n'a été observé. À noter dans `docs/device-tests/` :
 7. Tir : le bouton côté pouce tire, le réticule s'ouvre, les munitions baissent, le rechargement s'affiche ; un tir à travers un meuble ne touche pas ; à découvert, le Soldat est détruit (rétrécit et disparaît), le score s'affiche.
 8. Pause (bouton du haut) : tout s'arrête ; **Reprendre** en un appui. Marcher vite ou masquer la caméra : pause de sécurité avec sa raison ; une fois la cause disparue, **Reprendre** en un appui.
 9. Fluidité : 60 images/s visées, aucun à-coup des robots.
+
+### Écrans et HUD (M3)
+
+Tous les écrans de l'annexe C, le HUD de combat complet, les traductions et le routage du son et de l'haptique (issue #14). Même découpage que M2 : la logique dans du C# pur testé hors Unity (`tools/check.sh presentation` et `app`), des vues minces **écrites sans éditeur, jamais compilées ni exécutées**.
+
+| Chemin | Rôle |
+|---|---|
+| `Presentation/Core/TextKey.cs`, `FrenchTexts.cs`, `EnglishTexts.cs`, `TextTable.cs` | Clés et tables par langue ; langue du système si c'est le français, sinon l'anglais, ou langue imposée par les réglages. Les tests lisent les sources de `Presentation/` et `App/` (vues comprises) : une clé utilisée et non déclarée, une clé orpheline, une clé absente d'une langue ou un texte en dur dans une vue les font échouer. |
+| `Presentation/Core/CombatHud.cs`, `StreakFeed.cs` | Sélecteur des trois armes (débloquée, prêtée, verrouillée avec son niveau), zoom, marqueurs d'objets avec leur distance, vague, robots restants, entracte ; messages brefs (niveau, déblocage, objet ramassé), meilleurs kills de la série et record pour l'écran de fin de série. Une image n'alloue rien (test). |
+| `Presentation/Core/ScreenNavigator.cs` et écrans | Navigation (chaque écran a un parent fixe), `SettingsScreen`, `ZoneInfo`, `Credits`, `ProfileScreen`, `LeaderboardScreen`, `ConnectionScreen` (écran Démarrage), `AccountScreen`. |
+| `Presentation/Core/PlayerSettings.cs`, `FeedbackRouter.cs` | Réglages du joueur gardés sur l'appareil ; événement de jeu → son et haptique (sons du lot #13). |
+| `App/Core/AppScreens.cs`, `AppRuntime.UseConnection` | Aucun écran avant l'avertissement et les permissions, menus en pause seulement ; la session attend la connexion et passe au hors connexion si le joueur le choisit. |
+| `Presentation/HudView.Combat.cs`, `MenuView.cs`, `App/AccountServices.cs`, `App/AppBootstrap.cs` | Vues UI Toolkit par code et composition. Non compilées. |
+
+Choix à valider par l'humain :
+
+- **Pas d'écran d'accueil ni de carte.** Le monde est permanent, sans menu de partie, et la carte du monde est hors v1 (section 1). L'« accueil » est l'écran Démarrage (logo, connexion, offre du hors connexion) ; les menus (Profil, Classements, Zone, Escouade, Réglages) s'ouvrent depuis la pause ; « Zone » montre la menace de la cellule, sans carte.
+- **Démarrage après l'avertissement.** Pour qu'aucun appel réseau ne parte avant le consentement (décision de M2), la connexion au serveur se fait après l'avertissement et les permissions, pas avant comme l'ordre de la section 4.
+- **Escouade** : un écran « bientôt » tant que le lot #22 n'a rien livré côté client.
+- **Liaison Apple et Google** : « pas encore disponible ». Le transport sait lier un jeton, mais Sign in with Apple et Google Sign-In sont des services tiers à décider.
+- **Textes juridiques** : l'avertissement et la confidentialité sont des brouillons, marqués « BROUILLON » à l'écran et dans `FrenchTexts.cs`.
+- **Valeurs d'interface** (`PresentationSettings`) : tirs à 50 % du volume sur haut-parleur, messages brefs de 2,5 s, offre du hors connexion après 5 s (annexe C).
+
+À vérifier dans l'éditeur, puis sur appareil (rien n'a été observé) :
+
+1. Compilation de `HudView.Combat.cs`, `MenuView.cs`, `InputView.cs`, `AccountServices.cs` et `AppBootstrap.cs`, sans avertissement.
+2. Premier lancement avec un `NakamaConfig` : avertissement (marqué brouillon), caméra, puis « Connexion au serveur… » ; serveur arrêté : après 5 s, **Jouer hors connexion** et **Réessayer**.
+3. Combat : les trois cases d'armes (verrouillée avec son niveau, prêtée après une caisse), le bouton **Zoom** avec le fusil de précision seulement, les marqueurs « Soin · 6 m » qui suivent l'objet ou restent au bord de l'écran, la vague et les robots restants, le compte à rebours de l'entracte, les messages brefs.
+4. Mort : compte à rebours, score de la série, meilleurs kills, « Nouveau record ! » quand il y a lieu.
+5. Pause : boutons des cinq menus ; chaque écran s'ouvre et **Retour** ramène ; **Reprendre** ferme tout.
+6. Réglages : le volume, les vibrations, la langue (les textes changent aussitôt), la main (gaucher : tir, rechargement, armes et munitions passent à gauche). Les réglages survivent à un redémarrage.
+7. Compte : l'export écrit `unbot-export.json` dans le dossier de l'application et affiche son chemin ; **Supprimer mon compte** ouvre la confirmation, **Supprimer définitivement** supprime le compte et relance l'application sur un compte neuf.
+8. Le texte reste lisible (taille, contraste blanc sur fond sombre) sur un petit écran ; la police Inter n'est pas encore là.
 
 ### Ce que fait ProjectSetup
 
