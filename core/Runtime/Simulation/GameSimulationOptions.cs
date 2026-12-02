@@ -37,6 +37,10 @@ namespace Game.Core.Simulation
 
         /// <summary>Groupe détruit : délai avant le suivant.</summary>
         Intermission = 4,
+
+        /// <summary>Rencontre reçue, mais aucun robot n'a encore trouvé de point d'apparition valide :
+        /// le placement est retenté, le joueur est invité à se déplacer.</summary>
+        Placing = 5,
     }
 
     /// <summary>Paramètres de <see cref="GameSimulation"/> qui ne sont pas des réglages d'équilibrage.</summary>
@@ -73,6 +77,13 @@ namespace Game.Core.Simulation
         /// pas un réglage de jeu.
         /// </summary>
         public double BackendTimeoutSeconds { get; set; } = 10.0;
+
+        /// <summary>
+        /// Délai, en secondes de jeu, entre deux tentatives de placement d'une rencontre dont aucun
+        /// robot n'a trouvé de point d'apparition valide (pièce trop petite, joueur mal placé). La
+        /// même rencontre est gardée : rien n'est redemandé au serveur. Borne technique, pas un réglage de jeu.
+        /// </summary>
+        public double SpawnRetrySeconds { get; set; } = 2.0;
 
         /// <summary>Bornes techniques de l'IA des robots ; <c>null</c> pour les valeurs par défaut.</summary>
         public RobotSystemOptions? Robots { get; set; }

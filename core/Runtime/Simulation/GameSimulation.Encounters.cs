@@ -26,8 +26,11 @@ namespace Game.Core.Simulation
     /// Le hasard d'une rencontre (placement, IA des robots) vient de sa graine, sur un flux distinct
     /// de celui qui a servi à la composer. Quand tous les robots placés sont détruits :
     /// <c>CompleteEncounterAsync</c>, délai tiré dans <c>next_group_delay_s</c>, groupe suivant.
-    /// Un groupe dont aucun robot n'a pu être placé se termine tout de suite, sans résumé envoyé et
-    /// sans compter dans la série ; le suivant est demandé après le même délai. À la mort du
+    /// Si aucun robot n'a de point d'apparition valide, la rencontre est gardée
+    /// (<see cref="EncounterPhase.Placing"/>) : le placement est retenté toutes les
+    /// <see cref="GameSimulationOptions.SpawnRetrySeconds"/>, sans rien redemander au serveur, et
+    /// <see cref="GameEventKind.NoRoomToSpawn"/> est émis une fois. Dès qu'un robot au moins est
+    /// placé, le groupe commence ; les autres restent comptés comme non placés. À la mort du
     /// joueur, la rencontre s'arrête là : résumé envoyé avec <c>died</c>, robots retirés.
     /// </content>
     public sealed partial class GameSimulation
@@ -63,6 +66,8 @@ namespace Game.Core.Simulation
         private int _summarySequence;
         private string _lastCompletedId = string.Empty;
         private bool _askedAgain;
+        private int _retrySteps;
+        private int _retryIn;
 
         public EncounterPhase EncounterPhase { get; private set; }
 
@@ -113,6 +118,7 @@ namespace Game.Core.Simulation
             _robots = new RobotSystem(_config.Robots, _robotEvents, _options.Robots);
             _threat = _config.Spawn.ThreatDefaultWithoutLocation;
             _timeoutSteps = (int)Math.Clamp(Math.Ceiling(_options.BackendTimeoutSeconds * StepsPerSecond), 1.0, int.MaxValue);
+            _retrySteps = (int)Math.Clamp(Math.Ceiling(_options.SpawnRetrySeconds * StepsPerSecond), 1.0, int.MaxValue);
         }
 
         partial void OnScanCompleted()
@@ -220,6 +226,10 @@ namespace Game.Core.Simulation
                     RequestEncounter();
                 }
             }
+            else if (EncounterPhase == EncounterPhase.Placing && --_retryIn <= 0)
+            {
+                PlaceGroup();
+            }
         }
 
         partial void OnPlayerDied()
@@ -290,8 +300,31 @@ namespace Game.Core.Simulation
             _threat = Math.Clamp(encounter.ThreatLevel, _config.Spawn.ThreatMin, _config.Spawn.ThreatMax);
             ResetRobots();
             _encounterRandom = new SeededRandom(encounter.Seed, EncounterStream);
+            _askedAgain = false;
+            Wave = encounter.Wave;
+            EncounterPhase = EncounterPhase.None;
+            PlaceGroup();
+        }
+
+        /// <summary>Place les robots de la rencontre gardée. Si aucun n'a de point valide, le placement
+        /// sera retenté ; sinon le groupe commence avec ceux qui sont apparus.</summary>
+        private void PlaceGroup()
+        {
+            Encounter encounter = _encounter!;
             _placed = _spawner.Spawn(encounter.Robots, _pose.Position, _geometry, _encounterRandom, _robots, out int unplaced);
             UnplacedRobots = unplaced;
+            if (_placed == 0)
+            {
+                if (EncounterPhase != EncounterPhase.Placing)
+                {
+                    Emit(new GameEvent(GameEventKind.NoRoomToSpawn, _step, (uint)Wave, unplaced));
+                }
+
+                EncounterPhase = EncounterPhase.Placing;
+                _retryIn = _retrySteps;
+                return;
+            }
+
             UnplacedRobotsTotal += unplaced;
             _kills = new List<EncounterKill>();
             _encounterSteps = 0;
@@ -300,20 +333,13 @@ namespace Game.Core.Simulation
             _predictedXp = 0;
             _recordedPoints = 0;
             _streakGeneration = _player.Streak.Generation;
-            _askedAgain = false;
-            Wave = encounter.Wave;
             EncounterPhase = EncounterPhase.Active;
             OnGroupStarted(encounter);
 
             // Un groupe local apparaît après le combat du pas (ou à la fin du scan) : sans ce recalcul,
             // « à couvert » resterait vrai un pas de trop face à des robots en vue.
             RefreshCover();
-            Emit(new GameEvent(GameEventKind.GroupStarted, _step, (uint)Wave, _placed, unplaced, credited));
-            if (_placed == 0)
-            {
-                Emit(new GameEvent(GameEventKind.GroupEnded, _step, (uint)Wave));
-                BeginIntermission();
-            }
+            Emit(new GameEvent(GameEventKind.GroupStarted, _step, (uint)Wave, _placed, unplaced, _credited));
         }
 
         /// <summary>Fin du groupe : résumé, envoi si la rencontre est créditée, puis délai ou arrêt du cycle.</summary>

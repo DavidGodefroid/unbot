@@ -91,6 +91,11 @@ namespace Game.Core.Simulation
                 throw new ArgumentOutOfRangeException(nameof(options), "Le délai de garde du backend doit être positif et fini.");
             }
 
+            if (!(_options.SpawnRetrySeconds > 0.0) || double.IsPositiveInfinity(_options.SpawnRetrySeconds))
+            {
+                throw new ArgumentOutOfRangeException(nameof(options), "Le délai entre deux placements doit être positif et fini.");
+            }
+
             _safety = new SafetyMonitor(config.Safety);
             _player = new PlayerCombatState(config, inSquad: false, _options.TotalXp, _options.BestStreakScore);
             _player.Health.Changed += OnLifeChanged;

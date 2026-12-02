@@ -103,6 +103,11 @@ namespace Game.Core.Simulation
         /// affiché mais n'est pas enregistré, et il ne rapporte aucune expérience.
         /// <c>Detail</c> : <see cref="BackendErrorCode"/>.</summary>
         PlayingOffline = 24,
+
+        /// <summary>Aucun robot de la rencontre n'a de point d'apparition valide : « espace insuffisant,
+        /// déplacez-vous ». Émis une fois par rencontre ; le placement est retenté jusqu'à ce qu'un
+        /// robot apparaisse. <c>Id</c> : rang du groupe ; <c>Amount</c> : robots à placer.</summary>
+        NoRoomToSpawn = 25,
     }
 
     /// <summary>Issue du tir d'un robot.</summary>

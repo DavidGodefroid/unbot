@@ -54,6 +54,7 @@ namespace Game.Core.Simulation
             hash.Add(_kills.Count);
             hash.Add(_nextGroupSeconds);
             hash.Add(_waitedSteps);
+            hash.Add(_retryIn);
             hash.Add(_rewardCalls.Count);
             hash.Add(PickupsCollected);
             AddRobots(ref hash);

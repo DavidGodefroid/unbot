@@ -30,9 +30,11 @@ namespace Game.Core.Spawning
     /// placement n'alloue rien : listes de candidats et verdicts déjà calculés.</summary>
     public sealed class SpawnPlacerScratch
     {
-        internal List<Vector3> HiddenFirst { get; } = new List<Vector3>();
+        // Les deux listes ont d'emblée la taille par défaut d'une liste de candidats : la seconde ne sert
+        // que si un robot ne trouve aucun point caché, et grandirait sinon au milieu d'une partie.
+        internal List<Vector3> HiddenFirst { get; } = new List<Vector3>(SpawnPlacer.DefaultMaxCandidates);
 
-        internal List<Vector3> FarEnough { get; } = new List<Vector3>();
+        internal List<Vector3> FarEnough { get; } = new List<Vector3>(SpawnPlacer.DefaultMaxCandidates);
 
         internal byte[] HiddenFirstVerdicts { get; private set; } = Array.Empty<byte>();
 

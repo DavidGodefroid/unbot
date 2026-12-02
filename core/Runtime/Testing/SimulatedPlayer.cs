@@ -32,6 +32,10 @@ namespace Game.Core.Testing
         /// au-delà de 1, il ne se met jamais à couvert.</summary>
         public float TakeCoverAtAimProgress { get; set; } = 0.4f;
 
+        /// <summary>Demi-côté du carré où il cherche à s'éloigner quand la simulation dit que les
+        /// robots n'ont pas la place d'apparaître.</summary>
+        public float MakeRoomRadiusMeters { get; set; } = 10f;
+
         /// <summary>Vise le point faible plutôt que le centre du corps.</summary>
         public bool AimAtWeakPoint { get; set; } = true;
 
@@ -50,8 +54,10 @@ namespace Game.Core.Testing
     /// des munitions. Quand un robot le vise avec une ligne dégagée, il rejoint le point le plus vite
     /// atteint (debout ou accroupi) d'où la ligne de chaque robot qui le vise est coupée, et y reste tant
     /// que ces robots visent ou tirent. Sinon il va chercher un objet utile, ou revient vers l'endroit
-    /// d'où il tirait jusqu'à revoir un robot. Il marche sur la grille de navigation par A*, sans jamais
-    /// dépasser sa vitesse de marche. En pause il demande la reprise ; hors combat il ne fait rien.
+    /// d'où il tirait ; s'il n'y voit toujours aucun robot, il rejoint le point le plus proche d'où il
+    /// peut en toucher un, qui devient son poste de tir. Il marche sur la grille de navigation par A*, sans jamais
+    /// dépasser sa vitesse de marche. Quand les robots n'ont pas la place d'apparaître, il marche vers le
+    /// point praticable le plus éloigné. En pause il demande la reprise ; hors combat il ne fait rien.
     /// </remarks>
     public sealed partial class SimulatedPlayer
     {
@@ -116,6 +122,19 @@ namespace Game.Core.Testing
                 : RobotBody.CenterOf(robot.Config, robot.Position);
         }
 
+        /// <summary>
+        /// Vrai si un tir parti de <paramref name="eye"/> vers le point visé du robot l'atteindrait : le
+        /// même rayon que le tir, sans la marge de bout de <c>IsLineClear</c>. Collé au coin d'un meuble,
+        /// la ligne est « dégagée » alors que chaque balle part dans le meuble.
+        /// </summary>
+        private bool CanHit(Vector3 eye, Robot robot)
+        {
+            Vector3 toAim = AimPoint(robot) - eye;
+            float distance = toAim.Length();
+            float reach = distance - robot.Config.BodyRadiusMeters;
+            return reach <= 0f || !_geometry.Raycast(eye, toAim / distance, reach, out _);
+        }
+
         /// <summary>Cherche la cible et dit si un robot vise le joueur avec une ligne dégagée.</summary>
         private Robot? Observe(out bool threatened)
         {
@@ -141,7 +160,7 @@ namespace Game.Core.Testing
                 }
 
                 float score = (aiming ? 100f : 0f) - Vector3.Distance(robot.Position, eye);
-                if (score > best && _geometry.IsLineClear(eye, AimPoint(robot)))
+                if (score > best && CanHit(eye, robot))
                 {
                     best = score;
                     target = robot;
