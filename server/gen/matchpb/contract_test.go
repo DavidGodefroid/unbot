@@ -9,12 +9,14 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-// Codes d'opération de l'annexe D de docs/spec.md : le numéro en commentaire de chaque message.
+// Codes d'opération de l'annexe D de docs/spec.md et de l'ADR 0008 : le numéro en
+// commentaire de chaque message.
 func TestOpCodesMatchAnnexD(t *testing.T) {
 	want := map[OpCode]string{
 		1: "PlayerState", 2: "RobotSnapshot", 3: "RobotFireIntent", 4: "DamageReport", 5: "ShotClaim",
 		6: "RobotDamaged", 7: "KillConfirmed", 8: "ScoreUpdate", 9: "WaveState", 10: "PlacementReport",
 		11: "PickupClaim", 12: "PickupGranted", 13: "DownedState", 14: "HostMigration", 15: "ColocSample", 16: "MatchError",
+		17: "ServerFrame", 18: "CompactRobotSnapshot",
 	}
 	for code, name := range want {
 		if _, err := protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName("unbot.match.v1." + name)); err != nil {
@@ -55,7 +57,7 @@ func fill(m protoreflect.Message) {
 			m.Set(f, protoreflect.ValueOfUint32(7))
 		case f.Kind() == protoreflect.Uint64Kind:
 			m.Set(f, protoreflect.ValueOfUint64(7))
-		case f.Kind() == protoreflect.Int32Kind:
+		case f.Kind() == protoreflect.Int32Kind, f.Kind() == protoreflect.Sint32Kind:
 			m.Set(f, protoreflect.ValueOfInt32(-7))
 		case f.Kind() == protoreflect.Int64Kind:
 			m.Set(f, protoreflect.ValueOfInt64(-7))
