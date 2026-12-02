@@ -97,9 +97,9 @@ namespace Game.AR.Tests
         }
 
         // Mesuré sur dix hauteurs de sol : objets de 21 à 25 cm (50 cas), aucune case laissée
-        // libre (10 avec la règle du centre du voxel) ; objets de 11 à 20 cm (100 cas), 55 cases
+        // libre (10 avec la règle du centre du voxel) ; objets de 11 à 20 cm (100 cas), 48 cases
         // bloquées que la référence laisse libres (15 sur les 60 cas de 15 à 20 cm avec la règle
-        // du centre, 45 maintenant). L'erreur, de 10 cm au plus, est toute du côté prudent.
+        // du centre). L'erreur, de 10 cm au plus, est toute du côté prudent.
         [Test]
         public void ObjectsAboveTwentyCentimetresAlwaysBlockAndLowerOnesMayBlock()
         {
@@ -120,7 +120,7 @@ namespace Game.AR.Tests
 
             Console.WriteLine($"objets de 11 à 20 cm qui bloquent leur case : {extra} sur 100 ; objets de 21 à 25 cm qui ne la bloquent pas : {missing} sur 50");
             Assert.AreEqual(0, missing, "un objet de plus de 20 cm laissé libre");
-            Assert.LessOrEqual(extra, 55);
+            Assert.LessOrEqual(extra, 48);
         }
 
         [Test]
