@@ -84,13 +84,12 @@ func TestJoinTokens(t *testing.T) {
 	if got := h.signal("join", "p5", token).Error; got != "SQUAD_FULL" || h.s.CanJoin("p5") || !h.s.CanJoin("p4") {
 		t.Errorf("cinquième joueur : %q", got)
 	}
-	h.now = h.now.Add(JoinTokenTTL + time.Second)
+	h.s.Connect("host", h.now)
+	h.advance(JoinTokenTTL + time.Second) // les pas du match ne font pas oublier le jeton
 	if got := h.signal("join", "p5", token).Error; got != "EXPIRED" {
 		t.Errorf("jeton de plus de 2 minutes : %q", got)
 	}
 	// Les places réservées sans connexion sont libérées après la durée du jeton.
-	h.s.Connect("host", h.now)
-	h.advance(time.Second)
 	if h.s.CanJoin("p2") || len(h.s.members) != 1 {
 		t.Errorf("places jamais occupées : %d", len(h.s.members))
 	}

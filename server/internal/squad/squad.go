@@ -23,6 +23,8 @@ const (
 	JoinTokenTTL = 2 * time.Minute  // validité d'un jeton d'entrée
 	seatHold     = 30 * time.Second // place gardée après une déconnexion
 	emptyClose   = 60 * time.Second // fermeture du match sans joueur connecté
+
+	expiredTokenMemory = time.Hour // durée pendant laquelle un jeton échu est reconnu
 )
 
 // Limite de débit par joueur, tous messages confondus : l'hôte envoie PlayerState et
@@ -329,8 +331,9 @@ func (s *Squad) Step(now time.Time) bool {
 			s.order = slices.DeleteFunc(s.order, func(other string) bool { return other == id })
 		}
 	}
+	// Un jeton échu reste connu une heure : rpc_join_squad répond EXPIRED, pas NOT_FOUND.
 	for token, expires := range s.tokens {
-		if now.After(expires) {
+		if now.Sub(expires) > expiredTokenMemory {
 			delete(s.tokens, token)
 		}
 	}
