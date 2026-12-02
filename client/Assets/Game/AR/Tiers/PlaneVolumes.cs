@@ -140,7 +140,7 @@ namespace Game.AR.Tiers
                     if (!Mark(plane.Boundary, default, 0) && !OverBudget(limited, n, ref next))
                     {
                         Entry entry = Rent(plane.Boundary, default, 0);
-                        _voxelizer.AddWall(plane, camera, entry.Points);
+                        _voxelizer.AddWall(plane, camera, entry.Voxels);
                         Own(entry, grid);
                     }
                 }
@@ -150,7 +150,7 @@ namespace Game.AR.Tiers
                     if (_voxelizer.IsVolume(plane, floor) && !Mark(plane.Boundary, plane, layer) && !OverBudget(limited, n, ref next))
                     {
                         Entry entry = Rent(plane.Boundary, plane, layer);
-                        _voxelizer.AddColumn(plane, floor, camera, entry.Points);
+                        _voxelizer.AddColumn(plane, floor, camera, entry.Voxels);
                         Own(entry, grid);
                     }
                 }
@@ -220,7 +220,7 @@ namespace Game.AR.Tiers
         {
             Entry entry = _pool.Count > 0 ? _pool.Pop() : new Entry();
             (entry.Boundary, entry.Values, entry.Layer, entry.Seen) = (boundary, values, layer, true);
-            entry.Points.Clear();
+            entry.Voxels.Clear();
             _entries.Add(entry);
             Recomputed++;
             return entry;
@@ -229,16 +229,17 @@ namespace Game.AR.Tiers
         void Return(Entry entry)
         {
             entry.Boundary = null;
-            entry.Points.Clear();
+            entry.Voxels.Clear();
             _pool.Push(entry);
         }
 
         void Own(Entry entry, OccupancyGrid grid)
         {
-            List<Vector3> points = entry.Points;
-            for (int n = 0; n < points.Count; n++)
+            List<VoxelIndex> voxels = entry.Voxels;
+            for (int n = 0; n < voxels.Count; n++)
             {
-                if (!_layout.TryVoxel(points[n], out int x, out int y, out int z))
+                (int x, int y, int z) = (voxels[n].X, voxels[n].Y, voxels[n].Z);
+                if (!InGrid(x, y, z))
                 {
                     continue;
                 }
@@ -263,10 +264,11 @@ namespace Game.AR.Tiers
 
         void Disown(Entry entry, OccupancyGrid grid)
         {
-            List<Vector3> points = entry.Points;
-            for (int n = 0; n < points.Count; n++)
+            List<VoxelIndex> voxels = entry.Voxels;
+            for (int n = 0; n < voxels.Count; n++)
             {
-                if (!_layout.TryVoxel(points[n], out int x, out int y, out int z))
+                (int x, int y, int z) = (voxels[n].X, voxels[n].Y, voxels[n].Z);
+                if (!InGrid(x, y, z))
                 {
                     continue;
                 }
@@ -292,6 +294,14 @@ namespace Game.AR.Tiers
                     }
                 }
             }
+        }
+
+        /// <summary>Même domaine que <see cref="VoxelLayout.TryVoxel"/> : hors de lui, un voxel
+        /// est ignoré, comme un point hors grille par la grille.</summary>
+        bool InGrid(int x, int y, int z)
+        {
+            int limit = _layout.IndexLimit;
+            return x > -limit && x < limit && y > -limit && y < limit && z > -limit && z < limit;
         }
 
         /// <summary>Nombres de plans du bloc de la grille désigné par <paramref name="key"/>, créés
@@ -329,7 +339,7 @@ namespace Game.AR.Tiers
 
         sealed class Entry
         {
-            public readonly List<Vector3> Points = new List<Vector3>();
+            public readonly List<VoxelIndex> Voxels = new List<VoxelIndex>();
             public object Boundary;
             public HorizontalPlane Values;
             public int Layer;

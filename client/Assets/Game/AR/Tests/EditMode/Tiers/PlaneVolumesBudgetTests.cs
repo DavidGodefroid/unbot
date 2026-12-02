@@ -189,6 +189,26 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void ABlockWrittenAgainRightAfterAPublicationIsPublishedAgain()
+        {
+            // SetFull ne note un bloc changé qu'une fois par suite de voxels du même bloc : la
+            // publication doit remettre cette mémoire à zéro.
+            var grid = new OccupancyGrid();
+            var a = new Vector3(0.05f, 0.05f, 0.05f);
+            var b = new Vector3(0.15f, 0.05f, 0.05f);
+            Assert.IsTrue(grid.SetFull(a, true));
+            Assert.IsTrue(grid.Publish());
+            Assert.IsTrue(grid.SetFull(b, true));
+            Assert.IsTrue(grid.Publish(), "le bloc a encore changé");
+            Assert.IsTrue(grid.Snapshot.IsOccupied(b));
+            Assert.IsTrue(grid.SetFull(a, false));
+            Assert.IsTrue(grid.SetFull(b, false));
+            Assert.IsTrue(grid.Publish());
+            Assert.IsFalse(grid.Snapshot.IsOccupied(a));
+            Assert.AreEqual(0, grid.BlockCount, "bloc vidé rendu");
+        }
+
+        [Test]
         public void ComputingEverythingAgainAllocatesNothing()
         {
             (List<VerticalPlane> vertical, List<HorizontalPlane> horizontal) = Room();
