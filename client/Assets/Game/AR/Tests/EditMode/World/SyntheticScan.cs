@@ -71,6 +71,13 @@ namespace Game.AR.Tests
         /// défaut. Tiré par Box-Muller du même générateur ; s'ajoute à <see cref="Noise"/>.</summary>
         public float GaussianNoise { get; set; }
 
+        /// <summary>Graine du générateur de bruit, à fixer avant la première image.</summary>
+        public uint NoiseSeed
+        {
+            get => _noiseState;
+            set => _noiseState = value;
+        }
+
         /// <summary>Arrêts de scan ajoutés à la grille régulière de <see cref="ScanEverywhere"/>,
         /// repère du jeu.</summary>
         public List<Vector3> ExtraStops { get; } = new List<Vector3>();

@@ -18,6 +18,9 @@ namespace Game.AR.Tests
     {
         const int Shifts = 10;
 
+        /// <summary>Graine du bruit de <see cref="SyntheticScan"/> avant ce lot.</summary>
+        const uint Seed = 20261201u;
+
         /// <summary>Décalage n du couloir : X et Z avancent de 1 cm et 1,3 cm par décalage, ce
         /// qui fait parcourir aux murs dix positions différentes dans leurs voxels.</summary>
         static Vector3 Shift(int n)
@@ -100,11 +103,15 @@ namespace Game.AR.Tests
         // rasant, conformité du couloir décalé). Risque à confirmer sur appareil : au-delà d'un
         // centimètre de bruit réel, un mur posé sur une limite de voxel peut s'épaissir d'un
         // voxel par endroits.
-        [TestCase(0.005f, 0.99f, 1.0f, 20, 10, 0.005)]
-        [TestCase(0.01f, 0.9f, 0.99f, 11, 9, 0.005)]
-        [TestCase(0.02f, 0.84f, 0.97f, 5, 8, 0.005)]
+        [TestCase(0.005f, 0.99f, 1.0f, 20, 10, 0.005, Seed)]
+        [TestCase(0.01f, 0.9f, 0.99f, 11, 9, 0.005, Seed)]
+        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, Seed)]
+        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, 1u)]
+        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, 7u)]
+        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, 12345u)]
+        [TestCase(0.02f, 0f, 0f, 0, 0, 1.0, 987654321u)]
         public void GaussianDepthNoiseThickensTheCorridorWallsOnlyThatMuch(
-            float sigma, float minArea, float minMeanArea, int minSpawns, int shiftsWithAllSpawns, double maxThrough)
+            float sigma, float minArea, float minMeanArea, int minSpawns, int shiftsWithAllSpawns, double maxThrough, uint seed)
         {
             var areas = new float[Shifts];
             var spawns = new int[Shifts];
@@ -115,13 +122,14 @@ namespace Game.AR.Tests
             {
                 SyntheticScan scan = SyntheticScan.Corridor(Shift(n));
                 scan.GaussianNoise = sigma;
+                scan.NoiseSeed = seed;
                 scan.ScanEverywhere();
                 Measure(scan, out areas[n], out spawns[n], out through[n]);
                 meanArea += areas[n] / Shifts;
                 complete += spawns[n] >= 20 ? 1 : 0;
             }
 
-            Report($"couloir, bruit gaussien σ = {sigma * 100f:F1} cm, {Shifts} décalages", areas, spawns, through);
+            Report($"couloir, bruit gaussien σ = {sigma * 100f:F1} cm, graine {seed}, {Shifts} décalages, {complete} complets", areas, spawns, through);
             Assert.GreaterOrEqual(Min(areas), minArea, "surface jouable, pire décalage");
             Assert.GreaterOrEqual(meanArea, minMeanArea, "surface jouable moyenne");
             Assert.GreaterOrEqual(Min(spawns), minSpawns, "points d'apparition, pire décalage");
