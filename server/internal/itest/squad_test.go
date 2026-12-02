@@ -5,6 +5,7 @@ package itest
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -117,10 +118,11 @@ func openSquadWith(t *testing.T, label string, setup func(i int, s *Session)) (s
 		t.Fatalf("rpc_create_squad : %v", created)
 	}
 	for i, p := range players {
-		if i > 0 {
+		if i > 0 { // un jeton par entrée : il est à usage unique (ADR 0011)
 			if out := call(t, p.session, "rpc_join_squad", `{"join_token":"`+token+`"}`); out["match_id"] != matchID {
 				t.Fatalf("rpc_join_squad : %v", out)
 			}
+			token = call(t, players[0].session, "rpc_create_squad", `{}`)["join_token"].(string)
 		}
 		rt, err := nakama.Connect(p.session)
 		if err != nil {
@@ -343,11 +345,18 @@ func TestSquadHostMigrationEndToEnd(t *testing.T) {
 	checkSettlement(t, matchID, players, points, killCount)
 }
 
+// ADR 0011 : jeton en base64url sans remplissage, 43 caractères au plus, valable 2 minutes,
+// consommé par la première entrée réussie ; l'entrée rejouée par le même joueur passe.
 func TestSquadJoinTokensEndToEnd(t *testing.T) {
 	t.Parallel()
-	host, guest := login(t, "expiry-host"), login(t, "expiry-guest")
-	token := call(t, host, "rpc_create_squad", `{}`)["join_token"].(string)
-	if rt, err := nakama.Connect(host); err != nil || rt.Join(MatchIDOfToken(token)) != nil {
+	host, guest, late := login(t, "expiry-host"), login(t, "expiry-guest"), login(t, "expiry-late")
+	created := call(t, host, "rpc_create_squad", `{}`)
+	matchID, token := created["match_id"].(string), created["join_token"].(string)
+	expires, err := time.Parse(time.RFC3339, created["join_token_expires_at"].(string))
+	if !regexp.MustCompile(`^[A-Za-z0-9_-]{1,43}$`).MatchString(token) || err != nil || time.Until(expires) > 2*time.Minute || time.Until(expires) < 110*time.Second {
+		t.Fatalf("jeton %q, échéance %v", token, created["join_token_expires_at"])
+	}
+	if rt, err := nakama.Connect(host); err != nil || rt.Join(matchID) != nil {
 		t.Fatalf("hôte : %v", err)
 	} else {
 		t.Cleanup(rt.Close)
@@ -360,14 +369,16 @@ func TestSquadJoinTokensEndToEnd(t *testing.T) {
 	// EXPIRED (jeton de plus de 2 minutes) est vérifié par les tests unitaires du paquet
 	// squad, horloge à la main : attendre 2 minutes ici dépasserait le délai de go test
 	// (10 minutes) que la suite d'intégration frôle déjà.
+	for _, user := range []*Session{guest, guest} {
+		if out := call(t, user, "rpc_join_squad", `{"join_token":"`+token+`"}`); out["match_id"] != matchID {
+			t.Fatalf("entrée de l'invité : %v", out)
+		}
+	}
+	if out := call(t, late, "rpc_join_squad", `{"join_token":"`+token+`"}`); out["error"].(map[string]any)["code"] != "NOT_FOUND" {
+		t.Errorf("jeton déjà consommé : %v", out)
+	}
 	again := call(t, host, "rpc_create_squad", `{}`)
-	if again["match_id"] != MatchIDOfToken(token) || call(t, guest, "rpc_join_squad", `{"join_token":"`+again["join_token"].(string)+`"}`)["match_id"] != again["match_id"] {
+	if again["match_id"] != matchID || again["join_token"] == token || call(t, late, "rpc_join_squad", `{"join_token":"`+again["join_token"].(string)+`"}`)["match_id"] != matchID {
 		t.Errorf("nouveau jeton du même match : %v", again)
 	}
-}
-
-// MatchIDOfToken rend le match d'un jeton (squad.MatchIDOfToken, sans dépendre du module).
-func MatchIDOfToken(token string) string {
-	_, matchID, _ := strings.Cut(token, ".")
-	return matchID
 }

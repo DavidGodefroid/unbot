@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/heroiclabs/nakama-common/runtime"
 
@@ -31,11 +32,44 @@ type Service struct {
 	// LoadState lit l'état qui fait foi d'un joueur (player_state), avant son entrée dans
 	// un match : jamais dans la boucle du match.
 	LoadState func(ctx context.Context, userID string) (*profile.State, error)
+	// Now rend l'heure (time.Now si nil) : oubli des jetons échus.
+	Now func() time.Time
 
 	mu sync.Mutex
 	// seats retient le match où chaque joueur a une place (ADR 0008, point 8). Le match
 	// l'efface quand la place se libère (Forget) ; le match lui-même fait foi.
 	seats map[string]string
+	// routes mène chaque jeton d'entrée à son match : le jeton ne porte plus l'identifiant
+	// du match (ADR 0011, 43 caractères au plus). Le match juge seul validité et usage.
+	routes map[string]route
+}
+
+// route est le match d'un jeton, oublié une heure après son échéance (expiredTokenMemory).
+type route struct {
+	matchID string
+	expires time.Time
+}
+
+// route note le match d'un jeton et oublie les jetons échus depuis plus d'une heure.
+func (s *Service) route(token, matchID, expiresAt string, now time.Time) {
+	expires, _ := time.Parse(time.RFC3339, expiresAt)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.routes == nil {
+		s.routes = map[string]route{}
+	}
+	for old, r := range s.routes {
+		if now.Sub(r.expires) > expiredTokenMemory {
+			delete(s.routes, old)
+		}
+	}
+	s.routes[token] = route{matchID: matchID, expires: expires}
+}
+
+func (s *Service) matchOfToken(token string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.routes[token].matchID
 }
 
 // Forget oublie la place de userID dans matchID : appelé par le match qui la libère.
@@ -90,6 +124,7 @@ func (s *Service) HandleCreateSquad(ctx context.Context, userID string, payload 
 	if matchID != "" {
 		reply, err := s.signal(ctx, matchID, signal{Op: "token", UserID: userID})
 		if err == nil && reply.Error == "" {
+			s.route(reply.Token, matchID, reply.ExpiresAt, s.now())
 			return Created{MatchID: matchID, JoinToken: reply.Token, JoinTokenExpiresAt: reply.ExpiresAt}, nil
 		}
 		if err != nil && !notFound(err) {
@@ -111,6 +146,7 @@ func (s *Service) HandleCreateSquad(ctx context.Context, userID string, payload 
 	if err != nil || reply.Error != "" {
 		return nil, fmt.Errorf("squad: jeton du match créé : %w (%s)", err, reply.Error)
 	}
+	s.route(reply.Token, matchID, reply.ExpiresAt, s.now())
 	return Created{MatchID: matchID, JoinToken: reply.Token, JoinTokenExpiresAt: reply.ExpiresAt}, nil
 }
 
@@ -126,7 +162,7 @@ func (s *Service) HandleJoinSquad(ctx context.Context, userID string, payload []
 	if input.JoinToken == "" {
 		return nil, rpc.Errorf(rpc.InvalidArgument, "join_token est absent")
 	}
-	matchID := MatchIDOfToken(input.JoinToken)
+	matchID := s.matchOfToken(input.JoinToken)
 	if matchID == "" {
 		return nil, rpc.Errorf(rpc.NotFound, "jeton inconnu")
 	}
@@ -147,6 +183,13 @@ func (s *Service) HandleJoinSquad(ctx context.Context, userID string, payload []
 		return nil, rpc.Errorf(rpc.Code(reply.Error), "entrée refusée par l'escouade")
 	}
 	return nil, fmt.Errorf("squad: réponse inattendue du match : %s", reply.Error)
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
 }
 
 func (s *Service) signal(ctx context.Context, matchID string, in signal) (SignalReply, error) {

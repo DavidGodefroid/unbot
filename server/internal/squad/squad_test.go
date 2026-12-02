@@ -1,6 +1,8 @@
 package squad
 
 import (
+	"encoding/base64"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,30 +69,39 @@ func TestLifecycle(t *testing.T) {
 func TestJoinTokens(t *testing.T) {
 	h := newHarness(t)
 	token := h.signal("token", "host", "").Token
-	if MatchIDOfToken(token) != matchID || MatchIDOfToken("abc."+matchID) != "" || MatchIDOfToken(matchID) != "" {
+	// ADR 0011 : base64url sans remplissage, 43 caractères, 256 bits ; un nouveau à chaque appel.
+	if raw, err := base64.RawURLEncoding.DecodeString(token); err != nil || len(token) != 43 || len(raw) != 32 || h.signal("token", "host", "").Token == token {
 		t.Fatalf("jeton %q", token)
 	}
 	if got := h.signal("token", "stranger", "").Error; got != "NOT_FOUND" {
 		t.Errorf("jeton demandé par un non-membre : %q", got)
 	}
-	if got := h.signal("join", "p2", "0000000000000000ffffffffffffffff."+matchID).Error; got != "NOT_FOUND" {
+	if got := h.signal("join", "p2", strings.Repeat("A", 43)).Error; got != "NOT_FOUND" {
 		t.Errorf("jeton inconnu : %q", got)
 	}
-	for _, user := range []string{"p2", "p3", "p4", "p2"} {
-		if got := h.signal("join", user, token).Error; got != "" {
+	// Usage unique : la première entrée réussie le consomme ; la rejouer ne coûte rien.
+	for _, user := range []string{"p2", "p2", "p3"} {
+		if got := h.signal("join", user, token).Error; (got == "") != (user == "p2") || (user == "p3" && got != "NOT_FOUND") {
 			t.Fatalf("%s : %q", user, got)
 		}
 	}
-	if got := h.signal("join", "p5", token).Error; got != "SQUAD_FULL" || h.s.CanJoin("p5") || !h.s.CanJoin("p4") {
+	h.join("p3", "p4")
+	expiring := h.signal("token", "host", "").Token
+	if got := h.signal("join", "p5", expiring).Error; got != "SQUAD_FULL" || h.s.CanJoin("p5") || !h.s.CanJoin("p4") {
 		t.Errorf("cinquième joueur : %q", got)
 	}
+	if got := h.signal("join", "p4", expiring).Error; got != "" || h.s.tokens[expiring].usedBy != "" {
+		t.Errorf("un membre ne consomme pas le jeton : %q", got)
+	}
 	h.s.Connect("host", h.now)
+	h.s.Disconnect("p3", h.now)
+	h.s.Disconnect("p4", h.now)
 	h.advance(JoinTokenTTL + time.Second) // les pas du match ne font pas oublier le jeton
-	if got := h.signal("join", "p5", token).Error; got != "EXPIRED" {
+	if got := h.signal("join", "p5", expiring).Error; got != "EXPIRED" {
 		t.Errorf("jeton de plus de 2 minutes : %q", got)
 	}
 	// Les places réservées sans connexion sont libérées après la durée du jeton.
-	if h.s.CanJoin("p2") || len(h.s.members) != 1 {
+	if h.s.CanJoin("p2") || len(h.s.members) != 1 || !h.s.CanJoin("host") {
 		t.Errorf("places jamais occupées : %d", len(h.s.members))
 	}
 	if got := h.signal("bogus", "host", "").Error; got != "INVALID_ARGUMENT" || h.s.Signal("{", h.now) != `{"error":"INVALID_ARGUMENT"}` {

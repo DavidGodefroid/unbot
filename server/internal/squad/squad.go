@@ -1,10 +1,10 @@
 package squad
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -112,7 +112,7 @@ type Squad struct {
 	hosted     bool // un hôte a déjà été désigné : tout changement est une migration
 	members    map[string]*member
 	order      []string // places, de la plus ancienne à la plus récente
-	tokens     map[string]time.Time
+	tokens     map[string]*joinToken
 	emptySince time.Time
 	lastStep   time.Time
 	out        []Outgoing
@@ -135,7 +135,7 @@ type Squad struct {
 // de la boucle du match (MatchInit), il lit la menace de la cellule.
 func New(deps Deps, id, creator string, state *profile.State, cell string, now time.Time) *Squad {
 	s := &Squad{
-		deps: deps, id: id, cell: cell, members: map[string]*member{}, tokens: map[string]time.Time{},
+		deps: deps, id: id, cell: cell, members: map[string]*member{}, tokens: map[string]*joinToken{},
 		emptySince: now, lastStep: now, encounterState: newEncounterState(), pending: map[string][]encounter.SquadEvent{},
 	}
 	s.threat.Store(int64(deps.Threat(cell)))
@@ -226,16 +226,22 @@ func (s *Squad) signal(in signal, now time.Time) SignalReply {
 		if !s.CanJoin(in.UserID) {
 			return SignalReply{Error: "NOT_FOUND"}
 		}
-		token := fmt.Sprintf("%016x%016x.%s", s.deps.Random(), s.deps.Random(), s.id)
+		var secret [32]byte
+		for i := 0; i < len(secret); i += 8 {
+			binary.BigEndian.PutUint64(secret[i:], s.deps.Random())
+		}
+		token := base64.RawURLEncoding.EncodeToString(secret[:])
 		expires := now.Add(JoinTokenTTL)
-		s.tokens[token] = expires
+		s.tokens[token] = &joinToken{expires: expires}
 		return SignalReply{Token: token, ExpiresAt: expires.UTC().Format(time.RFC3339)}
 	case "join":
-		expires, found := s.tokens[in.Token]
+		t := s.tokens[in.Token]
 		switch {
-		case !found:
-			return SignalReply{Error: "NOT_FOUND"}
-		case now.After(expires):
+		case t == nil || (t.usedBy != "" && t.usedBy != in.UserID):
+			return SignalReply{Error: "NOT_FOUND"} // inconnu, ou consommé par un autre
+		case t.usedBy != "" && s.CanJoin(in.UserID):
+			return SignalReply{} // l'entrée même qui l'a consommé, rejouée
+		case now.After(t.expires):
 			return SignalReply{Error: "EXPIRED"}
 		case s.CanJoin(in.UserID):
 			return SignalReply{} // déjà membre : rejouer l'appel ne coûte rien
@@ -244,6 +250,7 @@ func (s *Squad) signal(in signal, now time.Time) SignalReply {
 		case in.State == nil || in.State.UserID != in.UserID:
 			return SignalReply{Error: "INVALID_ARGUMENT"}
 		}
+		t.usedBy = in.UserID                     // usage unique : consommé par la première entrée réussie (ADR 0011)
 		if m := s.members[in.UserID]; m != nil { // parti à terre : il reprend une place
 			if s.userAt(m.seat) != "" {
 				m.seat = s.freeSeat()
@@ -251,19 +258,18 @@ func (s *Squad) signal(in signal, now time.Time) SignalReply {
 			m.departed, m.leftAt = false, now
 			return SignalReply{}
 		}
-		s.seat(in.UserID, in.State, now, expires) // place libérée à l'échéance du jeton
+		s.seat(in.UserID, in.State, now, t.expires) // place libérée à l'échéance du jeton
 		return SignalReply{}
 	}
 	return SignalReply{Error: "INVALID_ARGUMENT"}
 }
 
-// MatchIDOfToken rend le match d'un jeton d'entrée, "" s'il est mal formé.
-func MatchIDOfToken(token string) string {
-	secret, matchID, found := strings.Cut(token, ".")
-	if !found || len(secret) != 32 || matchID == "" {
-		return ""
-	}
-	return matchID
+// joinToken est un jeton d'entrée (ADR 0011) : 32 octets aléatoires en base64url sans
+// remplissage (43 caractères), valable JoinTokenTTL, consommé par la première entrée
+// réussie (usedBy).
+type joinToken struct {
+	expires time.Time
+	usedBy  string
 }
 
 // CanJoin dit si userID peut ouvrir une connexion au match : il faut une place.
@@ -433,8 +439,8 @@ func (s *Squad) Step(now time.Time) bool {
 		}
 	}
 	// Un jeton échu reste connu une heure : rpc_join_squad répond EXPIRED, pas NOT_FOUND.
-	for token, expires := range s.tokens {
-		if now.Sub(expires) > expiredTokenMemory {
+	for token, t := range s.tokens {
+		if now.Sub(t.expires) > expiredTokenMemory {
 			delete(s.tokens, token)
 		}
 	}
