@@ -43,7 +43,36 @@ En CI, le workflow manuel `loadtest` (Actions, « Run workflow ») lance un peti
 
 ## Mesures
 
-MESURES
+### 2026-12-02, Compose local
+
+Machine de test : conteneur Linux de 4 vCPU et 15 Gio, **partagé** avec d'autres travaux (compilations, tests d'intégration d'autres branches) pendant toutes les mesures : sa charge sur 1 min a dépassé ses 4 cœurs à chaque palier. Serveur (Compose de `main` + ce lot, module compilé dans `nakama-pluginbuilder:3.42.0`) et générateur sur la même machine, par la boucle locale : les latences ne comptent aucun réseau. Base non vidée entre les paliers (près de 16 000 comptes et 76 000 rencontres à la fin). Les rapports complets ont été collés dans la PR de ce document.
+
+| Joueurs | Montée + mesure | Appels/s | Échecs / appels | Rencontres créditées | p95 le plus haut, ms | p99 le plus haut, ms | CPU Nakama moy./max, % d'un cœur | CPU PostgreSQL moy./max | Mémoire max Nakama / PostgreSQL, Mio | Charge machine max (1 min) | Verdict |
+|---:|---|---:|---:|---:|---|---|---|---|---|---:|---|
+| 100 | 1 + 4 min | 4,3 | 0 / 1 292 | 277 | 65 (complete_encounter) | 104 (complete_encounter) | 3 / 8 | 4 / 9 | 116 / 228 | 21,7 | tenue |
+| 300 | 1 + 5 min | 12,2 | 0 / 4 393 | 959 | 37 (complete_encounter) | 121 (complete_encounter) | 5 / 10 | 5 / 12 | 59 / 230 | 10,8 | tenue |
+| **1 000** | 2 + 8 min | 35,5 | 0 / 21 328 | 5 224 | 35 (complete_encounter) | 241 (authenticate) | 10 / 23 | 8 / 16 | 67 / 242 | 19,1 | **tenue** |
+| 3 000 | 3 + 5 min | 103,1 | 0 / 49 479 | 11 350 | 35 (complete_encounter) | 98 (complete_encounter) | 26 / 41 | 19 / 46 | 90 / 224 | 9,9 (relevée à part) | tenue |
+| 10 000 | 5 + 5 min | 293,8 | 2 661 / 176 313 | 40 720 | 6 554 (get_leaderboard) | 9 204 (get_leaderboard) | 45 / 88 | 46 / 86 | 2 334 / 358 | 53,4 | **non tenue** |
+
+Ce que la machine a tenu : **1 000 joueurs simulés au rythme du jeu, sans aucun échec**, avec au plus 23 % d'un cœur pour Nakama et 16 % pour PostgreSQL ; 3 000 joueurs aussi. Aucun résumé honnête rejeté à aucun palier. Le générateur n'a jamais pris plus de 0,1 cœur : il n'a limité aucune mesure.
+
+Ce qui a limité la mesure : à 10 000 joueurs (environ 300 appels par seconde), la machine de test était saturée (charge jusqu'à 53 pour 4 cœurs, dont une part hors du test) et les appels ont fait la queue jusqu'aux délais de Nakama : 745 réponses HTTP 500 sur `rpc_request_encounter` et `rpc_complete_encounter` (« context deadline exceeded » dans le journal de Nakama, écritures de classement et de stockage), 1 916 coupures à 10 s (`TRANSPORT`), et 2,3 Gio de mémoire pour Nakama. Après le test, les projections différées du module étaient toutes rattrapées (`derived_pending` vide). Ce palier ne dit pas où est la limite d'une VM de 4 vCPU dédiée : il situe celle de cette machine partagée entre 3 000 et 10 000 joueurs.
+
+Une première série, plus tôt, a donné les mêmes résultats à 100, 1 000 et 3 000 joueurs, mais un palier de 300 joueurs **non tenu** (p95 de 551 ms et p99 de 1,8 s sur `authenticate`, p95 de 441 ms sur `rpc_get_profile`, aucun échec) : il coïncidait avec des opérations Docker lourdes sur la même machine (création et destruction de volumes, initialisation d'une seconde base, restauration). Refait sans elles, ci-dessus : tenu. Les rapports de cette série ne relevaient pas encore la charge de la machine.
+
+Rapport complet du palier de 1 000 joueurs :
+
+| Opération | Appels | Par s | p50 ms | p95 ms | p99 ms | max ms | Codes |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `authenticate` | 1000 | 1.67 | 3.9 | 25.5 | 240.5 | 650.2 | OK 1000 |
+| `rpc_complete_encounter` | 5224 | 8.71 | 10.8 | 35.0 | 82.3 | 1035.1 | OK 5224 |
+| `rpc_enter_cell` | 1581 | 2.63 | 1.5 | 4.5 | 14.0 | 62.5 | OK 1581 |
+| `rpc_get_leaderboard` | 1352 | 2.25 | 3.1 | 7.7 | 20.4 | 35.6 | OK 1352 |
+| `rpc_get_profile` | 6224 | 10.37 | 2.6 | 10.5 | 36.0 | 885.3 | OK 6224 |
+| `rpc_request_encounter` | 5947 | 9.91 | 4.0 | 15.4 | 46.7 | 341.4 | OK 5947 |
+
+Non mesuré ici : la tenue sur une VM de 4 vCPU dédiée, avec un vrai réseau, et un générateur sur une autre machine (procédure ci-dessous) ; les sockets temps réel et les matchs d'escouade.
 
 ## Procédure de staging
 
