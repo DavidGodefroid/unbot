@@ -26,7 +26,7 @@ func exporting(t *testing.T) *fixture {
 	f := newFixture(t)
 	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.FixedZone("CET", 3600))
 	f.Accounts = fakeAccounts{accounts: map[string]Account{
-		player:    {DisplayName: "Pseudo", CreatedAt: created, Linked: []string{"device", "apple"}},
+		player:    {Username: "genere", DisplayName: "Pseudo", CreatedAt: created, UpdatedAt: created.Add(time.Hour), Linked: []string{"device", "apple"}, DeviceCount: 1},
 		otherUser: {DisplayName: "Autre", CreatedAt: created.Add(time.Hour)},
 	}}
 	return f
@@ -49,12 +49,19 @@ func TestExportDataNominal(t *testing.T) {
 	commits := f.store.commits
 	body, err := rpc.Call(context.Background(), f.HandleExportData, player, `{"champ_inconnu":1}`)
 	want := `{"api_version":"1.0","exported_at":"2026-12-02T12:01:04Z",` +
-		`"account":{"user_id":"` + player + `","display_name":"Pseudo","created_at":"2026-11-30T08:00:00Z","linked":["device","apple"]},` +
-		`"profile":{"level":1,"xp":38,"unlocked_weapons":["PISTOL"],"best_streak":38,"total_kills":2,"excluded_from_leaderboards":false},` +
-		`"encounters":[{"encounter_id":"` + first + `","issued_at":"2026-12-01T11:00:00Z","status":"completed","points":38},` +
-		`{"encounter_id":"` + second + `","issued_at":"2026-12-01T11:00:02Z","status":"rejected"},` +
-		`{"encounter_id":"` + third + `","issued_at":"2026-12-02T12:00:04Z","status":"issued","cell":"` + sampleCell + `"}],` +
-		`"plausibility_flags":[{"rule":"shots_fired","created_at":"2026-12-01T11:00:04Z"}]}`
+		`"account":{"user_id":"` + player + `","display_name":"Pseudo","username":"genere","created_at":"2026-11-30T08:00:00Z",` +
+		`"updated_at":"2026-11-30T09:00:00Z","linked":["device","apple"],"device_count":1},` +
+		`"profile":{"level":1,"xp":38,"unlocked_weapons":["PISTOL"],"best_streak":38,"total_kills":2,"excluded_from_leaderboards":false,` +
+		`"streak":{"kills":0,"score":0,"groups":0,"loaned_weapons":[]}},` +
+		`"encounters":[{"encounter_id":"` + first + `","issued_at":"2026-12-01T11:00:00Z","status":"completed","points":38,"seed":1,"wave":1,` +
+		`"expires_at":"2026-12-01T12:00:00Z","completed_at":"2026-12-01T11:00:02Z","result":{"output":{"points":38,"xp_total":38,"level":1,` +
+		`"streak_score":38,"multiplier":1.2,"unlocked":[]},"kills":2,"duration_ms":1167,"shots_fired":4,"damage_taken":38,"died":false,` +
+		`"summary_sha256":"003d20b864c0b99e1b38ae169c623c11b620bbc74cd73dbec3185a2a950dd342"}},` +
+		`{"encounter_id":"` + second + `","issued_at":"2026-12-01T11:00:02Z","status":"rejected","seed":1,"wave":1,"expires_at":"2026-12-01T12:00:02Z"},` +
+		`{"encounter_id":"` + third + `","issued_at":"2026-12-02T12:00:04Z","status":"issued","cell":"` + sampleCell + `","seed":1,"wave":1,` +
+		`"composition":{"robots":[{"robot_id":1,"type":"SOLDIER"},{"robot_id":2,"type":"SCOUT"}],"pickups":[]},"expires_at":"2026-12-02T13:00:04Z"}],` +
+		`"plausibility_flags":[{"rule":"shots_fired","created_at":"2026-12-01T11:00:04Z",` +
+		`"detail":{"detail":{"min_shots":4,"shots_fired":1},"encounter_id":"` + second + `"}}],"leaderboard_records":[],"storage_objects":[]}`
 	if err != nil || body != want {
 		t.Errorf("corps %s, %v\nattendu %s", body, err, want)
 	}
@@ -81,7 +88,7 @@ func TestExportDataHoldsOnlyTheCallersData(t *testing.T) {
 	if err != nil || !strings.Contains(body, mine) || !strings.Contains(body, `"plausibility_flags":[]`) || !strings.Contains(body, `"xp":38`) {
 		t.Errorf("export du premier joueur : %s, %v", body, err)
 	}
-	for _, foreign := range []string{theirs, theirOpen, otherUser, "Autre", "shots_fired"} {
+	for _, foreign := range []string{theirs, theirOpen, otherUser, "Autre", `"rule":"shots_fired"`} {
 		if strings.Contains(body, foreign) {
 			t.Errorf("l'export du premier joueur contient %q, qui est à l'autre : %s", foreign, body)
 		}
@@ -98,7 +105,8 @@ func TestExportDataHoldsOnlyTheCallersData(t *testing.T) {
 func TestExportDataOfAPlayerWithoutState(t *testing.T) {
 	f := exporting(t)
 	body, err := rpc.Call(context.Background(), f.HandleExportData, player, "{}")
-	want := `"profile":{"level":1,"xp":0,"unlocked_weapons":["PISTOL"],"best_streak":0,"total_kills":0,"excluded_from_leaderboards":false},"encounters":[],"plausibility_flags":[]}`
+	want := `"profile":{"level":1,"xp":0,"unlocked_weapons":["PISTOL"],"best_streak":0,"total_kills":0,"excluded_from_leaderboards":false,` +
+		`"streak":{"kills":0,"score":0,"groups":0,"loaned_weapons":[]}},"encounters":[],"plausibility_flags":[],"leaderboard_records":[],"storage_objects":[]}`
 	if err != nil || !strings.HasSuffix(body, want) || len(f.store.players) != 0 || f.store.commits != 0 {
 		t.Errorf("corps %s, %v ; %d état(s) créé(s)", body, err, len(f.store.players))
 	}

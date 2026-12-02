@@ -1,0 +1,101 @@
+# Termes interdits dans un pseudonyme (docs/spec.md, section 6). Une ligne par terme, en
+# minuscules, sans accents : la comparaison ignore la casse, les accents, les séparateurs
+# (espace - _ . ') et lit 0 1 3 4 5 7 8 comme o i e a s t b.
+#
+# Préfixes :
+#   =  le terme ne vaut que pour un mot entier du pseudonyme (ou le pseudonyme entier sans
+#      séparateurs) : « =con » refuse « Gros con » et « C.O.N », pas « Conan ».
+#   !  le terme est cherché partout, ses répétitions réduites à deux lettres seulement :
+#      à une, « nigger » deviendrait « niger » et refuserait « Niger » ; « niggger » est
+#      reconnu.
+#   @  nom réservé : refusé en tête de tout mot du pseudonyme, que le mot continue ou
+#      non (« Admin2 », « TheAdmin », « UnbotSupport ») ; une majuscule après une
+#      minuscule commence un mot. « Badminton » reste admis.
+#   sans préfixe : cherché partout ; les lettres répétées sont réduites des deux côtés
+#      (« fuuuck » est reconnu).
+#
+# Liste volontairement courte : à compléter par l'humain (une ligne suffit, un test vérifie
+# que chaque ligne est bien lue). Éviter les termes courts sans « = » : « pute » refuserait
+# « computer ».
+
+# Noms réservés : personne ne se fait passer pour l'équipe ou le serveur. À compléter
+# avec prudence : « @support » refuse aussi « Supporter ».
+@admin
+@administrateur
+@administrator
+@moderateur
+@moderator
+@modo
+@unbot
+@nakama
+@support
+@staff
+@system
+@systeme
+@serveur
+@server
+@officiel
+@official
+
+# Français
+connard
+connasse
+enfoire
+salope
+salaud
+encule
+batard
+pouffiasse
+petasse
+tarlouze
+tafiole
+gouine
+bougnoul
+youpin
+violeur
+pedophile
+putain
+merde
+=con
+=conne
+=cul
+=bite
+=pute
+=pd
+=fdp
+=ntm
+=tg
+=nique
+=niquer
+=viol
+=pedo
+=sexe
+=negre
+
+# Anglais
+fuck
+shit
+bitch
+whore
+slut
+bastard
+asshole
+pussy
+penis
+porn
+hitler
+!nigger
+!nigga
+!faggot
+=nazi
+=dick
+=cock
+=cunt
+=fag
+=sex
+=anal
+=rape
+=rapist
+=negro
+=heil
+=kkk

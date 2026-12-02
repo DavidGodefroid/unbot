@@ -39,16 +39,19 @@ type Config struct {
 	KillsBonusThreshold  int
 	H3Resolution         int
 	Retention            time.Duration
+	// Salt est le sel secret de la menace (ADR 0013), qui ne vient pas de balance/.
+	Salt string
 }
 
-// ConfigFrom extrait les réglages des cellules de balance/.
-func ConfigFrom(cfg *balance.Config) Config {
+// ConfigFrom extrait les réglages des cellules de balance/, avec le sel de la menace.
+func ConfigFrom(cfg *balance.Config, salt string) Config {
 	return Config{
+		Salt:      salt,
 		MinThreat: cfg.Spawn.Threat.Min, MaxThreat: cfg.Spawn.Threat.Max,
 		Period:              time.Duration(cfg.Spawn.Threat.PeriodMinutes) * time.Minute,
 		KillsBonusThreshold: cfg.Spawn.Threat.KillsBonusThreshold,
 		H3Resolution:        cfg.Spawn.Cell.H3Resolution,
-		Retention:           time.Duration(cfg.Progression.Plausibility.CellStateRetentionDays) * 24 * time.Hour,
+		Retention:           time.Duration(cfg.Progression.Plausibility.CellStateRetentionMinutes) * time.Minute,
 	}
 }
 
@@ -111,7 +114,7 @@ func (s *Service) threatAt(ctx context.Context, cell string, at time.Time) (leve
 	if err != nil {
 		return 0, start, fmt.Errorf("cell: kills de la période précédente : %w", err)
 	}
-	base := threat.Base(cell, start, s.Config.MinThreat, s.Config.MaxThreat)
+	base := threat.Base(s.Config.Salt, cell, start, s.Config.MinThreat, s.Config.MaxThreat)
 	computed := threat.WithBonus(base, previousKills, s.Config.KillsBonusThreshold, s.Config.MaxThreat)
 	level, err = s.Store.Ensure(ctx, cell, start, computed)
 	if err != nil {

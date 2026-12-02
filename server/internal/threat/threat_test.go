@@ -1,6 +1,8 @@
 package threat
 
 import (
+	"hash/fnv"
+	"strconv"
 	"testing"
 	"time"
 
@@ -38,8 +40,11 @@ func TestPeriodStartBounds(t *testing.T) {
 	}
 }
 
-// Valeurs figées : si ce test casse, la fonction de hachage a changé et la menace de
-// toutes les cellules avec elle.
+// testSalt est un sel de test : la menace est déterministe pour un sel donné.
+const testSalt = "sel-de-test"
+
+// Valeurs figées pour testSalt : si ce test casse, la fonction de hachage a changé et la
+// menace de toutes les cellules avec elle.
 func TestHashIsStable(t *testing.T) {
 	period := utc("2026-12-01T12:00:00Z")
 	cases := []struct {
@@ -48,17 +53,61 @@ func TestHashIsStable(t *testing.T) {
 		hash   uint64
 		level  int
 	}{
-		{sampleCell, period, 0x727b28d477eea7e3, 1},
-		{sampleCell, period.Add(30 * time.Minute), 0xc65fdfa197fcaa77, 5},
-		{"891f1d48a33ffff", period, 0x488f2d06b189a6b6, 4},
+		{sampleCell, period, 0xec634c39c72c37ba, 3}, // recalculé hors de Go (hmac et hashlib de Python)
+		{sampleCell, period.Add(30 * time.Minute), 0x8754800710580dc6, 5},
+		{"891f1d48a33ffff", period, 0xbfe4c5096f5b5ae0, 2},
 	}
 	for _, tc := range cases {
-		hash, level := Hash(tc.cell, tc.period), Base(tc.cell, tc.period, 1, 5)
+		hash, level := Hash(testSalt, tc.cell, tc.period), Base(testSalt, tc.cell, tc.period, 1, 5)
 		if hash != tc.hash || level != tc.level {
 			t.Errorf("{%q, %d} : hachage %#x, menace %d ; figé à %#x et %d",
 				tc.cell, tc.period.Unix(), hash, level, tc.hash, tc.level)
 		}
 	}
+}
+
+// ADR 0013 : sans le sel, la menace d'une cellule ne se calcule pas. Deux sels donnent des
+// menaces indépendantes (4 cellules sur 5 diffèrent), et le hachage sans sel d'avant
+// (FNV-1a, public) ne la prédit pas mieux que le hasard. Le sel vide est un sel comme un
+// autre : c'est le module qui refuse de démarrer sans sel.
+func TestSaltMakesThreatUnpredictable(t *testing.T) {
+	cells, err := h3.CellFromString(sampleCell).GridDisk(40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	period := utc("2026-12-01T12:00:00Z")
+	otherSalt, unsalted := 0, 0
+	for _, c := range cells {
+		level := Base(testSalt, c.String(), period, 1, 5)
+		if Base("autre-sel", c.String(), period, 1, 5) != level {
+			otherSalt++
+		}
+		if publicBase(c.String(), period) != level {
+			unsalted++
+		}
+	}
+	for label, differ := range map[string]int{"un autre sel": otherSalt, "le hachage public sans sel": unsalted} {
+		if share := float64(differ) / float64(len(cells)); share < 0.75 || share > 0.85 {
+			t.Errorf("%s : %d cellules sur %d de menace différente, attendu environ 80 %%", label, differ, len(cells))
+		}
+	}
+	if Hash("", sampleCell, period) == Hash(testSalt, sampleCell, period) {
+		t.Error("le sel ne change pas le hachage")
+	}
+}
+
+// publicBase est le tirage sans sel d'avant l'ADR 0013 : FNV-1a 64 bits de
+// « <cell>|<période> », finaliseur fmix64, modulo 5.
+func publicBase(cell string, periodStart time.Time) int {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(cell + "|" + strconv.FormatInt(periodStart.Unix(), 10)))
+	x := h.Sum64()
+	x ^= x >> 33
+	x *= 0xff51afd7ed558ccd
+	x ^= x >> 33
+	x *= 0xc4ceb9fe1a85ec53
+	x ^= x >> 33
+	return 1 + int(x%5) //nolint:gosec // reste inférieur à 5
 }
 
 func TestBaseDeterministicInRangeAndSpread(t *testing.T) {
@@ -72,14 +121,14 @@ func TestBaseDeterministicInRangeAndSpread(t *testing.T) {
 	counts := map[int]int{}
 	changed := 0
 	for _, c := range cells {
-		level := Base(c.String(), period, 1, 5)
+		level := Base(testSalt, c.String(), period, 1, 5)
 		if level < 1 || level > 5 {
 			t.Fatalf("cellule %s : menace %d hors de [1, 5]", c, level)
 		}
-		if again := Base(c.String(), period, 1, 5); again != level {
+		if again := Base(testSalt, c.String(), period, 1, 5); again != level {
 			t.Fatalf("cellule %s : %d puis %d pour la même période", c, level, again)
 		}
-		if Base(c.String(), period.Add(30*time.Minute), 1, 5) != level {
+		if Base(testSalt, c.String(), period.Add(30*time.Minute), 1, 5) != level {
 			changed++
 		}
 		counts[level]++
@@ -98,12 +147,12 @@ func TestBaseDeterministicInRangeAndSpread(t *testing.T) {
 
 func TestBaseOtherBounds(t *testing.T) {
 	period := utc("2026-12-01T12:00:00Z")
-	if got := Base(sampleCell, period, 3, 3); got != 3 {
+	if got := Base(testSalt, sampleCell, period, 3, 3); got != 3 {
 		t.Errorf("bornes [3, 3] : %d", got)
 	}
 	seen := map[int]bool{}
 	for i := range 200 {
-		seen[Base(sampleCell, period.Add(time.Duration(i)*30*time.Minute), 2, 4)] = true
+		seen[Base(testSalt, sampleCell, period.Add(time.Duration(i)*30*time.Minute), 2, 4)] = true
 	}
 	if len(seen) != 3 || !seen[2] || !seen[3] || !seen[4] {
 		t.Errorf("bornes [2, 4] sur 200 périodes : %v", seen)

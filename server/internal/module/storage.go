@@ -34,57 +34,9 @@ const (
 	profileKey        = "profile"
 )
 
-// serverOnlyCollections liste les collections de stockage réservées au serveur. Toute
-// collection que le module est seul à écrire (profil, plus tard d'autres) doit y
-// figurer : les hooks ci-dessous refusent aux clients d'y écrire ou d'y supprimer quoi
-// que ce soit, y compris un objet qui n'existe pas encore.
-var serverOnlyCollections = map[string]bool{
-	profileCollection: true,
-}
-
-// codePermissionDenied est le code gRPC « PermissionDenied » (HTTP 403).
-const codePermissionDenied = 7
-
-// StorageHooks est la partie de runtime.Initializer qui filtre les écritures de stockage
-// des clients. Les appels du module lui-même (nk.StorageWrite) ne passent pas par là.
-type StorageHooks interface {
-	RegisterBeforeWriteStorageObjects(fn func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, in *api.WriteStorageObjectsRequest) (*api.WriteStorageObjectsRequest, error)) error
-	RegisterBeforeDeleteStorageObjects(fn func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, in *api.DeleteStorageObjectsRequest) (*api.DeleteStorageObjectsRequest, error)) error
-}
-
-// registerStorageGuards refuse aux clients l'écriture et la suppression d'objets dans les
-// collections réservées au serveur. Une requête qui en vise une est refusée en entier.
-func registerStorageGuards(hooks StorageHooks) error {
-	err := hooks.RegisterBeforeWriteStorageObjects(func(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, in *api.WriteStorageObjectsRequest) (*api.WriteStorageObjectsRequest, error) {
-		for _, object := range in.GetObjects() {
-			if err := guardCollection(object.GetCollection()); err != nil {
-				return nil, err
-			}
-		}
-		return in, nil
-	})
-	if err != nil {
-		return err
-	}
-	return hooks.RegisterBeforeDeleteStorageObjects(func(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, in *api.DeleteStorageObjectsRequest) (*api.DeleteStorageObjectsRequest, error) {
-		for _, id := range in.GetObjectIds() {
-			if err := guardCollection(id.GetCollection()); err != nil {
-				return nil, err
-			}
-		}
-		return in, nil
-	})
-}
-
-func guardCollection(collection string) error {
-	if serverOnlyCollections[collection] {
-		return runtime.NewError("collection réservée au serveur : "+collection, codePermissionDenied)
-	}
-	return nil
-}
-
 // profileStore range la copie des profils dans le stockage Nakama. Les objets ne sont ni
-// lisibles ni modifiables par les clients : seul le module y accède.
+// lisibles ni modifiables par les clients : seul le module y accède, l'API de stockage
+// leur est fermée (deniedAPIs).
 type profileStore struct{ nk Nakama }
 
 func (s profileStore) Read(ctx context.Context, userID string) (profile.Object, bool, error) {
@@ -134,17 +86,23 @@ func displayName(user *api.User) string {
 }
 
 // Account implémente encounter.Accounts : ce que l'export des données dit du compte. Les
-// moyens de connexion sont nommés, jamais leurs identifiants : ni l'identifiant d'appareil,
-// ni ceux d'Apple ou de Google ne sortent d'ici.
+// moyens de connexion sont nommés et les appareils comptés, jamais leurs identifiants :
+// l'identifiant d'appareil, avec la clé publique du serveur, rouvre une session, et ceux
+// d'Apple et de Google ne sortent pas plus d'ici (ADR 0013).
 func (a accounts) Account(ctx context.Context, userID string) (encounter.Account, error) {
 	account, err := a.nk.AccountGetId(ctx, userID)
 	if err != nil {
 		return encounter.Account{}, err
 	}
 	user := account.GetUser()
-	out := encounter.Account{DisplayName: displayName(user), Linked: []string{}}
+	out := encounter.Account{
+		Username: user.GetUsername(), DisplayName: displayName(user), Linked: []string{}, DeviceCount: len(account.GetDevices()),
+	}
 	if created := user.GetCreateTime(); created != nil {
 		out.CreatedAt = created.AsTime()
+	}
+	if updated := user.GetUpdateTime(); updated != nil {
+		out.UpdatedAt = updated.AsTime()
 	}
 	if len(account.GetDevices()) > 0 {
 		out.Linked = append(out.Linked, "device")

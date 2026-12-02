@@ -3,6 +3,7 @@
 package itest
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -90,14 +91,31 @@ func TestExportDataEndToEnd(t *testing.T) {
 	if len(out.Flags) != 1 || out.Flags[0].Rule != "shots_fired" || !recent(out.Flags[0].CreatedAt) {
 		t.Errorf("signalements exportés : %s", body)
 	}
-	// Ni l'identifiant d'appareil, ni rien de l'autre joueur, ni la graine d'une rencontre.
+	// Rien de l'autre joueur, et aucun secret de connexion (ADR 0013) : ni identifiant
+	// d'appareil, ni identifiant Apple ou Google, ni mot de passe. La graine et le détail des
+	// signalements sont rendus (issue #273).
 	for label, secret := range map[string]string{
-		"l'identifiant d'appareil": me.device, "l'identifiant de l'autre joueur": other.session.UserID,
-		"la rencontre de l'autre joueur": other.e.id, "le nom de l'autre joueur": other.session.Username, "une graine": `"seed"`, "un détail de signalement": `"detail"`,
+		"l'identifiant d'appareil": me.device, `un champ "device_ids"`: `"device_ids"`, `un champ "apple_id"`: `"apple_id"`,
+		`un champ "google_id"`: `"google_id"`, "un mot de passe": `"password"`,
+		"l'identifiant de l'autre joueur": other.session.UserID, "l'appareil de l'autre joueur": other.device,
+		"la rencontre de l'autre joueur": other.e.id, "le nom de l'autre joueur": other.session.Username,
 	} {
 		if strings.Contains(body, secret) {
 			t.Errorf("l'export contient %s : %s", label, body)
 		}
+	}
+	if strings.Count(body, `"seed":`) != 3 || !strings.Contains(body, `"detail":{`) || !strings.Contains(body, `"linked":["device"],"device_count":1}`) {
+		t.Errorf("graines, détail des signalements et moyens de connexion dans l'export : %s", body)
+	}
+	// Preuve : aucune valeur de l'export, prise comme identifiant d'appareil avec la clé
+	// publique du serveur, ne rouvre une session. L'identifiant du joueur, lui, l'ouvre.
+	for _, value := range exportStrings(t, body) {
+		if status, _, _ := nakama.Do(http.MethodPost, "/v2/account/authenticate/device?create=false", basicServerKey(), map[string]string{"id": value}); status == http.StatusOK {
+			t.Errorf("la valeur exportée %q ouvre une session par identifiant d'appareil", value)
+		}
+	}
+	if status, _, _ := nakama.Do(http.MethodPost, "/v2/account/authenticate/device?create=false", basicServerKey(), map[string]string{"id": me.device}); status != http.StatusOK {
+		t.Errorf("l'identifiant d'appareil du joueur n'ouvre pas de session (statut %d) : la preuve ci-dessus ne prouve rien", status)
 	}
 	if strings.Count(body, `"cell"`) != 2 || strings.Contains(body, `"cell":""`) || strings.Contains(body, `"cell":null`) {
 		t.Errorf("cellules dans l'export : %s", body)
@@ -137,4 +155,34 @@ func TestExportDataCommonErrorsEndToEnd(t *testing.T) {
 	if status, body, err := nakama.Do(http.MethodPost, "/v2/rpc/rpc_export_data", "", `{}`); err != nil || status != http.StatusUnauthorized {
 		t.Errorf("sans authentification : statut %d, %v, %s", status, err, body)
 	}
+}
+
+// exportStrings rend toutes les chaînes d'un export (clés et valeurs, à toute profondeur).
+func exportStrings(t *testing.T, body string) []string {
+	t.Helper()
+	var out []string
+	var walk func(any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case string:
+			out = append(out, v)
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			for key, item := range v {
+				out = append(out, key)
+				walk(item)
+			}
+		}
+	}
+	walk(decodeJSON(t, body))
+	return out
+}
+
+// basicServerKey est l'en-tête d'authentification d'un client qui n'a que la clé publique
+// du serveur, comme celui qui aurait un fichier d'export.
+func basicServerKey() string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(serverKey+":"))
 }

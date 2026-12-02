@@ -21,22 +21,33 @@ import (
 )
 
 type (
-	writeHook   = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.WriteStorageObjectsRequest) (*api.WriteStorageObjectsRequest, error)
-	deleteHook  = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.DeleteStorageObjectsRequest) (*api.DeleteStorageObjectsRequest, error)
 	accountHook = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule) error
 )
 
 type fakeRegistrar struct {
 	rpcs         map[string]RPCFunc
-	beforeWrite  writeHook
-	beforeDelete deleteHook
 	afterAccount accountHook
 	failWith     error
-	failHooks    error
 	failAccount  error
 	matches      []string
 	failMatch    error
 	shutdown     func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule)
+	// hooks garde les autres hooks par nom de méthode (Register…) ; failHook fait échouer
+	// l'enregistrement de celui qui porte ce nom.
+	hooks    map[string]any
+	failHook string
+}
+
+// keep note un hook enregistré sous le nom de sa méthode d'enregistrement.
+func (f *fakeRegistrar) keep(name string, fn any) error {
+	if f.hooks == nil {
+		f.hooks = map[string]any{}
+	}
+	f.hooks[name] = fn
+	if name == f.failHook {
+		return errors.New("enregistrement refusé : " + name)
+	}
+	return nil
 }
 
 func (f *fakeRegistrar) RegisterAfterDeleteAccount(fn accountHook) error {
@@ -58,16 +69,6 @@ func (f *fakeRegistrar) RegisterMatch(name string, fn MatchFactory) error {
 func (f *fakeRegistrar) RegisterShutdown(fn func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule)) error {
 	f.shutdown = fn
 	return nil
-}
-
-func (f *fakeRegistrar) RegisterBeforeWriteStorageObjects(fn writeHook) error {
-	f.beforeWrite = fn
-	return f.failHooks
-}
-
-func (f *fakeRegistrar) RegisterBeforeDeleteStorageObjects(fn deleteHook) error {
-	f.beforeDelete = fn
-	return f.failHooks
 }
 
 // fakeLogger garde les lignes journalisées, préfixées par leur niveau.
@@ -109,16 +110,19 @@ type fixture struct {
 	logger *fakeLogger
 }
 
-func initModule(t *testing.T, dir string) (fixture, error) {
+func initModule(t *testing.T, dir string, setup ...func(*fakeRegistrar)) (fixture, error) {
 	t.Helper()
 	f := fixture{
 		nk:     &fakeNakama{objects: map[string]*runtime.StorageWrite{}, user: &api.User{Username: "généré", DisplayName: "Pseudo"}},
 		reg:    &fakeRegistrar{rpcs: map[string]RPCFunc{}},
 		logger: &fakeLogger{},
 	}
+	for _, fn := range setup {
+		fn(f.reg)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	getenv := func(key string) string { return map[string]string{balance.DirEnv: dir}[key] }
+	getenv := func(key string) string { return map[string]string{balance.DirEnv: dir, EnvMode: "development"}[key] }
 	return f, Init(ctx, f.logger, sql.OpenDB(brokenDB{}), f.nk, f.reg, getenv)
 }
 
@@ -140,7 +144,7 @@ func TestInitRegistersRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.reg.rpcs) != 8 || len(f.reg.matches) != 1 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || f.reg.shutdown == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
+	if len(f.reg.rpcs) != 8 || len(f.reg.matches) != 1 || f.reg.shutdown == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
 		t.Errorf("%d RPC enregistrés, journal %q", len(f.reg.rpcs), f.logger.lines)
 	}
 
@@ -251,15 +255,12 @@ func TestInitFailures(t *testing.T) {
 		t.Errorf("dossier de réglages vide : %v", err)
 	}
 	f := fixture{reg: &fakeRegistrar{rpcs: map[string]RPCFunc{}, failWith: errors.New("refus")}, logger: &fakeLogger{}}
-	getenv := func(string) string { return "../../../balance" }
+	getenv := func(key string) string {
+		return map[string]string{balance.DirEnv: "../../../balance", EnvMode: "development"}[key]
+	}
 	err := Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, f.reg, getenv)
 	if err == nil || !strings.Contains(err.Error(), "rpc_get_profile") {
 		t.Errorf("enregistrement refusé : %v", err)
-	}
-	f.reg = &fakeRegistrar{rpcs: map[string]RPCFunc{}, failHooks: errors.New("refus")}
-	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, f.reg, getenv)
-	if err == nil || !strings.Contains(err.Error(), "protection du stockage") || len(f.reg.rpcs) != 0 {
-		t.Errorf("hooks refusés : %v, %d RPC enregistrés malgré tout", err, len(f.reg.rpcs))
 	}
 	f.reg = &fakeRegistrar{rpcs: map[string]RPCFunc{}}
 	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{failBoards: errors.New("refus")}, f.reg, getenv)
@@ -302,5 +303,12 @@ func TestEveryRunsNowThenOnEachTick(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("la boucle ne s'arrête pas avec le contexte")
+	}
+}
+
+// ADR 0013 : cell_state n'est gardée qu'une heure ; sa purge tourne toutes les 10 minutes.
+func TestCellStatePurgeEveryTenMinutes(t *testing.T) {
+	if purgeInterval != 10*time.Minute {
+		t.Errorf("purge de cell_state toutes les %s, attendu 10 min", purgeInterval)
 	}
 }

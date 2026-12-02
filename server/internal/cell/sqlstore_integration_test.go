@@ -141,7 +141,8 @@ func TestSQLStoreKillsAndPurge(t *testing.T) {
 	}
 }
 
-// Le service entier sur la vraie table : bonus à 51 kills, pas à 50, et purge à 7 jours.
+// Le service entier sur la vraie table : bonus à 51 kills, pas à 50, et purge à une heure
+// (ADR 0013).
 func TestServiceOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 15, 10, 0, 0, time.UTC)
@@ -149,7 +150,7 @@ func TestServiceOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{Store: SQLStore{DB: db}, Now: func() time.Time { return now }, Config: ConfigFrom(loaded)}
+	s := &Service{Store: SQLStore{DB: db}, Now: func() time.Time { return now }, Config: ConfigFrom(loaded, testSalt)}
 	cells := map[string]int{"891f1d48a37ffff": 50, "891f1d48a33ffff": 51}
 	for cell, kills := range cells {
 		if err := s.RecordKills(ctx, cell, kills, now); err != nil {
@@ -158,7 +159,7 @@ func TestServiceOnPostgres(t *testing.T) {
 	}
 	now = now.Add(30 * time.Minute)
 	for cell, kills := range cells {
-		want := threat.Base(cell, threat.PeriodStart(now, 30*time.Minute), 1, 5)
+		want := threat.Base(testSalt, cell, threat.PeriodStart(now, 30*time.Minute), 1, 5)
 		if kills > 50 {
 			want = min(want+1, 5)
 		}
@@ -167,7 +168,7 @@ func TestServiceOnPostgres(t *testing.T) {
 			t.Errorf("%s après %d kills : menace %d, fin %s (%v) ; attendu %d", cell, kills, level, end, err, want)
 		}
 	}
-	now = time.Date(2026, 12, 8, 15, 20, 0, 0, time.UTC) // 7 jours après la période de 15:00
+	now = time.Date(2026, 12, 1, 16, 20, 0, 0, time.UTC) // une heure et 20 minutes après le début de la période de 15:00
 	if purged, err := s.Purge(ctx); err != nil || purged < 2 {
 		t.Fatalf("purge : %d ligne(s), %v", purged, err)
 	}

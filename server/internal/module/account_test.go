@@ -13,6 +13,7 @@ import (
 	"github.com/heroiclabs/nakama-common/runtime"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/davidgodefroid/unbot/server/internal/balance"
 	"github.com/davidgodefroid/unbot/server/internal/encounter"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 )
@@ -81,25 +82,33 @@ func TestInitRegistersAccountCleanup(t *testing.T) {
 		t.Errorf("nettoyage périodique non lancé : %q", f.logger.lines)
 	}
 	reg := &fakeRegistrar{rpcs: map[string]RPCFunc{}, failAccount: errors.New("refus")}
-	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, reg, func(string) string { return "../../../balance" })
+	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, reg, func(key string) string {
+		return map[string]string{balance.DirEnv: "../../../balance", EnvMode: "development"}[key]
+	})
 	if err == nil || !strings.Contains(err.Error(), "suppression d'un compte") || len(reg.rpcs) != 0 {
 		t.Errorf("hook refusé : %v, %d RPC enregistrés malgré tout", err, len(reg.rpcs))
 	}
 }
 
-// Ce que l'export dit du compte : pseudonyme, date de création, moyens de connexion
-// nommés. Aucun identifiant de connexion ne sort, et surtout pas celui de l'appareil.
+// Ce que l'export dit du compte (ADR 0013) : noms, dates, moyens de connexion nommés et
+// nombre d'appareils. Aucun secret de connexion ne sort d'ici : ni identifiant d'appareil
+// (qui, avec la clé publique du serveur, rouvre une session), ni identifiant Apple ou
+// Google, ni adresse, ni identifiant libre, ni mot de passe.
 func TestAccountForExportNamesLinksWithoutIdentifiers(t *testing.T) {
-	created := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	created, updated := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 	nk := &fakeNakama{account: &api.Account{
-		User:     &api.User{Username: "généré", CreateTime: timestamppb.New(created), AppleId: "apple-secret", GoogleId: "google-secret"},
-		Devices:  []*api.AccountDevice{{Id: "appareil-secret"}},
+		User: &api.User{Username: "généré", CreateTime: timestamppb.New(created), UpdateTime: timestamppb.New(updated),
+			AppleId: "apple-secret", GoogleId: "google-secret"},
+		Devices:  []*api.AccountDevice{{Id: "appareil-secret"}, {Id: "appareil-secret-2"}},
 		Email:    "courriel-secret@example.org",
 		CustomId: "custom-secret",
 	}}
 	got, err := accounts{nk}.Account(context.Background(), userID)
-	want := encounter.Account{DisplayName: "généré", CreatedAt: created, Linked: []string{"device", "apple", "google"}}
-	if err != nil || got.DisplayName != want.DisplayName || !got.CreatedAt.Equal(created) || strings.Join(got.Linked, ",") != "device,apple,google" {
+	want := encounter.Account{
+		Username: "généré", DisplayName: "généré", CreatedAt: created, UpdatedAt: updated, Linked: []string{"device", "apple", "google"},
+		DeviceCount: 2,
+	}
+	if err != nil || fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
 		t.Errorf("compte : %+v, %v ; attendu %+v", got, err, want)
 	}
 	for _, secret := range []string{"appareil-secret", "apple-secret", "google-secret", "courriel-secret", "custom-secret"} {

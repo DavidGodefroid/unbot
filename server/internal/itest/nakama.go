@@ -68,12 +68,21 @@ func StartNakama(pg *Postgres, modulesDir string) (*Nakama, error) {
 		return nil, err
 	}
 	balanceDir := filepath.Join(ServerDir(), "..", "balance")
-	// Réglages de docker-compose.yml : connexions à la base et durées des jetons.
+	// Mode et sel de la menace de docker-compose.yml (développement, ADR 0013), lus par le
+	// module dans l'environnement du processus.
 	args := []string{"run", "-d", "--name", n.Container, "--network", pg.Network, "-p", "127.0.0.1::7350",
-		"-v", modulesDir + ":/nakama/data/modules:ro", "-v", balanceDir + ":/nakama/data/balance:ro",
-		"--entrypoint", "/nakama/nakama", NakamaImage,
+		"-v", modulesDir + ":/nakama/data/modules:ro", "-v", balanceDir + ":/nakama/data/balance:ro"}
+	for _, variable := range []string{"UNBOT_ENV", "UNBOT_THREAT_SALT"} {
+		value, err := ComposeDefault(variable)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "-e", variable+"="+value)
+	}
+	// Réglages de docker-compose.yml : connexions à la base et durées des jetons.
+	args = append(args, "--entrypoint", "/nakama/nakama", NakamaImage,
 		"--name", node, "--database.address", pg.InternalAddress(),
-		"--runtime.path", "/nakama/data/modules", "--logger.level", "DEBUG"}
+		"--runtime.path", "/nakama/data/modules", "--logger.level", "DEBUG")
 	for option, variable := range map[string]string{
 		"--database.max_open_conns": "NAKAMA_DB_MAX_OPEN_CONNS", "--database.max_idle_conns": "NAKAMA_DB_MAX_IDLE_CONNS",
 		"--session.token_expiry_sec": "NAKAMA_SESSION_TOKEN_EXPIRY_SEC", "--session.refresh_token_expiry_sec": "NAKAMA_REFRESH_TOKEN_EXPIRY_SEC",

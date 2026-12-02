@@ -341,9 +341,16 @@ func (s SQLStore) Overdue(ctx context.Context, now time.Time, limit int) ([]Over
 
 // ClearCells implémente Store. Une rencontre sans cellule (localisation refusée) n'a rien
 // qui en dérive : sa menace est la valeur par défaut.
+//
+// cell_kills_applied, égal aux kills ajoutés à la ligne de cell_state de la période, part
+// avec la cellule, y compris pour une rencontre dont la cellule a été effacée avant cette
+// règle. cell_state n'est pas touchée : la réécrire dans la même transaction donnerait à
+// ses lignes le xmin de la rencontre, une jointure exacte. Ses lignes de la période de la
+// rencontre ont disparu bien avant : elle n'est gardée qu'une heure (ADR 0013, cell.Purge).
 func (s SQLStore) ClearCells(ctx context.Context, issuedBefore time.Time) (int64, error) {
 	result, err := s.DB.ExecContext(ctx,
-		`UPDATE encounters SET cell = NULL, composition = '{}'::jsonb WHERE cell IS NOT NULL AND issued_at < $1`, issuedBefore.UTC())
+		`UPDATE encounters SET cell = NULL, composition = '{}'::jsonb, cell_kills_applied = NULL
+		 WHERE (cell IS NOT NULL OR cell_kills_applied IS NOT NULL) AND issued_at < $1`, issuedBefore.UTC())
 	if err != nil {
 		return 0, err
 	}

@@ -28,8 +28,10 @@ import (
 // seul cas où un RPC d'Unbot répond par une erreur Nakama plutôt que par un corps JSON.
 const codeInternal = 13
 
-// purgeInterval espace les purges de cell_state : une au démarrage, puis une par jour.
-const purgeInterval = 24 * time.Hour
+// purgeInterval espace les purges de cell_state : une au démarrage, puis une toutes les dix
+// minutes. Une ligne est donc supprimée au plus tard dix minutes après la fin de sa
+// rétention (cell_state_retention_minutes, une heure : ADR 0013).
+const purgeInterval = 10 * time.Minute
 
 // sweepInterval espace les passes de rétention des rencontres (expiration, effacement des
 // cellules) : une au démarrage, puis une toutes les dix minutes. La cellule d'une
@@ -62,8 +64,9 @@ type RPCFunc = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk r
 
 // Registrar est la partie de runtime.Initializer dont le module a besoin.
 type Registrar interface {
-	StorageHooks
 	AccountHooks
+	AccountGuardHooks
+	ProviderHooks
 	RegisterRpc(id string, fn RPCFunc) error
 	RegisterMatch(name string, fn MatchFactory) error
 	RegisterShutdown(fn func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule)) error
@@ -89,6 +92,10 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	if err != nil {
 		return err
 	}
+	salt, err := threatSalt(getenv)
+	if err != nil {
+		return fmt.Errorf("module: sel de la menace : %w", err)
+	}
 	unlockLevels := make(map[string]int, len(cfg.Weapons.Weapons))
 	for name, weapon := range cfg.Weapons.Weapons {
 		unlockLevels[name] = weapon.UnlockLevel
@@ -96,15 +103,19 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	table := progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlockLevels)
 	warn := func(format string, args ...any) { logger.Warn(format, args...) }
 	profiles := &profile.Service{Store: profileStore{nk}, Accounts: accounts{nk}, Table: table, Warn: warn}
-	// Avant tout RPC : aucun client ne doit pouvoir écrire un profil à la place du serveur.
-	if err := registerStorageGuards(reg); err != nil {
-		return fmt.Errorf("module: protection du stockage : %w", err)
+	// Avant tout RPC : le pseudonyme affiché aux classements est filtré.
+	if err := registerAccountGuards(reg, accounts{nk}); err != nil {
+		return fmt.Errorf("module: filtre du compte : %w", err)
+	}
+	// Ni adresse, ni nom, ni photo des comptes Apple et Google (section 7).
+	if err := registerProviderGuards(reg, db); err != nil {
+		return fmt.Errorf("module: comptes Apple et Google : %w", err)
 	}
 	// Avant les RPC : une rencontre validée écrit dans les classements.
 	if err := createLeaderboards(ctx, nk, cfg.Progression.Leaderboards.WeeklyResetCronUTC); err != nil {
 		return fmt.Errorf("module: %w", err)
 	}
-	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg)}
+	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg, salt)}
 	store := encounter.SQLStore{DB: db}
 	encounters := &encounter.Service{
 		Store: store, Cells: cells, Boards: boards{nk}, Mirror: profiles, Accounts: accounts{nk}, Warn: warn,
@@ -146,9 +157,11 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		}
 	}
 	go every(ctx, purgeInterval, func() {
+		ctx, cancel := context.WithTimeout(ctx, taskTimeout)
+		defer cancel()
 		if purged, err := cells.Purge(ctx); err != nil {
 			logger.Error("purge de cell_state : %v", err)
-		} else {
+		} else if purged > 0 {
 			logger.Info("purge de cell_state : %d ligne(s) supprimée(s)", purged)
 		}
 	})
@@ -158,6 +171,12 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		expired, cleared, err := encounters.Sweep(ctx)
 		if err != nil {
 			logger.Error("rétention des rencontres : %v", err)
+		}
+		// ADR 0013, point 6 : au démarrage puis avec la rétention.
+		if scrubbed, err := scrubAccounts(ctx, db); err != nil {
+			logger.Error("comptes existants : adresse, photo et pseudonyme non nettoyés : %v", err)
+		} else if scrubbed > 0 {
+			logger.Info("comptes existants : %d compte(s) nettoyé(s)", scrubbed)
 		}
 		if expired > 0 || cleared > 0 {
 			logger.Info("rétention des rencontres : %d expirée(s), %d cellule(s) effacée(s)", expired, cleared)

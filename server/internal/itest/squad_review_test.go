@@ -5,6 +5,7 @@ package itest
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -368,7 +369,16 @@ func TestSquadShotDirectionIsCheckedEndToEnd(t *testing.T) {
 }
 
 // N2 : alterner les armes ne cumule pas leurs cadences : un tir d'une autre arme moins de
-// switch_time_s après le précédent est refusé (ADR 0008, point 3).
+// switch_time_s (moins la tolérance réseau) après le dernier tir admis est refusé (ADR
+// 0008, point 3).
+//
+// Le test ne mesure aucune durée de son côté : il lit l'horloge du match. Chaque paire de
+// tirs de deux armes différentes est encadrée par deux ColocSample, que le serveur date de
+// l'instant du pas qui les traite (server_time_ms) ; les messages d'un client sont traités
+// dans l'ordre, donc chaque tir l'est entre ces deux dates. Un message de code inconnu suit
+// chaque tir : le MatchError INVALID_MESSAGE qu'il vaut sépare les réponses tir par tir.
+// La règle est violée si deux tirs admis consécutifs, d'armes différentes, tiennent selon
+// ces dates dans moins de 0,2 s, quelle que soit la charge de la machine.
 func TestSquadWeaponSwitchCadenceEndToEnd(t *testing.T) {
 	t.Parallel()
 	matchID, players := openSquadWith(t, "switch", func(i int, s *Session) {
@@ -377,19 +387,137 @@ func TestSquadWeaponSwitchCadenceEndToEnd(t *testing.T) {
 		}
 	})
 	spawns := startEncounter(t, matchID, players[0])
-	p := players[1]
-	weapons := []matchpb.WeaponId{matchpb.WeaponId_PISTOL, matchpb.WeaponId_ASSAULT_RIFLE, matchpb.WeaponId_SNIPER_RIFLE}
-	start := time.Now()
-	for i := 0; i < 40; i++ { // 2 s, une arme différente toutes les 50 ms
-		p.shootAt(t, matchID, spawns[i%len(spawns)].RobotId, weapons[i%3], robotTarget, toward(p.pos, robotTarget))
-		time.Sleep(50 * time.Millisecond)
+	p, observer := players[1], players[2]
+	const (
+		separator = matchpb.OpCode(99) // code inconnu : un MatchError INVALID_MESSAGE
+		// switch_time_s (0,5 s) moins la tolérance (0,3 s), en millisecondes. server_time_ms
+		// est tronqué à la milliseconde : un écart réel de 200 ms en donne au moins 199.
+		minGapMs = 199
+		maxPairs = 20
+		wanted   = 3 // paires où la règle a dû refuser le second tir
+	)
+	type shot struct {
+		weapon        matchpb.WeaponId
+		robot         uint32
+		code          string // "" : admis
+		before, after uint64 // le tir a été traité entre ces deux dates du match (ms)
 	}
-	elapsed := time.Since(start)
-	time.Sleep(time.Second)
-	// Chaque tir admis suit le précédent d'au moins 0,5 s moins 0,3 s de gigue : au plus
-	// un tir par tranche de 0,2 s, plus le premier et un d'écart de gigue.
-	if admitted, most := damagedBy(t, p, p.id()), int(elapsed/(200*time.Millisecond))+2; admitted > most || admitted == 0 {
-		t.Errorf("%d tirs admis en %v en alternant les armes, au plus %d ; erreurs %v", admitted, elapsed, most, errorCodes(t, p))
+	var shots []shot
+	colocs, separators := 0, 0
+	// stamp fait dater un message par le serveur.
+	stamp := func() {
+		colocs++
+		p.send(t, matchID, matchpb.OpCode_OP_CODE_COLOC_SAMPLE, &matchpb.ColocSample{})
+	}
+	// stamps rend les deux dernières dates, lues par un autre joueur.
+	stamps := func() (uint64, uint64) {
+		var dates []uint64
+		await(t, "datation par le serveur", func() bool {
+			dates = nil
+			for _, sample := range received(t, observer, matchpb.OpCode_OP_CODE_COLOC_SAMPLE, func() *matchpb.ColocSample { return &matchpb.ColocSample{} }) {
+				if sample.FromUserId == p.id() {
+					dates = append(dates, sample.ServerTimeMs)
+				}
+			}
+			return len(dates) == colocs
+		})
+		return dates[colocs-2], dates[colocs-1]
+	}
+	// outcomes rend la réponse à chaque tir envoyé : "" s'il est admis, le code sinon.
+	outcomes := func() []string {
+		var out []string
+		await(t, "réponses aux tirs", func() bool {
+			out = nil
+			pending := ""
+			for _, code := range errorCodes(t, p) {
+				if code == "INVALID_MESSAGE" {
+					out, pending = append(out, pending), ""
+				} else {
+					pending = code
+				}
+			}
+			return len(out) == separators
+		})
+		return out
+	}
+	report := func() string {
+		var b strings.Builder
+		admitted := 0
+		for i, s := range shots {
+			if s.code == "" {
+				admitted++
+			}
+			fmt.Fprintf(&b, "\n  tir %d : %v sur le robot %d, réponse %q, traité entre %d et %d ms", i+1, s.weapon, s.robot, s.code, s.before, s.after)
+		}
+		return fmt.Sprintf("%d tir(s) admis sur %d, écart minimal entre deux armes %d ms ; erreurs %v%s", admitted, len(shots), minGapMs, errorCodes(t, p), b.String())
+	}
+	dead := map[uint32]bool{}
+	exercised := 0
+	for pair := 0; pair < maxPairs && exercised < wanted; pair++ {
+		robot := uint32(0)
+		for i := range spawns {
+			if id := spawns[(pair+i)%len(spawns)].RobotId; !dead[id] {
+				robot = id
+				break
+			}
+		}
+		if robot == 0 {
+			break
+		}
+		// Pistolet et fusil d'assaut (le fusil de précision détruirait vite les robots),
+		// dans un ordre qui alterne : le premier tir d'une paire change aussi d'arme.
+		weapons := []matchpb.WeaponId{matchpb.WeaponId_PISTOL, matchpb.WeaponId_ASSAULT_RIFLE}
+		if pair%2 == 1 {
+			weapons[0], weapons[1] = weapons[1], weapons[0]
+		}
+		// Six messages envoyés d'affilée : date, tir, séparateur, tir, séparateur, date.
+		stamp()
+		for _, weapon := range weapons {
+			p.shootAt(t, matchID, robot, weapon, robotTarget, toward(p.pos, robotTarget))
+			separators++
+			p.send(t, matchID, separator, &matchpb.ColocSample{})
+		}
+		stamp()
+		before, after := stamps()
+		codes := outcomes()
+		first := shot{weapons[0], robot, codes[len(codes)-2], before, after}
+		second := shot{weapons[1], robot, codes[len(codes)-1], before, after}
+		shots = append(shots, first, second)
+		for _, s := range []shot{first, second} {
+			switch s.code {
+			case "RATE_LIMITED":
+				t.Fatalf("limite de débit des messages atteinte, le test envoie trop vite : %s", report())
+			case "ROBOT_DESTROYED", "UNKNOWN_ROBOT":
+				dead[s.robot] = true
+			}
+		}
+		if first.code == "" && after-before < minGapMs && !dead[robot] && second.code != "WRONG_PHASE" {
+			exercised++
+		}
+		// Sous la limite de débit (30 messages par seconde) : six messages par paire.
+		// Cette pause ne règle aucun résultat : les dates viennent du serveur.
+		time.Sleep(250 * time.Millisecond)
+	}
+	// Deux tirs admis consécutifs d'armes différentes : au moins 0,2 s d'écart.
+	var last *shot
+	for i := range shots {
+		s := &shots[i]
+		if s.code != "" {
+			continue
+		}
+		if last != nil && last.weapon != s.weapon && s.after-last.before < minGapMs {
+			t.Errorf("tirs admis de %v puis de %v en moins de %d ms (traités entre %d et %d) : %s", last.weapon, s.weapon, minGapMs, last.before, s.after, report())
+		}
+		last = s
+	}
+	if exercised < wanted {
+		t.Fatalf("%d paire(s) seulement où le premier tir était admis et le second traité moins de %d ms après : %s", exercised, minGapMs, report())
+	}
+	for _, s := range shots {
+		if s.code != "" && s.code != "FIRE_RATE" && s.code != "ROBOT_DESTROYED" && s.code != "UNKNOWN_ROBOT" {
+			t.Errorf("tir refusé pour une autre raison que la cadence : %s", report())
+			break
+		}
 	}
 }
 

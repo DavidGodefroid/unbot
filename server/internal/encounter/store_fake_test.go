@@ -3,6 +3,7 @@ package encounter
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -262,9 +263,12 @@ func (m *memoryStore) ClearCells(_ context.Context, issuedBefore time.Time) (int
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var count int64
-	for _, record := range m.records {
-		if m.fail["ClearCells"] == nil && record.Cell != "" && record.IssuedAt.Before(issuedBefore) {
+	// Les kills de cell_state ne sont gardés ici que par cellule, sans période : seule
+	// cell_kills_applied est effacée. Le test sur PostgreSQL couvre la remise à zéro.
+	for id, record := range m.records {
+		if _, applied := m.cellKills[id]; m.fail["ClearCells"] == nil && (record.Cell != "" || applied) && record.IssuedAt.Before(issuedBefore) {
 			record.Cell, record.Composition = "", Composition{}
+			delete(m.cellKills, id)
 			count++
 		}
 	}
@@ -469,7 +473,20 @@ func (m *memoryStore) Export(ctx context.Context, userID string) (Export, error)
 		if record.UserID != userID {
 			continue
 		}
-		exported := ExportedEncounter{ID: id, IssuedAt: record.IssuedAt, Status: record.Status, Cell: record.Cell}
+		exported := ExportedEncounter{
+			ID: id, MatchID: record.MatchID, IssuedAt: record.IssuedAt, ExpiresAt: record.ExpiresAt, Status: record.Status, Cell: record.Cell,
+			Seed: int64(record.Seed), Wave: record.Wave, Result: record.Result, //nolint:gosec // graine inférieure à 2^63
+		}
+		if record.Composition.Robots != nil || record.Composition.Pickups != nil {
+			exported.Composition, _ = json.Marshal(record.Composition)
+		}
+		if at, done := m.completedAt[id]; done {
+			exported.CompletedAt = &at
+		}
+		if kills, applied := m.cellKills[id]; applied {
+			n := int64(kills)
+			exported.CellKillsApplied = &n
+		}
 		if record.Status == StatusCompleted {
 			points := decodeOutcome(record.Result).Output.Points
 			exported.Points = &points
@@ -479,7 +496,7 @@ func (m *memoryStore) Export(ctx context.Context, userID string) (Export, error)
 	slices.SortStableFunc(data.Encounters, func(a, b ExportedEncounter) int { return a.IssuedAt.Compare(b.IssuedAt) })
 	for _, flagged := range m.flags {
 		if flagged.userID == userID {
-			data.Flags = append(data.Flags, ExportedFlag{Rule: flagged.rule, CreatedAt: flagged.at})
+			data.Flags = append(data.Flags, ExportedFlag{Rule: flagged.rule, Detail: json.RawMessage(flagged.detail), CreatedAt: flagged.at})
 		}
 	}
 	return data, nil

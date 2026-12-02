@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/davidgodefroid/unbot/server/internal/cell"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 )
 
@@ -338,22 +339,35 @@ func TestExportDataOnPostgres(t *testing.T) {
 	stamp := func(column, table, where string) string {
 		return query(t, `SELECT to_char(`+column+` AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM `+table+` WHERE `+where, user)
 	}
-	want := `"profile":{"level":1,"xp":` + points + `,"unlocked_weapons":["PISTOL"],"best_streak":` + points + `,"total_kills":` +
-		query(t, `SELECT total_kills::text FROM player_state WHERE user_id = $1::uuid`, user) + `,"excluded_from_leaderboards":false},` +
-		`"encounters":[{"encounter_id":"` + ids[0] + `","issued_at":"` + stamp("issued_at", "encounters", "user_id = $1::uuid AND status = 'completed'") + `","status":"completed","points":` + points + `},` +
-		`{"encounter_id":"` + ids[1] + `","issued_at":"` + stamp("issued_at", "encounters", "user_id = $1::uuid AND status = 'rejected'") + `","status":"rejected","cell":"` + sampleCell + `"},` +
-		`{"encounter_id":"` + open + `","issued_at":"` + stamp("issued_at", "encounters", "user_id = $1::uuid AND status = 'issued'") + `","status":"issued","cell":"` + sampleCell + `"}],` +
-		`"plausibility_flags":[{"rule":"` + query(t, `SELECT rule FROM plausibility_flags WHERE user_id = $1::uuid`, user) + `","created_at":"` + stamp("created_at", "plausibility_flags", "user_id = $1::uuid") + `"}]}`
-	if len(ids) != 3 || ids[2] != open || !strings.HasSuffix(body, want) {
-		t.Errorf("export : %s\nattendu la fin %s", body, want)
+	// Chaque colonne lue en base se retrouve dans l'export (le test de bout en bout les
+	// compare toutes) : ici, un échantillon de chaque table, valeurs relues en SQL.
+	row := func(status string) string {
+		return query(t, `SELECT concat_ws(' ', id, seed, wave, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+			cell_kills_applied, result->>'summary_sha256') FROM encounters WHERE user_id = $1::uuid AND status = '`+status+`'`, user)
 	}
-	if strings.Contains(body, other) || strings.Contains(body, otherOpen) || strings.Count(body, `"encounter_id"`) != 3 {
+	for status, fields := range map[string][]string{
+		"completed": {`"status":"completed","points":` + points + `,"seed":`, `"cell_kills_applied":`, `"summary_sha256":"`},
+		"rejected":  {`"status":"rejected","cell":"` + sampleCell + `","seed":`, `"composition":{"robots":`},
+		"issued":    {`"status":"issued","cell":"` + sampleCell + `","seed":`},
+	} {
+		for _, value := range append(fields, strings.Fields(row(status))...) {
+			if !strings.Contains(body, value) {
+				t.Errorf("export sans %q pour la rencontre %s : %s", value, status, body)
+			}
+		}
+	}
+	flag := `"plausibility_flags":[{"rule":"` + query(t, `SELECT rule FROM plausibility_flags WHERE user_id = $1::uuid`, user) + `","created_at":"` +
+		stamp("created_at", "plausibility_flags", "user_id = $1::uuid") + `","detail":`
+	if len(ids) != 3 || ids[2] != open || !strings.Contains(body, flag) || !strings.Contains(body, `"updated_at":"`+stamp("updated_at", "player_state", "user_id = $1::uuid")) {
+		t.Errorf("export : %s\nattendu %s", body, flag)
+	}
+	if strings.Contains(body, other) || strings.Contains(body, otherOpen) || strings.Count(body, `{"encounter_id"`) != 3 {
 		t.Errorf("l'export contient les données d'un autre joueur : %s", body)
 	}
 	// Un joueur sans aucune ligne : listes vides, et toujours pas d'état créé.
 	ghost := newUser(t, f)
 	body, err = rpc.Call(context.Background(), f.HandleExportData, ghost, "")
-	if err != nil || !strings.HasSuffix(body, `"encounters":[],"plausibility_flags":[]}`) || tableRows(t, ghost) != "0 0 0 0" {
+	if err != nil || !strings.HasSuffix(body, `"encounters":[],"plausibility_flags":[],"leaderboard_records":[],"storage_objects":[]}`) || tableRows(t, ghost) != "0 0 0 0" {
 		t.Errorf("export d'un joueur sans données : %s, %v, lignes %q", body, err, tableRows(t, ghost))
 	}
 }
@@ -495,5 +509,88 @@ func TestAccountLockHoldsTheDeletionOnPostgres(t *testing.T) {
 		if exists, err := store.AccountExists(ctx, gone); exists || err != nil {
 			t.Errorf("AccountExists d'un compte supprimé : %v, %v", exists, err)
 		}
+	}
+}
+
+// joinQueries tentent de retrouver la cellule d'une rencontre par cell_state. Chacune rend
+// les cellules trouvées, séparées par des virgules :
+//   - existence : une ligne dont la période recouvre la vie de la rencontre ;
+//   - xmin : une ligne réécrite par la même transaction que la rencontre (la place
+//     physique, ctid, n'a de sens que comparée avant et après : voir cellStateRows) ;
+//   - compteurs : une ligne de la période de complétion dont les kills valent ceux de la
+//     rencontre (cell_kills_applied ou kills du résultat).
+var joinQueries = map[string]string{
+	"existence": `SELECT COALESCE(string_agg(DISTINCT c.cell, ','), '') FROM encounters e JOIN cell_state c
+		ON c.period_start < GREATEST(e.completed_at, e.expires_at) AND e.issued_at < c.period_start + interval '30 minutes'
+		WHERE e.id = $1::uuid`,
+	"xmin": `SELECT COALESCE(string_agg(DISTINCT c.cell, ','), '') FROM encounters e JOIN cell_state c
+		ON c.xmin = e.xmin WHERE e.id = $1::uuid`,
+	"compteurs": `SELECT COALESCE(string_agg(DISTINCT c.cell, ','), '') FROM encounters e
+		JOIN cell_state c ON c.period_start <= e.completed_at AND e.completed_at < c.period_start + interval '30 minutes'
+			AND c.kills_in_period IN (e.cell_kills_applied, (e.result->>'kills')::int)
+		WHERE e.id = $1::uuid`,
+}
+
+// cellStateRows rend les lignes de cell_state du test, avec leurs kills, xmin et ctid.
+func cellStateRows(t *testing.T) string {
+	t.Helper()
+	return query(t, `SELECT string_agg(cell || '=' || kills_in_period || ' ' || xmin::text || ' ' || ctid::text, ',' ORDER BY cell, period_start)
+		FROM cell_state WHERE cell LIKE 'jointure-%'`)
+}
+
+// Issue #275 et ADR 0013 : ClearCells n'écrit pas dans cell_state (une réécriture la
+// daterait du xmin de la rencontre effacée) ; la purge de cell_state, plus vieille d'une
+// heure, en retire toute ligne de la vie de la rencontre. Après effacement et purge,
+// aucune jointure (existence, xmin, compteurs) ne retrouve la cellule, et l'effacement
+// laisse cell_state telle quelle (kills, xmin et ctid de chaque ligne).
+func TestClearedCellCannotBeJoinedOnPostgres(t *testing.T) {
+	f, store := onPostgres(t)
+	ctx := context.Background()
+	now := time.Date(2027, 4, 1, 12, 10, 0, 0, time.UTC)
+	issued := now.Add(-25 * time.Hour)
+	done := issued.Add(10 * time.Minute)
+	id, legacy := newUser(t, f), newUser(t, f)
+	exec(t, `INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at, status, result, completed_at, cell_kills_applied)
+		VALUES ($1::uuid, $2::uuid, 'jointure-cible', 1, 1, '{"robots":[]}', $3, $4, 'completed', '{"kills":4}', $5, 4)`,
+		id, newUser(t, f), issued, issued.Add(time.Hour), done)
+	// Rencontre dont la cellule a été effacée avant cette règle : cell_kills_applied gardé.
+	exec(t, `INSERT INTO encounters (id, user_id, seed, wave, composition, issued_at, expires_at, status, result, completed_at, cell_kills_applied)
+		VALUES ($1::uuid, $2::uuid, 1, 1, '{}', $3, $4, 'completed', '{"kills":3}', $5, 3)`,
+		legacy, newUser(t, f), issued.Add(-5*time.Hour), issued.Add(-4*time.Hour), done.Add(-5*time.Hour))
+	exec(t, `INSERT INTO cell_state (cell, period_start, threat_level, kills_in_period) VALUES
+		('jointure-cible', $1, 3, 4), ('jointure-autre', $1, 2, 7), ('jointure-cible', $2, 2, 5), ('jointure-ancienne', $3, 2, 3)`,
+		done.Truncate(30*time.Minute), now.Truncate(30*time.Minute), done.Add(-5*time.Hour).Truncate(30*time.Minute))
+	for name, join := range joinQueries {
+		if name == "xmin" {
+			continue // lignes écrites par d'autres transactions : rien à trouver avant effacement
+		}
+		if found := query(t, join, id); !strings.Contains(found, "jointure-cible") {
+			t.Fatalf("avant effacement, la jointure %s trouve %q : le test ne la reproduit pas", name, found)
+		}
+	}
+	before := cellStateRows(t)
+	if cleared, err := store.ClearCells(ctx, now.Add(-24*time.Hour)); err != nil || cleared < 2 {
+		t.Fatalf("ClearCells : %d, %v", cleared, err)
+	}
+	if after := cellStateRows(t); after != before {
+		t.Errorf("ClearCells a réécrit cell_state :\navant %s\naprès %s", before, after)
+	}
+	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: func() time.Time { return now }, Config: cell.ConfigFrom(f.Balance, "sel-de-test")}
+	if _, err := cells.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, encounter := range []string{id, legacy} {
+		for name, join := range joinQueries {
+			if found := query(t, join, encounter); found != "" {
+				t.Errorf("après effacement et purge, la jointure %s retrouve la cellule %q", name, found)
+			}
+		}
+		if row := query(t, `SELECT concat_ws(' ', cell IS NULL, cell_kills_applied IS NULL, composition = '{}'::jsonb) FROM encounters WHERE id = $1::uuid`, encounter); row != "t t t" {
+			t.Errorf("rencontre effacée : cellule, kills appliqués, composition vides ? %s", row)
+		}
+	}
+	// Seule la période en cours, que la menace relit, reste.
+	if kept := query(t, `SELECT string_agg(cell || '=' || kills_in_period, ',' ORDER BY cell, period_start) FROM cell_state WHERE cell LIKE 'jointure-%'`); kept != "jointure-cible=5" {
+		t.Errorf("cell_state après purge : %s, attendu jointure-cible=5", kept)
 	}
 }

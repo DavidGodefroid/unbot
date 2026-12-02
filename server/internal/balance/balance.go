@@ -114,7 +114,9 @@ type Plausibility struct {
 	FailuresBeforeExclusion int `json:"failures_before_exclusion"`
 	FailureWindowHours      int `json:"failure_window_hours"`
 	CellRetentionHours      int `json:"cell_retention_hours"`
-	CellStateRetentionDays  int `json:"cell_state_retention_days"`
+	// CellStateRetentionMinutes est la durée de garde des lignes de cell_state (ADR 0013).
+	// cell_state_retention_days, gardé au contrat, n'est plus lu.
+	CellStateRetentionMinutes int `json:"cell_state_retention_minutes"`
 }
 
 // Dir rend le dossier des réglages : la valeur de DirEnv donnée par getenv, sinon DefaultDir.
@@ -175,8 +177,9 @@ func (c *Config) validate() error {
 			"spawn.json : cell.h3_resolution doit être entre 1 et 15"},
 		{p.XPPerLevelFactor >= 1, "progression.json : xp_per_level_factor doit être >= 1"},
 		{p.MaxLevel >= 1, "progression.json : max_level doit être >= 1"},
-		{p.Plausibility.CellStateRetentionDays >= 1,
-			"progression.json : plausibility.cell_state_retention_days doit être >= 1"},
+		{p.Plausibility.CellStateRetentionMinutes >= 2*max(t.PeriodMinutes, 1),
+			"progression.json : plausibility.cell_state_retention_minutes doit couvrir au moins deux périodes " +
+				"de threat.period_minutes : la menace relit la période précédente"},
 	}
 	var errs []error
 	for _, check := range checks {

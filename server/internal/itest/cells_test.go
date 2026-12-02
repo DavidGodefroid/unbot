@@ -18,6 +18,45 @@ import (
 
 const period = 30 * time.Minute // threat.period_minutes de balance/spawn.json
 
+// Rencontre posée par TestMain, terminée il y a 25 h (issue #275).
+const (
+	joinUser      = "00000000-0000-4000-8000-0000000000b1"
+	joinEncounter = "00000000-0000-4000-8000-0000000000b2"
+)
+
+// Issue #275 et ADR 0013 : une fois la cellule effacée par la rétention lancée au
+// chargement du module, et cell_state purgée de ses lignes de plus d'une heure, aucune
+// jointure avec cell_state ne la retrouve : ni par l'existence d'une ligne pendant la vie
+// de la rencontre, ni par xmin, ni par les kills (cell_kills_applied ou kills du
+// résultat) dans la période de complétion.
+func TestClearedCellCannotBeJoinedEndToEnd(t *testing.T) {
+	cleared := func() error {
+		row, err := pg.SQL(`SELECT cell IS NULL, cell_kills_applied IS NULL, composition = '{}'::jsonb FROM encounters WHERE id = '` + joinEncounter + `'`)
+		if err == nil && row != "t|t|t" {
+			err = fmt.Errorf("rencontre de plus de 24 h : cellule, kills appliqués, composition effacés ? %q", row)
+		}
+		return err
+	}
+	if err := WaitFor(15*time.Second, cleared); err != nil {
+		t.Fatal(err)
+	}
+	joins := map[string]string{
+		"existence": `c.period_start < GREATEST(e.completed_at, e.expires_at) AND e.issued_at < c.period_start + interval '30 minutes'`,
+		"xmin":      `c.xmin = e.xmin`,
+		"compteurs": `c.period_start <= e.completed_at AND e.completed_at < c.period_start + interval '30 minutes'
+			AND c.kills_in_period IN (e.cell_kills_applied, (e.result->>'kills')::int)`,
+	}
+	for name, on := range joins {
+		if found := sqlExec(t, `SELECT string_agg(DISTINCT c.cell, ',') FROM encounters e JOIN cell_state c ON `+on+` WHERE e.id = '`+joinEncounter+`'`); found != "" {
+			t.Errorf("la jointure %s avec cell_state retrouve la cellule effacée : %q", name, found)
+		}
+	}
+	// Purge toutes les 10 minutes de ce qui a plus d'une heure : rien de plus de 70 minutes.
+	if old := sqlExec(t, `SELECT count(*) FROM cell_state WHERE period_start < now() - interval '70 minutes'`); old != "0" {
+		t.Errorf("%s ligne(s) de cell_state de plus de 70 minutes", old)
+	}
+}
+
 // awayFromBoundary attend, si la période se termine dans moins de 5 secondes, qu'elle
 // soit passée : les tests qui comparent deux appels ne chevauchent pas deux périodes.
 func awayFromBoundary() time.Time {
@@ -33,7 +72,7 @@ func TestEnterCell(t *testing.T) {
 	start := awayFromBoundary()
 	want := map[string]any{
 		"api_version": "1.0", "cell": sampleCell,
-		"threat_level":   float64(threat.Base(sampleCell, start, 1, 5)),
+		"threat_level":   float64(threat.Base(threatSalt, sampleCell, start, 1, 5)),
 		"period_ends_at": start.Add(period).Format(time.RFC3339),
 	}
 	for _, session := range []*Session{first, second, first} { // deux joueurs, même menace
@@ -82,7 +121,7 @@ func TestEnterCellConcurrentAndBonus(t *testing.T) {
 		}
 	}
 	for cell, kills := range cells {
-		want := threat.Base(cell, start, 1, 5)
+		want := threat.Base(threatSalt, cell, start, 1, 5)
 		if kills > 50 {
 			want = min(want+1, 5)
 		}

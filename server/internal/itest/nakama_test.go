@@ -19,6 +19,10 @@ var (
 	nakama *Nakama
 )
 
+// threatSalt est le sel de la menace du serveur de test : la valeur de développement de
+// docker-compose.yml, que StartNakama lui passe (ADR 0013).
+var threatSalt string
+
 func TestMain(m *testing.M) {
 	if !Enabled() {
 		fmt.Println("SAUTÉ : tests de bout en bout contre Nakama (UNBOT_INTEGRATION=1 pour les lancer)")
@@ -40,6 +44,9 @@ func run(m *testing.M) int {
 		return fail(err)
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
+	if threatSalt, err = ComposeDefault("UNBOT_THREAT_SALT"); err != nil {
+		return fail(err)
+	}
 	modules, err := BuildModule(workDir)
 	if err != nil {
 		return fail(err)
@@ -56,9 +63,10 @@ func run(m *testing.M) int {
 		return fail(err)
 	}
 	// Lignes posées avant le démarrage : la purge lancée au chargement du module doit
-	// supprimer la première (8 jours) et garder la seconde (6 jours).
+	// supprimer la première (deux heures) et garder la seconde (cinq minutes). ADR 0013 :
+	// cell_state n'est gardée qu'une heure.
 	if _, err := pg.SQL(`INSERT INTO cell_state (cell, period_start, threat_level) VALUES
-		('purge-vieille', now() - interval '8 days', 1), ('purge-recente', now() - interval '6 days', 1)`); err != nil {
+		('purge-vieille', now() - interval '2 hours', 1), ('purge-recente', now() - interval '5 minutes', 1)`); err != nil {
 		return fail(err)
 	}
 	// Rencontres posées avant le démarrage, pour la tâche de rétention lancée au chargement :
@@ -74,6 +82,23 @@ func run(m *testing.M) int {
 		SELECT ('00000000-0000-4000-8000-00000000000' || n)::uuid, ('00000000-0000-4000-8000-0000000000a' || n)::uuid, '` + sampleCell + `',
 			1, 1, '{}', now() - age, now() - age + interval '1 hour'
 		FROM (VALUES (1, interval '25 hours'), (2, interval '2 hours'), (3, interval '30 minutes')) AS v(n, age)`); err != nil {
+		return fail(err)
+	}
+	// Issue #275 : rencontre terminée il y a 25 h et les lignes de cell_state de sa période,
+	// pour la tentative de jointure après la rétention lancée au chargement.
+	if _, err := pg.SQL(`INSERT INTO users (id, username) VALUES ('` + joinUser + `', 'retention-jointure');
+		INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at, status, result, completed_at, cell_kills_applied)
+		VALUES ('` + joinEncounter + `', '` + joinUser + `', 'jointure-cible', 1, 1, '{"robots":[]}', now() - interval '25 hours',
+			now() - interval '24 hours', 'completed', '{"kills":4}', now() - interval '24 hours 50 minutes', 4);
+		INSERT INTO cell_state (cell, period_start, threat_level, kills_in_period)
+		SELECT cell, to_timestamp(floor(extract(epoch FROM now() - interval '24 hours 50 minutes') / 1800) * 1800), 3, kills
+		FROM (VALUES ('jointure-cible', 4), ('jointure-autre', 7)) AS v(cell, kills)`); err != nil {
+		return fail(err)
+	}
+	// ADR 0013, point 6 : comptes écrits avant les hooks, nettoyés au chargement du module.
+	if _, err := pg.SQL(`INSERT INTO users (id, username, display_name, avatar_url, email) VALUES
+		('00000000-0000-4000-8000-0000000000c1', 'ancien-1', 'Jean Dupont', 'https://exemple.fr/photo', 'jean@exemple.fr'),
+		('00000000-0000-4000-8000-0000000000c2', 'ancien-2', '', NULL, NULL)`); err != nil {
 		return fail(err)
 	}
 	nakama, err = StartNakama(pg, modules)
@@ -154,7 +179,7 @@ func TestModuleLoadedAndPurgedAtStartup(t *testing.T) {
 	if err := WaitFor(15*time.Second, swept); err != nil {
 		t.Error(err)
 	}
-	if !strings.Contains(nakama.Logs(), "rétention des rencontres : 2 expirée(s), 1 cellule(s) effacée(s)") {
+	if !strings.Contains(nakama.Logs(), "rétention des rencontres : 2 expirée(s), 2 cellule(s) effacée(s)") {
 		t.Error("journal de Nakama sans le compte rendu de la rétention")
 	}
 }
@@ -180,11 +205,12 @@ func TestGetProfile(t *testing.T) {
 	if session.Username == "" {
 		t.Error("le compte n'a pas de nom d'utilisateur")
 	}
-	// Le profil stocké n'est pas lisible par le client, même par son propriétaire.
+	// Le profil stocké n'est pas lisible par le client, même par son propriétaire : l'API
+	// de stockage est fermée (ADR 0013).
 	ids := map[string]any{"object_ids": []map[string]string{{"collection": "profile", "key": "profile", "user_id": session.UserID}}}
 	status, body, err := nakama.Do(http.MethodPost, "/v2/storage", session.bearer, ids)
-	if err != nil || status != http.StatusOK || strings.Contains(string(body), "xp") {
-		t.Errorf("lecture directe du stockage : statut %d, %v, %s ; attendu aucun objet", status, err, body)
+	if err != nil || status != http.StatusForbidden || !strings.Contains(string(body), "API_DISABLED") {
+		t.Errorf("lecture directe du stockage : statut %d, %v, %s ; attendu 403 API_DISABLED", status, err, body)
 	}
 	row, err := pg.SQL(`SELECT read, write, value->>'level' FROM storage WHERE collection = 'profile' AND user_id = '` + session.UserID + `'`)
 	if err != nil || row != "0|0|1" {
@@ -216,8 +242,9 @@ func TestCommonErrors(t *testing.T) {
 	}
 }
 
-// Un client ne peut ni écrire ni supprimer son profil par l'API de stockage, avant comme
-// après sa création ; un objet posé hors du module n'est pas cru.
+// Le profil est écrit par le serveur seul : l'API de stockage est fermée aux clients (ADR
+// 0013), avant comme après la création du profil, et pour toute collection ; un objet posé
+// hors du module n'est pas cru.
 func TestProfileCannotBeForged(t *testing.T) {
 	session := login(t, "faussaire")
 	forged := map[string]any{"objects": []map[string]any{{
@@ -237,7 +264,7 @@ func TestProfileCannotBeForged(t *testing.T) {
 		t.Helper()
 		for label, request := range map[string][2]any{"écriture": {"/v2/storage", forged}, "suppression": {"/v2/storage/delete", remove}} {
 			status, body, err := nakama.Do(http.MethodPut, request[0].(string), session.bearer, request[1])
-			if err != nil || status != http.StatusForbidden || !strings.Contains(string(body), "collection réservée au serveur") {
+			if err != nil || status != http.StatusForbidden || !strings.Contains(string(body), "API_DISABLED") {
 				t.Errorf("%s client %s : statut %d, %v, %s ; attendu 403", label, when, status, err, body)
 			}
 		}
@@ -253,10 +280,13 @@ func TestProfileCannotBeForged(t *testing.T) {
 	if got := row(); got != "0|0|0" {
 		t.Errorf("objet de profil : %q, attendu 0|0|0 (permissions serveur, xp 0)", got)
 	}
-	// Les autres collections restent ouvertes au joueur.
-	notes := map[string]any{"objects": []map[string]any{{"collection": "notes", "key": "a", "value": `{"ok":true}`}}}
-	if status, body, err := nakama.Do(http.MethodPut, "/v2/storage", session.bearer, notes); err != nil || status != http.StatusOK {
-		t.Errorf("écriture dans une collection libre : statut %d, %v, %s", status, err, body)
+	// Aucune autre collection n'est ouverte : un objet public y serait lu par les autres.
+	notes := map[string]any{"objects": []map[string]any{{"collection": "notes", "key": "a", "value": `{"ok":true}`, "permission_read": 2}}}
+	if status, body, err := nakama.Do(http.MethodPut, "/v2/storage", session.bearer, notes); err != nil || status != http.StatusForbidden || !strings.Contains(string(body), "API_DISABLED") {
+		t.Errorf("écriture dans une collection libre : statut %d, %v, %s ; attendu 403 API_DISABLED", status, err, body)
+	}
+	if objects := sqlExec(t, `SELECT count(*) FROM storage WHERE user_id = '`+session.UserID+`' AND collection <> 'profile'`); objects != "0" {
+		t.Errorf("%s objet(s) écrit(s) par le client hors du profil", objects)
 	}
 
 	// Objet posé directement en base avec les permissions d'un client, comme avant les hooks.
@@ -271,5 +301,21 @@ func TestProfileCannotBeForged(t *testing.T) {
 	replaced, err := pg.SQL(`SELECT read, write, value->>'xp' FROM storage WHERE collection = 'profile' AND user_id = '` + victim.UserID + `'`)
 	if err != nil || replaced != "0|0|0" || !strings.Contains(nakama.Logs(), "rejeté et recréé") {
 		t.Errorf("objet après l'appel : %q (%v), attendu 0|0|0 et un avertissement au journal", replaced, err)
+	}
+}
+
+// ADR 0013, point 6 : au chargement du module, les comptes existants perdent adresse et
+// photo, et un pseudonyme vide prend le nom d'utilisateur.
+func TestExistingAccountsScrubbedAtStartup(t *testing.T) {
+	scrubbed := func() error {
+		rows, err := pg.SQL(`SELECT concat_ws('|', username, display_name, COALESCE(avatar_url, '∅'), COALESCE(email, '∅')) FROM users
+			WHERE id::text LIKE '00000000-0000-4000-8000-0000000000c_' ORDER BY id`)
+		if want := "ancien-1|Jean Dupont|∅|∅\nancien-2|ancien-2|∅|∅"; err == nil && rows != want {
+			err = fmt.Errorf("comptes anciens : %q, attendu %q", rows, want)
+		}
+		return err
+	}
+	if err := WaitFor(15*time.Second, scrubbed); err != nil {
+		t.Error(err)
 	}
 }
