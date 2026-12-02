@@ -183,6 +183,37 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void SurfaceThresholdsComeFromTheSettings()
+        {
+            // Mêmes scènes que ci-dessus : chaque seuil, poussé à l'extrême, défait la correction
+            // qu'il règle.
+            Func<int, int, float> noisy = (u, v) => u % 6 == 3 && v % 6 == 3 ? 1.96f : 2.03f;
+            var neverOutnumbered = new OccupancyGrid(new OccupancySettings { NoisyHitRatio = 65536 });
+            neverOutnumbered.Integrate(Frame(noisy));
+            Assert.Greater(InFrontOfTheWall(neverOutnumbered), 0, "NoisyHitRatio");
+
+            // Pixel mixte de la colonne 40, entre un objet et un fond vus un peu de biais (1 cm de
+            // profondeur par colonne) : le rapport de saut a un écart entre voisins à dépasser.
+            Func<int, int, float> mixedScene = (u, v) => u < 40 ? 2f + (0.01f * (40 - u)) : u > 40 ? 4f + (0.01f * (u - 40))
+                : v == 29 || v == 30 ? 3.03f : v % 2 == 0 ? 2.4f : 3.6f;
+            var ghost = new Vector3(0.025f, -0.02f, 3.05f);
+            var reference = new OccupancyGrid();
+            reference.Integrate(Frame(mixedScene));
+            Assert.AreEqual(0, reference.GetCount(ghost), "réglages par défaut : pixel mixte");
+            foreach (OccupancySettings settings in new[]
+            {
+                new OccupancySettings { MinJumpInVoxels = 30f },
+                new OccupancySettings { JumpRatio = 1000f },
+                new OccupancySettings { SameSurfaceTolerance = 3f },
+            })
+            {
+                var grid = new OccupancyGrid(settings);
+                grid.Integrate(Frame(mixedScene));
+                Assert.Greater(grid.GetCount(ghost), 0, $"saut {settings.MinJumpInVoxels} voxel, rapport {settings.JumpRatio}, tolérance {settings.SameSurfaceTolerance} m : plus de pixel mixte");
+            }
+        }
+
+        [Test]
         public void MinorityInFrontOfAFullVoxelIsCountedInItButNotInFrontOfAnUnknownOne()
         {
             // Une colonne d'échantillons sur trois à 1,97 m, les deux autres à 2,03 m : le voxel

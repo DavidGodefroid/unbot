@@ -18,6 +18,9 @@ namespace Game.AR.Tests
     {
         const int Shifts = 10;
 
+        /// <summary>Graine du bruit de <see cref="SyntheticScan"/> avant ce lot.</summary>
+        const uint Seed = 20261201u;
+
         /// <summary>Décalage n du couloir : X et Z avancent de 1 cm et 1,3 cm par décalage, ce
         /// qui fait parcourir aux murs dix positions différentes dans leurs voxels.</summary>
         static Vector3 Shift(int n)
@@ -100,11 +103,22 @@ namespace Game.AR.Tests
         // rasant, conformité du couloir décalé). Risque à confirmer sur appareil : au-delà d'un
         // centimètre de bruit réel, un mur posé sur une limite de voxel peut s'épaissir d'un
         // voxel par endroits.
-        [TestCase(0.005f, 0.99f, 1.0f, 20, 10, 0.005)]
-        [TestCase(0.01f, 0.9f, 0.99f, 11, 9, 0.005)]
-        [TestCase(0.02f, 0.84f, 0.97f, 5, 8, 0.005)]
+        // À σ = 2 cm, les chiffres ci-dessus valent pour une seule graine du bruit (20261201).
+        // Sur cinq graines (20261201, 1, 7, 12345, 987654321), au pire : surface jouable min
+        // 0,833 (graine 1), moyenne 0,976, 5 points d'apparition, 7 décalages sur 10 qui gardent
+        // leurs 20 points (graines 1 et 12345), 0,06 % de rayons à travers un mur. Les seuils
+        // de σ = 2 cm sont ceux qui tiennent pour les cinq : la surface minimale passe de 0,84 à
+        // 0,83 et les décalages complets de 8 à 7, parce que la graine d'origine n'était pas le
+        // pire cas, pas parce que le code a changé.
+        [TestCase(0.005f, 0.99f, 1.0f, 20, 10, 0.005, Seed)]
+        [TestCase(0.01f, 0.9f, 0.99f, 11, 9, 0.005, Seed)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, Seed)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, 1u)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, 7u)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, 12345u)]
+        [TestCase(0.02f, 0.83f, 0.97f, 5, 7, 0.005, 987654321u)]
         public void GaussianDepthNoiseThickensTheCorridorWallsOnlyThatMuch(
-            float sigma, float minArea, float minMeanArea, int minSpawns, int shiftsWithAllSpawns, double maxThrough)
+            float sigma, float minArea, float minMeanArea, int minSpawns, int shiftsWithAllSpawns, double maxThrough, uint seed)
         {
             var areas = new float[Shifts];
             var spawns = new int[Shifts];
@@ -115,13 +129,14 @@ namespace Game.AR.Tests
             {
                 SyntheticScan scan = SyntheticScan.Corridor(Shift(n));
                 scan.GaussianNoise = sigma;
+                scan.NoiseSeed = seed;
                 scan.ScanEverywhere();
                 Measure(scan, out areas[n], out spawns[n], out through[n]);
                 meanArea += areas[n] / Shifts;
                 complete += spawns[n] >= 20 ? 1 : 0;
             }
 
-            Report($"couloir, bruit gaussien σ = {sigma * 100f:F1} cm, {Shifts} décalages", areas, spawns, through);
+            Report($"couloir, bruit gaussien σ = {sigma * 100f:F1} cm, graine {seed}, {Shifts} décalages, {complete} complets", areas, spawns, through);
             Assert.GreaterOrEqual(Min(areas), minArea, "surface jouable, pire décalage");
             Assert.GreaterOrEqual(meanArea, minMeanArea, "surface jouable moyenne");
             Assert.GreaterOrEqual(Min(spawns), minSpawns, "points d'apparition, pire décalage");

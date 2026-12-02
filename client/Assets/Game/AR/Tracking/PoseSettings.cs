@@ -23,6 +23,12 @@ namespace Game.AR.Tracking
         /// déplacement soutenu plus rapide est mesuré tel quel.</summary>
         public float MaxPlausibleSpeed { get; set; } = 15f;
 
+        /// <summary>Deux pas entre poses vont « à la même vitesse » si leurs vitesses diffèrent
+        /// de moins que cette part de la plus grande des deux : un pas rapide confirmé par le
+        /// suivant est un déplacement soutenu, pas un saut du suivi. Strictement entre 0 et 1.
+        /// À ajuster au test sur appareil (ADR 0004).</summary>
+        public float SustainedTolerance { get; set; } = 0.5f;
+
         /// <summary>La lumière devient insuffisante sous cette luminosité moyenne
         /// (<c>ARLightEstimationData.averageBrightness</c>, de 0 à 1 environ).</summary>
         public float MinBrightness { get; set; } = 0.12f;
@@ -35,9 +41,9 @@ namespace Game.AR.Tracking
         public PoseSettings ValidatedCopy()
         {
             // Une somme finie prouve que chaque terme est fini (ni NaN ni infini).
-            float sum = VelocityWindow + MaxSampleGap + MaxPlausibleSpeed + MinBrightness + ResumeBrightness;
+            float sum = VelocityWindow + MaxSampleGap + MaxPlausibleSpeed + MinBrightness + ResumeBrightness + SustainedTolerance;
             if (float.IsNaN(sum) || float.IsInfinity(sum) || !(VelocityWindow > 0f) || !(MaxSampleGap > 0f)
-                || !(MaxPlausibleSpeed > 0f) || MinBrightness < 0f || ResumeBrightness < MinBrightness)
+                || !(MaxPlausibleSpeed > 0f) || !(SustainedTolerance > 0f) || !(SustainedTolerance < 1f) || MinBrightness < 0f || ResumeBrightness < MinBrightness)
             {
                 throw new ArgumentException("Réglages de pose hors domaine.");
             }

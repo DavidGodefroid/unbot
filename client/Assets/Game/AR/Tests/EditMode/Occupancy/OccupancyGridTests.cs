@@ -52,6 +52,56 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void ResetToSnapshotDropsEverythingNotPublished()
+        {
+            var grid = new OccupancyGrid();
+            Vector3 far = Here + new Vector3(3.2f, 0f, 0f);
+            Vector3 gone = Here + new Vector3(0f, 0f, 2.4f);
+            Hit(grid, Here, 5);
+            Hit(grid, gone, 4);
+            Assert.IsTrue(grid.Publish());
+            int version = grid.Snapshot.Version;
+
+            // Image terminée mais non publiée, puis image en cours : un échec au milieu de
+            // Commit laisserait une partie de ces changements appliquée.
+            Hit(grid, Here, 2);
+            for (int n = 0; n < 5; n++)
+            {
+                grid.MarkFree(gone);
+                grid.Commit(Vector3.Zero);
+            }
+
+            Assert.AreEqual(0, grid.GetCount(gone));
+            grid.MarkHit(far);
+            grid.MarkFree(Here);
+
+            grid.ResetToSnapshot();
+            Assert.AreEqual(5, grid.GetCount(Here));
+            Assert.AreEqual(4, grid.GetCount(gone), "bloc vidé puis supprimé : rendu");
+            Assert.AreEqual(0, grid.GetCount(far));
+            Assert.AreEqual(grid.Snapshot.BlockCount, grid.BlockCount);
+            Assert.IsFalse(grid.Publish(), "rien à publier : l'instantané n'a jamais vu l'état intermédiaire");
+            Assert.AreEqual(version, grid.Snapshot.Version);
+
+            // Les mesures jetées ne comptent pas ; l'image suivante s'intègre normalement, y
+            // compris la suppression d'un bloc qui redevient vide.
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(5, grid.GetCount(Here));
+            for (int n = 0; n < 4; n++)
+            {
+                grid.MarkFree(gone);
+                grid.Commit(Vector3.Zero);
+            }
+
+            Hit(grid, far, 3);
+            Assert.IsTrue(grid.Publish());
+            Assert.IsFalse(grid.Snapshot.IsOccupied(gone));
+            Assert.IsTrue(grid.Snapshot.IsOccupied(far));
+            Assert.IsTrue(grid.Snapshot.IsOccupied(Here));
+            Assert.AreEqual(2, grid.BlockCount);
+        }
+
+        [Test]
         public void DiscardedImageLeavesCountsSnapshotAndBlocksAsTheyWere()
         {
             var grid = new OccupancyGrid();

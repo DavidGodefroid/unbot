@@ -47,12 +47,15 @@ namespace Game.AR.Tests
             }
         }
 
-        // Mesuré, accord et cases praticables à tort : salon 99,3 % (5) et 98,8 % (10), couloir
-        // 100 % (0) et 100 % (0), rue 99,8 % (0) et 100 % (0). À la lettre : 88,9 % (5) et
-        // 97,9 % (18), 94,5 % (0) et 98,0 % (9), 98,3 % (0) et 98,9 % (59). Les cases
-        // praticables à tort qui restent sont la moitié arrière de la bibliothèque, jamais vue.
-        [TestCase(ConformanceRoom.Living, false, 0.98, 6)]
-        [TestCase(ConformanceRoom.Living, true, 0.98, 12)]
+        // Mesuré, accord et cases praticables à tort, depuis qu'un voxel qui mord sur la tranche
+        // de navigation bloque sa case (ADR 0004 amendée) : salon 99,9 % (0) et 99,3 % (6),
+        // couloir 100 % (0) et 100 % (0), rue 99,8 % (0) et 100 % (0) ; avec la règle du centre
+        // du voxel : salon 99,3 % (5) et 98,8 % (10). À la lettre (annexe E, étapes 5 et 6) :
+        // 88,9 % (5) et 97,9 % (18), 94,5 % (0) et 98,0 % (9), 98,3 % (0) et 98,9 % (59). Les
+        // cases praticables à tort qui restent sont la moitié arrière de la bibliothèque,
+        // jamais vue. Seuils resserrés d'après la mesure (salon : 0,98 et 6 / 12 avant).
+        [TestCase(ConformanceRoom.Living, false, 0.99, 0)]
+        [TestCase(ConformanceRoom.Living, true, 0.99, 6)]
         [TestCase(ConformanceRoom.Corridor, false, 0.99, 0)]
         [TestCase(ConformanceRoom.Corridor, true, 0.99, 0)]
         [TestCase(ConformanceRoom.Street, false, 0.99, 0)]
@@ -88,8 +91,9 @@ namespace Game.AR.Tests
             Assert.LessOrEqual(gained, maxGained);
         }
 
-        // Mesuré, surface AR / surface de référence : salon 1,007 et 1,021, couloir 1,000 et
-        // 1,000, rue 0,997 et 1,000 (à la lettre : 0,846 et 1,039, 0,900 et 1,046, 0,977 et
+        // Mesuré, surface AR / surface de référence : salon 0,998 et 1,013, couloir 1,000 et
+        // 1,000, rue 0,992 et 1,000 (règle du centre du voxel : salon 1,007 et 1,021, rue 0,997 ;
+        // à la lettre : 0,846 et 1,039, 0,900 et 1,046, 0,977 et
         // 1,006). À 3 % près dans les deux poses. Pose alignée : jamais plus que la référence
         // augmentée des cases praticables à tort (la moitié arrière de la bibliothèque, jamais
         // vue, que le coin derrière elle relie à la zone du joueur), et au pire la couronne de
@@ -126,6 +130,43 @@ namespace Game.AR.Tests
 
             Assert.LessOrEqual(actual, expected + gained + 1e-3f);
             Assert.GreaterOrEqual(actual, expected - ring);
+        }
+
+        // Objet posé au sol, de 13 à 30 cm, scanné depuis trois points, sur dix phases (hauteur
+        // du sol et position de l'objet décalées par rapport aux voxels). Mesuré : aucun objet
+        // de plus de 20 cm laissé praticable (19 sur 100 de 21 à 26 cm quand seul le centre du
+        // voxel comptait) ; 37 objets de 13 à 20 cm sur 80 bloquent leur case à tort (6 avant).
+        [Test]
+        public void ScannedObjectTallerThanTwentyCentimetresAlwaysBlocksItsCell()
+        {
+            int freeWrongly = 0;
+            int blockedWrongly = 0;
+            for (int centimetres = 13; centimetres <= 30; centimetres++)
+            {
+                for (int phase = 0; phase < 10; phase++)
+                {
+                    SyntheticScan scan = SyntheticScan.Floor(-2f, -1f, 2f, 4f, -1.3f - (0.01f * phase));
+                    float offset = 0.017f * phase;
+                    var min = new Vector3(-0.15f + offset, 0f, 1.5f + offset);
+                    var max = new Vector3(0.15f + offset, centimetres / 100f, 1.8f + offset);
+                    scan.AddBox(min, max);
+                    scan.Fake.PlayerPosition = new Vector3(0f, 1.6f, 0f);
+                    scan.Sweep(new Vector3(0f, 1.5f, 0f));
+                    scan.Sweep(new Vector3(-1f, 1.5f, 3f));
+                    scan.Sweep(new Vector3(1.2f, 1.5f, 1.6f));
+                    ArWorldGeometry world = scan.BuildWorld();
+                    var center = new Vector3((min.X + max.X) / 2f, 0f, (min.Z + max.Z) / 2f);
+                    bool expected = scan.Fake.IsWalkable(center);
+                    bool actual = world.IsWalkable(center);
+                    Assert.AreEqual(centimetres <= 20, expected, "référence");
+                    freeWrongly += actual && !expected ? 1 : 0;
+                    blockedWrongly += expected && !actual ? 1 : 0;
+                }
+            }
+
+            Console.WriteLine($"objets de 21 à 30 cm laissés praticables : {freeWrongly} sur 100 ; objets de 13 à 20 cm bloqués à tort : {blockedWrongly} sur 80");
+            Assert.AreEqual(0, freeWrongly, "un robot traverserait un objet de plus de 20 cm");
+            Assert.LessOrEqual(blockedWrongly, 37);
         }
 
         [TestCase(ConformanceRoom.Living)]

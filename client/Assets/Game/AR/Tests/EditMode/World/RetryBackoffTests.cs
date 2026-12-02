@@ -51,6 +51,37 @@ namespace Game.AR.Tests
             Assert.IsTrue(retry.Failed(new InvalidOperationException("sol")), "signalée de nouveau après un succès");
         }
 
+        [Test]
+        public void SuccessBringsTheNextAttemptBackToTheBaseDelay()
+        {
+            var retry = new RetryBackoff(0.25f, 8f);
+            Assert.IsTrue(retry.IsDue(0f), "première tentative tout de suite");
+            float now = 0f;
+            for (int n = 0; n < 6; n++)
+            {
+                retry.Started(now);
+                Assert.IsFalse(retry.IsDue(now));
+                retry.Failed(new InvalidOperationException("boom"), now + 0.01f);
+                now = retry.NextAttempt;
+            }
+
+            Assert.AreEqual(8f, retry.Delay);
+
+            // Tentative lancée à 8 s de délai, puis réussie : la suivante peut partir 0,25 s après
+            // son lancement, pas 8 s après.
+            retry.Started(now);
+            Assert.AreEqual(now + 8f, retry.NextAttempt);
+            retry.Succeeded();
+            Assert.AreEqual(now + 0.25f, retry.NextAttempt, 1e-5f);
+            Assert.IsFalse(retry.IsDue(now + 0.2f));
+            Assert.IsTrue(retry.IsDue(now + 0.25f));
+
+            // Succès signalé tard (reconstruction lente) : jamais d'échéance repoussée.
+            retry.Started(now + 1f);
+            retry.Succeeded();
+            Assert.AreEqual(now + 1.25f, retry.NextAttempt, 1e-5f);
+        }
+
         [TestCase(0f, 8f)]
         [TestCase(-1f, 8f)]
         [TestCase(1f, 0.5f)]

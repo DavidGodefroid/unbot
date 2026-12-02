@@ -71,6 +71,13 @@ namespace Game.AR.Tests
         /// défaut. Tiré par Box-Muller du même générateur ; s'ajoute à <see cref="Noise"/>.</summary>
         public float GaussianNoise { get; set; }
 
+        /// <summary>Graine du générateur de bruit, à fixer avant la première image.</summary>
+        public uint NoiseSeed
+        {
+            get => _noiseState;
+            set => _noiseState = value;
+        }
+
         /// <summary>Arrêts de scan ajoutés à la grille régulière de <see cref="ScanEverywhere"/>,
         /// repère du jeu.</summary>
         public List<Vector3> ExtraStops { get; } = new List<Vector3>();
@@ -119,6 +126,13 @@ namespace Game.AR.Tests
             street.AddBox(new Vector3(2f, 0f, -3f), new Vector3(3.8f, 1.5f, 1.4f));
             street.Fake.PlayerPosition = new Vector3(0f, 1.6f, 0f) + offset;
             return street;
+        }
+
+        /// <summary>Sol nu, sans mur ni décalage, à <paramref name="floorHeight"/> dans le repère
+        /// de la session.</summary>
+        public static SyntheticScan Floor(float minX, float minZ, float maxX, float maxZ, float floorHeight)
+        {
+            return new SyntheticScan(minX, minZ, maxX, maxZ, Vector3.Zero, floorHeight, false);
         }
 
         public static SyntheticScan Corridor(Vector3 offset = default, float floorHeight = 0f, OccupancySettings settings = null)
