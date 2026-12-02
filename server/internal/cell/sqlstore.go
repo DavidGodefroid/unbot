@@ -8,9 +8,16 @@ import (
 	"time"
 )
 
-// SQLStore lit et écrit la table cell_state (server/migrations/0001_init.sql).
+// DB est la partie commune de *sql.DB et de *sql.Tx dont SQLStore a besoin.
+type DB interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// SQLStore lit et écrit la table cell_state (server/migrations/0001_init.sql). Avec une
+// transaction pour DB, ses écritures en font partie.
 type SQLStore struct {
-	DB *sql.DB
+	DB DB
 }
 
 // Kills implémente Store.
@@ -56,7 +63,7 @@ func (s SQLStore) AddKills(ctx context.Context, cell string, periodStart time.Ti
 	}
 	rows, err := result.RowsAffected()
 	if err == nil && rows != 1 {
-		err = fmt.Errorf("cell_state : %d ligne mise à jour pour %s, attendu 1", rows, cell)
+		err = fmt.Errorf("cell_state : %d ligne mise à jour, attendu 1", rows) // sans la cellule : l'erreur va au journal
 	}
 	return err
 }
