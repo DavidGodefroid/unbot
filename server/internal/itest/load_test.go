@@ -42,6 +42,7 @@ func TestHarnessRunsWithTheComposeSettings(t *testing.T) {
 	for option, name := range map[string]string{
 		"--database.max_open_conns": "NAKAMA_DB_MAX_OPEN_CONNS", "--database.max_idle_conns": "NAKAMA_DB_MAX_IDLE_CONNS",
 		"--session.token_expiry_sec": "NAKAMA_SESSION_TOKEN_EXPIRY_SEC", "--session.refresh_token_expiry_sec": "NAKAMA_REFRESH_TOKEN_EXPIRY_SEC",
+		"--shutdown_grace_sec": "NAKAMA_SHUTDOWN_GRACE_SEC",
 	} {
 		if want := fmt.Sprintf("%s %d", option, value(name)); !strings.Contains(args+" ", want+" ") {
 			t.Errorf("Nakama de test lancé sans %q : %s", want, args)

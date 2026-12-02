@@ -110,6 +110,9 @@ namespace Game.Net.Tests.Match
         /// <summary>{"state":{"tick":13,"positionCm":{}}}</summary>
         public const string ClientFramePoseOnly = "0a04080d4200";
 
+        /// <summary>{"fromUserId":"u-1","serverTimeMs":"1764590400123","qrPosition":{"x":0.5},"qrRotation":{"w":1},"still":true,"qrSideM":0.12}</summary>
+        public const string ColocSampleSide = "0a03752d3110fbe4a2cead331a050d0000003f2205250000803f2801358fc2f53d";
+
         /// <summary>{"code":"NOT_HOST","detail":"seul l'hôte déplace les robots"}</summary>
         public const string MatchError = "0a084e4f545f484f535412207365756c206c2768c3b474652064c3a9706c616365206c657320726f626f7473";
 

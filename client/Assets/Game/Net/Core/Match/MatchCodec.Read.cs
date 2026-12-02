@@ -370,6 +370,7 @@ namespace Game.Net.Match
             (3, WireType.LengthDelimited) => Vec3(ref r, m.QrPosition, v => m.QrPosition = v),
             (4, WireType.LengthDelimited) => Quat(ref r, m.QrRotation, v => m.QrRotation = v),
             (5, WireType.Varint) => Bool(ref r, v => m.Still = v),
+            (6, WireType.Fixed32) => F32(ref r, v => m.QrSideM = v),
             _ => r.Skip(f, t),
         };
 

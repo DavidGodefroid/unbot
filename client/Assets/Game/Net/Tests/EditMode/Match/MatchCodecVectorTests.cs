@@ -150,6 +150,10 @@ namespace Game.Net.Tests.Match
                 Robots = new CompactRobotSnapshotMessage { Tick = 12, Robots = new[] { new CompactRobotPoseData { RobotId = 1, XCm = 5 } }, Full = true },
             },
             [nameof(MatchVectors.ClientFramePoseOnly)] = new ClientFrameMessage { State = new PlayerStateMessage { Tick = 13, PositionCm = new CompactVec3Data() } },
+            [nameof(MatchVectors.ColocSampleSide)] = new ColocSampleMessage
+            {
+                FromUserId = "u-1", ServerTimeMs = 1764590400123UL, QrPosition = new Vector3(0.5f, 0, 0), QrRotation = Quaternion.Identity, Still = true, QrSideM = 0.12f,
+            },
             [nameof(MatchVectors.MatchError)] = new MatchErrorMessage { Code = "NOT_HOST", Detail = "seul l'hôte déplace les robots" },
         };
 

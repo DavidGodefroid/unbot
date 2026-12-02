@@ -36,9 +36,8 @@ namespace Game.Net.Match
     /// </summary>
     public sealed class PoseTrack<TPayload>
     {
-        /// <summary>Prolongation maximale sans nouvel instantané : deux paquets perdus à 10 Hz.
-        /// Valeur de ce client, ni dans la spec ni dans balance/.</summary>
-        public const double MaxExtrapolationSeconds = 0.2;
+        /// <summary>Prolongation maximale sans nouvel instantané, puis gel (ADR 0010, point 8).</summary>
+        public const double MaxExtrapolationSeconds = 0.1;
 
         private const int Capacity = 32;
 

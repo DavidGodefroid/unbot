@@ -49,6 +49,7 @@ vectors=(
   'ServerFrameEvents|ServerFrame|{"tick":91,"robots":{"tick":93,"deltas":[{"robotId":2,"dxCm":1}]},"fireIntents":[{"robotId":2,"muzzle":{"y":1},"shotSeq":4,"targetSeat":1}],"robotsDamaged":[{"robotId":5,"health":10,"bySeat":2}],"kills":[{"robotId":5,"points":100,"bySeat":2,"assistSeats":[1]}],"scores":[{"streakScore":"100","multiplier":1.1,"health":80,"seat":2}],"downed":[{"remainingMs":5000,"seat":3}],"playerDeltas":[{"seat":2,"dtick":3,"dxCm":4,"dyCm":-1,"dzCm":2,"dyawCdeg":-350,"dpitchCdeg":20},{"seat":3,"dtick":3,"weapon":"PISTOL","status":"DOWNED","inCover":false}]}'
   'ClientFrame|ClientFrame|{"state":{"tick":12,"positionCm":{"xCm":10},"yawCdeg":100},"robots":{"tick":12,"robots":[{"robotId":1,"position":{"xCm":5}}],"full":true}}'
   'ClientFramePoseOnly|ClientFrame|{"state":{"tick":13,"positionCm":{}}}'
+  'ColocSampleSide|ColocSample|{"fromUserId":"u-1","serverTimeMs":"1764590400123","qrPosition":{"x":0.5},"qrRotation":{"w":1},"still":true,"qrSideM":0.12}'
   'MatchError|MatchError|{"code":"NOT_HOST","detail":"seul l'"'"'hôte déplace les robots"}'
 )
 
