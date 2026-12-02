@@ -1,6 +1,8 @@
 package squad
 
 import (
+	"google.golang.org/protobuf/proto"
+
 	"github.com/davidgodefroid/unbot/server/gen/matchpb"
 )
 
@@ -51,4 +53,44 @@ func addPlayer(frame *matchpb.ServerFrame, to, m *member, base *seatPose) {
 		delta.InCover = &pose.cover
 	}
 	frame.PlayerDeltas = append(frame.PlayerDeltas, delta)
+}
+
+// robotDelta rend la variation (RobotDelta) qui mène de base à pose ; état, cible et
+// visée seulement s'ils changent.
+func robotDelta(base, pose *matchpb.CompactRobotPose) *matchpb.RobotDelta {
+	from, to := base.GetPosition(), pose.GetPosition()
+	delta := &matchpb.RobotDelta{
+		RobotId: pose.GetRobotId(), DxCm: to.GetXCm() - from.GetXCm(), DyCm: to.GetYCm() - from.GetYCm(), DzCm: to.GetZCm() - from.GetZCm(),
+		DyawCdeg: pose.GetYawCdeg() - base.GetYawCdeg(),
+	}
+	if pose.GetState() != base.GetState() {
+		delta.State = ptr(pose.GetState())
+	}
+	if pose.GetTargetSeat() != base.GetTargetSeat() {
+		delta.TargetSeat = ptr(pose.GetTargetSeat())
+	}
+	if pose.GetAimProgress() != base.GetAimProgress() {
+		delta.AimProgress = ptr(pose.GetAimProgress())
+	}
+	return delta
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// applyRobotDelta rend la pose obtenue en ajoutant delta à base.
+func applyRobotDelta(base *matchpb.CompactRobotPose, delta *matchpb.RobotDelta) *matchpb.CompactRobotPose {
+	pose := proto.CloneOf(base)
+	from := base.GetPosition()
+	pose.Position = &matchpb.CompactVec3{XCm: from.GetXCm() + delta.GetDxCm(), YCm: from.GetYCm() + delta.GetDyCm(), ZCm: from.GetZCm() + delta.GetDzCm()}
+	pose.YawCdeg += delta.GetDyawCdeg()
+	if delta.State != nil {
+		pose.State = delta.GetState()
+	}
+	if delta.TargetSeat != nil {
+		pose.TargetSeat = delta.GetTargetSeat()
+	}
+	if delta.AimProgress != nil {
+		pose.AimProgress = delta.GetAimProgress()
+	}
+	return pose
 }

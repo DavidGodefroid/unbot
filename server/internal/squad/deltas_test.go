@@ -1,6 +1,7 @@
 package squad
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -12,11 +13,12 @@ import (
 // viewer reconstruit, comme un client, les poses des coéquipiers et des robots à partir
 // des ServerFrame, sans le code du serveur.
 type viewer struct {
-	seats map[uint32]*matchpb.PlayerState
+	seats  map[uint32]*matchpb.PlayerState
+	robots map[uint32]*matchpb.CompactRobotPose
 }
 
 func newViewer() *viewer {
-	return &viewer{seats: map[uint32]*matchpb.PlayerState{}}
+	return &viewer{seats: map[uint32]*matchpb.PlayerState{}, robots: map[uint32]*matchpb.CompactRobotPose{}}
 }
 
 func (v *viewer) apply(t *testing.T, f *matchpb.ServerFrame) {
@@ -41,6 +43,29 @@ func (v *viewer) apply(t *testing.T, f *matchpb.ServerFrame) {
 		}
 		if d.InCover != nil {
 			p.InCover = *d.InCover
+		}
+	}
+	for _, r := range f.Robots.GetRobots() {
+		v.robots[r.RobotId] = proto.CloneOf(r)
+	}
+	if len(f.Robots.GetDeltas()) > 0 && f.Robots.Full {
+		t.Fatal("variations dans une trame complète")
+	}
+	for _, d := range f.Robots.GetDeltas() {
+		r := v.robots[d.RobotId]
+		if r == nil {
+			t.Fatalf("variation du robot %d sans pose de base", d.RobotId)
+		}
+		r.Position = &matchpb.CompactVec3{XCm: r.Position.XCm + d.DxCm, YCm: r.Position.YCm + d.DyCm, ZCm: r.Position.ZCm + d.DzCm}
+		r.YawCdeg += d.DyawCdeg
+		if d.State != nil {
+			r.State = *d.State
+		}
+		if d.TargetSeat != nil {
+			r.TargetSeat = *d.TargetSeat
+		}
+		if d.AimProgress != nil {
+			r.AimProgress = *d.AimProgress
 		}
 	}
 }
@@ -115,5 +140,83 @@ func TestPlayerDeltas(t *testing.T) {
 		if f := frames(h, "p3", h.drain()); len(f) != 1 || len(f[0].Players) != 1 || f[0].Players[0].Seat != 2 || len(f[0].PlayerDeltas) != 0 {
 			t.Errorf("pose %v : %v", state, f)
 		}
+	}
+}
+
+// ADR 0010, point 6 : variations de robots de l'hôte appliquées par le serveur, recalculées
+// pour chaque destinataire ; tous les robots toutes les 5 s et après une reprise ou une
+// migration ; l'hôte ne reçoit pas les robots.
+func TestRobotDeltas(t *testing.T) {
+	h := combat(t)
+	ids := sortedKeys(h.s.robots)
+	h.advance(time.Second)
+	h.s.Disconnect("p3", h.now) // p3 repart de zéro, comme le client de test
+	h.s.Connect("p3", h.now)
+	h.drain()
+	p3 := newViewer()
+	host := map[uint32]*matchpb.CompactRobotPose{} // ce que l'hôte a envoyé, par robot
+	full, deltas := 0, 0
+	for i := 0; i < 150; i++ { // 10 s à 15 Hz, robots envoyés 10 fois par seconde
+		if i%3 != 2 {
+			snapshot := &matchpb.CompactRobotSnapshot{Tick: uint32(2 * i)} //nolint:gosec // petit entier
+			for k, id := range ids[:4] {
+				pose := &matchpb.CompactRobotPose{RobotId: id, Position: &matchpb.CompactVec3{XCm: int32(k*100 + i), ZCm: 500 - int32(i%7)}, //nolint:gosec // petits entiers
+					YawCdeg: int32(-17950 + 211*i), State: matchpb.RobotState(1 + i/20%4), TargetSeat: uint32(1 + i/10%3), AimProgress: uint32(i % 256)} //nolint:gosec // petits entiers
+				if base := host[id]; base != nil && i%30 != 0 {
+					snapshot.Deltas = append(snapshot.Deltas, robotDelta(base, pose))
+				} else {
+					snapshot.Robots = append(snapshot.Robots, pose)
+				}
+				host[id] = pose
+			}
+			h.send("host", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, snapshot)
+		}
+		h.advance(time.Second / TickRate)
+		out := h.drain()
+		if f := frames(h, "host", out); slices.ContainsFunc(f, func(f *matchpb.ServerFrame) bool { return f.Robots != nil }) {
+			t.Fatalf("robots envoyés à l'hôte : %v", f)
+		}
+		for _, f := range frames(h, "p3", out) {
+			if f.Robots.GetFull() {
+				full++
+			}
+			deltas += len(f.Robots.GetDeltas())
+			p3.apply(t, f)
+		}
+		for _, id := range ids {
+			if !proto.Equal(p3.robots[id], h.s.robots[id].pose) || (host[id] != nil && !proto.Equal(h.s.robots[id].pose, host[id])) {
+				t.Fatalf("pas %d, robot %d : reconstruit %v, serveur %v, hôte %v", i, id, p3.robots[id], h.s.robots[id].pose, host[id])
+			}
+		}
+	}
+	if full != 3 || deltas < 350 { // l'envoi complet de la reprise, puis un toutes les 5 s
+		t.Errorf("%d trames complètes en 10 s (3 attendues), %d variations", full, deltas)
+	}
+	// Reprise de p3, migration : envoi complet ; reconnexion de l'hôte : ses variations sans
+	// pose absolue sur la nouvelle connexion sont refusées.
+	h.s.Disconnect("p3", h.now)
+	h.s.Connect("p3", h.now)
+	h.advance(time.Second / TickRate)
+	if f := frames(h, "p3", h.drain()); len(f) != 1 || !f[0].Robots.GetFull() || len(f[0].Robots.Robots) != len(ids) {
+		t.Errorf("après la reprise : %v", f)
+	}
+	h.s.Disconnect("host", h.now)
+	h.advance(time.Second / TickRate)
+	if f := frames(h, "p3", h.drain()); len(f) != 1 || !f[0].Robots.GetFull() {
+		t.Errorf("après la migration : %v", f)
+	}
+	delta := &matchpb.CompactRobotSnapshot{Deltas: []*matchpb.RobotDelta{{RobotId: ids[0], DxCm: 50}}}
+	before := proto.CloneOf(h.s.robots[ids[0]].pose)
+	h.send("p2", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, delta)
+	if codes := errorsTo(h, "p2", h.drain()); !slices.Equal(codes, []string{ErrInvalidMessage}) || !proto.Equal(before, h.s.robots[ids[0]].pose) {
+		t.Errorf("variation du nouvel hôte sans pose absolue : %v", codes)
+	}
+	// Nouveau groupe, mêmes identifiants : poses absolues d'abord.
+	h.s.enterScanning(h.now)
+	h.send("p2", matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 30})
+	h.send("p2", matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{Robots: []*matchpb.RobotPlacement{{RobotId: ids[0], Position: vec(1, 0, 1)}}})
+	h.advance(time.Second / TickRate)
+	if f := frames(h, "p3", h.drain()); len(f) != 1 || len(f[0].Robots.GetRobots()) != 1 || len(f[0].Robots.GetDeltas()) != 0 {
+		t.Errorf("premier robot du groupe suivant : %v", f)
 	}
 }

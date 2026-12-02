@@ -101,12 +101,45 @@ func (s *Squad) robotSnapshot(snapshot *matchpb.RobotSnapshot, now time.Time) {
 	s.compactSnapshot(compact, now)
 }
 
-func (s *Squad) compactSnapshot(snapshot *matchpb.CompactRobotSnapshot, now time.Time) {
+// compactSnapshot applique les poses absolues, puis les variations de l'hôte, ajoutées à
+// la dernière pose reçue de cet hôte sur cette connexion (ADR 0010, point 6). Il rend faux
+// si une variation n'a pas de pose de base : elle est ignorée.
+func (s *Squad) compactSnapshot(snapshot *matchpb.CompactRobotSnapshot, now time.Time) bool {
 	s.hostTick = snapshot.GetTick()
 	for _, pose := range snapshot.GetRobots() {
 		if r := s.robots[pose.GetRobotId()]; r != nil {
-			s.moveRobot(r, pose, now)
+			s.hostMove(r, pose, now)
 		}
+	}
+	based := true
+	for _, delta := range snapshot.GetDeltas() {
+		if r := s.robots[delta.GetRobotId()]; r != nil && r.hostPose == nil {
+			based = false
+		} else if r != nil {
+			s.hostMove(r, applyRobotDelta(r.hostPose, delta), now)
+		}
+	}
+	return based
+}
+
+// hostMove retient pose comme la dernière pose de l'hôte pour r, puis l'applique.
+func (s *Squad) hostMove(r *robot, pose *matchpb.CompactRobotPose, now time.Time) {
+	pose = proto.CloneOf(pose)
+	if pose.Position == nil {
+		if r.pose == nil {
+			return
+		}
+		pose.Position = r.pose.Position
+	}
+	r.hostPose = pose
+	s.moveRobot(r, pose, now)
+}
+
+// forgetHostPoses oublie les poses reçues de l'hôte : une variation suit toujours une pose
+// absolue envoyée sur la même connexion du même hôte.
+func (s *Squad) forgetHostPoses() {
+	for _, r := range s.robots {
+		r.hostPose = nil
 	}
 }
 

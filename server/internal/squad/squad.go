@@ -298,6 +298,9 @@ func (s *Squad) Connect(userID string, now time.Time) {
 	m.resetFrames()
 	s.emptySince = time.Time{}
 	s.electHost()
+	if s.host == userID {
+		s.forgetHostPoses() // nouvelle connexion de l'hôte : ses variations repartent d'une pose absolue
+	}
 	// Sièges et hôte : d'abord au nouveau venu, puis aux autres (ADR 0010, point 2).
 	roster := s.roster()
 	s.send(matchpb.OpCode_OP_CODE_SQUAD_ROSTER, roster, []string{userID}, "")
@@ -385,6 +388,7 @@ func (s *Squad) passHost() {
 // dernières poses des robots, et suivi de trames complètes.
 func (s *Squad) setHost(id string) {
 	s.host = id
+	s.forgetHostPoses()
 	if s.hosted {
 		s.broadcast(matchpb.OpCode_OP_CODE_HOST_MIGRATION, &matchpb.HostMigration{
 			NewHostUserId: s.host, NewHostSeat: s.seatOf(s.host), LastSnapshot: s.lastSnapshot(),

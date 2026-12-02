@@ -54,7 +54,7 @@ func TestServerFrameEveryStep(t *testing.T) {
 			}
 			continue
 		}
-		if len(f.Players) != 1 || f.Players[0].Seat != 2 || len(f.Robots.GetRobots()) != 1 || f.Robots.Robots[0].RobotId != ids[0] {
+		if len(f.Players) != 1 || f.Players[0].Seat != 2 || len(f.Robots.GetDeltas()) != 1 || f.Robots.Deltas[0].RobotId != ids[0] {
 			t.Fatalf("trame : %v", f)
 		}
 	}
@@ -136,7 +136,7 @@ func TestLegacySnapshotAndMigration(t *testing.T) {
 	h.s.kill(h.s.members["host"], h.s.robots[ids[0]], h.now)
 	h.drain()
 	h.advance(time.Second / TickRate)
-	if f := frames(h, "p2", h.drain()); len(f) != 1 || f[0].Robots.Robots[0].GetState() != matchpb.RobotState_DESTROYED {
+	if f := frames(h, "p2", h.drain()); len(f) != 1 || f[0].Robots.Deltas[0].GetState() != matchpb.RobotState_DESTROYED {
 		t.Errorf("robot détruit : %v", f)
 	}
 	h.s.Disconnect("host", h.now)

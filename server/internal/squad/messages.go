@@ -98,8 +98,8 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 func (s *Squad) hostRobots(m *member, snapshot *matchpb.CompactRobotSnapshot, now time.Time) {
 	if m.userID != s.host {
 		s.failOnce(m, &m.stateWarned, ErrNotHost, "seul l'hôte déplace les robots", now)
-	} else {
-		s.compactSnapshot(snapshot, now)
+	} else if !s.compactSnapshot(snapshot, now) {
+		s.failOnce(m, &m.stateWarned, ErrInvalidMessage, "variation de robot sans pose absolue sur cette connexion", now)
 	}
 }
 

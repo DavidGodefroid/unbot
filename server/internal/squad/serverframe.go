@@ -13,9 +13,9 @@ import (
 // reçoit au plus une trame, et seulement si elle a du nouveau pour lui :
 //   - les PlayerState reçus depuis la trame précédente, en variation (deltas.go) ; au
 //     premier envoi après sa connexion, la dernière pose de chaque membre ;
-//   - les robots changés depuis la dernière pose de ce robot envoyée à ce joueur ; tous les
-//     robots toutes les 5 s et après une entrée, une reprise ou une migration d'hôte. L'hôte,
-//     qui les déplace, ne les reçoit pas ;
+//   - les robots changés, en variation depuis la dernière pose de ce robot envoyée à ce
+//     joueur ; tous les robots en poses absolues toutes les 5 s et après une entrée, une
+//     reprise ou une migration d'hôte. L'hôte, qui les déplace, ne les reçoit pas ;
 //   - les événements du pas qui lui sont destinés (messages 3, 6, 7, 8 et 13), dans l'ordre
 //     où le serveur les a produits.
 
@@ -109,13 +109,20 @@ func (s *Squad) sendFrame(to *member, full bool, events []frameEvent) {
 func (s *Squad) robotsFor(to *member, full bool) *matchpb.CompactRobotSnapshot {
 	snapshot := &matchpb.CompactRobotSnapshot{Tick: s.hostTick, Full: full}
 	for _, id := range sortedKeys(s.robots) {
-		r := s.robots[id]
-		if sent := to.sentRobots[id]; r.pose != nil && (full || !proto.Equal(sent, r.pose)) {
+		r, sent := s.robots[id], to.sentRobots[id]
+		switch {
+		case r.pose == nil:
+			continue
+		case full || sent == nil:
 			snapshot.Robots = append(snapshot.Robots, r.pose)
-			to.sentRobots[id] = proto.CloneOf(r.pose)
+		case !proto.Equal(sent, r.pose):
+			snapshot.Deltas = append(snapshot.Deltas, robotDelta(sent, r.pose))
+		default:
+			continue
 		}
+		to.sentRobots[id] = proto.CloneOf(r.pose)
 	}
-	if len(snapshot.Robots) == 0 && !to.needFull {
+	if len(snapshot.Robots) == 0 && len(snapshot.Deltas) == 0 && !to.needFull {
 		return nil
 	}
 	return snapshot

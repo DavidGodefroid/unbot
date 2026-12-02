@@ -27,7 +27,8 @@ type robot struct {
 	placedAt  time.Time // zéro : pas encore placé par l'hôte
 	pos       *matchpb.Vec3
 	destroyed bool
-	pose      *matchpb.CompactRobotPose // dernière pose de l'hôte, relayée dans ServerFrame
+	pose      *matchpb.CompactRobotPose // dernière pose, relayée dans ServerFrame
+	hostPose  *matchpb.CompactRobotPose // dernière pose reçue de l'hôte : base de ses variations
 	// Cadence des tirs (robotMayFire) : début et balles de la rafale en cours, dernier tir.
 	burstStart, lastShot time.Time
 	burstShots           int
