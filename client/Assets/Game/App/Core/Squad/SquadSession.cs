@@ -94,6 +94,8 @@ namespace Game.App
         private uint _tick;
         private Vector3 _lastPlayed;
         private Quaternion _lastRotation = Quaternion.Identity;
+        private DownedStateMessage _downed;
+        private double _downedAt;
 
         /// <param name="config">Réglages.</param>
         /// <param name="match">Transport de match, déjà entré.</param>
@@ -139,7 +141,16 @@ namespace Game.App
 
         public PlayerStatus OwnStatus => State.StatusOf(_match.LocalSeat);
 
+        /// <summary>Siège du joueur local d'après le transport, 0 s'il est inconnu.</summary>
+        public uint LocalSeat => _match.LocalSeat;
+
         public int Health => State.HealthOf(_match.LocalSeat, _config.Player.MaxHealth);
+
+        /// <summary>Secondes restantes à terre, décomptées localement depuis le dernier <c>DownedState</c> ; 0 sinon.</summary>
+        public float DownedSecondsRemaining { get; private set; }
+
+        /// <summary>Relève du joueur local en cours, de 0 à 1, d'après le serveur.</summary>
+        public float ReviveProgress => OwnStatus == PlayerStatus.Downed && _downed != null ? _downed.ReviveProgress : 0f;
 
         /// <summary>Pause du joueur ou de sécurité (section 7), posée avant chaque pas par <c>Game.App</c>.</summary>
         public bool Paused { get; set; }
@@ -168,6 +179,7 @@ namespace Game.App
             }
 
             TakeHostChange(now);
+            CountDown(now, seat);
             StepHost(dt, camera);
             CollectRobots(dt, now);
             CollectTeammates(now, seat);
@@ -201,6 +213,18 @@ namespace Game.App
             // Ordre du README de Game.Net : Send, puis Update (envoi, HostChanged), puis TryReceive au pas
             // suivant. Un changement d'hôte levé ici est pris au pas suivant, après la réception.
             _match.Update();
+        }
+
+        private void CountDown(double now, uint seat)
+        {
+            DownedStateMessage downed = State.Downed.TryGetValue(seat, out DownedStateMessage d) ? d : null;
+            if (!ReferenceEquals(downed, _downed))
+            {
+                (_downed, _downedAt) = (downed, now);
+            }
+
+            DownedSecondsRemaining = OwnStatus != PlayerStatus.Downed || _downed == null ? 0f
+                : (float)Math.Max(0.0, (_downed.RemainingMs / 1000.0) - (now - _downedAt));
         }
 
         /// <summary>Le transport ne se libère pas de cet abonnement : à appeler en quittant l'escouade.</summary>

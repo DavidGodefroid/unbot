@@ -35,6 +35,15 @@ namespace Game.App
 
         public HostMigrationMessage LastMigration { get; private set; }
 
+        /// <summary>Pseudonyme de chaque siège du dernier <c>SquadRoster</c> (ADR 0015), vide sans pseudonyme.</summary>
+        public Dictionary<uint, string> Names { get; } = new Dictionary<uint, string>();
+
+        /// <summary>Dernier <c>ScoreUpdate</c> de chaque siège : série et multiplicateur.</summary>
+        public Dictionary<uint, ScoreUpdateMessage> Scores { get; } = new Dictionary<uint, ScoreUpdateMessage>();
+
+        /// <summary>Pseudonyme du siège, vide s'il n'en a pas ou s'il est inconnu.</summary>
+        public string NameOf(uint seat) => Names.TryGetValue(seat, out string name) ? name : string.Empty;
+
         /// <summary>Kills du dernier message reçu, pour l'affichage (destruction, points).</summary>
         public List<KillConfirmedMessage> NewKills { get; } = new List<KillConfirmedMessage>();
 
@@ -59,6 +68,14 @@ namespace Game.App
                     break;
                 case HostMigrationMessage migration:
                     LastMigration = migration;
+                    break;
+                case SquadRosterMessage roster:
+                    Names.Clear();
+                    foreach (SeatAssignmentData seat in roster.Seats)
+                    {
+                        Names[seat.Seat] = seat.DisplayName ?? string.Empty;
+                    }
+
                     break;
                 case ServerFrameMessage frame:
                     Handle(frame, localSeat);
@@ -114,6 +131,7 @@ namespace Game.App
             {
                 ScoreUpdateMessage score = frame.Scores[i];
                 Health[score.Seat] = score.Health;
+                Scores[score.Seat] = score;
                 if (score.Health > 0 && StatusOf(score.Seat) == PlayerStatus.Recovering)
                 {
                     Status[score.Seat] = PlayerStatus.Alive; // fin de la récupération : vie pleine
