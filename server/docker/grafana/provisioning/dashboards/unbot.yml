@@ -1,0 +1,14 @@
+# Tableaux de bord provisionnés au démarrage de Grafana : les fichiers .json de ce dossier.
+# Modifiables dans l'interface, mais une modification n'y est pas gardée : on change le
+# fichier JSON, relu toutes les 30 s.
+apiVersion: 1
+
+providers:
+  - name: unbot
+    folder: Unbot
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards

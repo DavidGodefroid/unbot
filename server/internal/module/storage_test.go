@@ -28,6 +28,14 @@ type fakeNakama struct {
 	failBoards error
 }
 
+func (f *fakeNakama) MatchCreate(context.Context, string, map[string]any) (string, error) {
+	return "", errors.New("pas de match en test unitaire")
+}
+
+func (f *fakeNakama) MatchSignal(context.Context, string, string) (string, error) {
+	return "", runtime.ErrMatchNotFound
+}
+
 func (f *fakeNakama) AccountGetId(context.Context, string) (*api.Account, error) { //nolint:revive // nom imposé par Nakama
 	if f.account != nil {
 		return f.account, f.failWith
