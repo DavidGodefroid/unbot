@@ -246,7 +246,8 @@ func (g *gateMirror) counts() (waiting, most int) {
 //
 //   - jamais tentés, plus anciens : les plus récents passent devant ;
 //   - déjà en échec : au plus failedWorkers à la fois, et un joueur noté pendant la passe
-//     est servi par le travailleur resté libre, sans attendre la fin des autres.
+//     est servi par le travailleur resté libre, sans attendre la fin des autres ;
+//   - jamais tentés, plus récents (rafale) : les plus anciens passent quand même.
 func TestDrainServesNeverFailedPlayersFirst(t *testing.T) {
 	f := newFixture(t)
 	gate := &gateMirror{fakeMirror: f.mirror, held: map[string]bool{}, open: make(chan struct{})}
@@ -328,5 +329,24 @@ func TestDrainServesNeverFailedPlayersFirst(t *testing.T) {
 	close(gate.open)
 	if done := <-result; done != 9 || len(f.store.pending) != 0 {
 		t.Fatalf("seconde passe : %d joueur(s) appliqué(s), file %v", done, f.store.pending)
+	}
+
+	// 3. Sens inverse : deux joueurs jamais tentés, puis une rafale de huit joueurs jamais
+	// tentés, plus récents, retenus. Les deux sont servis par le travailleur des plus
+	// anciens pendant que la rafale occupe les autres.
+	gate.open = make(chan struct{})
+	enqueue(id("c1", 0), 0)
+	enqueue(id("c1", 1), 0)
+	for i := range 8 {
+		gate.held[id("c2", i)] = true
+		enqueue(id("c2", i), 0)
+	}
+	result = drain()
+	if !within(time.Second, func() bool { return applied(id("c1", 0), id("c1", 1)) }) {
+		t.Fatal("les deux joueurs anciens ne sont pas servis pendant que la rafale plus récente est retenue")
+	}
+	close(gate.open)
+	if done := <-result; done != 10 || len(f.store.pending) != 0 {
+		t.Fatalf("troisième passe : %d joueur(s) appliqué(s), file %v", done, f.store.pending)
 	}
 }

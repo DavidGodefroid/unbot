@@ -30,10 +30,12 @@ type Store interface {
 	// composition, qui en dérive par le niveau de menace. Rend leur nombre.
 	ClearCells(ctx context.Context, issuedBefore time.Time) (int64, error)
 	// PendingUsers rend au plus limit joueurs qui ont des projections dues, hors ceux de
-	// skip (moins si l'un d'eux a plusieurs lignes en tête), dans l'ordre où les servir : d'abord ceux dont aucune projection n'a encore été
-	// réclamée (Failed faux), la projection la plus récente en tête ; puis les autres,
-	// l'échéance la plus ancienne en tête.
-	PendingUsers(ctx context.Context, limit int, skip []string) ([]Pending, error)
+	// skip (moins si l'un d'eux a plusieurs lignes en tête), dans l'ordre où les servir :
+	// d'abord ceux dont aucune projection n'a encore été réclamée (Failed faux), la
+	// projection la plus récente en tête ; puis les autres, l'échéance la plus ancienne en
+	// tête. Avec oldest : seulement ceux dont aucune projection n'a été réclamée, la
+	// projection la plus ancienne en tête.
+	PendingUsers(ctx context.Context, limit int, skip []string, oldest bool) ([]Pending, error)
 	// Claim réclame les projections dues du joueur : leur prochaine tentative est repoussée
 	// d'un délai qui croît avec le nombre d'essais, et ce report est validé avant le
 	// retour. Les lignes restent dans la file tant que Release ne les retire pas : si
@@ -105,15 +107,17 @@ var ErrOpenEncounter = errors.New("encounter: le joueur a déjà une rencontre e
 // partage avant toute autre ligne, et n'écrit rien s'il n'existe plus : aucune donnée du
 // jeu n'est recréée pour un compte supprimé, même quand Nakama accepte encore sa session
 // (Nakama 3.42.0 garde valide un jeton émis dans la seconde même de la suppression : il
-// note la révocation à la seconde et ne refuse que les jetons émis avant). Ce verrou ne retient que la
-// suppression du compte, qui attend la fin de la transaction ; le nettoyage qui suit la
+// note la révocation à la seconde et ne refuse que les jetons émis avant). Ce verrou retient
+// la suppression du compte, qui attend la fin de la transaction, et un changement d'une
+// colonne à index unique du compte (pseudonyme, e-mail, custom_id : voir
+// SQLStore.Account), qui l'attend aussi, quelques millisecondes ; le nettoyage qui suit la
 // suppression (PurgePlayer) efface alors ce qu'elle a écrit. Pas d'interblocage possible
 // avec la suppression : la transaction de Nakama (DELETE FROM users, puis ses propres
 // tables) ne touche aucune table du jeu, et le nettoyage ne prend pas le compte.
 type Tx interface {
 	// Account verrouille en partage le compte Nakama du joueur (sa ligne de users, FOR KEY
-	// SHARE : seule la suppression du compte l'attend, pas une mise à jour) et dit s'il
-	// existe. Une suppression en cours est attendue, puis vue. Sans table users (base de
+	// SHARE : la suppression du compte et le changement d'une colonne à index unique,
+	// comme le pseudonyme, l'attendent ; une autre mise à jour non) et dit s'il existe. Une suppression en cours est attendue, puis vue. Sans table users (base de
 	// test sans Nakama), tout compte existe.
 	Account(userID string) (exists bool, err error)
 	// Encounter verrouille et rend la rencontre ; found est faux si elle n'existe pas. Avec

@@ -108,18 +108,42 @@ func runPrefix(tag byte) string {
 	return fmt.Sprintf("%c%07x", tag, uint32(time.Now().UnixNano())&0xfffffff)
 }
 
-// Défaut de la quatrième relecture. 1 000 joueurs dont la projection échoue LENTEMENT :
-// la ligne de stockage de leur profil est verrouillée par une transaction de test, chaque
-// essai attend son délai (5 s). Leurs lignes de file, jamais réclamées, sont plus
-// anciennes que celles de 10 joueurs légitimes. Avant : les 10 n'étaient pas appliqués
-// après 7 minutes (une passe servait 0,8 joueur par seconde, les plus anciens d'abord).
+// Équité de la file face aux échecs LENTS : la ligne de stockage du profil de chaque
+// joueur de slow est verrouillée par une transaction de test, et chaque essai attend son
+// délai (5 s). Les lignes de file de slow ne sont pas réclamées avant la mesure. Les deux
+// sens :
+//
+//   - slow, 1 000 joueurs, est noté AVANT les 10 joueurs légitimes (lignes en tête de la
+//     file, échues depuis une heure). Avant #102 : les 10 n'étaient pas appliqués après
+//     7 minutes ;
+//   - slow, 100 puis 1 000 joueurs, arrive en rafale APRÈS les 10, identifiants plus
+//     grands. Avant #249 : les 10 étaient appliqués après 2 min 20 s pour 100 lignes.
+//
+// Dans les deux cas :
 //
 //   - les 10 sont appliqués en moins de 30 s, valeur exacte, pendant le verrou ;
-//   - une fois le verrou levé, les 1 000 sont rattrapés à la valeur exacte, jamais doublée.
+//   - une fois le verrou levé, slow est rattrapé à la valeur exacte (classement de la
+//     semaine = somme des points de la semaine), et rejouer toutes les projections ne
+//     double rien.
 func TestSlowFailuresDoNotDelayOtherProjectionsEndToEnd(t *testing.T) {
-	awayFromBoundary()
 	prefix := runPrefix('5')
-	slow, legit := fairPlayers{prefix, 1, 1000}, fairPlayers{prefix, 100001, 100010}
+	slowFairness(t, fairPlayers{prefix, 1, 1000}, fairPlayers{prefix, 100001, 100010}, false)
+}
+
+func TestBurstOfSlowFailuresDoesNotDelayEarlierProjectionsEndToEnd(t *testing.T) {
+	for _, size := range []int{100, 1000} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			prefix := runPrefix('b')
+			slowFairness(t, fairPlayers{prefix, 100001, 100000 + size}, fairPlayers{prefix, 1, 10}, true)
+		})
+	}
+}
+
+// slowFairness mesure le service de legit pendant que les projections de slow échouent
+// lentement. legitFirst : les lignes de legit sont notées avant celles de slow ; sinon
+// après, et celles de slow sont échues depuis une heure.
+func slowFairness(t *testing.T, slow, legit fairPlayers, legitFirst bool) {
+	awayFromBoundary()
 	slow.seed(t)
 	legit.seed(t)
 	// Première projection de tous : crée la copie du profil que le verrou retiendra.
@@ -137,27 +161,31 @@ func TestSlowFailuresDoNotDelayOtherProjectionsEndToEnd(t *testing.T) {
 	}
 
 	const hold = 45 * time.Second
-	released := holdLocks(t, `storage WHERE collection = 'profile' AND key = 'profile' AND user_id IN (`+slow.ids()+`)`, 1000, hold)
+	size := slow.to - slow.from + 1
+	released := holdLocks(t, `storage WHERE collection = 'profile' AND key = 'profile' AND user_id IN (`+slow.ids()+`)`, size, hold)
 	locked := time.Now()
-	// Seconde rencontre de chacun ; les projections des 1 000 sont en tête de la file
-	// (échues depuis une heure, jamais réclamées), celles des 10 derrière.
+	order, queue := "avant", slow.enqueue("1 hour")+legit.enqueue("1 second")
+	if legitFirst {
+		order, queue = "après", legit.enqueue("1 second")+slow.enqueue("1 second")
+	}
+	// Seconde rencontre de chacun, puis les lignes de file dans l'ordre voulu.
 	sqlExec(t, slow.play(secondPointsSQL)+legit.play(secondPointsSQL)+
 		`UPDATE player_state SET xp = xp + `+strings.ReplaceAll(secondPointsSQL, "n", "s.n")+`, best_streak = xp + `+strings.ReplaceAll(secondPointsSQL, "n", "s.n")+`
 		FROM (SELECT `+slow.uuid()+` AS id, n FROM `+slow.series()+` UNION ALL SELECT `+legit.uuid()+`, n FROM `+legit.series()+`) AS s
 		WHERE player_state.user_id = s.id;
-		`+slow.enqueue("1 hour")+legit.enqueue("1 second"))
+		`+queue)
 	start := time.Now()
 	err := legit.waitEmpty(30 * time.Second)
 	took := time.Since(start)
 	stuck := sqlExec(t, `SELECT count(DISTINCT user_id) FROM derived_pending WHERE user_id IN (`+slow.ids()+`)`)
-	t.Logf("10 joueurs légitimes derrière 1 000 en échec lent : file vidée en %v (%v) ; %s joueurs en échec encore dans la file",
-		took.Round(100*time.Millisecond), err, stuck)
+	t.Logf("10 joueurs légitimes, %d en échec lent notés %s eux : file des 10 vidée en %v (%v) ; %s joueurs en échec encore dans la file",
+		size, order, took.Round(100*time.Millisecond), err, stuck)
 	if err != nil {
 		t.Fatalf("les 10 joueurs légitimes ne sont pas appliqués en 30 s : %v", err)
 	}
 	both := func(n int) int { return firstPoints(n) + secondPoints(n) }
 	audit(t, legit.members(both), "want", wantTotal, exact)
-	// Le scénario tient : les 1 000 sont toujours retenus par le verrou.
+	// Le scénario tient : slow est toujours retenu par le verrou.
 	if time.Since(locked) >= hold || stuck == "0" {
 		t.Fatalf("verrou levé (%v) ou file des joueurs retenus vide (%s) avant la mesure", time.Since(locked), stuck)
 	}
@@ -168,7 +196,7 @@ func TestSlowFailuresDoNotDelayOtherProjectionsEndToEnd(t *testing.T) {
 	if err := slow.waitEmpty(240 * time.Second); err != nil {
 		t.Fatalf("après le verrou : %v", err)
 	}
-	t.Logf("1 000 joueurs rattrapés %v après la levée du verrou", time.Since(start).Round(100*time.Millisecond))
+	t.Logf("%d joueurs rattrapés %v après la levée du verrou", size, time.Since(start).Round(100*time.Millisecond))
 	audit(t, slow.members(both), "want", wantTotal, exact)
 	audit(t, legit.members(both), "want", wantTotal, exact)
 	// Toutes les projections rejouées : même résultat, rien n'est doublé.

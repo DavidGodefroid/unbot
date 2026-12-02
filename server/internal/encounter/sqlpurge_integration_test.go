@@ -358,14 +358,17 @@ func TestExportDataOnPostgres(t *testing.T) {
 	}
 }
 
-// Tx.Account contre PostgreSQL, avec une table users comme celle de Nakama : une
-// suppression du compte attend la fin d'une transaction qui l'a pris, une transaction
-// qui le prend pendant une suppression non validée l'attend puis le voit disparu, et une
-// mise à jour du compte n'est pas retenue. Ensuite, aucun RPC n'écrit plus rien.
+// Tx.Account contre PostgreSQL, avec une table users comme celle de Nakama 3.42.0 (son
+// pseudonyme est sous contrainte unique) : une suppression du compte attend la fin d'une
+// transaction qui l'a pris, une transaction qui le prend pendant une suppression non
+// validée l'attend puis le voit disparu. Une mise à jour d'une colonne sans index unique
+// (nom affiché) n'est pas retenue ; un changement de pseudonyme l'est, comme la
+// suppression, jusqu'à la fin de la transaction. Ensuite, aucun RPC n'écrit plus rien.
 func TestAccountLockHoldsTheDeletionOnPostgres(t *testing.T) {
 	f, _ := onPostgres(t)
 	ctx := context.Background()
-	exec(t, `CREATE SCHEMA accounts_lock; CREATE TABLE accounts_lock.users (id UUID PRIMARY KEY, display_name TEXT)`)
+	exec(t, `CREATE SCHEMA accounts_lock; CREATE TABLE accounts_lock.users (id UUID PRIMARY KEY,
+		username VARCHAR(128) CONSTRAINT users_username_key UNIQUE NOT NULL, display_name VARCHAR(255))`)
 	t.Cleanup(func() { exec(t, `DROP SCHEMA accounts_lock CASCADE`) })
 	accountsDB, err := sql.Open("pgx", hostDSN+"&search_path=accounts_lock,public")
 	if err != nil {
@@ -375,12 +378,29 @@ func TestAccountLockHoldsTheDeletionOnPostgres(t *testing.T) {
 	store := SQLStore{DB: accountsDB}
 	f.Store = store
 	user, other := newUser(t, f), newUser(t, f)
-	exec(t, `INSERT INTO accounts_lock.users (id) VALUES ($1::uuid), ($2::uuid)`, user, other)
+	renamer := newUser(t, f)
+	exec(t, `INSERT INTO accounts_lock.users (id, username) VALUES ($1::uuid, 'joueur'), ($2::uuid, 'autre'), ($3::uuid, 'renomme')`, user, other, renamer)
 	if exists, err := store.AccountExists(ctx, user); !exists || err != nil {
 		t.Fatalf("AccountExists d'un compte présent : %v, %v", exists, err)
 	}
 
-	// Une transaction tient le compte : la mise à jour passe, la suppression attend.
+	// Attente réelle d'un changement de pseudonyme derrière les RPC du module : 40 demandes
+	// de rencontre, chacune lancée en même temps qu'un changement de pseudonyme.
+	var longest time.Duration
+	for i := range 40 {
+		requested := make(chan error, 1)
+		go func() { _, err := f.call(t, f.HandleRequestEncounter, renamer, smallRoom); requested <- err }()
+		start := time.Now()
+		exec(t, `UPDATE accounts_lock.users SET username = $2 WHERE id = $1::uuid`, renamer, fmt.Sprint("renomme-", i))
+		longest = max(longest, time.Since(start))
+		if err := <-requested; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("changement de pseudonyme pendant une demande de rencontre : attente la plus longue %v sur 40", longest.Round(time.Millisecond))
+
+	// Une transaction tient le compte : la mise à jour du nom affiché passe ; le changement
+	// de pseudonyme et la suppression attendent sa fin.
 	holding, finish, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
 		held <- store.Tx(ctx, func(tx Tx) error {
@@ -393,22 +413,39 @@ func TestAccountLockHoldsTheDeletionOnPostgres(t *testing.T) {
 		})
 	}()
 	<-holding
-	if _, err := accountsDB.ExecContext(ctx, `UPDATE users SET display_name = 'pseudo' WHERE id = $1::uuid`, user); err != nil {
-		t.Fatalf("mise à jour du compte retenue : %v", err)
+	start := time.Now()
+	if _, err := accountsDB.ExecContext(ctx, `UPDATE users SET display_name = 'nom affiché' WHERE id = $1::uuid`, user); err != nil {
+		t.Fatalf("mise à jour du nom affiché : %v", err)
 	}
-	deleted := make(chan error, 1)
+	if took := time.Since(start); took > 200*time.Millisecond {
+		t.Errorf("mise à jour du nom affiché retenue %v", took)
+	}
+	renamed, deleted := make(chan error, 1), make(chan error, 1)
+	var renameWait time.Duration
+	go func() {
+		_, err := accountsDB.ExecContext(ctx, `UPDATE users SET username = 'pseudo' WHERE id = $1::uuid`, user)
+		renameWait = time.Since(start)
+		renamed <- err
+	}()
 	go func() {
 		_, err := accountsDB.ExecContext(ctx, `DELETE FROM users WHERE id = $1::uuid`, user)
 		deleted <- err
 	}()
+	const hold = 500 * time.Millisecond
 	select {
+	case err := <-renamed:
+		t.Fatalf("le changement de pseudonyme n'a pas attendu la transaction qui tient le compte : %v", err)
 	case err := <-deleted:
 		t.Fatalf("la suppression n'a pas attendu la transaction qui tient le compte : %v", err)
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(hold):
 	}
 	close(finish)
-	if err := errors.Join(<-held, <-deleted); err != nil {
+	if err := errors.Join(<-held, <-renamed, <-deleted); err != nil {
 		t.Fatal(err)
+	}
+	t.Logf("changement de pseudonyme retenu %v par une transaction tenue %v", renameWait.Round(time.Millisecond), hold)
+	if renameWait < hold {
+		t.Errorf("changement de pseudonyme fini après %v, avant la fin de la transaction (%v)", renameWait, hold)
 	}
 
 	// Suppression non validée : la transaction qui prend le compte l'attend, puis le voit disparu.

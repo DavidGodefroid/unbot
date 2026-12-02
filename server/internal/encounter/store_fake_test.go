@@ -262,14 +262,14 @@ func (m *memoryStore) due(row pendingRow) bool { return !row.next.After(m.now())
 
 // PendingUsers implémente Store comme SQLStore : jamais tentés d'abord, les plus
 // récents en tête (position dans la file) ; puis ceux en échec, l'échéance la plus
-// ancienne en tête.
-func (m *memoryStore) PendingUsers(_ context.Context, limit int, skip []string) ([]Pending, error) {
+// ancienne en tête. Avec oldest : jamais tentés seulement, les plus anciens en tête.
+func (m *memoryStore) PendingUsers(_ context.Context, limit int, skip []string, oldest bool) ([]Pending, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	type user struct {
 		Pending
-		due    time.Time
-		newest int
+		due            time.Time
+		oldest, newest int
 	}
 	byID := map[string]*user{}
 	var users []*user
@@ -284,12 +284,17 @@ func (m *memoryStore) PendingUsers(_ context.Context, limit int, skip []string) 
 			continue
 		}
 		if u.newest < 0 {
-			users, u.due = append(users, u), row.next
+			users, u.due, u.oldest = append(users, u), row.next, i
 		}
 		u.newest, u.due = i, minTime(u.due, row.next)
 	}
+	if oldest {
+		users = slices.DeleteFunc(users, func(u *user) bool { return u.Failed })
+	}
 	slices.SortStableFunc(users, func(a, b *user) int {
 		switch {
+		case oldest:
+			return a.oldest - b.oldest
 		case a.Failed != b.Failed:
 			return map[bool]int{false: -1, true: 1}[a.Failed]
 		case !a.Failed:

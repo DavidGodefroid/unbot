@@ -45,7 +45,7 @@ type exported struct {
 // lui seul. La cellule effacée est absente, l'identifiant d'appareil n'est jamais rendu.
 func TestExportDataEndToEnd(t *testing.T) {
 	awayFromBoundary()
-	cell := encounterCell(t, 1)
+	cell := encounterCell(t, cellExport)
 	members := crowd(t, "export", 2)
 	playAll(t, members, cell)
 	me, other := members[0], members[1]

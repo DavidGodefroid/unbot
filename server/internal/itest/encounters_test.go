@@ -26,15 +26,28 @@ var (
 	robotPoints = map[string]int{"SCOUT": 10, "SOLDIER": 25, "BRUTE": 60, "MARKSMAN": 100}
 )
 
-// encounterCell rend une des quatre cellules voisines de l'exemple que les tests de
-// cellule n'utilisent pas : une par test, pour que leurs kills ne se mélangent pas.
+// Cellules des tests qui créditent des kills : une par test, pour que leurs kills ne se
+// mélangent pas (la menace d'une cellule en dépend, et change à la frontière de période).
+const (
+	cellRequest = iota
+	cellHonest
+	cellSettlement
+	cellKill
+	cellExport
+	cellDeletion
+	cellDeletionDuringCompletion
+)
+
+// encounterCell rend une cellule à distance 3 de l'exemple : ni l'exemple ni ses voisines
+// (tests de cellule), ni l'anneau 2 (course des suppressions). index est une des
+// constantes ci-dessus.
 func encounterCell(t *testing.T, index int) string {
 	t.Helper()
-	neighbors, err := h3.CellFromString(sampleCell).GridDisk(1)
-	if err != nil || len(neighbors) != 7 {
-		t.Fatalf("GridDisk : %v, %v", neighbors, err)
+	ring, err := h3.CellFromString(sampleCell).GridRing(3)
+	if err != nil || len(ring) != 18 {
+		t.Fatalf("GridRing : %v, %v", ring, err)
 	}
-	return neighbors[3+index].String()
+	return ring[index].String()
 }
 
 // issued est une rencontre délivrée par rpc_request_encounter.
@@ -128,7 +141,7 @@ func complete(t *testing.T, session *Session, s summary) map[string]any {
 }
 
 func TestRequestEncounterEndToEnd(t *testing.T) {
-	session, cell := login(t, "demande"), encounterCell(t, 0)
+	session, cell := login(t, "demande"), encounterCell(t, cellRequest)
 	start := awayFromBoundary()
 	status, body, err := nakama.RPC(session, "rpc_request_encounter", `{"cell":"`+cell+`","playable_area_m2":34.5,"device_tier":"B"}`)
 	if err != nil || status != http.StatusOK {
@@ -233,7 +246,7 @@ func TestRequestEncounterRateLimitedEndToEnd(t *testing.T) {
 
 // Résumé honnête à la limite de chaque contrôle : accepté, crédité une seule fois.
 func TestCompleteEncounterEndToEnd(t *testing.T) {
-	session, cell := login(t, "honnete"), encounterCell(t, 1)
+	session, cell := login(t, "honnete"), encounterCell(t, cellHonest)
 	awayFromBoundary()
 	first := request(t, session, cell)
 	s, points := honest(first, 0)

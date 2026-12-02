@@ -24,7 +24,7 @@ func credited(body string, points int) bool {
 // vaut la somme des points, la meilleure série aussi, et la cellule a reçu chaque kill
 // une fois.
 func TestInterruptedCompletionIsNeitherLostNorDoubledEndToEnd(t *testing.T) {
-	cell := encounterCell(t, 2)
+	cell := encounterCell(t, cellSettlement)
 	awayFromBoundary()
 	members := crowd(t, "coupure", crowdSize)
 	askAll(t, members, cell)

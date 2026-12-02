@@ -49,9 +49,15 @@ type sqlTx struct {
 }
 
 // Account implémente Tx. FOR KEY SHARE est le verrou de ligne le plus faible qui retienne
-// un DELETE : les mises à jour de Nakama sur le compte (pseudonyme, date de mise à jour)
-// passent, la suppression attend la validation. En READ COMMITTED, une ligne supprimée
-// pendant l'attente du verrou n'est pas rendue.
+// un DELETE. Il retient aussi toute mise à jour qui change une colonne d'un index unique
+// de users : pseudonyme, e-mail, custom_id, identifiants des comptes liés (Apple, Google,
+// etc.). Celles-là attendent la validation, comme la suppression ; les autres (nom
+// affiché, métadonnées, date de mise à jour) passent. L'attente est le reste de la
+// transaction du module : mesurée à 2 ms au plus sur 40 changements de pseudonyme lancés
+// pendant une demande de rencontre (TestAccountLockHoldsTheDeletionOnPostgres) ; quand la
+// base est lente, bornée par settleTimeout (7 s) pour la transaction d'un RPC, et par le
+// délai de la tâche pour celle de l'expiration (Sweep). En READ COMMITTED, une ligne
+// supprimée pendant l'attente du verrou n'est pas rendue.
 func (t sqlTx) Account(userID string) (bool, error) {
 	if !t.accounts {
 		return true, nil
@@ -329,21 +335,27 @@ const retryDelaySQL = `make_interval(secs => LEAST(900, 15 * power(2, LEAST(atte
 // n'ont jamais échoué. Deux lectures qui s'arrêtent dès qu'elles ont trouvé : par la clé
 // primaire à rebours pour les joueurs qui n'ont jamais échoué, par derived_pending_due
 // pour les autres, seulement s'il en faut encore ; l'existence d'une ligne réclamée se lit
-// par derived_pending_user. Le coût d'une lecture ne croît pas avec la file.
-func (s SQLStore) PendingUsers(ctx context.Context, limit int, skip []string) ([]Pending, error) {
+// par derived_pending_user. Avec oldest, la première lecture seule, par la clé primaire
+// dans l'ordre. Une lecture passe les lignes déjà réclamées qui sont du côté où elle
+// commence (les réclamations récentes ou les plus anciennes) : son coût croît avec elles,
+// pas avec la file.
+func (s SQLStore) PendingUsers(ctx context.Context, limit int, skip []string, oldest bool) ([]Pending, error) {
 	const due = `d.next_attempt_at <= now() AND d.user_id <> ALL(string_to_array($2, ',')::uuid[])`
 	const failed = `EXISTS (SELECT 1 FROM derived_pending f WHERE f.user_id = d.user_id AND f.attempts > 0)`
-	var out []Pending
-	seen := map[string]bool{}
-	for _, lane := range []struct {
+	type lane struct {
 		failed bool
 		query  string
-	}{
-		{false, `SELECT d.user_id::text FROM derived_pending d WHERE ` + due + ` AND d.attempts = 0 AND NOT ` + failed + `
-			ORDER BY d.id DESC LIMIT $1`},
-		{true, `SELECT d.user_id::text FROM derived_pending d WHERE ` + due + ` AND ` + failed + `
-			ORDER BY d.next_attempt_at, d.id LIMIT $1`},
-	} {
+	}
+	untried := lane{false, `SELECT d.user_id::text FROM derived_pending d WHERE ` + due + ` AND d.attempts = 0 AND NOT ` + failed + `
+		ORDER BY d.id DESC LIMIT $1`}
+	lanes := []lane{untried, {true, `SELECT d.user_id::text FROM derived_pending d WHERE ` + due + ` AND ` + failed + `
+		ORDER BY d.next_attempt_at, d.id LIMIT $1`}}
+	if oldest {
+		lanes = []lane{{false, strings.Replace(untried.query, "d.id DESC", "d.id", 1)}}
+	}
+	var out []Pending
+	seen := map[string]bool{}
+	for _, lane := range lanes {
 		if len(out) >= limit {
 			break
 		}

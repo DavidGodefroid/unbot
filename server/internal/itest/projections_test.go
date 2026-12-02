@@ -97,10 +97,15 @@ func TestExclusionIsNotUndoneByAConcurrentProjectionEndToEnd(t *testing.T) {
 //     et rien pour celles de la semaine passée : un rattrapage tardif ne crédite jamais
 //     la mauvaise semaine.
 func TestProjectionsSurviveAServerKillEndToEnd(t *testing.T) {
-	cell := encounterCell(t, 3)
+	cell := encounterCell(t, cellKill)
 	awayFromBoundary()
-	// L'arrêt doit tomber pendant la rafale. Il part quand 40 complétions ont répondu ; si
-	// la rafale était déjà finie quand il a pris effet, on recommence avec d'autres comptes.
+	// L'arrêt doit tomber entre des validations et l'écriture de leurs classements. Laissée
+	// au hasard, cette fenêtre ne dure que quelques millisecondes : environ 2 passages sur
+	// 7 échouaient faute de 2 rencontres sans classement. Pendant la rafale,
+	// leaderboard_record est donc verrouillé en écriture : chaque projection attend, et
+	// l'arrêt part quand 40 complétions ont répondu. Les complétions, elles, n'écrivent pas
+	// cette table. Si l'arrêt laisse malgré tout moins de 2 rencontres sans classement, on
+	// recommence avec d'autres comptes, au plus 4 fois.
 	var members, everyone []*member
 	var strandedIDs []string
 	for attempt := 1; len(strandedIDs) < 2; attempt++ {
@@ -110,6 +115,7 @@ func TestProjectionsSurviveAServerKillEndToEnd(t *testing.T) {
 		members = crowd(t, fmt.Sprint("arret-", attempt), crowdSize)
 		everyone = append(everyone, members...)
 		askAll(t, members, cell)
+		release := lockTable(t, "leaderboard_record", 60*time.Second)
 		var answered atomic.Int32
 		var once sync.Once
 		killed := make(chan error, 1)
@@ -128,6 +134,7 @@ func TestProjectionsSurviveAServerKillEndToEnd(t *testing.T) {
 		strandedIDs = strings.Fields(sqlExec(t, `SELECT e.id FROM encounters e WHERE e.user_id IN (`+users(members)+`) AND e.status = 'completed'
 			AND EXISTS (SELECT 1 FROM derived_pending d WHERE d.user_id = e.user_id AND d.kind = 'weekly')
 			AND NOT EXISTS (SELECT 1 FROM leaderboard_record r WHERE r.owner_id = e.user_id AND r.leaderboard_id = 'weekly') ORDER BY e.id`))
+		release()
 		t.Logf("arrêt n° %d : %s rencontres validées sur %d, dont %d sans leur classement (file non vidée)", attempt, committed, len(members), len(strandedIDs))
 		if len(strandedIDs) < 2 {
 			if err := nakama.Restart(); err != nil {

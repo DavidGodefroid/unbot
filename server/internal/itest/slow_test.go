@@ -44,6 +44,36 @@ func holdLocks(t *testing.T, from string, rows int, hold time.Duration) <-chan e
 	return released
 }
 
+// lockTable ouvre une transaction de test qui verrouille table en mode EXCLUSIVE : les
+// lectures passent, toute écriture attend. La fonction rendue lève le verrou (la
+// transaction est interrompue) et attend sa fin ; sinon il tombe au bout de hold.
+func lockTable(t *testing.T, table string, hold time.Duration) (release func()) {
+	t.Helper()
+	marker := fmt.Sprintf("pg_sleep(%d.%09d)", int(hold.Seconds()), time.Now().Nanosecond())
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		// Interrompue par release : l'erreur de psql est attendue.
+		_, _ = pg.SQL(`BEGIN; LOCK TABLE ` + table + ` IN EXCLUSIVE MODE; SELECT ` + marker + `; COMMIT;`)
+	}()
+	activity := `FROM pg_stat_activity WHERE state = 'active' AND pid <> pg_backend_pid() AND query LIKE '%` + marker + `%'`
+	sleeping := func() error {
+		count, err := pg.SQL(`SELECT count(*) ` + activity)
+		if err == nil && count != "1" {
+			err = fmt.Errorf("la transaction de test ne tient pas encore son verrou sur %s", table)
+		}
+		return err
+	}
+	if err := WaitFor(10*time.Second, sleeping); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		sqlExec(t, `SELECT pg_cancel_backend(pid) `+activity)
+		<-released
+	}
+}
+
 // Nakama ne rend pas la réponse d'un RPC qui a duré plus de dix secondes
 // (socket.write_timeout_ms, valeur par défaut gardée par docker-compose.yml) : quand le
 // module finit, la connexion est fermée sans réponse. Le délai de règlement du module
