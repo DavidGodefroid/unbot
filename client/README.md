@@ -298,7 +298,7 @@ Règles tenues par le code :
 - **Pas à pas.** `GameSession.Tick` compte les pas de 1/30 s dus par la même règle qu'`Advance` et exécute chacun, pour que l'affichage interpole entre les deux derniers pas (rendu à 60 Hz). Les fronts d'entrée vont au premier pas seulement.
 - **Occlusion et matériaux.** Sur téléphone, `ARCameraBackground` applique l'occlusion d'`AROcclusionManager` (documentation d'AR Foundation 6.3.5, « Configure occlusion »). Les robots doivent être **opaques et écrire la profondeur**. Hors éditeur, URP ne fournit pas de matériau par défaut et `Shader.Find` peut rendre `null` : les formes prennent les matériaux de `Presentation/Materials/` (Lit et Unlit par GUID, `_Surface` = 0, `_ZWrite` = 1, file 2000, `_EMISSION` pour la lumière), embarqués par `Resources/PresentationAssets.asset`. Asset absent : un message d'erreur, robots magenta, aucune exception.
 - **Silhouette.** Remplacée en M3 par les quatre modèles générés : voir [Robots (M3)](#robots-m3).
-- **Son et haptique.** Routage pur par `FeedbackRouter` (M3, voir [Écrans et HUD](#écrans-et-hud-m3)) ; sons des robots synthétisés (lot #13, [Robots (M3)](#robots-m3)), sortie encore muette tant que `Game.App` branche `SilentFeedbackOutput`.
+- **Son et haptique.** Routage pur par `FeedbackRouter` (M3, voir [Écrans et HUD](#écrans-et-hud-m3)) ; sons des robots synthétisés (lot #13, [Robots (M3)](#robots-m3)), joués par `SynthFeedbackOutput` que `Game.App` branche ; les sons du joueur n'ont pas encore de recette.
 
 Tester le cœur pur hors Unity : un projet .NET calqué sur `tools/net-pure-tests/` lie `Presentation/Core` et `Presentation/Tests/EditMode/Core`, un autre `App/Core` et `App/Tests/EditMode/Core` (zones `tools/check.sh presentation` et `app`, apportées par devops). Les tests retrouvent `balance/` depuis le chemin de leur propre source : ni `UNBOT_ROOT` ni dossier de lancement à fournir quand ils tournent depuis le dépôt.
 
@@ -396,10 +396,7 @@ Silhouettes, lisibles à 10 m (test : 40 px au moins sur un écran de 1080 px co
 
 **Sol.** Les pièces de la destruction sont bornées par le sommet le plus bas de chaque pièce tournée, et les éclats par leur demi-diagonale (`Size·√3/2`) : les tests vérifient chaque sommet et chaque coin, à chaque image.
 
-**Branchements à faire dans `Game.App`** (hors du périmètre de ce lot) :
-
-1. `AppBootstrap.StartSession` : `SynthFeedbackOutput.Create(_balance.Robots, _toScene)` à la place de `new SilentFeedbackOutput()`, et `_views.Feedback = session.Feedback` pour les pas mécaniques.
-2. `GameSession.Tick`, dans la boucle des événements : pour `GameEventKind.RobotHit`, `Robots.ObserveHit(e.Id, e.Position, e.Flag)`, sinon l'impact n'est pas placé (le robot brille quand même, d'après la baisse de sa vie).
+**Branchements dans `Game.App`.** `AppBootstrap` crée `SynthFeedbackOutput` au démarrage, en prépare un clip par image hors partie (scan, menus), le donne au `FeedbackRouter` de la session et ce routeur à `WorldViews.Feedback` (pas, atterrissage). `GameSession.Tick` remet chaque `RobotHit` à `Robots.ObserveHit` (impact placé là où la balle a touché ; testé de bout en bout) et expose `AnimationSeconds`, le temps de jeu de l'image : zéro en pause du joueur ou de sécurité, ce qui fige les robots (`WorldViews.Apply` ne lit plus `Time.deltaTime`).
 
 À vérifier dans l'éditeur (rien n'a été observé) :
 
