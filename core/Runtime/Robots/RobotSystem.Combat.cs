@@ -14,7 +14,7 @@ namespace Game.Core.Robots
         /// plus longtemps, puis au plus petit identifiant.</summary>
         partial void GrantTokens(float dt)
         {
-            int limit = _threatLevel >= _config.HighThreatMinLevel ? _config.AttackTokensHighThreat : _config.AttackTokensDefault;
+            int limit = TokenLimit(_threatLevel);
             while (true)
             {
                 Robot? best = null;
