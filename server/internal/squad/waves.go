@@ -68,6 +68,7 @@ type encounterState struct {
 	// phaseStarted : entrée en SCANNING ou en ENCOUNTER (délais de l'ADR 0008, point 4).
 	phaseStarted time.Time
 	withdrawn    bool // robots non placés déjà retirés
+	drawnThreat  int  // menace avec laquelle le groupe a été tiré, 0 avant le tirage
 }
 
 func newEncounterState() *encounterState {
@@ -75,7 +76,12 @@ func newEncounterState() *encounterState {
 }
 
 func (s *Squad) waveState(now time.Time) *matchpb.WaveState {
-	state := &matchpb.WaveState{Phase: s.phase, Wave: s.wave}
+	// ADR 0014, point 2 : menace du tirage ; avant lui, celle qui servira.
+	threat := s.drawnThreat
+	if threat == 0 {
+		threat = int(s.threat.Load())
+	}
+	state := &matchpb.WaveState{Phase: s.phase, Wave: s.wave, ThreatLevel: uint32(threat)} //nolint:gosec // 1 à 5
 	if s.log != nil {
 		state.Seed = s.log.seed
 		for _, r := range s.log.composition.Robots {
@@ -188,14 +194,14 @@ func (s *Squad) compose(area float32, now time.Time) error {
 	if players == 0 {
 		groups = 0
 	}
-	seed := s.deps.Random() & math.MaxInt64
-	group, err := spawn.Generate(s.deps.Config, seed, area, int(s.threat.Load()), level, groups, max(1, players), s.deps.Table.UnlockedWeapons(level))
+	seed, threat := s.deps.Random()&math.MaxInt64, int(s.threat.Load())
+	group, err := spawn.Generate(s.deps.Config, seed, area, threat, level, groups, max(1, players), s.deps.Table.UnlockedWeapons(level))
 	if err != nil {
 		return err
 	}
 	s.log = &waveLog{seed: seed, composition: encounter.Composition{Robots: group.Robots, Pickups: group.Pickups},
 		started: now, events: s.pending}
-	s.pending = map[string][]encounter.SquadEvent{}
+	s.pending, s.drawnThreat = map[string][]encounter.SquadEvent{}, threat
 	for _, r := range group.Robots {
 		id := uint32(r.RobotID) //nolint:gosec // 12 robots au plus
 		s.robots[id] = &robot{id: id, kind: r.Type, health: s.deps.Config.Robots.Robots[r.Type].Health}
