@@ -67,6 +67,9 @@ namespace Game.Presentation.Tests
             });
         }
 
+        /// <summary>Racine du dépôt : le dossier qui contient <c>balance/</c>.</summary>
+        public static string Root() => Path.GetDirectoryName(FindBalance());
+
         public static int Steps(double seconds) => (int)Math.Round(seconds * GameSimulation.StepsPerSecond);
 
         /// <summary>Un pas de simulation, puis la mise à jour du HUD avec les événements du pas.</summary>

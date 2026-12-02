@@ -74,6 +74,10 @@ namespace Game.App
         /// <summary>Présent seulement à l'étape <see cref="AppStage.Playing"/>.</summary>
         public Consent Consent { get; private set; }
 
+        /// <summary>L'avertissement de cette version est accepté : condition d'une connexion demandée
+        /// depuis les réglages hors session (export, suppression ; ADR 0009 point 2).</summary>
+        public bool WarningAccepted => _store.TryRead(AcceptedWarningKey, out string stored) && stored == _version;
+
         /// <summary>Vrai tant que la demande système de la caméra doit être faite (une seule fois par passage).</summary>
         public bool ShouldRequestCamera { get; private set; }
 
