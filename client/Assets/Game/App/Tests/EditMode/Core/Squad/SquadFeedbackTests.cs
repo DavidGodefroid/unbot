@@ -131,6 +131,8 @@ namespace Game.App.Tests
 
             t.Step(Aim(eye, new Vector3(-0.5f, 0.5f, -2.1f)), new WeaponInput(true, true));
             Assert.AreEqual(1, t.Cues.Count(c => c.Sound == SoundCue.ImpactScenery), "dans le muret : impact sur le décor");
+            ShotResult wall = t.Rig.Session.LastShot!.Value;
+            Assert.Less(Vector3.Distance(wall.Point, t.Cues.Single(c => c.Sound == SoundCue.ImpactScenery).Position), 1e-3f, "impact au point touché par la balle dispersée");
             t.Step(Standing(), new WeaponInput(reload: true));
             Assert.AreEqual(1, t.Cues.Count(c => c.Sound == SoundCue.Reload));
         }

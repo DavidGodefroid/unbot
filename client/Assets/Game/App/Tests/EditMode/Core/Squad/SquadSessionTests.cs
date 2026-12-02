@@ -4,6 +4,7 @@ using System.Numerics;
 using Game.Core.Combat;
 using Game.Core.Contracts;
 using Game.Core.Robots;
+using Game.Core.Simulation;
 using Game.Core.Testing;
 using NUnit.Framework;
 
@@ -90,7 +91,13 @@ namespace Game.App.Tests
             ShotClaimMessage claim = rig.Match.SentOf<ShotClaimMessage>().Single();
             Assert.AreEqual(1u, claim.RobotId);
             Assert.Less(Vector3.Distance(eye, claim.Origin), 1e-4f);
-            Assert.Less(Vector3.Distance(Vector3.Normalize(center - eye), claim.Direction), 1e-4f);
+            // La balle part dans le cône de dispersion du pistolet (1°), tirée comme en solo par
+            // SpreadCone et le premier tirage du hasard de tir de la session, et non dans l'axe exact.
+            Pose local = rig.Frame.SquadToLocal(Aim(eye, center));
+            Vector3 dispersed = SpreadCone.Sample(local.Forward, 1f, new SeededRandom(7UL, SquadSession.ShotStream));
+            Vector3 expected = Vector3.Normalize(rig.Frame.LocalToSquad(local.Position + dispersed) - rig.Frame.LocalToSquad(local.Position));
+            Assert.Less(Vector3.Distance(expected, claim.Direction), 1e-4f);
+            Assert.Greater(Vector3.Distance(Vector3.Normalize(center - eye), claim.Direction), 1e-3f, "dispersé, pas dans l'axe");
             Assert.AreEqual(ShotHitKind.Robot, rig.Session.LastShot?.Kind);
 
             Pose low = Aim(new Vector3(Home.X, SquadYard.CrouchedEye, Home.Z), new Vector3(0, 0.5f, 2));
@@ -155,14 +162,14 @@ namespace Game.App.Tests
         {
             private double _now;
 
-            public Rig(YawFrame frame, string localUser = "u2", int level = 1)
+            public Rig(YawFrame frame, string localUser = "u2", int level = 1, ulong seed = 7UL)
             {
                 Frame = frame;
                 Yard = SquadYard.Build();
                 Match.LocalUserId = localUser;
                 Match.Seats[1] = "u1";
                 Match.Seats[2] = "u2";
-                Session = new SquadSession(SessionRig.Balance, Match, Remote, frame, new FrameGeometry(Yard, frame.Inverse()), level, 7UL);
+                Session = new SquadSession(SessionRig.Balance, Match, Remote, frame, new FrameGeometry(Yard, frame.Inverse()), level, seed);
                 Arrive(new WaveStateMessage
                 {
                     Wave = 1, Phase = MatchPhase.Encounter, ThreatLevel = 3,
