@@ -37,14 +37,14 @@ func (s *Squad) stepPlayers(dt float64, now time.Time) {
 			switch event {
 			case eventRevived:
 				s.broadcast(matchpb.OpCode_OP_CODE_DOWNED_STATE, &matchpb.DownedState{
-					UserId: id, Seat: m.seat, ReviverUserId: reviver, ReviverSeat: s.seatOf(reviver), ReviveProgress: 1,
+					Seat: m.seat, ReviverSeat: s.seatOf(reviver), ReviveProgress: 1,
 				})
 			case eventDied:
 				// Mort sans relève : la série se termine, les armes prêtées sont perdues.
 				s.record(id, encounter.SquadEvent{Kind: encounter.SquadDied})
 				m.streak = score.Streak{}
 				m.arsenal.onDeath()
-				s.broadcast(matchpb.OpCode_OP_CODE_DOWNED_STATE, &matchpb.DownedState{UserId: id, Seat: m.seat})
+				s.broadcast(matchpb.OpCode_OP_CODE_DOWNED_STATE, &matchpb.DownedState{Seat: m.seat})
 			}
 		}
 		switch {
@@ -58,7 +58,7 @@ func (s *Squad) stepPlayers(dt float64, now time.Time) {
 				reviver = ""
 			}
 			s.broadcast(matchpb.OpCode_OP_CODE_DOWNED_STATE, &matchpb.DownedState{
-				UserId: id, Seat: m.seat, RemainingMs: m.life.remainingMs(), ReviverUserId: reviver, ReviverSeat: s.seatOf(reviver), ReviveProgress: progress,
+				Seat: m.seat, RemainingMs: m.life.remainingMs(), ReviverSeat: s.seatOf(reviver), ReviveProgress: progress,
 			})
 		}
 	}

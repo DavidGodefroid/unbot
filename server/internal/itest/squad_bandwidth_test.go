@@ -25,11 +25,16 @@ type eventProfile struct {
 	hitsPerPlayer float64
 	robotShots    float64 // RobotFireIntent par seconde pour l'escouade
 	unblocked     bool    // un tir de robot sur deux non bloqué (Éclaireurs et Soldats)
+	// minDuration : durée minimale de la mesure. Le profil s'arrête au plus tard à 60 s, ou
+	// plus tôt quand tous les robots sont détruits (ADR 0010, amendement : le profil soutenu
+	// se mesure sur la durée où des robots restent en vie, au moins 15 s ; avec les points de
+	// vie de robots.json, l'escouade les détruit en 16 à 27 s).
+	minDuration time.Duration
 }
 
 var (
-	lightProfile     = eventProfile{name: "léger", hitsPerPlayer: 0.25, robotShots: 1}
-	sustainedProfile = eventProfile{name: "soutenu", hitsPerPlayer: 2.25, robotShots: 4, unblocked: true}
+	lightProfile     = eventProfile{name: "léger", hitsPerPlayer: 0.25, robotShots: 1, minDuration: 59 * time.Second}
+	sustainedProfile = eventProfile{name: "soutenu", hitsPerPlayer: 2.25, robotShots: 4, unblocked: true, minDuration: 15 * time.Second}
 )
 
 const (
@@ -424,7 +429,10 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 			t.Errorf("joueur %d : %d MatchError, dont %s", i, len(codes), codes[0])
 		}
 	}
-	t.Logf("profil %s : %v mesurées (60 s demandées ; le profil s'arrête quand tous les robots sont détruits)", profile.name, elapsed.Round(time.Second))
+	t.Logf("profil %s : %v mesurées (au plus 60 s, jusqu'au dernier robot détruit ; au moins %v)", profile.name, elapsed.Round(time.Second), profile.minDuration)
+	if elapsed < profile.minDuration {
+		t.Errorf("profil %s : %v de mesure, au moins %v demandées", profile.name, elapsed, profile.minDuration)
+	}
 	if worst >= budgetKbps {
 		t.Errorf("profil %s : budget réseau dépassé : %.1f kbit/s au plus, budget %.0f kbit/s", profile.name, worst, budgetKbps)
 	}

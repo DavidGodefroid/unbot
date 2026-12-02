@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,6 +23,17 @@ type squadPlayer struct {
 	rt      *Realtime
 	pos     *matchpb.Vec3
 	seq     uint32
+}
+
+// userSeats retient le siège de chaque joueur d'une escouade ouverte par openSquad : les
+// événements ne portent que des sièges (ADR 0010, amendement).
+var userSeats sync.Map
+
+// seatOf rend le siège de userID dans son escouade, 0 s'il n'en a pas.
+func seatOf(userID string) uint32 {
+	seat, _ := userSeats.Load(userID)
+	s, _ := seat.(uint32)
+	return s
 }
 
 func (p *squadPlayer) send(t *testing.T, matchID string, op matchpb.OpCode, msg proto.Message) {
@@ -150,8 +162,10 @@ func openSquadWith(t *testing.T, label string, setup func(i int, s *Session)) (s
 	for i, p := range players {
 		await(t, "sièges de l'escouade", func() bool {
 			roster := lastRoster(t, p)
-			return len(roster.GetSeats()) == 4 && roster.GetHostSeat() == 1 && roster.GetSeats()[i].GetUserId() == p.session.UserID
+			return len(roster.GetSeats()) == 4 && roster.GetHostSeat() == 1 && roster.GetSeats()[i].GetUserId() == p.session.UserID &&
+				roster.GetSeats()[i].GetSeat() == uint32(i+1) //nolint:gosec // quatre joueurs
 		})
+		userSeats.Store(p.session.UserID, uint32(i+1)) //nolint:gosec // quatre joueurs
 	}
 	for _, p := range players {
 		p.send(t, matchID, matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Tick: 1, Position: p.pos})
@@ -218,19 +232,24 @@ func destroy(t *testing.T, matchID string, p *squadPlayer, spawn *matchpb.RobotS
 // expectedScores rend, pour chaque joueur, les points attendus d'après les KillConfirmed
 // (points au tireur, 30 % arrondis au plus proche aux autres) et ses kills ; il vérifie au
 // passage que les points du tireur suivent sa série (25 ou 10, puis +10 % par robot).
-func expectedScores(t *testing.T, confirmed []*matchpb.KillConfirmed, types map[uint32]matchpb.RobotType) (points, killCount map[string]int64) {
+func expectedScores(t *testing.T, players []*squadPlayer, confirmed []*matchpb.KillConfirmed, types map[uint32]matchpb.RobotType) (points, killCount map[string]int64) {
 	t.Helper()
 	base := map[matchpb.RobotType]int64{matchpb.RobotType_SCOUT: 10, matchpb.RobotType_SOLDIER: 25, matchpb.RobotType_BRUTE: 60, matchpb.RobotType_MARKSMAN: 100}
+	user := func(seat uint32) string { return players[seat-1].session.UserID } // siège i+1 : joueur i (openSquad)
 	points, killCount = map[string]int64{}, map[string]int64{}
 	for _, k := range confirmed {
-		want := (base[types[k.RobotId]]*(10000+1000*killCount[k.ByUserId]) + 5000) / 10000
+		if k.ByUserId != "" || len(k.AssistUserIds) > 0 {
+			t.Errorf("identifiants dans un KillConfirmed : %v", k)
+		}
+		shooter := user(k.BySeat)
+		want := (base[types[k.RobotId]]*(10000+1000*killCount[shooter]) + 5000) / 10000
 		if int64(k.Points) != want {
 			t.Errorf("robot %d : %d points, attendu %d", k.RobotId, k.Points, want)
 		}
-		points[k.ByUserId] += int64(k.Points)
-		killCount[k.ByUserId]++
-		for _, id := range k.AssistUserIds {
-			points[id] += (int64(k.Points)*3000 + 5000) / 10000
+		points[shooter] += int64(k.Points)
+		killCount[shooter]++
+		for _, seat := range k.AssistSeats {
+			points[user(seat)] += (int64(k.Points)*3000 + 5000) / 10000
 		}
 	}
 	return points, killCount
@@ -297,7 +316,7 @@ func TestSquadEncounterEndToEnd(t *testing.T) {
 	if len(confirmed) != len(spawns) || next < 19000 || next > 40000 {
 		t.Fatalf("%d kills pour %d robots, entracte %d ms", len(confirmed), len(spawns), next)
 	}
-	points, killCount := expectedScores(t, confirmed, types)
+	points, killCount := expectedScores(t, players, confirmed, types)
 	checkSettlement(t, matchID, players, points, killCount)
 }
 
@@ -321,7 +340,7 @@ func TestSquadHostMigrationEndToEnd(t *testing.T) {
 		}
 		return migration != nil
 	})
-	if migration.NewHostUserId != players[1].session.UserID || migration.NewHostSeat != 2 || migration.LastSnapshot.GetTick() != 42 || len(migration.LastSnapshot.GetRobots()) != len(spawns) {
+	if migration.NewHostUserId != "" || migration.NewHostSeat != 2 || migration.LastSnapshot.GetTick() != 42 || len(migration.LastSnapshot.GetRobots()) != len(spawns) {
 		t.Fatalf("migration : %v", migration)
 	}
 	await(t, "sièges après la migration", func() bool {
@@ -340,7 +359,7 @@ func TestSquadHostMigrationEndToEnd(t *testing.T) {
 	if len(errs) != 1 || errs[0].Code != "NOT_HOST" {
 		t.Errorf("instantané d'un membre qui n'est pas l'hôte : %v", errs)
 	}
-	points, killCount := expectedScores(t, kills(t, players[3]), types)
+	points, killCount := expectedScores(t, players, kills(t, players[3]), types)
 	// L'hôte parti garde sa place 30 s : il est réglé avec le groupe (sans assistance après
 	// son départ).
 	checkSettlement(t, matchID, players, points, killCount)

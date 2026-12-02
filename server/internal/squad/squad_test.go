@@ -125,7 +125,7 @@ func TestSeatsHostMigrationAndClose(t *testing.T) {
 	}
 	h.s.Disconnect("host", h.now)
 	migrations := find(h, matchpb.OpCode_OP_CODE_HOST_MIGRATION, "p3", h.drain(), func() *matchpb.HostMigration { return &matchpb.HostMigration{} })
-	if h.s.Host() != "p2" || len(migrations) != 1 || migrations[0].NewHostUserId != "p2" || migrations[0].LastSnapshot.GetTick() != 7 {
+	if h.s.Host() != "p2" || len(migrations) != 1 || h.s.userAt(migrations[0].NewHostSeat) != "p2" || migrations[0].LastSnapshot.GetTick() != 7 {
 		t.Fatalf("migration : hôte %q, %v", h.s.Host(), migrations)
 	}
 	h.advance(29 * time.Second)

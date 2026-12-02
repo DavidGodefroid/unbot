@@ -397,7 +397,7 @@ func (s *Squad) setHost(id string) {
 	s.forgetHostPoses()
 	if s.hosted {
 		s.broadcast(matchpb.OpCode_OP_CODE_HOST_MIGRATION, &matchpb.HostMigration{
-			NewHostUserId: s.host, NewHostSeat: s.seatOf(s.host), LastSnapshot: s.lastSnapshot(),
+			NewHostSeat: s.seatOf(s.host), LastSnapshot: s.lastSnapshot(),
 		})
 		s.rosterDirty = true
 		for _, m := range s.members {
@@ -462,7 +462,7 @@ func (s *Squad) remove(id string) {
 
 func (s *Squad) scoreOf(m *member) *matchpb.ScoreUpdate {
 	return &matchpb.ScoreUpdate{
-		UserId: m.userID, Seat: m.seat, StreakScore: m.streak.Score, Multiplier: float32(s.deps.Rules.Multiplier(m.streak.Kills)), Health: m.life.points(),
+		Seat: m.seat, StreakScore: m.streak.Score, Multiplier: float32(s.deps.Rules.Multiplier(m.streak.Kills)), Health: m.life.points(),
 	}
 }
 

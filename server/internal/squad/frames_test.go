@@ -106,7 +106,7 @@ func TestEventsInFrames(t *testing.T) {
 	}
 	h.advance(time.Second / TickRate)
 	f := frames(h, "p3", h.drain())
-	if len(f) != 1 || len(f[0].FireIntents) != 1 || len(f[0].RobotsDamaged) != 1 || len(f[0].Scores) != 1 || f[0].Scores[0].UserId != "p3" {
+	if len(f) != 1 || len(f[0].FireIntents) != 1 || len(f[0].RobotsDamaged) != 1 || len(f[0].Scores) != 1 || f[0].Scores[0].Seat != 3 {
 		t.Fatalf("trame de p3 : %v", f)
 	}
 	h.join("p4") // le nouveau venu reçoit le score de chacun, les autres le sien
@@ -115,7 +115,7 @@ func TestEventsInFrames(t *testing.T) {
 	if scores := find(h, matchpb.OpCode_OP_CODE_SCORE_UPDATE, "p4", out, func() *matchpb.ScoreUpdate { return &matchpb.ScoreUpdate{} }); len(scores) != 4 {
 		t.Errorf("scores reçus par l'entrant : %v", scores)
 	}
-	if scores := find(h, matchpb.OpCode_OP_CODE_SCORE_UPDATE, "p2", out, func() *matchpb.ScoreUpdate { return &matchpb.ScoreUpdate{} }); len(scores) != 1 || scores[0].UserId != "p4" {
+	if scores := find(h, matchpb.OpCode_OP_CODE_SCORE_UPDATE, "p2", out, func() *matchpb.ScoreUpdate { return &matchpb.ScoreUpdate{} }); len(scores) != 1 || scores[0].Seat != 4 {
 		t.Errorf("scores reçus par p2 : %v", scores)
 	}
 }
@@ -146,7 +146,7 @@ func TestLegacySnapshotAndMigration(t *testing.T) {
 		t.Fatalf("migration : %v", migrations)
 	}
 	first := migrations[0].LastSnapshot.Robots[0]
-	if first.TargetUserId != "p3" || first.TargetSeat != 3 || first.Yaw != 10.5 || first.State != matchpb.RobotState_DESTROYED {
+	if first.TargetUserId != "" || first.TargetSeat != 3 || first.Yaw != 10.5 || first.State != matchpb.RobotState_DESTROYED {
 		t.Errorf("pose rendue : %v", first)
 	}
 	h.send("p3", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{})

@@ -55,7 +55,7 @@ func TestRobotFireDownedAndRevive(t *testing.T) {
 	h.stand("p2", 0, 4.5)
 	h.advance(2 * time.Second)
 	states := downedStates(h, h.drain())
-	if len(states) < 9 || len(states) > 11 || states[len(states)-1].ReviverUserId != "p2" || states[len(states)-1].ReviveProgress < 0.6 {
+	if len(states) < 9 || len(states) > 11 || states[len(states)-1].ReviverSeat != 2 || states[len(states)-1].ReviveProgress < 0.6 {
 		t.Fatalf("DownedState pendant 2 s : %d messages, dernier %v", len(states), states[len(states)-1])
 	}
 	h.advance(1100 * time.Millisecond)
@@ -107,7 +107,7 @@ func TestPickupHasASingleWinner(t *testing.T) {
 	h.send("p3", matchpb.OpCode_OP_CODE_PICKUP_CLAIM, &matchpb.PickupClaim{PickupId: 7})
 	out := h.drain()
 	granted := find(h, matchpb.OpCode_OP_CODE_PICKUP_GRANTED, "p3", out, func() *matchpb.PickupGranted { return &matchpb.PickupGranted{} })
-	if len(granted) != 1 || granted[0].UserId != "p2" || h.s.members["p2"].life.points() != 100 {
+	if len(granted) != 1 || granted[0].Seat != 2 || granted[0].UserId != "" || h.s.members["p2"].life.points() != 100 {
 		t.Fatalf("ramassage : %v", granted)
 	}
 	if a, b := errorsTo(h, "host", out), errorsTo(h, "p3", out); !slices.Equal(a, []string{ErrPickupRefused}) || !slices.Equal(b, []string{ErrUnknownPickup}) {

@@ -54,7 +54,7 @@ func TestSquadRoster(t *testing.T) {
 	h.s.Disconnect("host", h.now) // départ et migration : une seule annonce, avec le nouvel hôte
 	out = h.drain()
 	migrations := find(h, matchpb.OpCode_OP_CODE_HOST_MIGRATION, "p3", out, func() *matchpb.HostMigration { return &matchpb.HostMigration{} })
-	if len(migrations) != 1 || migrations[0].NewHostSeat != 2 || migrations[0].NewHostUserId != "p2" {
+	if len(migrations) != 1 || migrations[0].NewHostSeat != 2 || migrations[0].NewHostUserId != "" {
 		t.Errorf("migration : %v", migrations)
 	}
 	if got := rosters(h, "p3", out); len(got) != 1 || !slices.Equal(got[0], []string{"1:host:non", "2:p2:oui", "3:p3:oui", "hôte 2"}) {
@@ -75,8 +75,8 @@ func TestSquadRoster(t *testing.T) {
 	}
 }
 
-// ADR 0010, point 3 : les événements portent l'identifiant et le siège ; l'hôte peut
-// désigner la cible d'un tir de robot par son siège.
+// ADR 0010, point 3 et amendement : les événements ne portent que les sièges, identifiants
+// vides ; l'hôte peut désigner la cible d'un tir de robot par son siège.
 func TestEventsCarrySeats(t *testing.T) {
 	h := combat(t)
 	soldier := h.robotOf("SOLDIER")
@@ -90,20 +90,20 @@ func TestEventsCarrySeats(t *testing.T) {
 	}
 	out := h.drain()
 	intents := find(h, matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, "p3", out, func() *matchpb.RobotFireIntent { return &matchpb.RobotFireIntent{} })
-	if len(intents) != 1 || intents[0].TargetUserId != "p3" || intents[0].TargetSeat != 3 {
+	if len(intents) != 1 || intents[0].TargetUserId != "" || intents[0].TargetSeat != 3 {
 		t.Errorf("tir de robot désigné par siège : %v, erreurs %v", intents, errorsTo(h, "host", out))
 	}
 	damaged := find(h, matchpb.OpCode_OP_CODE_ROBOT_DAMAGED, "p2", out, func() *matchpb.RobotDamaged { return &matchpb.RobotDamaged{} })
 	kills := find(h, matchpb.OpCode_OP_CODE_KILL_CONFIRMED, "p2", out, func() *matchpb.KillConfirmed { return &matchpb.KillConfirmed{} })
-	if len(damaged) != 3 || damaged[0].BySeat != 1 || damaged[0].ByUserId != "host" {
+	if len(damaged) != 3 || damaged[0].BySeat != 1 || damaged[0].ByUserId != "" {
 		t.Errorf("dégâts : %v", damaged)
 	}
-	if len(kills) != 1 || kills[0].BySeat != 1 || kills[0].ByUserId != "host" ||
-		!slices.Equal(kills[0].AssistSeats, []uint32{2, 3}) || !slices.Equal(kills[0].AssistUserIds, []string{"p2", "p3"}) {
+	if len(kills) != 1 || kills[0].BySeat != 1 || kills[0].ByUserId != "" ||
+		!slices.Equal(kills[0].AssistSeats, []uint32{2, 3}) || len(kills[0].AssistUserIds) != 0 {
 		t.Errorf("kill : %v", kills)
 	}
 	for _, update := range find(h, matchpb.OpCode_OP_CODE_SCORE_UPDATE, "host", out, func() *matchpb.ScoreUpdate { return &matchpb.ScoreUpdate{} }) {
-		if update.Seat != h.s.seatOf(update.UserId) || update.Seat == 0 {
+		if update.UserId != "" || update.Seat == 0 {
 			t.Errorf("ScoreUpdate : %v", update)
 		}
 	}
@@ -111,7 +111,7 @@ func TestEventsCarrySeats(t *testing.T) {
 	h.stand("p2", 0, 4)
 	h.advance(400 * time.Millisecond)
 	downed := find(h, matchpb.OpCode_OP_CODE_DOWNED_STATE, "host", h.drain(), func() *matchpb.DownedState { return &matchpb.DownedState{} })
-	if len(downed) == 0 || downed[len(downed)-1].Seat != 3 || downed[len(downed)-1].ReviverSeat != 2 || downed[len(downed)-1].ReviverUserId != "p2" {
+	if len(downed) == 0 || downed[len(downed)-1].Seat != 3 || downed[len(downed)-1].ReviverSeat != 2 || downed[len(downed)-1].ReviverUserId != "" || downed[len(downed)-1].UserId != "" {
 		t.Errorf("mise à terre : %v", downed)
 	}
 }

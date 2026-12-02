@@ -119,7 +119,7 @@ func TestKillPointsAndAssists(t *testing.T) {
 	}
 	out := h.drain()
 	kills := find(h, matchpb.OpCode_OP_CODE_KILL_CONFIRMED, "p2", out, func() *matchpb.KillConfirmed { return &matchpb.KillConfirmed{} })
-	if len(kills) != 1 || kills[0].Points != 25 || !slices.Equal(kills[0].AssistUserIds, []string{"p2"}) {
+	if len(kills) != 1 || kills[0].Points != 25 || !slices.Equal(kills[0].AssistSeats, []uint32{2}) {
 		t.Fatalf("kill : %v", kills)
 	}
 	damaged := find(h, matchpb.OpCode_OP_CODE_ROBOT_DAMAGED, "p3", out, func() *matchpb.RobotDamaged { return &matchpb.RobotDamaged{} })
@@ -132,7 +132,7 @@ func TestKillPointsAndAssists(t *testing.T) {
 	scores := find(h, matchpb.OpCode_OP_CODE_SCORE_UPDATE, "p3", out, func() *matchpb.ScoreUpdate { return &matchpb.ScoreUpdate{} })
 	last := map[string]*matchpb.ScoreUpdate{}
 	for _, update := range scores {
-		last[update.UserId] = update
+		last[h.s.userAt(update.Seat)] = update
 	}
 	if last["host"].GetStreakScore() != 25 || last["host"].GetMultiplier() != 1.1 || last["p2"].GetStreakScore() != 8 {
 		t.Errorf("ScoreUpdate : %v", last)

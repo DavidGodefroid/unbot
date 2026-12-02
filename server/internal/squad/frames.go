@@ -62,7 +62,7 @@ func (s *Squad) compactOf(pose *matchpb.RobotPose) *matchpb.CompactRobotPose {
 func (s *Squad) poseOf(c *matchpb.CompactRobotPose) *matchpb.RobotPose {
 	return &matchpb.RobotPose{
 		RobotId: c.GetRobotId(), Position: meters(c.GetPosition()), Yaw: float32(c.GetYawCdeg()) / 100, State: c.GetState(),
-		TargetUserId: s.userAt(c.GetTargetSeat()), AimProgress: float32(c.GetAimProgress()) / 255, TargetSeat: c.GetTargetSeat(),
+		AimProgress: float32(c.GetAimProgress()) / 255, TargetSeat: c.GetTargetSeat(),
 	}
 }
 

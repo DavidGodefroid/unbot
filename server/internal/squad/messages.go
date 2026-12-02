@@ -137,7 +137,8 @@ func positionOf(state *matchpb.PlayerState) *matchpb.Vec3 {
 
 // robotFire retient le tir d'un robot de l'hôte en attendant le DamageReport de sa
 // cible, et le relaie à tous les autres joueurs (la cible comprise). La cible est désignée
-// par son siège ou par son identifiant ; le relais porte les deux (ADR 0010, point 3).
+// par son siège ou par son identifiant ; le relais ne porte que le siège (ADR 0010, point 3
+// et amendement).
 func (s *Squad) robotFire(userID string, intent *matchpb.RobotFireIntent, now time.Time) {
 	r := s.robots[intent.GetRobotId()]
 	if intent.GetTargetSeat() != 0 {
@@ -159,7 +160,7 @@ func (s *Squad) robotFire(userID string, intent *matchpb.RobotFireIntent, now ti
 		s.fail(userID, ErrFireRate, "cadence ou temps de visée du robot")
 	default:
 		s.shots[shotKey{intent.GetRobotId(), intent.GetShotSeq()}] = robotShot{target: target.userID, muzzle: intent.GetMuzzle(), at: now}
-		intent.TargetSeat = target.seat
+		intent.TargetSeat, intent.TargetUserId = target.seat, ""
 		s.send(matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, intent, nil, userID)
 	}
 }
@@ -184,7 +185,7 @@ func (s *Squad) damageReport(m *member, report *matchpb.DamageReport, now time.T
 	}
 	downed := m.life.damage(cfg.DamagePerShot)
 	if downed {
-		s.broadcast(matchpb.OpCode_OP_CODE_DOWNED_STATE, &matchpb.DownedState{UserId: m.userID, Seat: m.seat, RemainingMs: m.life.remainingMs()})
+		s.broadcast(matchpb.OpCode_OP_CODE_DOWNED_STATE, &matchpb.DownedState{Seat: m.seat, RemainingMs: m.life.remainingMs()})
 	}
 	s.sendScore(m, now)
 }
