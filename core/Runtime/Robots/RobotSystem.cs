@@ -70,6 +70,21 @@ namespace Game.Core.Robots
                 _freePaths.RemoveAt(_freePaths.Count - 1);
             }
 
+            // Chaque chemin reçoit la plus grande capacité déjà atteinte : un robot qui suit un chemin
+            // aussi long qu'un autre avant lui ne fait pas grandir sa liste en plein combat.
+            int capacity = 0;
+            for (int n = 0; n < _robots.Count; n++)
+            {
+                capacity = Math.Max(capacity, _robots[n].Path.Capacity);
+            }
+
+            for (int n = 0; n < _freePaths.Count; n++)
+            {
+                capacity = Math.Max(capacity, _freePaths[n].Capacity);
+            }
+
+            path ??= new List<Vector3>(capacity);
+            path.Capacity = Math.Max(path.Capacity, capacity);
             var robot = new Robot(id, config, position, path);
             _robots.Insert(index, robot);
             return robot;

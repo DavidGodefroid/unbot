@@ -163,7 +163,18 @@ namespace Game.Core.Simulation
                 if (pending.Call.IsCompleted)
                 {
                     _rewardCalls.RemoveAt(i--);
-                    ApplyReward(BackendCalls.Unwrap(pending.Call), pending.Stake);
+                    BackendResult<EncounterReward> reward = BackendCalls.Unwrap(pending.Call);
+                    if (reward.IsSuccess && !ResponseValidation.IsWellFormed(reward.Value, _player.Progression.MaxLevel))
+                    {
+                        // Valeurs aberrantes : ignorée, comme une réponse absente ; la prédiction reste non confirmée.
+                        Emit(new GameEvent(GameEventKind.InvalidBackendResponse, _step, detail: 1));
+                        ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), pending.Stake);
+                        LastBackendError = BackendErrorCode.Unknown;
+                    }
+                    else
+                    {
+                        ApplyReward(reward, pending.Stake);
+                    }
                 }
                 else if (pending.WaitedSteps >= _timeoutSteps)
                 {
@@ -216,6 +227,13 @@ namespace Game.Core.Simulation
             {
                 BackendResult<Encounter> encounter = BackendCalls.Unwrap(_encounterCall);
                 _encounterCall = null;
+                if (encounter.IsSuccess && !ResponseValidation.IsWellFormed(encounter.Value))
+                {
+                    // Succès mal formé : traité comme une erreur du backend, groupe local.
+                    Emit(new GameEvent(GameEventKind.InvalidBackendResponse, _step, detail: 0));
+                    encounter = BackendResult<Encounter>.Failure(BackendErrorCode.Unknown, "rencontre mal formée");
+                }
+
                 bool redelivered = encounter.IsSuccess && _lastCompletedId.Length > 0
                     && string.Equals(encounter.Value!.EncounterId, _lastCompletedId, StringComparison.Ordinal);
                 if (redelivered && !_askedAgain)

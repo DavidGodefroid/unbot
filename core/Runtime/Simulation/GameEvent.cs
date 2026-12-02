@@ -108,6 +108,12 @@ namespace Game.Core.Simulation
         /// déplacez-vous ». Émis une fois par rencontre ; le placement est retenté jusqu'à ce qu'un
         /// robot apparaisse. <c>Id</c> : rang du groupe ; <c>Amount</c> : robots à placer.</summary>
         NoRoomToSpawn = 25,
+
+        /// <summary>Le backend a rendu un succès mal formé, refusé avant usage (ADR 0006).
+        /// <c>Detail</c> : 0 pour une rencontre (traitée comme une erreur : groupe local, suivi de
+        /// <see cref="PlayingOffline"/>), 1 pour une récompense (ignorée : la prédiction de la rencontre
+        /// reste non confirmée jusqu'à la récompense suivante).</summary>
+        InvalidBackendResponse = 26,
     }
 
     /// <summary>Issue du tir d'un robot.</summary>
