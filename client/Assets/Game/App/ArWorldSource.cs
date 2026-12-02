@@ -34,6 +34,8 @@ namespace Game.App
         /// la session ne démarre qu'une fois qu'il l'est (<see cref="IsReady"/>).</summary>
         public DeviceTier Tier => _world.TryGetDeviceTier(out DeviceTier tier) ? tier : DeviceTier.C;
 
+        public void HoldTier(bool hold) => _world.HoldTier = hold;
+
         public Vector3 ToScene(Vector3 game)
         {
             FloorFrame frame = _world.Frame;

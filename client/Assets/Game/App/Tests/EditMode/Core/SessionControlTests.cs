@@ -23,6 +23,33 @@ namespace Game.App.Tests
         }
 
         [Test]
+        public void The_device_tier_is_held_during_a_game_and_released_at_the_next_scan()
+        {
+            // Relecture de la PR #445 : une bascule C → B en pleine partie vidait la grille.
+            var rig = new SessionRig(FakeWorldGeometry.LivingRoom());
+            rig.Tick();
+            Assert.AreEqual(GameState.Scanning, rig.Sim.Phase);
+            Assert.IsFalse(rig.World.TierHeld, "scan : une bascule peut s'appliquer");
+
+            rig.Geometry.DetectedFloorArea = 20f;
+            rig.Backend.QueueEncounter(new[] { RobotType.Brute });
+            Assert.IsTrue(rig.TickUntil(() => rig.Sim.Phase == GameState.Combat, 5));
+            rig.Tick();
+            Assert.IsTrue(rig.World.TierHeld, "partie : niveau figé");
+            rig.Session.TogglePause();
+            rig.TickUntil(() => false, 0.5);
+            Assert.IsTrue(rig.World.TierHeld, "en pause aussi");
+            rig.Session.Resume();
+
+            Assert.IsTrue(rig.TickUntil(() => rig.Sim.Phase == GameState.Recovering, 120));
+            rig.Tick();
+            Assert.IsTrue(rig.World.TierHeld, "récupération : toujours figé");
+            Assert.IsTrue(rig.TickUntil(() => rig.Sim.Phase == GameState.Scanning, 70));
+            rig.Tick();
+            Assert.IsFalse(rig.World.TierHeld, "retour au scan : relâché");
+        }
+
+        [Test]
         public void One_press_on_resume_ends_a_pause_asked_by_the_player()
         {
             SessionRig rig = InCombat();

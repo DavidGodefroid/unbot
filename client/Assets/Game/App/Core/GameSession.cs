@@ -163,6 +163,7 @@ namespace Game.App
                 // Rien n'avance ; seule la reprise demandée par le bouton pause compte. Le HUD reçoit
                 // le temps réel : le temps passé sous le seuil de vitesse avant « Reprendre » compte.
                 _input.ClearEdges();
+                _world.HoldTier(Simulation.Phase != GameState.Scanning);
                 Hud.Update(null, double.IsNaN(deltaSeconds) ? 0f : (float)Math.Max(0d, deltaSeconds), true, frustum.VerticalFovDegrees);
                 Feedback?.ObservePause(true);
                 return 0;
@@ -204,6 +205,8 @@ namespace Game.App
                 Threats.Update(Simulation.Robots, null, pose.Position, pose.Rotation, frustum, 0f);
             }
 
+            // Le niveau d'appareil (source de la grille) ne bascule qu'au scan, jamais en pleine partie.
+            _world.HoldTier(Simulation.Phase != GameState.Scanning);
             Combat.Update(pose.Position, pose.Rotation, frustum);
             Feedback?.ObserveReload(Simulation.IsReloading);
             Feedback?.ObservePause(Simulation.State == GameState.Paused);

@@ -19,6 +19,10 @@ namespace Game.App
 
         DeviceTier Tier { get; }
 
+        /// <summary>Vrai pendant une partie hors scan : le niveau d'appareil, donc la source de la
+        /// grille d'occupation, ne change plus ; une bascule (C puis B sur ARCore) attend le scan.</summary>
+        void HoldTier(bool hold);
+
         /// <summary>Repère du jeu (sol à y = 0) vers celui de la scène Unity (session AR).</summary>
         Vector3 ToScene(Vector3 game);
     }

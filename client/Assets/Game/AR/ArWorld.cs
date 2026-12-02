@@ -56,12 +56,23 @@ namespace Game.AR
         public FloorFrame Frame => _geometry?.Frame;
 
         /// <summary>Niveau d'appareil A, B ou C (<see cref="TierTracker"/>). Faux tant qu'il n'est
-        /// pas connu ; C après 5 s sans réponse ; sur ARCore la réponse peut passer de C à B peu
-        /// après le démarrage de la session.</summary>
+        /// pas connu ; C après 5 s sans réponse, comptées depuis le démarrage de la session AR
+        /// (<c>ARSession.state</c> à <c>SessionInitializing</c> ou <c>SessionTracking</c>) ; sur
+        /// ARCore la réponse peut passer de C à B peu après. Pendant une partie
+        /// (<see cref="HoldTier"/>), le niveau ne change plus : une bascule attend le prochain scan.</summary>
         public bool TryGetDeviceTier(out DeviceTier tier)
         {
             tier = _tier.Tier;
             return _tier.IsKnown;
+        }
+
+        /// <summary>Vrai pendant une partie, hors scan : le niveau retenu, donc la source de la
+        /// grille, ne change plus ; faux pendant le scan, où une bascule (C puis B sur ARCore)
+        /// s'applique. Une bascule en pleine partie viderait la grille sous les robots.</summary>
+        public bool HoldTier
+        {
+            get => _tier.Held;
+            set => _tier.Held = value;
         }
 
         /// <summary>Relie le monde aux gestionnaires AR. À appeler une fois, avant la première image.</summary>
@@ -103,7 +114,9 @@ namespace Game.AR
             _pose.Tick(Time.unscaledTimeAsDouble);
             _geometry.SetPlayer(_pose.SessionPosition);
             bool classified = DeviceTierDetector.TryDetect(_occlusion, out DeviceTier detected);
-            if (_tier.Update(classified, detected, Time.unscaledTime))
+            ARSessionState session = ARSession.state;
+            bool running = session == ARSessionState.SessionInitializing || session == ARSessionState.SessionTracking;
+            if (_tier.Update(classified, detected, Time.unscaledTime, running))
             {
                 OnTierChanged();
             }
