@@ -22,6 +22,8 @@ namespace Game.Presentation
         private readonly bool[] _weaponFilled = new bool[3];
         private readonly List<Label> _markers = new List<Label>();
         private readonly int[] _markerShown = new int[64];
+        private readonly List<Label> _mates = new List<Label>();
+        private readonly List<int> _mateShown = new List<int>();
         private VisualElement _thumb, _connection, _connectionChoices, _retry, _update;
         private Label _wave, _toast, _recoveryKills, _connectionText;
         private VisualElement _zoom;
@@ -152,6 +154,43 @@ namespace Game.Presentation
                 }
 
                 _recoveryKills.text = text;
+            }
+        }
+
+        /// <summary>Escouade : marqueurs des coéquipiers et de leur relève (annexe C) ; une liste vide les cache.</summary>
+        public void ApplySquadMarkers(IReadOnlyList<SquadMateMarker> markers)
+        {
+            while (_mates.Count < markers.Count)
+            {
+                Label mate = Plate(Text(_combat, string.Empty));
+                mate.style.position = Position.Absolute;
+                mate.style.translate = new Translate(Length.Percent(-50f), Length.Percent(-50f));
+                _mates.Add(mate);
+                _mateShown.Add(0);
+            }
+
+            for (int i = 0; i < _mates.Count; i++)
+            {
+                bool shown = i < markers.Count;
+                Show(_mates[i], shown);
+                if (!shown)
+                {
+                    continue;
+                }
+
+                SquadMateMarker m = markers[i];
+                // Le texte n'est refait que s'il change : une image ordinaire n'alloue rien.
+                int revive = (int)Math.Round(m.Mate.ReviveProgress * 100f);
+                int key = HashCode.Combine(m.Mate.Seat, m.Mate.Status, m.Mate.Status == PlayerStatus.Downed ? revive : m.DistanceMeters, m.Mate.DisplayName);
+                if (key != _mateShown[i])
+                {
+                    _mateShown[i] = key;
+                    _mates[i].text = m.Text(_texts);
+                }
+
+                _mates[i].style.left = Length.Percent((m.Screen.X + 1f) * 50f);
+                _mates[i].style.top = Length.Percent((1f - m.Screen.Y) * 50f);
+                _mates[i].style.opacity = m.OnScreen ? 1f : 0.7f;
             }
         }
 

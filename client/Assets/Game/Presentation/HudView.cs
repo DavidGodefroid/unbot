@@ -28,6 +28,7 @@ namespace Game.Presentation
         private float _health = -1f, _multiplier = -1f, _reticleSize = -1f;
         private int _magazine = -1, _reserve = -1, _messageShown = int.MaxValue, _scanShown = int.MaxValue, _recoverySeconds = -1;
         private long _streak = -1, _lastStreak = -1;
+        private int _revive = -1;
         private bool _unlimited, _canResume = true, _lastUnrecorded;
         private string _weapon, _pauseKey = string.Empty, _resumeHint;
 
@@ -172,12 +173,12 @@ namespace Game.Presentation
                 _resume.SetEnabled(_canResume);
             }
 
-            if (recovery && (hud.RecoverySeconds != _recoverySeconds || hud.LastStreakScore != _lastStreak || hud.LastStreakUnrecorded != _lastUnrecorded))
+            // Compte à rebours, score, titre (à terre en escouade) et relève : refait quand l'un change.
+            int revive = Mathf.RoundToInt(hud.ReviveProgress * 100f) + (ReferenceEquals(hud.RecoveryTitleKey, TextKey.RecoveryTitle) ? 0 : 1000);
+            if (recovery && (hud.RecoverySeconds != _recoverySeconds || hud.LastStreakScore != _lastStreak || hud.LastStreakUnrecorded != _lastUnrecorded || revive != _revive))
             {
-                (_recoverySeconds, _lastStreak, _lastUnrecorded) = (hud.RecoverySeconds, hud.LastStreakScore, hud.LastStreakUnrecorded);
-                _recoveryText.text = _texts.Get(TextKey.RecoveryTitle) + "\n" + _texts.Format(TextKey.RecoveryCountdown, TextTable.Number(_recoverySeconds)) + "\n"
-                    + _texts.Format(TextKey.RecoveryScore, TextTable.Number(_lastStreak))
-                    + (_lastUnrecorded ? "\n" + _texts.Get(TextKey.HudUnrecorded) : string.Empty);
+                (_recoverySeconds, _lastStreak, _lastUnrecorded, _revive) = (hud.RecoverySeconds, hud.LastStreakScore, hud.LastStreakUnrecorded, revive);
+                _recoveryText.text = hud.RecoveryText(_texts);
             }
 
             ApplyArrows(threats.Arrows);

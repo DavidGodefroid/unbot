@@ -18,6 +18,12 @@ namespace Game.Presentation
 
         /// <summary>Menace de la zone, lue à l'ouverture de l'écran.</summary>
         public Func<ZoneInfo> Zone { get; set; }
+
+        /// <summary>Écran Escouade ; nul tant qu'aucun backend n'existe.</summary>
+        public SquadScreen Squad { get; set; }
+
+        /// <summary>Cellule du joueur pour <c>rpc_create_squad</c> (vide sans localisation).</summary>
+        public Func<string> Cell { get; set; } = () => string.Empty;
     }
 
     /// <summary>
@@ -87,7 +93,7 @@ namespace Game.Presentation
                 case ScreenId.Profile: BuildProfile(); break;
                 case ScreenId.Leaderboards: BuildLeaderboards(); break;
                 case ScreenId.Zone: BuildZone(); break;
-                case ScreenId.Squad: Line(_content, _texts.Get(TextKey.SquadComingSoon)); break;
+                case ScreenId.Squad: BuildSquad(); break;
                 case ScreenId.Settings: BuildSettings(); break;
                 case ScreenId.Account: BuildAccount(); break;
                 case ScreenId.DeleteAccount: BuildDeletion(); break;
@@ -106,6 +112,7 @@ namespace Game.Presentation
                 case ScreenId.DeleteAccount:
                     return (_models.Account.IsBusy ? 1 : 0) + (31 * (_models.Account.MessageKey?.GetHashCode() ?? 0))
                         + (961 * (_models.Account.ExportContent?.GetHashCode() ?? 0));
+                case ScreenId.Squad: return _models.Squad?.Version ?? 0;
                 default: return 0;
             }
         }
@@ -181,6 +188,54 @@ namespace Game.Presentation
         {
             ZoneInfo zone = _models.Zone();
             Line(_content, _texts.Format(zone.MessageKey, TextTable.Number(zone.ThreatLevel)));
+        }
+
+        /// <summary>Écran Escouade (annexe C) : consigne, message, membres, actions de l'étape. Le QR
+        /// lui-même est dessiné par <c>HostQrDisplay</c> (Game.AR), au-dessus de ce panneau.</summary>
+        private void BuildSquad()
+        {
+            SquadScreen squad = _models.Squad;
+            if (squad == null)
+            {
+                // Pas d'écran Escouade sans le backend du serveur (hors connexion, mode test M2).
+                Line(_content, _texts.Get(TextKey.SquadOffline));
+                return;
+            }
+
+            Line(_content, _texts.Get(squad.StatusKey), 20f);
+            if (squad.MessageKey.Length > 0)
+            {
+                Line(_content, _texts.Get(squad.MessageKey));
+            }
+
+            for (int i = 0; i < squad.Seats.Count; i++)
+            {
+                Line(_content, SquadScreen.SeatText(_texts, squad.Seats[i]));
+            }
+
+            switch (squad.Phase)
+            {
+                case SquadPhase.Idle when squad.EnteringLink:
+                    var field = new TextField { multiline = false };
+                    field.style.fontSize = 16f * _textScale;
+                    _content.Add(field);
+                    _content.Add(Choice(TextKey.SquadJoinLink, () => Changed(() => squad.SubmitLink(field.value))));
+                    _content.Add(Choice(TextKey.MenuBack, () => Changed(squad.CloseLinkEntry)));
+                    break;
+                case SquadPhase.Idle:
+                    _content.Add(Choice(TextKey.SquadCreate, () => _ = squad.CreateAsync(_models.Cell(), default)));
+                    _content.Add(Choice(TextKey.SquadEnterLink, () => Changed(squad.OpenLinkEntry)));
+                    break;
+                case SquadPhase.Hosting:
+                    _content.Add(Choice(squad.HostCodeButtonKey, () => Changed(squad.Resync)));
+                    _content.Add(Choice(TextKey.SquadLeave, () => _ = squad.LeaveAsync(default)));
+                    break;
+                case SquadPhase.Aligning:
+                case SquadPhase.Aligned:
+                    _content.Add(Choice(TextKey.SquadResync, () => Changed(squad.Resync)));
+                    _content.Add(Choice(TextKey.SquadLeave, () => _ = squad.LeaveAsync(default)));
+                    break;
+            }
         }
 
         private void BuildSettings()

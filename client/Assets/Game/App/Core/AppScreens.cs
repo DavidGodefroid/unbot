@@ -25,16 +25,23 @@ namespace Game.App
 
         public ScreenId Current => Navigator.Current;
 
-        /// <summary>Consentement donné, session en cours et en pause : tous les menus.</summary>
+        /// <summary>Consentement donné, session en cours et en pause (celle du solo, ou celle de l'escouade
+        /// pendant une escouade) : tous les menus.</summary>
         public bool MenusAllowed
         {
             get
             {
                 GameSession session = _runtime.Session;
                 return _runtime.Flow.Stage == AppStage.Playing && _runtime.Flow.Consent != null
-                    && session != null && session.Hud.Screen == HudScreen.Pause;
+                    && session != null && (SquadPlaying() ? SquadPaused() : session.Hud.Screen == HudScreen.Pause);
             }
         }
+
+        /// <summary>Une escouade remplace le jeu solo : sa pause, et non celle du solo figé, ouvre les menus.</summary>
+        public Func<bool> SquadPlaying { get; set; } = () => false;
+
+        /// <summary>Pause (du joueur ou de sécurité) de l'escouade en cours.</summary>
+        public Func<bool> SquadPaused { get; set; } = () => false;
 
         /// <summary>Réglages et ses enfants : atteignables aussi sans session.</summary>
         public static bool IsSettingsScreen(ScreenId screen)
@@ -43,8 +50,13 @@ namespace Game.App
                 || ScreenNavigator.ParentOf(ScreenNavigator.ParentOf(screen)) == ScreenId.Settings;
         }
 
+        /// <summary>Une escouade se crée, se rejoint ou est en cours : l'écran Escouade reste ouvert
+        /// pendant le combat (QR de l'hôte, alignement de l'invité, lien profond reçu en jeu).</summary>
+        public Func<bool> SquadInProgress { get; set; } = () => false;
+
         /// <summary>L'écran peut être affiché maintenant (sans regarder d'où il s'ouvre).</summary>
-        public bool Allowed(ScreenId screen) => MenusAllowed || (_runtime.Session == null && IsSettingsScreen(screen));
+        public bool Allowed(ScreenId screen) => MenusAllowed || (_runtime.Session == null && IsSettingsScreen(screen))
+            || (screen == ScreenId.Squad && _runtime.Session != null && SquadInProgress());
 
         /// <summary>Ouvre l'écran s'il est atteignable d'ici ; rend faux sinon.</summary>
         public bool Open(ScreenId screen) => Allowed(screen) && Navigator.Open(screen);

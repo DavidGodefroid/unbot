@@ -8,6 +8,7 @@
         "Game.App",
         "Game.Presentation",
         "Game.AR",
+        "Game.Net",
         "Unity.XR.ARFoundation",
         "Unity.XR.CoreUtils"
     ],
