@@ -1,0 +1,64 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Game.Core.Contracts;
+
+namespace Game.Presentation
+{
+    /// <content>Jeton d'entrée de l'hôte : à usage unique et valable 2 minutes (ADR 0011, point 2). Un
+    /// siège de plus a consommé le jeton affiché ; un nouveau est demandé, comme avant l'expiration.</content>
+    public sealed partial class SquadScreen
+    {
+        /// <summary>Le jeton est renouvelé quand il lui reste moins que cette marge (délai réseau compris).</summary>
+        public const double TokenRefreshMarginSeconds = 10;
+
+        /// <summary>Délai avant un nouvel essai quand le renouvellement du jeton a échoué.</summary>
+        public const double TokenRetrySeconds = 2;
+
+        private int _occupied;
+        private bool _refreshing;
+        private DateTimeOffset _tokenExpiresAt;
+        private DateTimeOffset _retryAt;
+
+        partial void RenewToken(bool connected, DateTimeOffset utcNow)
+        {
+            bool due = QrToken.Length == 0 ? utcNow >= _retryAt
+                : _tokenExpiresAt != default && utcNow >= _tokenExpiresAt.AddSeconds(-TokenRefreshMarginSeconds);
+            if (Phase == SquadPhase.Hosting && connected && due && !_refreshing)
+            {
+                _retryAt = utcNow.AddSeconds(TokenRetrySeconds);
+                _ = RefreshTokenAsync(_attempt, CancellationToken.None);
+            }
+        }
+
+        partial void OnSeatsChanged(int occupied)
+        {
+            bool grew = occupied > _occupied;
+            _occupied = occupied;
+            if (grew && Phase == SquadPhase.Hosting && occupied > 1)
+            {
+                // Le jeton affiché a servi : plus de QR jusqu'au suivant, demandé au prochain Update.
+                (QrToken, _retryAt) = (string.Empty, DateTimeOffset.MinValue);
+            }
+        }
+
+        partial void TokenReceived(SquadTicket ticket) => _tokenExpiresAt = ticket.JoinTokenExpiresAt;
+
+        /// <summary>Tout membre d'un match ouvert obtient un nouveau jeton du même match (ADR 0008, point 8).</summary>
+        private async Task RefreshTokenAsync(int attempt, CancellationToken cancellationToken)
+        {
+            if (_refreshing)
+            {
+                return;
+            }
+
+            _refreshing = true;
+            BackendResult<SquadTicket> ticket = await Call(() => _backend.CreateSquadAsync(string.Empty, cancellationToken)).ConfigureAwait(true);
+            _refreshing = false;
+            if (attempt == _attempt && Phase == SquadPhase.Hosting && ticket.IsSuccess && ticket.Value.MatchId == MatchId)
+            {
+                (QrToken, _tokenExpiresAt) = (ticket.Value.JoinToken, ticket.Value.JoinTokenExpiresAt);
+            }
+        }
+    }
+}
