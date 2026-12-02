@@ -113,7 +113,7 @@ func (s *Squad) seat(userID string, now time.Time) {
 	s.order = append(s.order, userID)
 }
 
-// Phase, Wave et Host décrivent l'état courant.
+// Phase rend la phase courante.
 func (s *Squad) Phase() matchpb.MatchPhase { return s.phase }
 
 // Wave rend le rang du groupe en cours ou à venir, à partir de 1 (0 en LOBBY).
