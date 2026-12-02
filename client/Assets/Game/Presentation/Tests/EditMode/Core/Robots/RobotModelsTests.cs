@@ -100,6 +100,27 @@ namespace Game.Presentation.Tests
             }
         }
 
+        /// <summary>Ce qui dépasse du cylindre touchable de <c>Game.Core</c> (rayon r) ne se touche pas :
+        /// seuls pieds, chenille et rotors en sortent, jusqu'à 1,5 r, et les canons, celui du Tireur
+        /// d'élite (signe distinctif, raccourci à 0,4 de la hauteur) jusqu'à 2,7 r ; le reste du corps
+        /// y tient à 15 % près. Mesuré sommet par sommet.</summary>
+        [TestCaseSource(nameof(Types))]
+        public void What_sticks_out_of_the_hit_cylinder_is_feet_guns_and_tracks_and_stays_close(RobotType type)
+        {
+            RobotModel model = Model(type);
+            float r = model.Config.BodyRadiusMeters, worst = 0f;
+            foreach (ModelPart part in model.Parts)
+            {
+                MeshBuilder mesh = model.Segments[part.Segment].Mesh;
+                float reach = Enumerable.Range(part.FirstVertex, part.VertexCount).Select(v => mesh.Positions[v] + model.Segments[part.Segment].Pivot).Max(p => new Vector2(p.X, p.Z).Length()) / r;
+                bool allowed = part.Role == PartRole.Leg || part.Role == PartRole.Track || part.Role == PartRole.Rotor;
+                Assert.LessOrEqual(reach, part.Role == PartRole.Weapon ? 2.7f : allowed ? 1.5f : 1.15f, $"{type} {part.Role}");
+                worst = MathF.Max(worst, reach);
+            }
+
+            TestContext.WriteLine($"{type} : dépasse jusqu'à {worst:0.00} r");
+        }
+
         [Test]
         public void The_marksman_head_is_a_sensor_rig_much_wider_than_a_human_head()
         {

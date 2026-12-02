@@ -167,7 +167,7 @@ namespace Game.Presentation
                 m.Prism(PartRole.Track, new Vector3(0f, tread / 2f, side * 0.8f * r), tread / 2f, tread / 2f, 1.55f * r, 8, Surface.Plate, AlongX);
             }
 
-            m.Box(PartRole.Chassis, Up(tread + (0.04f * h)), new Vector3(1.9f * r, 0.08f * h, 1.8f * r), Surface.Plate);
+            m.Box(PartRole.Chassis, Up(tread + (0.04f * h)), new Vector3(1.6f * r, 0.08f * h, 1.5f * r), Surface.Plate);
             int upper = m.Segment(SegmentKind.Turret, root, Up(bottom));
             // Caisson bas plein sous le canon ; au-dessus, la baie du point faible n'a que quatre
             // montants d'angle sous le toit : on la voit de tout le tour.
@@ -188,7 +188,7 @@ namespace Game.Presentation
             }
 
             m.Box(PartRole.Housing, Up((bottom + deck) / 2f), new Vector3(0.7f * r, Positive(deck - bottom), 1.3f * r), Surface.Plate);
-            m.Box(PartRole.Housing, new Vector3(0f, roof + (roofThickness / 2f), -0.05f * r), new Vector3(1.8f * r, roofThickness, 1.5f * r), Surface.Plate);
+            m.Box(PartRole.Housing, new Vector3(0f, roof + (roofThickness / 2f), -0.05f * r), new Vector3(1.6f * r, roofThickness, 1.4f * r), Surface.Plate);
             for (int i = -1; i <= 1; i++)
             {
                 m.Box(PartRole.Eye, new Vector3(i * 0.35f * r, roof + (roofThickness / 2f), (0.7f * r) + 0.01f), new Vector3(0.2f * r, roofThickness / 2f, 0.03f), Surface.Glow);
@@ -213,7 +213,7 @@ namespace Game.Presentation
         {
             float wr = c.WeakPointRadiusMeters, half = 0.26f, box = 0.1f, back = -wr - 0.01f, high = c.WeakPointHeightMeters + wr;
             float top = MathF.Max(0.97f * c.BodyHeightMeters, high + 0.06f);
-            m.Box(PartRole.Housing, new Vector3(0f, deck, (back - 0.2f + wr + 0.03f) / 2f), new Vector3(2f * half, 0.02f, wr + 0.23f - back), Surface.Plate);
+            m.Box(PartRole.Housing, new Vector3(0f, deck, -0.05f), new Vector3(2f * half, 0.02f, 0.36f), Surface.Plate);
             // Boîtiers SOUS le plateau, aux deux bouts : rien au-dessus du plateau ne cache la gemme.
             for (int side = -1; side <= 1; side += 2)
             {
@@ -230,7 +230,7 @@ namespace Game.Presentation
         private static void Marksman(RobotModel m, RobotConfig c)
         {
             float r = c.BodyRadiusMeters, h = c.BodyHeightMeters, mz = c.MuzzleHeightMeters;
-            float hub = 0.5f * h, barrel = 0.65f * h;
+            float hub = 0.5f * h, barrel = 0.4f * h;
             int root = m.Segment(SegmentKind.Root, -1, Up(hub));
             m.HipHeight = hub;
             m.Prism(PartRole.Chassis, Up(hub), 0.4f * r, 0.3f * r, 0.07f * h, 6, Surface.Plate);
