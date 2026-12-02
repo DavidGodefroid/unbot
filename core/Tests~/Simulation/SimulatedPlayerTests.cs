@@ -127,6 +127,42 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
+        public void It_hides_from_every_robot_behind_the_bookcase_and_survives()
+        {
+            // Salon, bibliothèque de 2 m : deux Tireurs d'élite. Assertions d'origine rétablies : « caché »
+            // veut dire à couvert de TOUS les robots (InCover) pendant qu'un robot vise, et la partie est
+            // encore en combat au bout de 60 s, sans mort.
+            SimWorld world = Fight(FakeWorldGeometry.LivingRoom(), 0, RobotType.Marksman, RobotType.Marksman);
+            world.PlayerOptions = new SimulatedPlayerOptions { AimErrorDegrees = 25f, TakeCoverAtAimProgress = 0.1f, CollectsPickups = false };
+            Vector3 previous = world.Pose.Position;
+            int hiddenSteps = 0;
+            int hiddenFromBoth = 0;
+            world.AfterStep = () =>
+            {
+                Vector3 now = world.Pose.Position;
+                float horizontal = new Vector2(now.X - previous.X, now.Z - previous.Z).Length();
+                Assert.True(horizontal <= (1.4f / 30f) + 1e-4f, $"déplacement de {horizontal} m en un pas");
+                Assert.True(world.Geometry.IsWalkable(now), "joueur hors du sol praticable");
+                previous = now;
+                bool aimedAt = world.Sim.Robots.Any(r => r.State == RobotState.Aiming);
+                bool hidden = world.Player.IsHiding && aimedAt && world.Sim.InCover;
+                hiddenSteps += hidden ? 1 : 0;
+
+                // Contrôle indépendant de InCover : les deux robots vivants ont la ligne coupée.
+                var alive = world.Sim.Robots.Where(r => r.State != RobotState.Destroyed).ToList();
+                hiddenFromBoth += hidden && alive.Count == 2 && alive.All(r => !world.Geometry.IsLineClear(r.Muzzle, now)) ? 1 : 0;
+            };
+
+            world.Play(SimWorld.Steps(60));
+
+            Assert.True(hiddenSteps > 30, $"{hiddenSteps} pas à couvert");
+            Assert.True(hiddenFromBoth > 30, $"{hiddenFromBoth} pas à couvert des deux robots");
+            Assert.Equal(0, world.Count(GameEventKind.PlayerDied));
+            Assert.Equal(GameState.Combat, world.Sim.State);
+            Assert.Equal(PauseReason.None, world.Sim.PauseReason);
+        }
+
+        [Fact]
         public void Without_cover_it_stays_and_fights()
         {
             SimWorld world = Fight(SimWorld.OpenRoom(), 0, RobotType.Soldier);
