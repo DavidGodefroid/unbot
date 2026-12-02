@@ -24,7 +24,9 @@ namespace Game.AR
     /// <para>Niveau C (<see cref="UsePlanes"/>) : aucune profondeur n'est lue ; à chaque changement
     /// des plans, la grille est mise à jour plan par plan (<see cref="PlaneVolumes"/> : seuls les
     /// plans nouveaux ou changés sont voxélisés, seuls leurs blocs sont publiés) dans la même
-    /// tâche, sur des copies des listes faites sur le thread principal.</para>
+    /// tâche, sur des copies des listes faites sur le thread principal. Une tâche ne dépasse pas
+    /// <see cref="PlanesOperationBudget"/> (plus un plan) : la suite part à l'image suivante, et la
+    /// grille garde les volumes remplacés tant que tout n'est pas recalculé.</para>
     /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. La spec demande un job Burst ; ce lot utilise un
     /// <see cref="Task"/>, à remplacer si le budget de 4 ms n'est pas tenu sur appareil. Le
     /// délégué est créé une fois ; il reste l'objet <see cref="Task"/> alloué par intégration.</para>
@@ -61,8 +63,15 @@ namespace Game.AR
             _source = new DepthFrameSource(occlusion, cameraManager, settings, source);
             _integrate = IntegrateFrame;
             _voxelize = VoxelizePlanes;
-            _volumes = new PlaneVolumes(new PlaneVoxelizer(settings), settings);
+            _volumes = new PlaneVolumes(new PlaneVoxelizer(settings), settings) { OperationBudget = PlanesOperationBudget };
         }
+
+        /// <summary>Budget d'une tâche du niveau C, en opérations du voxéliseur : moins de 1 ms sur
+        /// le PC du banc (tools/perf : 0,9 ms par tâche de 50 000 opérations, scène extérieure). Un
+        /// calcul plus gros est étalé sur les images suivantes (<see cref="PlaneVolumes.OperationBudget"/>) ;
+        /// un plan n'est jamais coupé, une tâche peut donc le dépasser d'un plan. À régler au
+        /// profileur sur appareil (docs/device-tests/M3.md, marqueur Unbot.AR.Planes).</summary>
+        public const long PlanesOperationBudget = 50_000;
 
         /// <summary>Niveau C : la grille vient des plans détectés et non de la profondeur. Changer
         /// de source repart d'une grille vide.</summary>
@@ -140,6 +149,11 @@ namespace Game.AR
                     _horizontal.Clear();
                     _horizontal.AddRange(planes.Planes);
                     _camera = camera;
+                    _integration = Task.Run(_voxelize);
+                }
+                else if (!_volumes.Complete)
+                {
+                    // Budget atteint à la tâche précédente : la suite, sur les mêmes copies.
                     _integration = Task.Run(_voxelize);
                 }
 

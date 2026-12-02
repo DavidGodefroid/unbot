@@ -18,11 +18,16 @@ namespace Game.AR.Tiers
     /// calcul de chaque plan, avec la caméra de ce moment-là.</para>
     /// <para>Coût (spec, section 4 : 4 ms par image) : le nombre de plans par voxel est rangé par
     /// bloc de la grille, et le bloc courant reste en cache, côté propriétaires comme côté grille
-    /// (<see cref="BlockLookups"/>).</para>
+    /// (<see cref="BlockLookups"/>) ; <see cref="OperationBudget"/> étale un gros calcul sur
+    /// plusieurs mises à jour.</para>
     /// Sans Unity ; un seul thread à la fois, celui de la grille.
     /// </summary>
     public sealed class PlaneVolumes
     {
+        /// <summary>Au-delà de ce nombre de mises à jour incomplètes de suite, la suivante va au
+        /// bout sans budget : les volumes remplacés ne s'accumulent pas.</summary>
+        public const int MaxIncompleteUpdates = 8;
+
         readonly PlaneVoxelizer _voxelizer;
         readonly VoxelLayout _layout;
         readonly Dictionary<long, Owners> _owners = new Dictionary<long, Owners>();
@@ -32,6 +37,8 @@ namespace Game.AR.Tiers
         long _ownersKey = -1;
         Owners _ownersBlock;
         int _voxelCount;
+        int _cursor;
+        int _incomplete;
 
         /// <param name="voxelizer">Règles de voxélisation.</param>
         /// <param name="settings">Réglages de la grille alimentée ; <c>null</c> pour l'annexe E.</param>
@@ -40,6 +47,17 @@ namespace Game.AR.Tiers
             _voxelizer = voxelizer ?? throw new ArgumentNullException(nameof(voxelizer));
             _layout = new VoxelLayout((settings ?? new OccupancySettings()).ValidatedCopy());
         }
+
+        /// <summary>Budget d'une mise à jour, en opérations du voxéliseur (<see cref="Visited"/>) ;
+        /// 0 (défaut) : aucun. Une fois le budget atteint, les plans nouveaux ou changés qui restent
+        /// attendent la mise à jour suivante, qui commence par eux : le calcul est étalé sur
+        /// plusieurs images. Tant qu'une mise à jour est incomplète, aucun volume n'est retiré : un
+        /// mur remplacé reste dans la grille jusqu'à ce que tous les plans aient leur volume.</summary>
+        public long OperationBudget { get; set; }
+
+        /// <summary>Faux si la dernière mise à jour a laissé des plans à calculer : il faut en
+        /// relancer une, même sans changement des plans.</summary>
+        public bool Complete { get; private set; } = true;
 
         /// <summary>Plans voxélisés par la dernière mise à jour.</summary>
         public int Recomputed { get; private set; }
@@ -78,6 +96,9 @@ namespace Game.AR.Tiers
             _ownersKey = -1;
             _ownersBlock = null;
             _voxelCount = 0;
+            _cursor = 0;
+            _incomplete = 0;
+            Complete = true;
         }
 
         /// <summary>Met la grille à jour d'après la liste complète des plans connus.</summary>
@@ -102,31 +123,43 @@ namespace Game.AR.Tiers
                 _entries[n].Seen = false;
             }
 
-            for (int n = 0; vertical != null && n < vertical.Count; n++)
-            {
-                VerticalPlane plane = vertical[n];
-                if (!Mark(plane.Boundary, default, 0))
-                {
-                    Entry entry = Rent(plane.Boundary, default, 0);
-                    _voxelizer.AddWall(plane, camera, entry.Voxels);
-                    Own(entry, grid);
-                }
-            }
-
             bool known = _voxelizer.TryFloor(horizontal, camera, out floor);
             int layer = known ? _voxelizer.FloorLayer(floor) : 0;
-            for (int n = 0; known && horizontal != null && n < horizontal.Count; n++)
+            int walls = vertical != null ? vertical.Count : 0;
+            int count = walls + (known && horizontal != null ? horizontal.Count : 0);
+            bool limited = OperationBudget > 0 && _incomplete < MaxIncompleteUpdates;
+            int next = -1;
+            for (int k = 0; k < count; k++)
             {
-                HorizontalPlane plane = horizontal[n];
-                if (_voxelizer.IsVolume(plane, floor) && !Mark(plane.Boundary, plane, layer))
+                // Les plans sont parcourus à partir de celui où la mise à jour précédente s'est
+                // arrêtée : aucun n'attend sans fin derrière des plans qui changent à chaque image.
+                int n = (_cursor + k) % count;
+                if (n < walls)
                 {
-                    Entry entry = Rent(plane.Boundary, plane, layer);
-                    _voxelizer.AddColumn(plane, floor, camera, entry.Voxels);
-                    Own(entry, grid);
+                    VerticalPlane plane = vertical[n];
+                    if (!Mark(plane.Boundary, default, 0) && !OverBudget(limited, n, ref next))
+                    {
+                        Entry entry = Rent(plane.Boundary, default, 0);
+                        _voxelizer.AddWall(plane, camera, entry.Voxels);
+                        Own(entry, grid);
+                    }
+                }
+                else
+                {
+                    HorizontalPlane plane = horizontal[n - walls];
+                    if (_voxelizer.IsVolume(plane, floor) && !Mark(plane.Boundary, plane, layer) && !OverBudget(limited, n, ref next))
+                    {
+                        Entry entry = Rent(plane.Boundary, plane, layer);
+                        _voxelizer.AddColumn(plane, floor, camera, entry.Voxels);
+                        Own(entry, grid);
+                    }
                 }
             }
 
-            for (int n = _entries.Count - 1; n >= 0; n--)
+            Complete = next < 0;
+            _cursor = Complete ? 0 : next;
+            _incomplete = Complete ? 0 : _incomplete + 1;
+            for (int n = _entries.Count - 1; Complete && n >= 0; n--)
             {
                 Entry entry = _entries[n];
                 if (!entry.Seen)
@@ -139,6 +172,23 @@ namespace Game.AR.Tiers
             }
 
             return known;
+        }
+
+        /// <summary>Vrai si le budget est atteint : le plan <paramref name="n"/> attend, et la
+        /// mise à jour suivante commencera par le premier plan laissé ainsi.</summary>
+        bool OverBudget(bool limited, int n, ref int next)
+        {
+            if (!limited || _voxelizer.Visited < OperationBudget)
+            {
+                return false;
+            }
+
+            if (next < 0)
+            {
+                next = n;
+            }
+
+            return true;
         }
 
         /// <summary>Marque vu le plan déjà connu qui a ce contour (ou ces valeurs, sans contour) et
