@@ -119,7 +119,11 @@ namespace Game.AR
                 }
                 else
                 {
-                    _grid.Publish();
+                    using (ArMarkers.Publish.Auto())
+                    {
+                        _grid.Publish();
+                    }
+
                     _failures.Succeeded();
                 }
 
@@ -162,7 +166,13 @@ namespace Game.AR
 
             // _frame n'est écrit qu'ici, quand aucune intégration ne tourne, et lu par le thread
             // de travail seulement après Task.Run.
-            if (_source.TryRead(out _frame))
+            bool read;
+            using (ArMarkers.ReadDepth.Auto())
+            {
+                read = _source.TryRead(out _frame);
+            }
+
+            if (read)
             {
                 _integration = Task.Run(_integrate);
             }
@@ -192,10 +202,21 @@ namespace Game.AR
 
         void IntegrateFrame()
         {
-            _grid.Integrate(_frame);
+            using (ArMarkers.Integrate.Auto())
+            {
+                _grid.Integrate(_frame);
+            }
         }
 
         void VoxelizePlanes()
+        {
+            using (ArMarkers.Planes.Auto())
+            {
+                VoxelizePlanesCore();
+            }
+        }
+
+        void VoxelizePlanesCore()
         {
             if (_clearGrid)
             {
