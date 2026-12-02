@@ -118,7 +118,7 @@ services:
       - -ec
       - >
         exec tini -- /nakama/nakama
-        --name unbot1
+        --name u1
         --database.address "$$PGUSER:$$PGPASSWORD@$$PGHOST:$$PGPORT/$$PGDATABASE"
         --database.max_open_conns "$$NAKAMA_DB_MAX_OPEN_CONNS"
         --database.max_idle_conns "$$NAKAMA_DB_MAX_IDLE_CONNS"

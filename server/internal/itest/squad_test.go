@@ -114,7 +114,8 @@ func openSquadWith(t *testing.T, label string, setup func(i int, s *Session)) (s
 	}
 	created := call(t, players[0].session, "rpc_create_squad", `{"cell":"`+sampleCell+`"}`)
 	matchID, token := created["match_id"].(string), created["join_token"].(string)
-	if matchID == "" || token == "" || created["api_version"] != "1.0" {
+	node, err := ComposeNodeName()
+	if matchID == "" || token == "" || created["api_version"] != "1.0" || err != nil || !strings.HasSuffix(matchID, "."+node) {
 		t.Fatalf("rpc_create_squad : %v", created)
 	}
 	for i, p := range players {
