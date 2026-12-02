@@ -22,8 +22,9 @@ func (h *harness) resumedFireDelay(kind string, pose *matchpb.RobotPose) time.Du
 	return time.Duration(math.Ceil(seconds * float64(time.Second)))
 }
 
-func (h *harness) robotFire(userID string, robot, seq uint32, target uint32, muzzle *matchpb.Vec3) []string {
-	h.send(userID, matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, &matchpb.RobotFireIntent{RobotId: robot, TargetSeat: target, ShotSeq: seq, Muzzle: muzzle})
+// robotFire fait tirer robot sur p3 (siège 3) par userID et rend les refus.
+func (h *harness) robotFire(userID string, robot, seq uint32, muzzle *matchpb.Vec3) []string {
+	h.send(userID, matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, &matchpb.RobotFireIntent{RobotId: robot, TargetSeat: 3, ShotSeq: seq, Muzzle: muzzle})
 	return errorsTo(h, userID, h.drain())
 }
 
@@ -58,7 +59,7 @@ func TestRobotFiredAfterSnapshotResumesAfterPause(t *testing.T) {
 			}}})
 			h.advance(time.Second / TickRate)
 			h.drain()
-			if codes := h.robotFire("host", robot, 9, 3, vec(0, 1, 5)); len(codes) != 0 {
+			if codes := h.robotFire("host", robot, 9, vec(0, 1, 5)); len(codes) != 0 {
 				t.Fatalf("tir de l'ancien hôte : %v", codes)
 			}
 			h.advance(time.Second / TickRate)
@@ -72,7 +73,7 @@ func TestRobotFiredAfterSnapshotResumesAfterPause(t *testing.T) {
 			}
 			delay := h.resumedFireDelay(kind, pose)
 			h.advance(delay)
-			if codes := h.robotFire("p2", robot, 1, 3, vec(0, 1, 5)); len(codes) != 0 {
+			if codes := h.robotFire("p2", robot, 1, vec(0, 1, 5)); len(codes) != 0 {
 				t.Errorf("tir du nouvel hôte %v après la reprise : %v", delay, codes)
 			}
 		})
@@ -92,7 +93,7 @@ func TestRobotAimingResumesAiming(t *testing.T) {
 		t.Fatalf("last_snapshot sans tir : %v", pose)
 	}
 	h.advance(h.resumedFireDelay("SCOUT", pose))
-	if codes := h.robotFire("p2", robot, 1, 3, vec(0, 1, 5)); len(codes) != 0 {
+	if codes := h.robotFire("p2", robot, 1, vec(0, 1, 5)); len(codes) != 0 {
 		t.Errorf("tir du nouvel hôte : %v", codes)
 	}
 }
@@ -111,12 +112,12 @@ func TestRobotShotSeqPerHost(t *testing.T) {
 		cfg.WeaponRangeM = new(6.0)
 		h.s.deps.Config.Robots.Robots["SCOUT"] = cfg
 		h.advance(500 * time.Millisecond)
-		if codes := h.robotFire("host", robot, 1, 3, vec(0, 1, 50)); len(codes) != 0 {
+		if codes := h.robotFire("host", robot, 1, vec(0, 1, 50)); len(codes) != 0 {
 			t.Fatalf("tir de l'ancien hôte : %v", codes)
 		}
 		h.advance(time.Second / TickRate)
 		h.advance(h.resumedFireDelay("SCOUT", h.migratedPose(robot)))
-		if codes := h.robotFire("p2", robot, 1, 3, vec(0, 1, 5)); len(codes) != 0 {
+		if codes := h.robotFire("p2", robot, 1, vec(0, 1, 5)); len(codes) != 0 {
 			t.Fatalf("tir n°1 du nouvel hôte : %v", codes)
 		}
 		health := h.s.members["p3"].life.points()
