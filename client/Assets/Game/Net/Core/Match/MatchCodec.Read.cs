@@ -299,6 +299,7 @@ namespace Game.Net.Match
             (4, WireType.LengthDelimited) => Add(m.Spawns, ReadNested(ref r, new RobotSpawnData(), ReadSpawn)),
             (5, WireType.LengthDelimited) => Add(m.Pickups, ReadNested(ref r, new PickupData(), ReadPickup)),
             (6, WireType.Varint) => U32(ref r, v => m.Message.NextWaveInMs = v),
+            (7, WireType.Varint) => U32(ref r, v => m.Message.ThreatLevel = v),
             _ => r.Skip(f, t),
         };
 
