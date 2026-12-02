@@ -1,0 +1,3 @@
+# Copies de balance/*.json faites par Assets/Game/App/Editor/BalanceSync.cs : la source est balance/.
+/Assets/Game/App/Resources/Balance/
+/Assets/Game/App/Resources/Balance.meta
