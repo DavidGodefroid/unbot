@@ -87,7 +87,7 @@ namespace Game.AR.Coloc
         /// <param name="codeInLocal">Pose du code dans le repère du jeu local.</param>
         public void Tick(double now, bool codeSeen, Pose codeInLocal)
         {
-            if (_link.TryReceiveHostSample(out HostCodeSample sample))
+            while (_link.TryReceiveHostSample(out HostCodeSample sample))
             {
                 _host = sample;
                 _hostReceivedAt = now;

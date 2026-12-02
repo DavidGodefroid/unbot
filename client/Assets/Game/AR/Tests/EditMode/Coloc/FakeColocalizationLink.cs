@@ -14,13 +14,32 @@ namespace Game.AR.Tests
         public bool TryReceiveHostSample(out HostCodeSample sample)
         {
             bool any = Inbox.Count > 0;
-            sample = default;
-            while (Inbox.Count > 0)
-            {
-                sample = Inbox.Dequeue();
-            }
-
+            sample = any ? Inbox.Dequeue() : default;
             return any;
+        }
+    }
+
+    /// <summary>Horloge du serveur de test : en avance de <see cref="OffsetMs"/> sur l'horloge
+    /// locale, connue ou non.</summary>
+    sealed class FakeServerClock : IServerClock, ISquadHost
+    {
+        public const string Host = "hote";
+
+        public long OffsetMs = 1_000_000;
+        public bool Known = true;
+
+        public string HostUserId { get; set; } = Host;
+
+        public bool TryLocalToServer(double localSeconds, out ulong serverTimeMs)
+        {
+            serverTimeMs = Known ? (ulong)(System.Math.Round(localSeconds * 1000.0) + OffsetMs) : 0UL;
+            return Known;
+        }
+
+        public bool TryServerToLocal(ulong serverTimeMs, out double localSeconds)
+        {
+            localSeconds = Known ? ((long)serverTimeMs - OffsetMs) / 1000.0 : 0.0;
+            return Known;
         }
     }
 }
