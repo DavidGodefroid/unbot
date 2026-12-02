@@ -373,11 +373,56 @@ mkdir -p "$NET/Editor"
 printf 'using UnityEditor;\n\npublic static class BuildCheck\n{\n}\n' >"$NET/Editor/BuildCheck.cs"
 CASE="net dossier Editor/ ignoré" expect 0 'dossiers purs \(Core\)' net
 
+# --- presentation et app : cœur pur (Core/ seulement), testé hors Unity --------------------
+# Contrairement à ar et net, seul Core/ est lié : un dossier de vues Unity au même niveau
+# n'est ni lié ni examiné.
+pure_core_source() { # <dossier Game/X> <espace de noms> <extra>
+  printf 'namespace %s\n{\n    public static class Calc2\n    {\n        public static int Twice(int a) => Game.Core.Calc.Add(a, a);\n%s    }\n}\n' "$2" "$3" >"$1/Core/Calc2.cs"
+}
+pure_core_test() { # <dossier Game/X> <espace de noms> <attendu>
+  printf 'using NUnit.Framework;\n\nnamespace %s.Tests\n{\n    public class Calc2Tests\n    {\n        [Test]\n        public void Doubles() => Assert.AreEqual(%s, Calc2.Twice(2));\n\n        // Les tests qui lisent balance/ retrouvent le dépôt par UNBOT_ROOT.\n        [Test]\n        public void Root_is_known() => Assert.IsTrue(System.IO.File.Exists(System.IO.Path.Combine(System.Environment.GetEnvironmentVariable("UNBOT_ROOT") ?? "/nonexistent", "README.md")));\n    }\n}\n' "$2" "$3" >"$1/Tests/EditMode/Core/Calc2Tests.cs"
+}
+pure_core_cases() { # <zone> <dossier Game/X> <espace de noms>
+  local zone="$1" dir="$2" ns="$3"
+  CASE="$zone sans Core/" expect 66 "zone $zone absente" "$zone"
+  mkdir -p "$dir/Core" "$dir/Tests/EditMode"
+  pure_core_source "$dir" "$ns" ''
+  CASE="$zone sans test" expect ko 'aucun fichier de test' "$zone"
+  mkdir -p "$dir/Tests/EditMode/Core"
+  pure_core_test "$dir" "$ns" 4
+  CASE="$zone valide" expect 0 "^OK : $zone" "$zone"
+  pure_core_test "$dir" "$ns" 5
+  CASE="$zone test en échec" expect ko 'Failed Doubles|Failed!' "$zone"
+  pure_core_test "$dir" "$ns" 4
+  pure_core_source "$dir" "$ns" $'        public static int Zero()\n        {\n            int unused = 0;\n            return 0;\n        }\n'
+  CASE="$zone avertissement" expect ko 'CS0219' "$zone"
+  pure_core_source "$dir" "$ns" ''
+  # Hors Core/ : fichiers et dossiers Unity jamais liés ni examinés, même s'ils ne compilent pas.
+  mkdir -p "$dir/Views" "$dir/Tests/EditMode/Views" "$dir/Tests/PlayMode" "$dir/Editor"
+  printf 'using UnityEngine;\n\npublic class View : MonoBehaviour\n{\n}\n' >"$dir/View.cs"
+  cp "$dir/View.cs" "$dir/Views/View.cs"
+  cp "$dir/View.cs" "$dir/Tests/EditMode/ViewTests.cs"
+  cp "$dir/View.cs" "$dir/Tests/EditMode/Views/ViewTests.cs"
+  cp "$dir/View.cs" "$dir/Tests/PlayMode/ViewPlayTests.cs"
+  printf 'using UnityEditor;\n\npublic static class Setup\n{\n}\n' >"$dir/Editor/Setup.cs"
+  CASE="$zone hors Core/ ignoré" expect 0 "dossiers purs \\(Core\\)" "$zone"
+  # Rangé dans Core/, un fichier Unity est refusé, avec son chemin.
+  cp "$dir/View.cs" "$dir/Core/View.cs"
+  CASE="$zone fichier Unity dans Core/" expect ko "$(basename "$dir")/Core/View.cs" "$zone"
+  rm "$dir/Core/View.cs"
+  cp "$dir/View.cs" "$dir/Tests/EditMode/Core/ViewTests.cs"
+  CASE="$zone test Unity dans Core/" expect ko 'EditMode/Core/ViewTests.cs' "$zone"
+  rm "$dir/Tests/EditMode/Core/ViewTests.cs"
+  CASE="$zone de nouveau valide" expect 0 "^OK : $zone" "$zone"
+}
+pure_core_cases presentation "$F/client/Assets/Game/Presentation" Game.Presentation
+pure_core_cases app "$F/client/Assets/Game/App" Game.App
+
 # --- repo et all ------------------------------------------------------------------------
 printf 'bin/\nobj/\n.env\n' >"$F/.gitignore"
 commit tout
 CASE="repo valide, sans asset" expect 0 '0 asset' repo
-CASE="all valide" expect 0 'réussies : core server proto balance client ar net repo' all
+CASE="all valide" expect 0 'réussies : core server proto balance client ar net presentation app repo' all
 # Faux jeton assemblé à l'exécution pour ne pas déclencher gitleaks sur ce fichier.
 echo "token = \"ghp_$(printf '%s' aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jL5)\"" >"$F/.env"
 CASE="repo secret, fichier ignoré" expect 0 '^OK : repo' repo
