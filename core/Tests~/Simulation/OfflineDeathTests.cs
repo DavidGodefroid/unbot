@@ -82,7 +82,10 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(world.Backend.StreakScore, world.Sim.RecordedStreakScore);
             Assert.Equal(world.Backend.StreakKills, world.Sim.StreakKills);
             Assert.Equal(world.Backend.Multiplier, world.Sim.Multiplier);
-            Assert.Equal(world.Backend.BestStreakScore, world.Sim.BestStreakScore);
+            // Le meilleur score confirmé ne compte que les réponses reçues : un résumé rejoué par le
+            // backend, dont la réponse n'est jamais revenue, reste dans la seule prédiction (#328).
+            Assert.Equal(world.Backend.BestStreakScore, world.Sim.PredictedBestStreakScore);
+            Assert.True(world.Sim.BestStreakScore <= world.Backend.BestStreakScore);
             Assert.Equal(world.Backend.TotalXp, world.Sim.TotalXp);
             Assert.Equal(world.Backend.TotalXp, world.Sim.ConfirmedXp);
             Assert.Equal(world.Backend.Level, world.Sim.Level);
@@ -96,7 +99,7 @@ namespace Game.Core.Tests.GameLoop
         public void A_death_in_a_local_group_ends_the_streak_for_good_and_is_declared_at_the_next_request(ulong seed)
         {
             SimWorld world = OnlineStreak(seed);
-            long best = world.Sim.BestStreakScore;
+            long best = world.Sim.PredictedBestStreakScore;
             int declared = world.Backend.Requests.Count(request => request.StreakEnded);
 
             DieOffline(world);
@@ -133,7 +136,7 @@ namespace Game.Core.Tests.GameLoop
             // Serveur d'avant l'ADR 0006 : il ne lit pas StreakEnded et sa série continue.
             SimWorld world = OnlineStreak(seed);
             world.Backend.IgnoresStreakEnded = true;
-            long best = world.Sim.BestStreakScore;
+            long best = world.Sim.PredictedBestStreakScore;
             long serverBefore = world.Backend.StreakScore;
 
             DieOffline(world);
@@ -161,7 +164,7 @@ namespace Game.Core.Tests.GameLoop
         public void After_a_death_offline_and_several_local_groups_only_the_credited_part_is_recorded()
         {
             SimWorld world = OnlineStreak(61);
-            long best = world.Sim.BestStreakScore;
+            long best = world.Sim.PredictedBestStreakScore;
             DieOffline(world);
 
             // Toujours hors connexion : récupération, scan, puis des groupes locaux, sans mourir.
@@ -200,16 +203,20 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(1, world.Backend.QueuedSummaries);
 
             DieOffline(world);
-            Assert.Equal(before + scout, world.Sim.LastStreakRecordedScore);
+            Assert.Equal(before + scout, world.Sim.PredictedLastStreakRecordedScore);
+            Assert.Equal(before, world.Sim.LastStreakRecordedScore);
             ComeBackAndScoreOneScout(world);
 
             // Le résumé gardé a été rejoué avant la demande : il compte dans la série close, pas dans la nouvelle.
             Assert.Equal(0, world.Backend.QueuedSummaries);
             Assert.Equal(1, world.Backend.StreakEndsDeclared);
-            Assert.Equal(before + scout, world.Sim.LastStreakRecordedScore);
+            // Sa réponse n'est jamais revenue au client : la part confirmée de la série close s'arrête
+            // avant lui, la prédiction le compte (#328).
+            Assert.Equal(before + scout, world.Sim.PredictedLastStreakRecordedScore);
+            Assert.Equal(before, world.Sim.LastStreakRecordedScore);
             Assert.Equal(10, world.Sim.StreakScore);
             Assert.Equal(10, world.Sim.RecordedStreakScore);
-            Assert.True(world.Sim.BestStreakScore >= before + scout);
+            Assert.True(world.Sim.PredictedBestStreakScore >= before + scout);
             AssertSameAsServer(world);
         }
 
@@ -318,7 +325,10 @@ namespace Game.Core.Tests.GameLoop
             Assert.False(world.Sim.StreakEndUndeclared);
             Assert.Equal(10, world.Backend.BestStreakScore);
             Assert.Equal(0, world.Backend.StreakScore);
-            Assert.Equal(10, world.Sim.BestStreakScore);
+
+            // Aucune réponse acceptée n'est revenue au client : le record reste une prédiction (#328).
+            Assert.Equal(10, world.Sim.PredictedBestStreakScore);
+            Assert.Equal(0, world.Sim.BestStreakScore);
         }
     }
 }

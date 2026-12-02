@@ -14,6 +14,8 @@ namespace Game.Core.Simulation
     /// total ; son niveau est pris tel quel quand plus rien n'est en attente, sinon le plus haut entre
     /// le sien et celui du total prédit. Un refus retire la prédiction sans rien à la place. Le score
     /// de série et le multiplicateur sont réconciliés de la même façon (<c>StreakScore.Reconcile</c>).
+    /// Le meilleur score et la part enregistrée d'une série exposés comme confirmés ne suivent que les
+    /// récompenses acceptées (<c>ConfirmStreak</c>) ; leur prédiction est exposée à part.
     /// Une rencontre générée hors connexion ne rapporte aucune expérience et n'enregistre aucun score.
     /// </content>
     public sealed partial class GameSimulation
@@ -27,6 +29,9 @@ namespace Game.Core.Simulation
         private long _pendingXp;
         private int _confirmedSequence;
         private bool _scoring;
+        private long _confirmedBestStreak;
+        private long _confirmedStreakScore;
+        private long _predictedLastStreakRecorded;
 
         /// <summary>Niveau du joueur : celui du serveur, ou sa prédiction pendant une rencontre créditée.</summary>
         public int Level => _player.Progression.Level;
@@ -56,6 +61,7 @@ namespace Game.Core.Simulation
         partial void InitProgression()
         {
             _confirmedXp = _player.Progression.TotalXp;
+            _confirmedBestStreak = _player.Streak.BestScore;
             _player.Progression.LevelReached += OnLevelReached;
             _player.Progression.WeaponUnlocked += OnWeaponUnlocked;
         }
@@ -144,8 +150,10 @@ namespace Game.Core.Simulation
                 long total = PredictedTotal();
                 int level = Math.Clamp(reward.Level, 1, _player.Progression.MaxLevel);
                 CheckDeclaration(stake, reward.StreakScore);
+                bool lowerOnly = IsLowerOnly(stake);
                 _player.Progression.SetConfirmed(total, _pendingXp == 0 ? level : Math.Max(level, _player.Progression.LevelForXp(total)));
-                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier, IsLowerOnly(stake));
+                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier, lowerOnly);
+                ConfirmStreak(stake, reward.StreakScore, lowerOnly);
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, amount: reward.Points, detail: reward.Level, flag: true));
             }
             else
@@ -169,8 +177,32 @@ namespace Game.Core.Simulation
 
             if (stake.Streak != streak.Generation)
             {
-                LastStreakRecordedScore = streak.LastEndedRecordedScore;
+                _predictedLastStreakRecorded = streak.LastEndedRecordedScore;
             }
+        }
+
+        /// <summary>
+        /// Récompense acceptée : son score de série est confirmé. Il relève la part confirmée de la série
+        /// où la rencontre a été jouée (en cours, ou celle qui vient de finir) et le meilleur score
+        /// confirmé ; rien ne les fait baisser, car un refus ultérieur ne retire pas au serveur un score
+        /// qu'il a déjà validé. Quand la série du serveur peut contenir une part antérieure à une mort
+        /// qu'il n'a pas apprise (<paramref name="lowerOnly"/>, ADR 0006), le score retenu ne dépasse pas
+        /// ce que la série locale comptait comme enregistré à la fin de la rencontre.
+        /// </summary>
+        private void ConfirmStreak(in EncounterStake stake, long serverScore, bool lowerOnly)
+        {
+            long score = Math.Max(0, lowerOnly ? Math.Min(serverScore, stake.RecordedScore) : serverScore);
+            int generation = _player.Streak.Generation;
+            if (stake.Streak == generation)
+            {
+                _confirmedStreakScore = Math.Max(_confirmedStreakScore, score);
+            }
+            else if (stake.Streak == generation - 1)
+            {
+                LastStreakRecordedScore = Math.Max(LastStreakRecordedScore, score);
+            }
+
+            _confirmedBestStreak = Math.Max(_confirmedBestStreak, score);
         }
 
         /// <summary>Réponse à un résumé plus ancien que la dernière récompense appliquée.</summary>
@@ -181,6 +213,7 @@ namespace Game.Core.Simulation
                 _confirmedXp = Math.Max(_confirmedXp, result.Value!.XpTotal);
                 long total = PredictedTotal();
                 _player.Progression.SetConfirmed(total, Math.Max(_player.Progression.Level, _player.Progression.LevelForXp(total)));
+                ConfirmStreak(stake, result.Value.StreakScore, IsLowerOnly(stake));
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, amount: result.Value.Points, detail: result.Value.Level, flag: true));
                 return;
             }

@@ -49,6 +49,8 @@ namespace Game.Core.Tests.GameLoop
             // … mais rien n'est enregistré : ni score, ni meilleur score, ni expérience, ni niveau.
             Assert.Equal(0, world.Sim.RecordedStreakScore);
             Assert.Equal(15, world.Sim.BestStreakScore);
+            Assert.Equal(15, world.Sim.PredictedBestStreakScore);
+            Assert.Equal(0, world.Sim.ConfirmedStreakScore);
             Assert.Equal(890, world.Sim.TotalXp);
             Assert.Equal(2, world.Sim.Level);
             Assert.Equal(0, world.Count(GameEventKind.LevelUp));
@@ -79,7 +81,8 @@ namespace Game.Core.Tests.GameLoop
             DestroyOne(world);
             Assert.Equal(10, world.Sim.StreakScore);
             Assert.Equal(10, world.Sim.RecordedStreakScore);
-            Assert.Equal(10, world.Sim.BestStreakScore);
+            Assert.Equal(10, world.Sim.PredictedBestStreakScore);
+            Assert.Equal(0, world.Sim.BestStreakScore);
 
             Assert.True(world.StepUntil(() => world.Count(GameEventKind.PlayerDied) == 1, 120));
 
@@ -87,6 +90,12 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(10, died.Amount);
             Assert.Equal(10, died.Detail);
             Assert.False(died.Flag);
+            Assert.Equal(10, world.Sim.PredictedLastStreakRecordedScore);
+
+            // Enregistré quand le serveur a accepté le résumé qui porte la mort.
+            Assert.Equal(0, world.Sim.LastStreakRecordedScore);
+            world.Step();
+            Assert.True(Assert.Single(world.Of(GameEventKind.RewardReceived)).Flag);
             Assert.Equal(10, world.Sim.LastStreakRecordedScore);
             Assert.Equal(10, world.Sim.BestStreakScore);
         }
@@ -160,15 +169,21 @@ namespace Game.Core.Tests.GameLoop
             DestroyOne(world);
             Assert.True(world.StepUntil(() => world.Count(GameEventKind.PlayerDied) == 1, 120));
             Assert.True(Assert.Single(backend.Summaries).Died);
-            Assert.Equal(10, world.Sim.LastStreakRecordedScore);
-            Assert.Equal(10, world.Sim.BestStreakScore);
+            Assert.Equal(10, world.Sim.PredictedLastStreakRecordedScore);
+            Assert.Equal(10, world.Sim.PredictedBestStreakScore);
+
+            // Rien n'est confirmé avant la réponse : le record du profil reste le seul record (#328).
+            Assert.Equal(0, world.Sim.LastStreakRecordedScore);
+            Assert.Equal(4, world.Sim.BestStreakScore);
 
             answer.SetResult(BackendResult<EncounterReward>.Failure(BackendErrorCode.Implausible));
             world.Step(2);
 
             Assert.Equal(10, world.Sim.LastStreakScore);
             Assert.Equal(0, world.Sim.LastStreakRecordedScore);
+            Assert.Equal(0, world.Sim.PredictedLastStreakRecordedScore);
             Assert.Equal(4, world.Sim.BestStreakScore);
+            Assert.Equal(4, world.Sim.PredictedBestStreakScore);
         }
     }
 }

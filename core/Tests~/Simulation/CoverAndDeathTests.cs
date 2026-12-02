@@ -157,7 +157,8 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(0, world.Sim.StreakKills);
             Assert.Equal(1f, world.Sim.Multiplier);
             Assert.Equal(10, world.Sim.LastStreakScore);
-            Assert.Equal(10, world.Sim.BestStreakScore);
+            Assert.Equal(10, world.Sim.PredictedBestStreakScore);
+            Assert.Equal(0, world.Sim.BestStreakScore);
             Assert.False(world.Sim.HasWeapon(WeaponId.AssaultRifle));
             Assert.Equal(WeaponId.Pistol, world.Sim.Weapon);
             Assert.Empty(world.Sim.Robots);

@@ -10,8 +10,8 @@ namespace Game.Core.Simulation
     public sealed partial class GameSimulation
     {
         /// <summary>
-        /// Empreinte de 64 bits de tout l'état observable : état du jeu et pause, pose lue, vie, série,
-        /// progression, armes et munitions, cycle des groupes, réconciliation avec le serveur (récompenses
+        /// Empreinte de 64 bits de tout l'état observable : état du jeu et pause, pose lue, vie, série
+        /// (prédite et confirmée), progression, armes et munitions, cycle des groupes, réconciliation avec le serveur (récompenses
         /// attendues et leur attente, rencontres non confirmées, prédiction en cours, drapeau de l'ADR
         /// 0006, rencontres reçues, dernière rencontre réglée, numéros de série et de résumé), chaque
         /// robot (position, orientation, vie, état, visée), objets présents, et tous les événements
@@ -39,6 +39,9 @@ namespace Game.Core.Simulation
             hash.Add(_player.Streak.BestScore);
             hash.Add(LastStreakScore);
             hash.Add(LastStreakRecordedScore);
+            hash.Add(_confirmedBestStreak);
+            hash.Add(_confirmedStreakScore);
+            hash.Add(_predictedLastStreakRecorded);
             hash.Add(TotalXp);
             hash.Add(_confirmedXp);
             hash.Add(UnconfirmedXp);
