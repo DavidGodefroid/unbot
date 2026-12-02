@@ -11,6 +11,10 @@ namespace Game.AR.Tests
     {
         const double Frame = 1.0 / 30.0;
 
+        /// <summary>Un échantillon est apparié 5 images après sa date : 150 ms de tolérance
+        /// (ADR 0011), le temps que toutes les images à moins de 150 ms soient là.</summary>
+        const int Lag = 5;
+
         readonly FakeColocalizationLink _link = new FakeColocalizationLink();
         readonly FakeServerClock _clock = new FakeServerClock();
         double _now;
@@ -23,11 +27,17 @@ namespace Game.AR.Tests
                 _now += Frame;
                 if (hostPublishes)
                 {
-                    _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), hostStill, 0, 0.1f, FakeServerClock.Host));
+                    _link.Inbox.Enqueue(Sample(hostStill));
                 }
 
                 session.Tick(_now, codeSeen, ColocTestKit.CodeInJ());
             }
+        }
+
+        HostCodeSample Sample(bool still)
+        {
+            _clock.TryLocalToServer(_now, out ulong date);
+            return new HostCodeSample(ColocTestKit.CodeInH(), still, date, 0.1f, FakeServerClock.Host);
         }
 
         [Test]
@@ -48,7 +58,7 @@ namespace Game.AR.Tests
             var session = new ColocalizationSession(_link, _clock, _clock);
             session.Start(_now);
             Assert.AreEqual(ColocalizationState.Aligning, session.State);
-            Run(session, 9);
+            Run(session, 9 + Lag);
             Assert.AreEqual(ColocalizationStep.Observing, session.Step);
             Assert.AreEqual(9, session.Observations);
             Run(session, 1);
@@ -75,15 +85,16 @@ namespace Game.AR.Tests
             Assert.AreEqual(ColocalizationStep.WaitingForCode, session.Step);
             Assert.AreEqual(0, session.Observations);
 
-            Run(session, 5);
-            Assert.AreEqual(5, session.Observations);
+            Run(session, 2 + Lag);
+            Assert.AreEqual(5, session.Observations, "les 3 échantillons d'avant sont appariés aux premières images, à moins de 150 ms");
             Run(session, 2, codeSeen: false);
-            Assert.AreEqual(5, session.Observations, "code perdu un instant : observations gardées");
+            Assert.AreEqual(7, session.Observations, "code perdu un instant : paires gardées");
 
+            Run(session, Lag, hostStill: false, codeSeen: false);
             Run(session, 1, hostStill: false);
             Assert.AreEqual(ColocalizationStep.WaitingForStillHost, session.Step);
             Assert.AreEqual(0, session.Observations, "l'hôte a bougé : tout est à refaire");
-            Run(session, 9);
+            Run(session, 9 + Lag);
             Assert.AreEqual(ColocalizationStep.Observing, session.Step);
             Run(session, 1);
             Assert.AreEqual(ColocalizationStep.Aligned, session.Step);
@@ -95,6 +106,7 @@ namespace Game.AR.Tests
             var session = new ColocalizationSession(_link, _clock, _clock);
             session.Start(_now);
             Run(session, 5);
+            Run(session, Lag, codeSeen: false);
             Run(session, 14, codeSeen: false, hostPublishes: false);
             Assert.AreEqual(5, session.Observations, "0,47 s sans nouvelle : encore valable");
             Run(session, 2, codeSeen: false, hostPublishes: false);
@@ -108,12 +120,12 @@ namespace Game.AR.Tests
         {
             var session = new ColocalizationSession(_link, _clock, _clock);
             session.Start(_now);
-            for (int i = 0; i < 10; i++)
+            for (int i = 0; i < 10 + Lag; i++)
             {
                 _now += Frame;
-                _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), true, 0, 0.1f, FakeServerClock.Host));
+                _link.Inbox.Enqueue(Sample(true));
                 Pose seen = ColocTestKit.CodeInJ();
-                var shifted = new Pose(seen.Position + new Vector3(i % 2 == 0 ? 0.04f : -0.04f, 0f, 0f), seen.Rotation);
+                var shifted = new Pose(seen.Position + new Vector3(i >= 10 ? 0f : i % 2 == 0 ? 0.04f : -0.04f, 0f, 0f), seen.Rotation);
                 session.Tick(_now, true, shifted);
             }
 
@@ -134,7 +146,7 @@ namespace Game.AR.Tests
             Assert.AreEqual(ColocalizationState.NotAligned, session.State);
 
             session.Start(_now);
-            Run(session, 10);
+            Run(session, 10 + Lag);
             Assert.AreEqual(ColocalizationStep.Aligned, session.Step);
             YawTransform first = session.Transform;
 

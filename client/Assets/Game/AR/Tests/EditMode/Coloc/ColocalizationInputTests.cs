@@ -101,12 +101,12 @@ namespace Game.AR.Tests
             _session.TransformChanged += s => raised++;
             Assert.AreEqual(0, _session.Version);
             _session.Start(_now);
-            Run(15);
+            Run(25);
             Assert.AreEqual(ColocalizationStep.Aligned, _session.Step);
             Assert.AreEqual(1, _session.Version);
             Assert.AreEqual(1, raised);
             _session.Start(_now);
-            Run(15);
+            Run(25);
             Assert.AreEqual(2, _session.Version);
             Assert.AreEqual(2, raised);
             Assert.AreEqual(ColocalizationState.Aligned, _session.State);
