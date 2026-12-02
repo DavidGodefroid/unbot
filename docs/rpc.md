@@ -134,6 +134,38 @@ sortie  { "api_version": "1.0", "kind": "WEEKLY",
 
 `kind` vaut `WEEKLY` (somme des points de la semaine, remise à zéro le lundi à 00:00 UTC) ou `BEST_STREAK`. Une page contient 50 entrées au plus. `cursor` vide demande la première page ; `next_cursor` est vide à la dernière. `own` est absent si le joueur n'est pas classé.
 
+## Règlement d'une rencontre (ADR 0005)
+
+- **Une rencontre ouverte par joueur.** `rpc_request_encounter` redélivre à l'identique la rencontre en cours du joueur tant qu'elle n'est pas échue (`encounter_id`, `seed`, `robots`, `pickups`, `wave`, `threat_level`, `expires_at`), quelle que soit l'entrée, et sans compter dans la limite horaire. La limite compte les rencontres créées.
+- **Ordre des appels.** Le client attend la réponse de `rpc_complete_encounter` avant de demander la rencontre suivante. S'il reçoit l'identifiant de la rencontre qu'il vient de terminer, il règle d'abord sa complétion puis redemande.
+- **Rejeu.** `rpc_complete_encounter` rejoué avec le même résumé (mêmes valeurs, ordre des champs indifférent) sur une rencontre déjà terminée rend la sortie d'origine. Avec un autre résumé, ou sur une rencontre rejetée : `ALREADY_COMPLETED`. Sur une rencontre échue : `EXPIRED`. Le rejeu ne crédite jamais deux fois.
+- **Origine des durées.** `duration_ms` et `at_ms` se comptent depuis le début du combat côté client. Le serveur refuse une durée supérieure au temps écoulé depuis qu'il a délivré la rencontre, à 2 s près.
+- **Fin de série côté serveur.** La série se termine quand un résumé accepté porte `died: true`, quand une rencontre arrive à échéance sans avoir été terminée, ou quand un résumé est rejeté `IMPLAUSIBLE`. Après une mort, la réponse porte le score atteint par la série et `multiplier` à 1.0.
+- **Résumé partiel.** Un résumé sans mort dont les kills ne couvrent pas toute la composition est crédité pour ses kills, mais `wave` n'avance pas.
+- **Règles de vraisemblance** inscrites dans `plausibility_flags.rule` : `kill_count`, `unknown_robot`, `duplicate_robot`, `weapon_locked`, `min_duration`, `fire_rate`, `shots_fired`, `shots_excess`, `duration_exceeds_elapsed`, `kill_order`. La liste peut s'allonger.
+
+## rpc_export_data
+
+Ajout au contrat (section 7 : export des données depuis les réglages). Rend tout ce que le serveur détient sur le joueur.
+
+```
+entrée  {}
+sortie  { "api_version": "1.0", "exported_at": "2026-12-02T10:00:00Z",
+          "account": { "user_id": "uuid", "display_name": "Pseudo", "created_at": "2026-12-01T09:00:00Z",
+                       "linked": [ "device" ] },
+          "profile": { "level": 3, "xp": 1240, "unlocked_weapons": [ "PISTOL", "ASSAULT_RIFLE" ],
+                       "best_streak": 310, "total_kills": 57, "excluded_from_leaderboards": false },
+          "encounters": [ { "encounter_id": "uuid", "issued_at": "2026-12-01T12:00:00Z", "status": "completed",
+                            "cell": "891f1d48a37ffff", "points": 55 } ],
+          "plausibility_flags": [ { "rule": "min_duration", "created_at": "2026-12-01T12:05:00Z" } ] }
+```
+
+`linked` liste les moyens de connexion (`device`, `apple`, `google`), sans identifiant. `cell` est absent quand il a été effacé (après 24 h). L'identifiant d'appareil n'est pas renvoyé. Erreurs : celles communes à tous les RPC.
+
+## Suppression du compte
+
+Le client supprime le compte par l'API de compte de Nakama. Le serveur efface alors, pour ce joueur, toutes les données du jeu : état du joueur, rencontres, signalements de vraisemblance, lignes de classement, objet de profil. Rien ne survit à la suppression.
+
 ## Correspondance avec Game.Core
 
-`core/Runtime/Contracts/Backend.cs` porte ces RPC côté client : une méthode de `IBackend` par RPC, un type par entrée et par sortie, `BackendErrorCode` pour les codes d'erreur.
+`core/Runtime/Contracts/Backend.cs` porte ces RPC côté client : une méthode de `IBackend` par RPC (l'export, `rpc_export_data`, sera ajouté au contrat C# avec l'écran Réglages), un type par entrée et par sortie, `BackendErrorCode` pour les codes d'erreur.
