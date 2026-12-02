@@ -40,6 +40,7 @@ namespace Game.Net.Match
             Interlocked.Exchange(ref _shotSeq, 0);
             ForceFullRobots();
             ResetIncoming();
+            ReleaseHeld(0, true); // rien de l'ancienne connexion ne reste retenu
         }
 
         private void ForceFullRobots() => Interlocked.Exchange(ref _fullRobotsDue, 1);

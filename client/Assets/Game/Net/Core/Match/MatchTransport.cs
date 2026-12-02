@@ -15,6 +15,9 @@ namespace Game.Net.Match
 
         /// <summary>Durée pendant laquelle le serveur garde la place d'un joueur déconnecté (section 5, « Budget réseau »).</summary>
         public const double SeatHoldSeconds = 30;
+
+        /// <summary>Durée d'un pas du match autoritaire, à 15 Hz (section 5 ; ADR 0010, point 7).</summary>
+        public const double ServerStepSeconds = 1.0 / 15;
     }
 
     /// <summary>
@@ -200,13 +203,19 @@ namespace Game.Net.Match
             }
 
             UpdateReconnection(now);
+            ReleaseHeld(now, false);
             while (_hostChanges.TryDequeue(out (string Host, bool Local) change))
             {
                 HostChanged?.Invoke(change.Host, change.Local);
             }
         }
 
-        public bool TryReceive(out ReceivedMatchMessage received) => _inbox.TryDequeue(out received);
+        /// <summary>Message suivant, dans l'ordre d'arrivée, sauf la fin de groupe (MatchTransport.WaveOrder.cs).</summary>
+        public bool TryReceive(out ReceivedMatchMessage received)
+        {
+            ReleaseHeld(_clock.ElapsedSeconds, false);
+            return _inbox.TryDequeue(out received);
+        }
 
         private void Flush(double now)
         {
@@ -247,7 +256,7 @@ namespace Game.Net.Match
                 return;
             }
 
-            _inbox.Enqueue(new ReceivedMatchMessage(data.SenderUserId, Incoming(message)));
+            Deliver(new ReceivedMatchMessage(data.SenderUserId, Incoming(message)));
         }
 
         private void OnPresenceChanged(IReadOnlyList<string> joined, IReadOnlyList<string> left)
