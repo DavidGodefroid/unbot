@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using Game.Core.Combat;
 using Game.Core.Contracts;
@@ -127,6 +128,11 @@ namespace Game.App.Tests
 
             Assert.AreEqual(1, rig.Count(GameEventKind.RobotDestroyed), $"{frames} images");
             Assert.Greater(rig.Count(GameEventKind.RobotHit, firing), 0);
+            GameEvent lastHit = rig.Log.FindLast(e => e.Kind == GameEventKind.RobotHit);
+            RobotDisplay shown = session.Robots.Robots[0];
+            Assert.AreEqual(rig.Log.Count(e => e.Kind == GameEventKind.RobotHit && e.Id == soldier.Id), shown.HitSerial, "chaque impact est remis à l'affichage");
+            Assert.AreEqual(lastHit.Position, shown.HitPosition);
+            Assert.AreEqual(lastHit.Flag, shown.HitWeakPoint);
             Assert.AreEqual(soldier.Config.Points, session.Hud.StreakScore, "25 points, multiplicateur 1");
             Assert.IsFalse(session.Hud.ScoreUnrecorded);
             Assert.AreEqual(RobotAnimation.Destroyed, session.Robots.Robots[0].Animation);

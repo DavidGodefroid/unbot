@@ -87,6 +87,10 @@ namespace Game.App
         /// <summary>Part du pas suivant déjà écoulée, pour interpoler l'affichage.</summary>
         public float Alpha => _clock.Alpha;
 
+        /// <summary>Temps de jeu de la dernière image, pour animer les robots : zéro en pause (du
+        /// joueur ou de sécurité), la durée de l'image sinon.</summary>
+        public float AnimationSeconds { get; private set; }
+
         /// <summary>Pause demandée par le joueur (bouton pause) : la simulation ne reçoit plus de temps.</summary>
         public bool UserPaused { get; private set; }
 
@@ -147,6 +151,7 @@ namespace Game.App
         public int Tick(double deltaSeconds, in RawInput raw, ViewFrustum frustum)
         {
             IPlayerPose pose = _world.Pose;
+            AnimationSeconds = 0f;
             if (UserPaused)
             {
                 // Rien n'avance ; seule la reprise demandée par le bouton pause compte.
@@ -169,6 +174,12 @@ namespace Game.App
                 for (int e = 0; e < events.Count; e++)
                 {
                     GameEvent gameEvent = events[e];
+                    if (gameEvent.Kind == GameEventKind.RobotHit)
+                    {
+                        // L'impact se place là où la balle a touché, et sur le point faible ou non.
+                        Robots.ObserveHit(gameEvent.Id, gameEvent.Position, gameEvent.Flag);
+                    }
+
                     Feedback?.Route(gameEvent, Simulation.Robots);
                     for (int l = 0; l < _listeners.Count; l++)
                     {
@@ -189,6 +200,7 @@ namespace Game.App
             Combat.Update(pose.Position, pose.Rotation, frustum);
             Feedback?.ObserveReload(Simulation.IsReloading);
             Feedback?.ObservePause(Simulation.State == GameState.Paused);
+            AnimationSeconds = Simulation.State == GameState.Paused || double.IsNaN(deltaSeconds) ? 0f : (float)Math.Max(0d, deltaSeconds);
             return steps;
         }
     }
