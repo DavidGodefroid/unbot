@@ -58,7 +58,7 @@ func TestSilentHostIsReplacedAfterTwentySeconds(t *testing.T) {
 	migrations := func() []string {
 		var to []string
 		for _, m := range find(h, matchpb.OpCode_OP_CODE_HOST_MIGRATION, "", h.drain(), func() *matchpb.HostMigration { return &matchpb.HostMigration{} }) {
-			to = append(to, m.NewHostUserId)
+			to = append(to, h.s.userAt(m.NewHostSeat))
 		}
 		return to
 	}

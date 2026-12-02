@@ -63,12 +63,16 @@ func MigrateNakama(pg *Postgres) error {
 // dépôt, et attend qu'il réponde. Les migrations doivent déjà être appliquées.
 func StartNakama(pg *Postgres, modulesDir string) (*Nakama, error) {
 	n := &Nakama{Container: pg.Network + "-nakama"}
+	node, err := ComposeNodeName()
+	if err != nil {
+		return nil, err
+	}
 	balanceDir := filepath.Join(ServerDir(), "..", "balance")
 	// Réglages de docker-compose.yml : connexions à la base et durées des jetons.
 	args := []string{"run", "-d", "--name", n.Container, "--network", pg.Network, "-p", "127.0.0.1::7350",
 		"-v", modulesDir + ":/nakama/data/modules:ro", "-v", balanceDir + ":/nakama/data/balance:ro",
 		"--entrypoint", "/nakama/nakama", NakamaImage,
-		"--name", "unbot-itest", "--database.address", pg.InternalAddress(),
+		"--name", node, "--database.address", pg.InternalAddress(),
 		"--runtime.path", "/nakama/data/modules", "--logger.level", "DEBUG"}
 	for option, variable := range map[string]string{
 		"--database.max_open_conns": "NAKAMA_DB_MAX_OPEN_CONNS", "--database.max_idle_conns": "NAKAMA_DB_MAX_IDLE_CONNS",
