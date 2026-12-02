@@ -34,8 +34,11 @@ fi
 for name in "$@"; do
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line%$'\r'}"
-    # Lignes courtes (« { », « } ») non masquées : elles ne révèlent rien et masquer « } »
-    # rendrait les journaux illisibles. La valeur entière reste masquée par GitHub.
+    # Les lignes de MOINS DE 8 CARACTÈRES ne sont PAS masquées une à une : masquer « { »
+    # ou « } » rendrait les journaux illisibles. Conséquence : un fragment de secret de
+    # moins de 8 caractères seul sur sa ligne pourrait apparaître si une commande
+    # l'affichait isolé. La valeur entière reste masquée par GitHub ; ne jamais afficher
+    # un secret, même en partie.
     if [ "${#line}" -ge 8 ]; then echo "::add-mask::$line"; fi
   done <<<"${!name}"
 done
