@@ -70,12 +70,20 @@ namespace Game.Net.Match
         {
             if (!string.IsNullOrEmpty(value))
             {
-                byte[] bytes = Utf8.GetBytes(value);
+                Bytes(field, Utf8.GetBytes(value));
+            }
+        }
+
+        /// <summary>Champ <c>bytes</c> : non écrit s'il est vide, comme en proto3.</summary>
+        public void Bytes(int field, byte[] value)
+        {
+            if (value != null && value.Length > 0)
+            {
                 Tag(field, WireType.LengthDelimited);
-                Varint((ulong)bytes.Length);
-                Ensure(bytes.Length);
-                Buffer.BlockCopy(bytes, 0, _buffer, Length, bytes.Length);
-                Length += bytes.Length;
+                Varint((ulong)value.Length);
+                Ensure(value.Length);
+                Buffer.BlockCopy(value, 0, _buffer, Length, value.Length);
+                Length += value.Length;
             }
         }
 
@@ -205,6 +213,20 @@ namespace Game.Net.Match
 
             inner = new ProtoReader(_bytes, _position, (int)length);
             _position += (int)length;
+            return true;
+        }
+
+        /// <summary>Champ <c>bytes</c>, copié.</summary>
+        public bool Bytes(out byte[] value)
+        {
+            value = Array.Empty<byte>();
+            if (!Delimited(out ProtoReader inner))
+            {
+                return false;
+            }
+
+            value = new byte[inner._end - inner._position];
+            Buffer.BlockCopy(_bytes, inner._position, value, 0, value.Length);
             return true;
         }
 
