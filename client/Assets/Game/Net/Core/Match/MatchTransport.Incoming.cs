@@ -145,7 +145,7 @@ namespace Game.Net.Match
             {
                 _users[seat.Seat] = seat.UserId;
                 _connected[seat.Seat] = seat.Connected;
-                _names[seat.Seat] = seat.DisplayName ?? string.Empty;
+                _names[seat.Seat] = seat.DisplayName;
             }
 
             foreach (uint seat in before.Keys.Union(_connected.Keys).OrderBy(n => n))
