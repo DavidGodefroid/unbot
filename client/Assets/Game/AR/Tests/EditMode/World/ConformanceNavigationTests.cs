@@ -47,12 +47,15 @@ namespace Game.AR.Tests
             }
         }
 
-        // Mesuré, accord et cases praticables à tort : salon 99,3 % (5) et 98,8 % (10), couloir
-        // 100 % (0) et 100 % (0), rue 99,8 % (0) et 100 % (0). À la lettre : 88,9 % (5) et
-        // 97,9 % (18), 94,5 % (0) et 98,0 % (9), 98,3 % (0) et 98,9 % (59). Les cases
-        // praticables à tort qui restent sont la moitié arrière de la bibliothèque, jamais vue.
-        [TestCase(ConformanceRoom.Living, false, 0.98, 6)]
-        [TestCase(ConformanceRoom.Living, true, 0.98, 12)]
+        // Mesuré, accord et cases praticables à tort, depuis qu'un voxel qui mord sur la tranche
+        // de navigation bloque sa case (ADR 0004 amendée) : salon 99,9 % (0) et 99,3 % (6),
+        // couloir 100 % (0) et 100 % (0), rue 99,8 % (0) et 100 % (0) ; avec la règle du centre
+        // du voxel : salon 99,3 % (5) et 98,8 % (10). À la lettre (annexe E, étapes 5 et 6) :
+        // 88,9 % (5) et 97,9 % (18), 94,5 % (0) et 98,0 % (9), 98,3 % (0) et 98,9 % (59). Les
+        // cases praticables à tort qui restent sont la moitié arrière de la bibliothèque,
+        // jamais vue. Seuils resserrés d'après la mesure (salon : 0,98 et 6 / 12 avant).
+        [TestCase(ConformanceRoom.Living, false, 0.99, 0)]
+        [TestCase(ConformanceRoom.Living, true, 0.99, 6)]
         [TestCase(ConformanceRoom.Corridor, false, 0.99, 0)]
         [TestCase(ConformanceRoom.Corridor, true, 0.99, 0)]
         [TestCase(ConformanceRoom.Street, false, 0.99, 0)]
@@ -88,8 +91,9 @@ namespace Game.AR.Tests
             Assert.LessOrEqual(gained, maxGained);
         }
 
-        // Mesuré, surface AR / surface de référence : salon 1,007 et 1,021, couloir 1,000 et
-        // 1,000, rue 0,997 et 1,000 (à la lettre : 0,846 et 1,039, 0,900 et 1,046, 0,977 et
+        // Mesuré, surface AR / surface de référence : salon 0,998 et 1,013, couloir 1,000 et
+        // 1,000, rue 0,992 et 1,000 (règle du centre du voxel : salon 1,007 et 1,021, rue 0,997 ;
+        // à la lettre : 0,846 et 1,039, 0,900 et 1,046, 0,977 et
         // 1,006). À 3 % près dans les deux poses. Pose alignée : jamais plus que la référence
         // augmentée des cases praticables à tort (la moitié arrière de la bibliothèque, jamais
         // vue, que le coin derrière elle relie à la zone du joueur), et au pire la couronne de
