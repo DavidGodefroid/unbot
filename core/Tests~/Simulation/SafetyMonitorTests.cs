@@ -141,5 +141,60 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(0f, _monitor.FastSeconds);
             Assert.Equal(90, StepsUntilPaused(200));
         }
+
+        [Fact]
+        public void A_speed_pause_keeps_its_reason_through_a_short_tracking_loss_while_still_fast()
+        {
+            // Relecture de la PR #445 : 21,6 km/h, suivi coupé 0,5 s puis rétabli. La raison
+            // affichée ne doit pas devenir « suivi perdu », sans quoi l'interface lève sa garde.
+            _pose.Velocity = Kmh(21.6f);
+            Assert.Equal(90, StepsUntilPaused(200));
+
+            _pose.IsTracking = false;
+            for (int n = 0; n < 15; n++)
+            {
+                _monitor.Update(_pose, Dt, false);
+            }
+
+            Assert.Equal(PauseReason.TrackingLost, _monitor.Reason);
+            _pose.IsTracking = true;
+            for (int n = 0; n < 30; n++)
+            {
+                Assert.False(_monitor.Update(_pose, Dt, false));
+                Assert.Equal(PauseReason.Speed, _monitor.Reason);
+            }
+        }
+
+        [Fact]
+        public void A_speed_pause_whose_player_has_slowed_down_keeps_the_last_cause_seen()
+        {
+            _pose.Velocity = Kmh(21.6f);
+            StepsUntilPaused(200);
+            _pose.IsTracking = false;
+            _monitor.Update(_pose, Dt, false);
+            _pose.IsTracking = true;
+            _pose.Velocity = Vector3.Zero;
+
+            _monitor.Update(_pose, Dt, false);
+
+            Assert.Equal(PauseReason.TrackingLost, _monitor.Reason);
+            Assert.True(_monitor.Update(_pose, Dt, true));
+            Assert.Equal(PauseReason.None, _monitor.Reason);
+        }
+
+        [Fact]
+        public void A_tracking_pause_is_not_turned_into_a_speed_pause_without_the_3_seconds()
+        {
+            // Seule une pause de vitesse garde sa raison : un suivi perdu en roulant, sans les 3 s
+            // au-dessus du seuil, reste une perte de suivi (l'interface bloque la reprise à part).
+            _pose.Velocity = Kmh(21.6f);
+            _pose.IsTracking = false;
+            _monitor.Update(_pose, Dt, false);
+            _pose.IsTracking = true;
+
+            _monitor.Update(_pose, Dt, false);
+
+            Assert.Equal(PauseReason.TrackingLost, _monitor.Reason);
+        }
     }
 }
