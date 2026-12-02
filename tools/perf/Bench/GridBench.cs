@@ -71,7 +71,30 @@ namespace Game.Perf
                     grid.Publish();
                 });
             game[0].Note = $"{grid.BlockCount} blocs de 16³ voxels";
-            return grid;
+            OccupancyGrid scanned = grid;
+
+            // Repli (OccupancySettings.DepthFrameStep = 2) : une image reçue sur deux est
+            // intégrée, l'autre sautée sans être lue. Un échantillon = deux images reçues.
+            bench.RunPair(
+                group,
+                "jeu, repli une image sur deux : deux images reçues, une intégrée (fond)",
+                "jeu, repli : publication (thread principal)",
+                play.Count / 2,
+                i => grid.Integrate(play[((2 * i) + 1) % play.Count]),
+                k => grid.Publish(),
+                warmup: 0,
+                note: "à comparer à 8 ms (deux images) ; par image reçue : la moitié",
+                reset: k =>
+                {
+                    grid = new OccupancyGrid();
+                    foreach (DepthFrame frame in scan)
+                    {
+                        grid.Integrate(frame);
+                    }
+
+                    grid.Publish();
+                });
+            return scanned;
         }
 
         /// <summary>Niveau C. Plans de la scène ; « croissance » : à chaque mise à jour, deux plans
@@ -114,6 +137,17 @@ namespace Game.Perf
             var sliced = new PlaneVolumes(new PlaneVoxelizer()) { OperationBudget = 50_000 };
             var slicedGrid = new OccupancyGrid();
             int tasks = 0;
+            do
+            {
+                sliced.Update(vertical, horizontal, camera, slicedGrid, out _);
+                tasks++;
+            }
+            while (!sliced.Complete);
+
+            int cycle = tasks;
+
+            // Échauffement : au moins un cycle complet de tâches (les listes de voxels prêtées
+            // atteignent leur taille), puis les échantillons.
             Result slice = bench.Run(
                 group,
                 "calcul complet étalé : une tâche (budget de 50 000 opérations)",
@@ -130,22 +164,13 @@ namespace Game.Perf
                     sliced.Update(vertical, horizontal, camera, slicedGrid, out _);
                     tasks++;
                 },
+                warmup: System.Math.Max(3, cycle + 1),
                 reset: k =>
                 {
                     slicedGrid.ReplaceAll(null);
                     sliced.Clear();
                 });
-            sliced.Clear();
-            slicedGrid.ReplaceAll(null);
-            tasks = 0;
-            do
-            {
-                sliced.Update(vertical, horizontal, camera, slicedGrid, out _);
-                tasks++;
-            }
-            while (!sliced.Complete);
-
-            slice.Note = $"{tasks} tâches par calcul complet";
+            slice.Note = $"{cycle} tâches par calcul complet, échauffement d'un cycle au moins";
 
             // Contours neufs préparés d'avance : leur allocation est celle de PlaneSource, pas de la grille.
             var grownV = new VerticalPlane[4][];
@@ -156,6 +181,7 @@ namespace Game.Perf
                 grownH[g] = horizontal.ConvertAll(p => Grown(p, 0.05f * (g + 1))).ToArray();
             }
 
+            Forced(bench, group, scene, camera, samples);
             VerticalPlane[] originalV = vertical.ToArray();
             int largest = 0;
             for (int n = 1; n < vertical.Count; n++)
@@ -203,6 +229,76 @@ namespace Game.Perf
 
             var mesh = new PlaneOcclusionMesh(new PlaneVoxelizer());
             bench.Run(group, "maillage d'occlusion reconstruit (thread principal)", samples, k => mesh.Build(vertical, horizontal, camera), note: "à chaque changement des plans");
+        }
+
+        /// <summary>Mise à jour forcée (<see cref="PlaneVolumes.MaxIncompleteUpdates"/>) : depuis une
+        /// grille complète, tous les plans reçoivent un contour neuf avant chaque tâche de 50 000
+        /// opérations (pire cas : ARCore change tout à chaque image). Aucune tâche ne finit, et la
+        /// 9ᵉ va au bout sans budget, avec le retrait des volumes accumulés. Un échantillon par
+        /// suite ; seule la dernière tâche (forcée ou non) est chronométrée.</summary>
+        static void Forced(Bench bench, string group, Scene scene, Vector3 camera, int samples)
+        {
+            // Contours neufs préparés d'avance, un jeu par tâche : un jeu réutilisé serait reconnu.
+            var grownV = new VerticalPlane[PlaneVolumes.MaxIncompleteUpdates + 1][];
+            var grownH = new HorizontalPlane[PlaneVolumes.MaxIncompleteUpdates + 1][];
+            for (int g = 0; g < grownV.Length; g++)
+            {
+                grownV[g] = scene.Vertical.ConvertAll(p => VerticalPlane.FromBoundary(p.Normal, (Vector3[])p.Boundary.Clone())).ToArray();
+                grownH[g] = scene.Horizontal.ConvertAll(p => p.Boundary != null ? HorizontalPlane.FromBoundary(p.Height, (Vector2[])p.Boundary.Clone()) : p).ToArray();
+            }
+
+            samples = System.Math.Max(5, (int)(samples * bench.Scale));
+            var times = new double[samples];
+            var bytes = new long[samples];
+            var passes = new double[bench.Passes][];
+            int length = 0;
+            long operations = 0;
+            var watch = new System.Diagnostics.Stopwatch();
+            for (int pass = 0; pass < bench.Passes; pass++)
+            {
+                passes[pass] = new double[samples];
+                for (int i = -1; i < samples; i++)
+                {
+                    // i = -1 : échauffement, non compté.
+                    var grid = new OccupancyGrid();
+                    var volumes = new PlaneVolumes(new PlaneVoxelizer());
+                    volumes.Update(scene.Vertical, scene.Horizontal, camera, grid, out _);
+                    grid.Publish();
+                    volumes.OperationBudget = 50_000;
+                    int updates = 0;
+                    double last;
+                    long allocated;
+                    do
+                    {
+                        int g = updates % grownV.Length;
+                        long before = System.GC.GetAllocatedBytesForCurrentThread();
+                        watch.Restart();
+                        volumes.Update(grownV[g], grownH[g], camera, grid, out _);
+                        watch.Stop();
+                        allocated = System.GC.GetAllocatedBytesForCurrentThread() - before;
+                        last = watch.Elapsed.TotalMilliseconds;
+                        grid.Publish();
+                        updates++;
+                    }
+                    while (!volumes.Complete);
+
+                    if (i < 0)
+                    {
+                        continue;
+                    }
+
+                    length = updates;
+                    operations = volumes.Visited;
+                    passes[pass][i] = last;
+                    times[i] = pass == 0 ? last : System.Math.Min(times[i], last);
+                    bytes[i] = pass == 0 ? allocated : System.Math.Min(bytes[i], allocated);
+                }
+            }
+
+            string note = length > PlaneVolumes.MaxIncompleteUpdates
+                ? $"forcée : {length}ᵉ tâche, {operations} opérations (budget 50 000)"
+                : $"non forcée : la suite finit à la {length}ᵉ tâche ({operations} opérations)";
+            bench.Record(group, "mise à jour forcée : tous les plans changent avant chaque tâche, dernière tâche (fond)", times, bytes, note, passes);
         }
 
         static long Visit(OccupancyGrid grid, PlaneVolumes volumes, List<VerticalPlane> vertical, List<HorizontalPlane> horizontal, Vector3 camera)

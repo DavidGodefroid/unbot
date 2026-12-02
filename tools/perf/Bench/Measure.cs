@@ -10,10 +10,23 @@ namespace Game.Perf
     /// <summary>Résultat d'une mesure : durées par appel en millisecondes, octets alloués par appel.</summary>
     internal sealed class Result
     {
-        public Result(string group, string name, double[] milliseconds, long[] bytes, string note)
+        /// <param name="passes">Temps de chaque passage pris seul, même ordre d'échantillons ;
+        /// <c>null</c> si les échantillons viennent d'un seul passage.</param>
+        public Result(string group, string name, double[] milliseconds, long[] bytes, string note, double[][] passes = null)
         {
             Group = group;
             Name = name;
+            double singleP95 = 0, singleMax = 0;
+            foreach (double[] pass in passes ?? new[] { milliseconds })
+            {
+                double[] sorted = (double[])pass.Clone();
+                Array.Sort(sorted);
+                singleP95 = Math.Max(singleP95, Percentile(sorted, 0.95));
+                singleMax = Math.Max(singleMax, sorted[sorted.Length - 1]);
+            }
+
+            SingleP95 = singleP95;
+            SingleMax = singleMax;
             Array.Sort(milliseconds);
             Samples = milliseconds.Length;
             Median = Percentile(milliseconds, 0.5);
@@ -37,6 +50,13 @@ namespace Game.Perf
 
         public double Max { get; }
 
+        /// <summary>p95 du pire passage pris seul (sans le meilleur temps par échantillon) : ce que
+        /// verrait une seule mesure, bruit de la machine compris.</summary>
+        public double SingleP95 { get; }
+
+        /// <summary>Maximum du pire passage pris seul.</summary>
+        public double SingleMax { get; }
+
         public long MedianBytes { get; }
 
         public long MaxBytes { get; }
@@ -56,7 +76,9 @@ namespace Game.Perf
     /// Banc maison : <see cref="Stopwatch"/>, échauffement, répétitions. Chaque échantillon est UN
     /// appel de l'action (une image, un pas, une requête groupée), joué à l'identique à chaque
     /// passage, et garde son meilleur temps : la médiane, le p95 et le maximum portent sur ces
-    /// appels, ce qui garde la variation d'une image à l'autre et retire l'essentiel du bruit. Les
+    /// appels, ce qui garde la variation d'une image à l'autre et retire l'essentiel du bruit. Ce
+    /// minimum rend le p95 et le maximum optimistes : le p95 et le maximum du pire passage pris
+    /// seul sont donc publiés à côté (<see cref="Result.SingleP95"/>, <see cref="Result.SingleMax"/>). Les
     /// octets sont ceux alloués par le thread appelant pendant l'appel
     /// (<see cref="GC.GetAllocatedBytesForCurrentThread"/>).
     /// </summary>
@@ -91,9 +113,9 @@ namespace Game.Perf
         }
 
         /// <summary>Ajoute des échantillons mesurés par l'appelant (boucle qui ne garde que certains pas).</summary>
-        public Result Record(string group, string name, double[] milliseconds, long[] bytes, string note)
+        public Result Record(string group, string name, double[] milliseconds, long[] bytes, string note, double[][] passes = null)
         {
-            return Add(new Result(group, name, milliseconds, bytes, note));
+            return Add(new Result(group, name, milliseconds, bytes, note, passes));
         }
 
         /// <summary>
@@ -107,8 +129,15 @@ namespace Game.Perf
             warmup = warmup < 0 ? Math.Max(3, samples / 5) : warmup;
             var times = new double[parts.Length][];
             var bytes = new long[parts.Length][];
+            var passes = new double[parts.Length][][];
             for (int k = 0; k < parts.Length; k++)
             {
+                passes[k] = new double[Passes][];
+                for (int pass = 0; pass < Passes; pass++)
+                {
+                    passes[k][pass] = new double[samples];
+                }
+
                 times[k] = new double[samples];
                 bytes[k] = new long[samples];
                 Array.Fill(times[k], double.MaxValue);
@@ -137,6 +166,7 @@ namespace Game.Perf
                         parts[k](warmup + i);
                         watch.Stop();
                         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                        passes[k][pass][i] = watch.Elapsed.TotalMilliseconds;
                         times[k][i] = Math.Min(times[k][i], watch.Elapsed.TotalMilliseconds);
                         bytes[k][i] = Math.Min(bytes[k][i], allocated);
                     }
@@ -146,7 +176,7 @@ namespace Game.Perf
             var results = new Result[parts.Length];
             for (int k = 0; k < parts.Length; k++)
             {
-                results[k] = Add(new Result(group, names[k], times[k], bytes[k], k == 0 ? note : null));
+                results[k] = Add(new Result(group, names[k], times[k], bytes[k], k == 0 ? note : null, passes[k]));
             }
 
             return results;
@@ -155,7 +185,7 @@ namespace Game.Perf
         Result Add(Result result)
         {
             _results.Add(result);
-            Console.Error.WriteLine($"  {result.Group} | {result.Name} : médiane {Ms(result.Median)} ms, p95 {Ms(result.P95)}, max {Ms(result.Max)}, {result.MedianBytes} o");
+            Console.Error.WriteLine($"  {result.Group} | {result.Name} : médiane {Ms(result.Median)} ms, p95 {Ms(result.P95)}, max {Ms(result.Max)} (pire passage seul : p95 {Ms(result.SingleP95)}, max {Ms(result.SingleMax)}), {result.MedianBytes} o");
             return result;
         }
 
@@ -168,11 +198,11 @@ namespace Game.Perf
             foreach (IGrouping<string, Result> group in _results.GroupBy(r => r.Group))
             {
                 text.AppendLine().AppendLine("### " + group.Key).AppendLine();
-                text.AppendLine("| Mesure | Échantillons | Médiane (ms) | p95 (ms) | Max (ms) | Octets alloués (médiane / max) | Remarque |");
-                text.AppendLine("|---|---:|---:|---:|---:|---:|---|");
+                text.AppendLine("| Mesure | Échantillons | Médiane (ms) | p95 (ms) | Max (ms) | p95, pire passage seul (ms) | Max, pire passage seul (ms) | Octets alloués (médiane / max) | Remarque |");
+                text.AppendLine("|---|---:|---:|---:|---:|---:|---:|---:|---|");
                 foreach (Result r in group)
                 {
-                    text.AppendLine($"| {r.Name} | {r.Samples} | {Ms(r.Median)} | {Ms(r.P95)} | {Ms(r.Max)} | {r.MedianBytes} / {r.MaxBytes} | {r.Note} |");
+                    text.AppendLine($"| {r.Name} | {r.Samples} | {Ms(r.Median)} | {Ms(r.P95)} | {Ms(r.Max)} | {Ms(r.SingleP95)} | {Ms(r.SingleMax)} | {r.MedianBytes} / {r.MaxBytes} | {r.Note} |");
                 }
             }
 

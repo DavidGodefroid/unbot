@@ -43,18 +43,28 @@ namespace Game.Perf
             public int Alive;
         }
 
+        static Sample Copy(Sample sample)
+        {
+            var copy = new Sample { Alive = sample.Alive };
+            Array.Copy(sample.Time, copy.Time, 3);
+            Array.Copy(sample.Bytes, copy.Bytes, 3);
+            return copy;
+        }
+
         public static void Run(Bench bench, Scene scene, IWorldGeometry geometry, string geometryName, BalanceConfig config, int samples, int minAlive)
         {
             samples = Math.Max(5, (int)(samples * bench.Scale));
             string group = $"Simulation et présentation, 12 robots — {scene.Name}";
             int steps = -1;
             List<Sample> best = null;
+            var runs = new List<List<Sample>>();
             for (int pass = 0; pass < bench.Passes; pass++)
             {
                 List<Sample> run = Play(scene, geometry, config, samples, minAlive, ref steps);
+                runs.Add(run);
                 if (best == null)
                 {
-                    best = run;
+                    best = run.ConvertAll(Copy);
                     continue;
                 }
 
@@ -98,7 +108,8 @@ namespace Game.Perf
             };
             for (int k = 0; k < 3; k++)
             {
-                bench.Record(group, names[k], best.ConvertAll(s => s.Time[k]).ToArray(), best.ConvertAll(s => s.Bytes[k]).ToArray(), notes[k]);
+                double[][] passes = runs.ConvertAll(r => r.ConvertAll(s => s.Time[k]).ToArray()).ToArray();
+                bench.Record(group, names[k], best.ConvertAll(s => s.Time[k]).ToArray(), best.ConvertAll(s => s.Bytes[k]).ToArray(), notes[k], passes);
             }
         }
 
