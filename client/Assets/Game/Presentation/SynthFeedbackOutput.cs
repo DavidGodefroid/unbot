@@ -7,21 +7,22 @@ using UnityEngine;
 namespace Game.Presentation
 {
     /// <summary>
-    /// Sortie des sons des robots : les clips sont synthétisés par <see cref="RobotSounds"/> pendant
+    /// Sortie des sons des robots et du joueur : les clips sont synthétisés par <see cref="RobotSounds"/> pendant
     /// le scan (<see cref="PrepareNext"/>, un clip par image : jusqu'à 5,5 ms chacun mesurés sur PC),
     /// un par son et par type quand le son en dépend, un seul sinon (<see cref="RobotSounds.Catalog"/>),
     /// puis joués spatialisés à la position du robot (annexe C). Une voix libre d'abord, sinon la
     /// moins prioritaire (<see cref="VoicePool"/>) : un pas ne coupe jamais un tir. Le volume reçu est déjà celui du joueur, tirs réduits sur
     /// haut-parleur compris (<see cref="FeedbackRouter"/>, ADR 0009). Le signal de visée a sa source
     /// par robot, coupée à <see cref="SoundCue.RobotAimStopped"/>. Les sons du joueur (armes,
-    /// rechargement, dégâts, soin, ramassage, niveau, relève) n'ont pas encore de recette et ne jouent
-    /// rien ; l'haptique n'est pas traitée ici. ÉCRIT SANS ÉDITEUR, NON COMPILÉ.
+    /// rechargement, dégâts, soin, ramassage, niveau, relève) viennent de <see cref="PlayerSounds"/>,
+    /// préparés après ceux des robots ; l'haptique n'est pas traitée ici. ÉCRIT SANS ÉDITEUR, NON COMPILÉ.
     /// </summary>
     public sealed class SynthFeedbackOutput : MonoBehaviour, IFeedbackOutput
     {
         private const int Voices = 16;
         private readonly Dictionary<(RobotSound, RobotType), AudioClip> _clips = new Dictionary<(RobotSound, RobotType), AudioClip>();
         private readonly IReadOnlyList<(RobotSound Sound, RobotType Type)> _catalog = RobotSounds.Catalog();
+        private readonly Dictionary<SoundCue, AudioClip> _playerClips = new Dictionary<SoundCue, AudioClip>();
         private int _prepared;
         private VoicePool _pool;
         private readonly Dictionary<uint, AudioSource> _aims = new Dictionary<uint, AudioSource>();
@@ -51,13 +52,18 @@ namespace Game.Presentation
         /// faux quand tout est prêt.</summary>
         public bool PrepareNext()
         {
+            int total = _catalog.Count + PlayerSounds.Cues.Count;
             if (_prepared < _catalog.Count)
             {
                 Clip(_catalog[_prepared].Sound, _catalog[_prepared].Type);
-                _prepared++;
+            }
+            else if (_prepared < total)
+            {
+                PlayerClip(PlayerSounds.Cues[_prepared - _catalog.Count]);
             }
 
-            return _prepared < _catalog.Count;
+            _prepared = Math.Min(_prepared + 1, total);
+            return _prepared < total;
         }
 
         public void Play(in FeedbackCue cue)
@@ -75,13 +81,14 @@ namespace Game.Presentation
             }
 
             RobotSound? sound = FeedbackRouter.RobotSoundOf(cue.Sound);
-            AudioClip clip = sound.HasValue && cue.Robot.HasValue ? Clip(sound.Value, cue.Robot.Value) : null;
+            AudioClip clip = sound.HasValue ? (cue.Robot.HasValue ? Clip(sound.Value, cue.Robot.Value) : null) : PlayerClip(cue.Sound);
             if (clip == null)
             {
                 return;
             }
 
-            AudioSource source = sound == RobotSound.Aim ? AimSource(cue.RobotId) : Voice(sound.Value, clip.length);
+            int priority = sound.HasValue ? RobotSounds.Priority(sound.Value) : PlayerSounds.Priority(cue.Sound);
+            AudioSource source = sound == RobotSound.Aim ? AimSource(cue.RobotId) : Voice(priority, clip.length);
             if (source == null)
             {
                 return;
@@ -95,9 +102,9 @@ namespace Game.Presentation
         }
 
         /// <summary>Voix choisie par <see cref="VoicePool"/>, ou <c>null</c> : toutes jouent plus important.</summary>
-        private AudioSource Voice(RobotSound sound, float seconds)
+        private AudioSource Voice(int priority, float seconds)
         {
-            int voice = _pool.Acquire(Time.unscaledTimeAsDouble, seconds, RobotSounds.Priority(sound));
+            int voice = _pool.Acquire(Time.unscaledTimeAsDouble, seconds, priority);
             return voice < 0 ? null : _voices[voice];
         }
 
@@ -114,6 +121,23 @@ namespace Game.Presentation
                 }
 
                 _clips.Add((sound, type), clip);
+            }
+
+            return clip;
+        }
+
+        private AudioClip PlayerClip(SoundCue cue)
+        {
+            if (!_playerClips.TryGetValue(cue, out AudioClip clip))
+            {
+                float[] samples = PlayerSounds.Render(cue);
+                if (samples != null)
+                {
+                    clip = AudioClip.Create(cue.ToString(), samples.Length, 1, SoundBuffer.SampleRate, false);
+                    clip.SetData(samples, 0);
+                }
+
+                _playerClips.Add(cue, clip);
             }
 
             return clip;
