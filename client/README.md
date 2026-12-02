@@ -413,7 +413,8 @@ Silhouettes, lisibles à 10 m (test : 40 px au moins sur un écran de 1080 px co
 
 À vérifier sur appareil, captures d'écran attendues dans `docs/device-tests/` :
 
-1. Une capture de chaque type à 3 m et à 10 m, de face et de profil : silhouettes distinctes, **aucune forme humaine**, point faible visible de face.
+1. Une capture de chaque type à 3 m et à 10 m, de face, de trois quarts, de profil et de dos, joueur debout : silhouettes distinctes, **aucune forme humaine** (c'est cette revue qui fait foi, pas `Silhouette`), point faible visible sous chaque angle. À regarder en priorité : le Tireur d'élite de face (tête de capteurs de 52 cm, canon à hauteur d'épaule), la Brute de face (caisson, gemme, montants : le filet lui trouve tronc, tête et un bras), l'Éclaireur en vol à hauteur des yeux.
+1. Soldat et Tireur d'élite à couvert : seules les pattes plient, la gemme ne bouge pas.
 2. Largage : le robot tombe d'au moins 1,5 m, touche le sol à 0,5 s avec le son d'atterrissage, se tasse sur les genoux.
 3. Marche du Soldat et du Tireur d'élite (pattes qui se lèvent, pieds au sol, pas audibles mais discrets), chenille de la Brute, vol incliné de l'Éclaireur.
 4. Visée : laser qui s'épaissit, signal qui monte jusqu'au tir ; rafale de trois éclairs du Soldat ; tir de la Brute qui secoue l'engin.
