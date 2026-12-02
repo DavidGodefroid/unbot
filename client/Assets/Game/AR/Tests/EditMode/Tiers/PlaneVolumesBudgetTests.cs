@@ -279,6 +279,54 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void VoxelsLeftWithoutPlaneAreEmptiedOnlyWhenTheyFitInTheBudget()
+        {
+            // Une table changée (calcul, puis rendu de l'ancienne) et un mur retiré (rendu) tiennent
+            // juste dans le budget ; le vidage des voxels du mur, non : il attend la suivante.
+            (List<VerticalPlane> vertical, List<HorizontalPlane> horizontal) = Room();
+            var grid = new OccupancyGrid();
+            var volumes = new PlaneVolumes(new PlaneVoxelizer());
+            volumes.Update(vertical, horizontal, Camera, grid, out _);
+            grid.Publish();
+            HashSet<(int, int, int)> before = Full(grid.Snapshot);
+            var voxelizer = new PlaneVoxelizer();
+            var points = new List<Vector3>();
+            voxelizer.AddColumn(horizontal[1], 0f, Camera, points);
+            long table = voxelizer.Visited + points.Count;
+            points.Clear();
+            voxelizer.ResetVisited();
+            VerticalPlane wall = vertical[3];
+            voxelizer.AddWall(wall, Camera, points);
+            volumes.OperationBudget = table + points.Count;
+            Assert.Greater(voxelizer.Visited + points.Count, volumes.OperationBudget, "au retour du mur, son calcul et ses voxels rendus ne tiendraient pas ensemble");
+            horizontal[1] = HorizontalPlane.FromBoundary(horizontal[1].Height, (Vector2[])horizontal[1].Boundary.Clone());
+            vertical.RemoveAt(3);
+            volumes.Update(vertical, horizontal, Camera, grid, out _);
+            grid.Publish();
+            Assert.AreEqual((false, 1, volumes.OperationBudget), (volumes.Complete, volumes.Recomputed, volumes.Visited), "table calculée et mur rendu, vidage remis");
+            Assert.IsTrue(before.IsSubsetOf(Full(grid.Snapshot)), "rien de retiré");
+
+            // Le même mur revient (nouveau tableau) : ses voxels retrouvent un plan, il ne
+            // reste presque rien à vider, et la mise à jour est complète.
+            vertical.Add(VerticalPlane.FromBoundary(wall.Normal, (Vector3[])wall.Boundary.Clone()));
+            volumes.Update(vertical, horizontal, Camera, grid, out _);
+            grid.Publish();
+            Assert.AreEqual((true, 1), (volumes.Complete, volumes.Recomputed));
+            PlaneVolumesTests.AssertSameAsFullRecompute(grid.Snapshot, vertical, horizontal);
+        }
+
+        [Test]
+        public void TheBudgetStopsAtTheFirstPlaneThatReachesIt()
+        {
+            (List<VerticalPlane> vertical, List<HorizontalPlane> horizontal) = Room();
+            var voxelizer = new PlaneVoxelizer();
+            voxelizer.AddWall(vertical[0], Camera, new List<Vector3>());
+            var volumes = new PlaneVolumes(new PlaneVoxelizer()) { OperationBudget = voxelizer.Visited };
+            volumes.Update(vertical, horizontal, Camera, new OccupancyGrid(), out _);
+            Assert.AreEqual((1, voxelizer.Visited), (volumes.Recomputed, volumes.Visited), "budget atteint exactement : le plan suivant attend");
+        }
+
+        [Test]
         public void AGridRebuiltFromScratchIsOnlyPublishedOnceComplete()
         {
             // Ce que fait OccupancyGridRunner après une tâche en échec : la grille de travail

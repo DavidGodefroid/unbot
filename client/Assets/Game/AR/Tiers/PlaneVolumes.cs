@@ -399,7 +399,7 @@ namespace Game.AR.Tiers
 
                 Owners block = Block(_layout.Key(x, y, z), false);
                 int index = _layout.Local(x, y, z);
-                if (block == null || block.Counts[index] == 0 || block.Counts[index] == Pending)
+                if (block == null || block.Counts[index] == 0)
                 {
                     continue;
                 }
