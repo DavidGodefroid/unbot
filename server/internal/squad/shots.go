@@ -21,38 +21,35 @@ const (
 )
 
 // shotClaim juge un tir déclaré : tireur en jeu, phase de combat, numéro de tir croissant,
-// arme disponible, cadence et munitions (arsenal), robot placé et vivant, distance
-// plausible. Admis, il retire au robot les dégâts de Game.Core (baisse avec la distance,
+// robot placé et vivant, distance et direction plausibles, arme disponible, cadence,
+// changement d'arme et munitions (arsenal). Un tir refusé n'a aucun effet (ADR 0008,
+// point 1). Admis, il retire au robot les dégâts de Game.Core (baisse avec la distance,
 // point faible) ; un robot encore dans son effet d'arrivée est invulnérable.
 func (s *Squad) shotClaim(m *member, claim *matchpb.ShotClaim, now time.Time) {
+	r := s.robots[claim.GetRobotId()]
+	code, detail := "", ""
 	switch {
 	case !m.life.canPlay():
-		s.fail(m.userID, ErrNotAlive, "le tireur n'est pas en jeu")
-		return
+		code, detail = ErrNotAlive, "le tireur n'est pas en jeu"
 	case s.phase != matchpb.MatchPhase_ENCOUNTER:
-		s.fail(m.userID, ErrWrongPhase, "aucun groupe en cours")
-		return
+		code, detail = ErrWrongPhase, "aucun groupe en cours"
 	case m.shot && claim.GetShotSeq() <= m.lastShotSeq:
-		s.fail(m.userID, ErrDuplicateShot, "numéro de tir déjà vu")
-		return
+		code, detail = ErrDuplicateShot, "numéro de tir déjà vu"
+	case r == nil || r.placedAt.IsZero() || r.pos == nil:
+		code, detail = ErrUnknownRobot, "robot inconnu ou pas encore placé"
+	case r.destroyed:
+		code, detail = ErrRobotDestroyed, "robot déjà détruit"
+	case !s.plausible(m, r, claim):
+		code, detail = ErrImplausible, "origine, distance ou direction du tir invraisemblable"
+	default:
+		code, detail = m.arsenal.fire(claim.GetWeapon().String(), now), "tir refusé par l'arsenal"
 	}
-	if code := m.arsenal.fire(claim.GetWeapon().String(), now); code != "" {
-		s.fail(m.userID, code, "tir refusé par l'arsenal")
+	if code != "" {
+		s.fail(m.userID, code, detail)
 		return
 	}
 	m.lastShotSeq, m.shot = claim.GetShotSeq(), true
-	r := s.robots[claim.GetRobotId()]
-	switch {
-	case r == nil || r.placedAt.IsZero() || r.pos == nil:
-		s.fail(m.userID, ErrUnknownRobot, "robot inconnu ou pas encore placé")
-		return
-	case r.destroyed:
-		s.fail(m.userID, ErrRobotDestroyed, "robot déjà détruit")
-		return
-	case !s.plausible(m, r, claim):
-		s.fail(m.userID, ErrImplausible, "distance du tir invraisemblable")
-		return
-	case now.Sub(r.placedAt).Seconds() < s.deps.Config.Robots.Arrival.InvulnerableS:
+	if now.Sub(r.placedAt).Seconds() < s.deps.Config.Robots.Arrival.InvulnerableS {
 		return
 	}
 	weapon := s.deps.Config.Weapons.Weapons[claim.GetWeapon().String()]
@@ -72,7 +69,7 @@ func (s *Squad) plausible(m *member, r *robot, claim *matchpb.ShotClaim) bool {
 	if m.pos != nil && distance(origin, m.pos) > originToleranceM {
 		return false
 	}
-	return math.Abs(distance(origin, r.pos)-d) <= distanceToleranceM
+	return math.Abs(distance(origin, r.pos)-d) <= distanceToleranceM && s.aimed(origin, claim.GetDirection(), r)
 }
 
 // kill détruit le robot : points au tireur, multipliés par sa série ; part d'assistance

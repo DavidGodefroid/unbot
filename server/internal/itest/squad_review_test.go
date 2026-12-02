@@ -301,3 +301,68 @@ func TestSquadBurstClosesNoOtherSocketEndToEnd(t *testing.T) {
 		return len(received(t, players[3], matchpb.OpCode_OP_CODE_COLOC_SAMPLE, func() *matchpb.ColocSample { return &matchpb.ColocSample{} })) > before
 	})
 }
+
+// N3 : un saut de 80 m entre deux PlayerState n'est pas retenu pour les contrôles de
+// distance ; un pas normal l'est (ADR 0008, point 11).
+func TestSquadSpeedIsCappedEndToEnd(t *testing.T) {
+	t.Parallel()
+	matchID, players := openSquad(t, "speed")
+	spawns := startEncounter(t, matchID, players[0])
+	p := players[1]
+	far := &matchpb.Vec3{X: 83, Y: 1.5}
+	p.send(t, matchID, matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Tick: 2, Position: far})
+	time.Sleep(200 * time.Millisecond)
+	p.pos = far
+	p.shootAt(t, matchID, spawns[0].RobotId, matchpb.WeaponId_PISTOL, robotTarget, toward(far, robotTarget))
+	time.Sleep(time.Second)
+	if codes := errorCodes(t, p); damagedBy(t, p, p.id()) != 0 || len(codes) != 1 || codes[0] != "IMPLAUSIBLE_DISTANCE" {
+		t.Fatalf("tir après un saut de 80 m : %d admis, erreurs %v", damagedBy(t, p, p.id()), codes)
+	}
+	near := &matchpb.Vec3{X: 3.5, Y: 1.5}
+	p.send(t, matchID, matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Tick: 3, Position: near})
+	time.Sleep(200 * time.Millisecond)
+	p.pos = near
+	p.shootAt(t, matchID, spawns[0].RobotId, matchpb.WeaponId_PISTOL, robotTarget, toward(near, robotTarget))
+	await(t, "tir après un pas de 50 cm", func() bool { return damagedBy(t, p, p.id()) == 1 })
+}
+
+// N4 : dix RobotFireIntent simultanés d'un même robot ne valent qu'une rafale (ADR 0008,
+// point 11, cadence et temps de visée de robots.json).
+func TestSquadRobotFireCadenceEndToEnd(t *testing.T) {
+	t.Parallel()
+	matchID, players := openSquad(t, "robot-cadence")
+	spawns := startEncounter(t, matchID, players[0])
+	host, target := players[0], players[1]
+	time.Sleep(1500 * time.Millisecond) // temps de visée (2 s au plus) écoulé depuis le placement
+	robot := spawns[0]
+	for seq := uint32(1); seq <= 10; seq++ {
+		host.send(t, matchID, matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, &matchpb.RobotFireIntent{RobotId: robot.RobotId, TargetUserId: target.id(), Muzzle: robotTarget, ShotSeq: seq})
+	}
+	time.Sleep(400 * time.Millisecond)
+	for seq := uint32(1); seq <= 10; seq++ {
+		target.send(t, matchID, matchpb.OpCode_OP_CODE_DAMAGE_REPORT, &matchpb.DamageReport{RobotId: robot.RobotId, ShotSeq: seq})
+	}
+	time.Sleep(time.Second)
+	burst := map[matchpb.RobotType]int32{matchpb.RobotType_SCOUT: 1 * 8, matchpb.RobotType_SOLDIER: 3 * 6, matchpb.RobotType_BRUTE: 30, matchpb.RobotType_MARKSMAN: 45}
+	if health := healthOf(t, target, target.id()); health < 100-burst[robot.Type] {
+		t.Errorf("vie %d après dix tirs simultanés d'un %v, au plus une rafale attendue (%d)", health, robot.Type, 100-burst[robot.Type])
+	}
+}
+
+// N9 : un tir dont la direction ne pointe pas vers le robot visé est refusé (ADR 0008,
+// point 11).
+func TestSquadShotDirectionIsCheckedEndToEnd(t *testing.T) {
+	t.Parallel()
+	matchID, players := openSquad(t, "direction")
+	spawns := startEncounter(t, matchID, players[0])
+	p := players[1]
+	away := toward(robotTarget, p.pos)
+	p.shootAt(t, matchID, spawns[0].RobotId, matchpb.WeaponId_ASSAULT_RIFLE, robotTarget, away) // arme verrouillée : la direction est jugée avant
+	time.Sleep(time.Second)
+	if codes := errorCodes(t, p); damagedBy(t, p, p.id()) != 0 || len(codes) != 1 || codes[0] != "IMPLAUSIBLE_DISTANCE" {
+		t.Fatalf("tir dans la direction opposée : %d admis, erreurs %v", damagedBy(t, p, p.id()), codes)
+	}
+	time.Sleep(400 * time.Millisecond)
+	p.shootAt(t, matchID, spawns[0].RobotId, matchpb.WeaponId_PISTOL, robotTarget, toward(p.pos, robotTarget))
+	await(t, "tir vers le robot", func() bool { return damagedBy(t, p, p.id()) == 1 })
+}

@@ -29,6 +29,9 @@ type robot struct {
 	destroyed bool
 	pose      *matchpb.CompactRobotPose // dernière pose de l'hôte, relayée dans ServerFrame
 	changed   bool                      // pose changée depuis la trame précédente
+	// Cadence des tirs (robotMayFire) : début et balles de la rafale en cours, dernier tir.
+	burstStart, lastShot time.Time
+	burstShots           int
 }
 
 type pickup struct {

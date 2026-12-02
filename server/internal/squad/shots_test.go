@@ -56,19 +56,27 @@ func TestShotClaimChecks(t *testing.T) {
 		{"distance déclarée fausse", func(c *matchpb.ShotClaim) { c.Distance = 40 }, ErrImplausible},
 		{"tireur ailleurs", func(c *matchpb.ShotClaim) { c.Origin = vec(10, 1.5, 0); c.Distance = 11 }, ErrImplausible},
 		{"au-delà de la portée maximale", func(c *matchpb.ShotClaim) { c.Distance = 500 }, ErrImplausible},
+		{"direction opposée au robot", func(c *matchpb.ShotClaim) { c.Direction = vec(0, 0, -1) }, ErrImplausible},
+		{"direction nulle", func(c *matchpb.ShotClaim) { c.Direction = vec(0, 0, 0) }, ErrImplausible},
+		{"tir admis", func(*matchpb.ShotClaim) {}, ""},
 		{"numéro de tir rejoué", func(c *matchpb.ShotClaim) { c.ShotSeq = 1 }, ErrDuplicateShot},
 	}
 	for _, tc := range cases {
-		if got := claim(tc.change); !slices.Equal(got, []string{tc.want}) {
+		if got := claim(tc.change); !slices.Equal(got, []string{tc.want}) && (tc.want != "" || len(got) != 0) {
 			t.Errorf("%s : %v, attendu %s", tc.name, got, tc.want)
 		}
 	}
+	// Un tir refusé n'a aucun effet : ni balle, ni numéro de tir (ADR 0008, point 1).
+	if g := h.s.members["host"].arsenal.guns["PISTOL"]; g.magazine != 11 || h.s.members["host"].lastShotSeq != 8 {
+		t.Errorf("après un seul tir admis : chargeur %d, dernier numéro %d", g.magazine, h.s.members["host"].lastShotSeq)
+	}
 	// Cadence : trois tirs reçus au même instant, seul le premier passe.
 	h.advance(time.Second)
-	h.shoot("host", 99)
-	h.shoot("host", 99)
-	h.shoot("host", 99)
-	if got := errorsTo(h, "host", h.drain()); !slices.Equal(got, []string{ErrUnknownRobot, ErrFireRate, ErrFireRate}) {
+	soldier := h.robotOf("SOLDIER")
+	h.shoot("host", soldier)
+	h.shoot("host", soldier)
+	h.shoot("host", soldier)
+	if got := errorsTo(h, "host", h.drain()); !slices.Equal(got, []string{ErrFireRate, ErrFireRate}) {
 		t.Errorf("cadence : %v", got)
 	}
 	// Un joueur à terre ne tire pas.

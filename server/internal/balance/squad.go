@@ -85,8 +85,10 @@ func (c *Config) validateSquad() []error {
 		robot := c.Robots.Robots[name]
 		check(robot.DamagePerShot >= 0 && (robot.WeaponRangeM == nil || *robot.WeaponRangeM > 0),
 			"robots.json : robots.%s (damage_per_shot >= 0, weapon_range_m > 0 ou null)", name)
+		check(robot.Body.RadiusM > 0 && robot.Body.HeightM > 0 && robot.AimTimeS >= 0 && robot.ShotsPerBurst >= 1 && robot.ShotCooldownS >= 0,
+			"robots.json : robots.%s (body, aim_time_s, shots_per_burst >= 1, shot_cooldown_s)", name)
 	}
-	check(c.Robots.Arrival.InvulnerableS >= 0, "robots.json : arrival.invulnerable_s >= 0")
+	check(c.Robots.Arrival.InvulnerableS >= 0 && c.Robots.BurstIntervalS >= 0, "robots.json : arrival.invulnerable_s et burst_interval_s >= 0")
 	k := c.Pickups
 	check(k.PickupRadiusM > 0 && k.DespawnS > 0 && k.Medkit.MaxActive >= 1 && k.Medkit.MinIntervalS >= 0 &&
 		k.Medkit.HealFraction > 0 && k.AmmoCrate.MaxActive >= 1 && k.AmmoCrate.ReserveFractionBelow >= 0,

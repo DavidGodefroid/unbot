@@ -83,6 +83,7 @@ func TestDeathOutsideAWaveIsSettled(t *testing.T) {
 	}
 	h = combat(t)
 	h.s.members["p3"].life.damage(100)
+	h.advance(time.Second) // 3 m à pied (vitesse plafonnée)
 	h.stand("p2", 0, 0)
 	h.killAll("p2")
 	h.advance(41 * time.Second) // mort à 45 s, entracte de 40 s au plus
@@ -99,6 +100,7 @@ func TestDeathOutsideAWaveIsSettled(t *testing.T) {
 func TestShotSeqRestartsOnEachConnection(t *testing.T) {
 	h := combat(t)
 	soldier := h.robotOf("SOLDIER")
+	h.advance(time.Second) // 3 m à pied (vitesse plafonnée)
 	h.stand("p2", 0, 0)
 	h.shoot("p2", soldier)
 	h.s.Disconnect("p2", h.now)

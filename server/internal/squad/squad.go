@@ -72,7 +72,8 @@ type member struct {
 	arsenal       *arsenal
 	streak        score.Streak
 	xp            int64
-	pos           *matchpb.Vec3
+	pos           *matchpb.Vec3 // dernière position plausible (moveTo)
+	posAt         time.Time
 	weapon        string
 	lastShotSeq   uint32
 	shot          bool // un ShotClaim a déjà été admis : lastShotSeq a un sens

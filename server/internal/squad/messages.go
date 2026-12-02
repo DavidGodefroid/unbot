@@ -61,7 +61,7 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 	}
 	switch msg := msg.(type) {
 	case *matchpb.PlayerState:
-		s.playerState(m, msg)
+		s.playerState(m, msg, now)
 	case *matchpb.RobotSnapshot:
 		if userID != s.host {
 			s.failOnce(m, &m.stateWarned, ErrNotHost, "seul l'hôte déplace les robots", now)
@@ -102,10 +102,8 @@ func (s *Squad) failOnce(m *member, last *time.Time, code, detail string, now ti
 // envoyé aux autres dans les ServerFrame avec le siège du joueur et le statut tenu par le
 // serveur : un client ne se déclare pas en vie quand il est à terre. Il peut seulement se
 // mettre en pause.
-func (s *Squad) playerState(m *member, state *matchpb.PlayerState) {
-	if finite(state.GetPosition()) {
-		m.pos = state.GetPosition()
-	}
+func (s *Squad) playerState(m *member, state *matchpb.PlayerState, now time.Time) {
+	m.moveTo(state.GetPosition(), now)
 	m.weapon = state.GetWeapon().String()
 	m.life.paused = state.GetStatus() == matchpb.PlayerStatus_PAUSED
 	m.life.cover = state.GetInCover()
@@ -121,12 +119,16 @@ func (s *Squad) robotFire(userID string, intent *matchpb.RobotFireIntent, now ti
 	switch {
 	case userID != s.host:
 		s.fail(userID, ErrNotHost, "seul l'hôte fait tirer les robots")
-	case s.phase != matchpb.MatchPhase_ENCOUNTER || r == nil || r.placedAt.IsZero():
+	case s.phase != matchpb.MatchPhase_ENCOUNTER:
+		s.fail(userID, ErrWrongPhase, "aucun groupe en cours")
+	case r == nil || r.placedAt.IsZero():
 		s.fail(userID, ErrUnknownRobot, "robot inconnu ou pas encore placé")
 	case r.destroyed:
 		s.fail(userID, ErrRobotDestroyed, "robot détruit")
 	case target == nil || !target.connected || target.life == nil || !target.life.canPlay():
 		s.fail(userID, ErrNotAlive, "cible absente ou hors jeu")
+	case !s.robotMayFire(r, now):
+		s.fail(userID, ErrFireRate, "cadence ou temps de visée du robot")
 	default:
 		s.shots[shotKey{intent.GetRobotId(), intent.GetShotSeq()}] = robotShot{target: target.userID, muzzle: intent.GetMuzzle(), at: now}
 		s.send(matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, intent, nil, userID)

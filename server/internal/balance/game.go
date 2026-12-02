@@ -70,8 +70,15 @@ type BudgetFactors struct {
 
 // Robots reprend les clés de robots.json utiles au serveur.
 type Robots struct {
-	Robots  map[string]Robot `json:"robots"`
-	Arrival Arrival          `json:"arrival"`
+	Robots         map[string]Robot `json:"robots"`
+	Arrival        Arrival          `json:"arrival"`
+	BurstIntervalS float64          `json:"burst_interval_s"` // entre deux balles d'une rafale
+}
+
+// Body est le volume d'un robot (cylindre posé sur sa position).
+type Body struct {
+	RadiusM float64 `json:"radius_m"`
+	HeightM float64 `json:"height_m"`
 }
 
 // Robot est un type de robot.
@@ -84,6 +91,10 @@ type Robot struct {
 	// Clés lues par le serveur de match (squad.go).
 	DamagePerShot int      `json:"damage_per_shot"`
 	WeaponRangeM  *float64 `json:"weapon_range_m"` // nil : pas de portée maximale
+	Body          Body     `json:"body"`
+	AimTimeS      float64  `json:"aim_time_s"`
+	ShotsPerBurst int      `json:"shots_per_burst"`
+	ShotCooldownS float64  `json:"shot_cooldown_s"`
 }
 
 // Pickups reprend les clés de pickups.json utiles au serveur.

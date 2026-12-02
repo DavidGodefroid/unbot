@@ -30,6 +30,10 @@ func TestLoadSquadSettings(t *testing.T) {
 	if brute.DamagePerShot != 30 || *brute.WeaponRangeM != 6 || cfg.Robots.Robots["SOLDIER"].WeaponRangeM != nil || cfg.Robots.Arrival.InvulnerableS != 0.5 {
 		t.Errorf("brute = %+v, arrivée = %+v", brute, cfg.Robots.Arrival)
 	}
+	soldier := cfg.Robots.Robots["SOLDIER"]
+	if soldier.Body != (Body{RadiusM: 0.35, HeightM: 1.7}) || soldier.AimTimeS != 1 || soldier.ShotsPerBurst != 3 || soldier.ShotCooldownS != 3 || cfg.Robots.BurstIntervalS != 0.15 {
+		t.Errorf("soldat = %+v, rafale toutes les %v s", soldier, cfg.Robots.BurstIntervalS)
+	}
 	k := cfg.Pickups
 	if k.PickupRadiusM != 1.5 || k.DespawnS != 120 || k.Medkit != (Medkit{HealthBelow: 60, MaxActive: 1, MinIntervalS: 45, HealFraction: 1}) ||
 		k.AmmoCrate != (AmmoCrate{ReserveFractionBelow: 0.25, MaxActive: 1}) {
@@ -51,6 +55,7 @@ func TestLoadSquadErrors(t *testing.T) {
 		{"weapons.json", `"effective_range_m": 30.0`, `"effective_range_m": 0`, "weapons.ASSAULT_RIFLE"},
 		{"robots.json", `"weapon_range_m": 6.0`, `"weapon_range_m": 0`, "robots.BRUTE"},
 		{"robots.json", `"invulnerable_s": 0.5`, `"invulnerable_s": -1`, "arrival.invulnerable_s"},
+		{"robots.json", `"shots_per_burst": 3`, `"shots_per_burst": 0`, "robots.SOLDIER"},
 		{"pickups.json", `"pickup_radius_m": 1.5`, `"pickup_radius_m": 0`, "pickup_radius_m"},
 		{"spawn.json", `"max": 40.0`, `"max": 10.0`, "next_group_delay_s"},
 	}

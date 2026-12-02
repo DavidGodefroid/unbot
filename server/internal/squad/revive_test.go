@@ -36,6 +36,7 @@ func TestRobotFireDownedAndRevive(t *testing.T) {
 		t.Fatal("un tir bloqué ne blesse pas")
 	}
 	for seq := uint32(2); h.s.members["p3"].life.status == matchpb.PlayerStatus_ALIVE; seq++ {
+		h.advance(3700 * time.Millisecond) // pause entre deux rafales et temps de visée
 		h.robotShoots(soldier, "p3", seq)
 	}
 	if seq := h.s.members["p3"].life; seq.points() != 0 {
@@ -64,7 +65,10 @@ func TestRobotFireDownedAndRevive(t *testing.T) {
 	h.drain()
 	h.send("p3", matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Position: vec(0, 1.5, 3), Status: matchpb.PlayerStatus_DOWNED})
 	h.advance(100 * time.Millisecond)
-	if f := frames(h, "host", h.drain()); len(f) != 1 || len(f[0].Players) != 1 || f[0].Players[0].Status != matchpb.PlayerStatus_ALIVE || f[0].Players[0].Seat != 3 {
+	f := frames(h, "host", h.drain())
+	if len(f) != 1 || !slices.ContainsFunc(f[0].Players, func(p *matchpb.PlayerState) bool {
+		return p.Seat == 3 && p.Status == matchpb.PlayerStatus_ALIVE && p.Position.GetZ() == 3
+	}) {
 		t.Errorf("PlayerState transmis : %v", f)
 	}
 }
