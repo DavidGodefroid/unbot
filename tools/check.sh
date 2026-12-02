@@ -226,20 +226,48 @@ check_client() {
   note "Ils ne passent que par la CI (.github/workflows/client.yml) ; dis-le dans ton compte rendu."
 }
 
-# Cœur pur de Game.AR (grille d'occupation, niveaux d'appareil) : compilé et testé hors
-# Unity par les projets de tools/ar-pure-tests/, qui lient les sources de client/.
+# Cœur pur de Game.AR (grille d'occupation, niveaux d'appareil, monde, suivi) : compilé et
+# testé hors Unity par les projets de tools/ar-pure-tests/, qui lient les sources de client/.
+# Convention (tools/ar-pure-tests/Directory.Build.props) : tout sous-dossier de Game/AR/, sauf
+# Tests/ et Editor/, et tout sous-dossier de Tests/EditMode/ est du C# pur, lié en entier.
 check_ar() {
   need_dir ar
   need dotnet
-  local project="$TOOLS_DIR/ar-pure-tests/Tests/Game.AR.Pure.Tests.csproj" tests
+  local project="$TOOLS_DIR/ar-pure-tests/Tests/Game.AR.Pure.Tests.csproj" tests dir name rc
+  local pure=() tested=() untested=() scanned=() bad=()
   [ -f "$ROOT/core/Game.Core.csproj" ] || fail "projet absent : $ROOT/core/Game.Core.csproj"
-  # Sans fichier de test, « dotnet test » réussirait sans rien vérifier.
-  # L'un des deux dossiers peut manquer : find échoue alors, sans que ce soit une erreur.
-  tests="$({ find "$ROOT/$AR_DIR/Tests/EditMode/Occupancy" "$ROOT/$AR_DIR/Tests/EditMode/Tiers" \
-    -name '*.cs' 2>/dev/null || true; } | wc -l)"
-  [ "$tests" -gt 0 ] || fail "aucun fichier de test dans $AR_DIR/Tests/EditMode/{Occupancy,Tiers}."
+  cd "$ROOT"
+  for dir in "$AR_DIR"/*/; do
+    [ -d "$dir" ] || continue
+    name="$(basename "$dir")"
+    case "$name" in Tests | Editor) continue ;; esac
+    pure+=("$name")
+    scanned+=("$AR_DIR/$name")
+    [ -d "$AR_DIR/Tests/EditMode/$name" ] || untested+=("$name")
+  done
+  for dir in "$AR_DIR"/Tests/EditMode/*/; do
+    [ -d "$dir" ] || continue
+    tested+=("$(basename "$dir")")
+    scanned+=("${dir%/}")
+  done
 
-  step "ar : build sans avertissement et tests NUnit hors Unity ($tests fichier(s) de test)"
+  step "ar : aucun fichier Unity dans les dossiers purs (${pure[*]})"
+  rc=0
+  grep -rlE --include='*.cs' \
+    '^[[:space:]]*using[[:space:]]+(static[[:space:]]+)?(UnityEngine|UnityEditor|Unity\.)|Unity(Engine|Editor)\.[A-Za-z_]' \
+    "${scanned[@]}" >"$TMP/ar-unity" || rc=$?
+  [ "$rc" -le 1 ] || fail "grep a échoué (code $rc) en parcourant $AR_DIR."
+  mapfile -t bad <"$TMP/ar-unity"
+  [ "${#bad[@]}" -eq 0 ] ||
+    fail "fichier dépendant de Unity dans un dossier pur de Game.AR (sa place : la racine de $AR_DIR ou de Tests/EditMode) :$(printf '\n    %s' "${bad[@]}")"
+
+  # Sans fichier de test, « dotnet test » réussirait sans rien vérifier.
+  tests="$({ find "$AR_DIR/Tests/EditMode" -mindepth 2 -name '*.cs' 2>/dev/null || true; } | wc -l)"
+  [ "$tests" -gt 0 ] || fail "aucun fichier de test dans les sous-dossiers de $AR_DIR/Tests/EditMode."
+  [ "${#untested[@]}" -eq 0 ] ||
+    note "NON TESTÉ : pas de dossier Tests/EditMode/ pour ${untested[*]}."
+
+  step "ar : build sans avertissement et tests NUnit hors Unity ($tests fichier(s) de test : ${tested[*]})"
   clean_env dotnet test "$project" --nologo "-p:UnbotRoot=$ROOT" "-p:UnbotArOut=$TMP/ar/"
   note "NON VÉRIFIÉ ICI : compilation par Unity et adaptateurs AR Foundation (CI client.yml)."
 }

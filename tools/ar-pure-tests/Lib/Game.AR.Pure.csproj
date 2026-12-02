@@ -8,8 +8,9 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="$(UnbotAr)/Occupancy/**/*.cs" />
-    <Compile Include="$(UnbotAr)/Tiers/**/*.cs" />
+    <!-- Tous les sous-dossiers de Game/AR/ (convention de Directory.Build.props), mais
+         aucun fichier de sa racine. -->
+    <Compile Include="$(UnbotAr)/*/**/*.cs" Exclude="$(UnbotAr)/Tests/**;$(UnbotAr)/Editor/**" />
     <ProjectReference Include="$(UnbotRoot)/core/Game.Core.csproj" />
   </ItemGroup>
 </Project>

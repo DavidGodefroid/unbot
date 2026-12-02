@@ -1,7 +1,18 @@
 <Project>
-  <!-- Tests hors Unity du cœur pur de Game.AR (grille d'occupation, niveaux d'appareil).
-       Lancés par « tools/check.sh ar ». Les sources restent dans client/ : ces projets ne
-       font que les lier, pour les compiler et les tester sans éditeur ni licence Unity.
+  <!-- Tests hors Unity du cœur pur de Game.AR (grille d'occupation, niveaux d'appareil,
+       monde, suivi). Lancés par « tools/check.sh ar ». Les sources restent dans client/ :
+       ces projets ne font que les lier, pour les compiler et les tester sans éditeur ni
+       licence Unity.
+
+       Convention, par dossier et non par fichier :
+       - tout sous-dossier de client/Assets/Game/AR/ est du C# pur (ni UnityEngine ni
+         AR Foundation) et il est lié en entier par Lib/, sauf Tests/ et Editor/ ;
+       - tout sous-dossier de Tests/EditMode/ ne contient que des tests purs (NUnit,
+         System.Numerics, Game.Core) et il est lié en entier par Tests/ ;
+       - le code qui dépend de Unity reste à la racine de AR/, ses tests à la racine de
+         Tests/EditMode/ ou dans Tests/PlayMode/ : ces fichiers ne sont jamais liés.
+       Un nouveau dossier pur est donc pris sans toucher à ces projets, et un dossier absent
+       ne lie rien. « tools/check.sh ar » refuse un fichier Unity rangé dans un dossier pur.
 
        UnbotRoot  : racine du dépôt (défaut : deux dossiers au-dessus).
        UnbotArOut : dossier des sorties de build (défaut : .build/ ici, ignoré par Git). -->
