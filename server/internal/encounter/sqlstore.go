@@ -234,6 +234,31 @@ func (t sqlTx) Insert(record Record) error {
 	return err
 }
 
+// InsertSquad implémente Tx. ON CONFLICT : un règlement rejoué ne crée rien.
+func (t sqlTx) InsertSquad(record Record, completedAt time.Time, cellKills int) (bool, error) {
+	composition, err := json.Marshal(record.Composition)
+	if err != nil {
+		return false, err
+	}
+	var cellValue sql.NullString
+	if record.Cell != "" {
+		cellValue = sql.NullString{String: record.Cell, Valid: true}
+	}
+	applied := sql.NullInt64{Int64: int64(cellKills), Valid: cellKills > 0}
+	result, err := t.tx.ExecContext(t.ctx,
+		`INSERT INTO encounters (id, user_id, match_id, cell, seed, wave, composition, issued_at, expires_at, status,
+		   result, completed_at, cell_kills_applied)
+		 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, 'completed', $10::jsonb, $11, $12)
+		 ON CONFLICT (id) DO NOTHING`,
+		record.ID, record.UserID, record.MatchID, cellValue, int64(record.Seed), record.Wave, string(composition), //nolint:gosec // graine inférieure à 2^63
+		record.IssuedAt.UTC(), record.ExpiresAt.UTC(), string(record.Result), completedAt.UTC(), applied)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows == 1, err
+}
+
 // Close implémente Tx. La clause sur l'état est une garde : aucune écriture ne peut
 // changer une rencontre déjà réglée.
 func (t sqlTx) Close(id, status string, result []byte, at time.Time, cellKills int) error {
