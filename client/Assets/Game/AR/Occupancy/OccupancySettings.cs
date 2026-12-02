@@ -28,7 +28,8 @@ namespace Game.AR.Occupancy
         /// surface touchée et non depuis le point (un rayon rasant s'arrête donc bien avant sa
         /// mesure et ne vide pas les voxels du mur qu'il longe), et la mesure est enfoncée de
         /// <see cref="OccupancySettings.HitInset"/> dans la surface avant de choisir le voxel
-        /// touché.</summary>
+        /// touché. Une mesure isolée entre deux sauts de profondeur (pixel mixte au bord d'un
+        /// objet) ne touche aucun voxel ; son rayon vide quand même ce qu'il traverse.</summary>
         SurfaceAware = 2,
     }
 
