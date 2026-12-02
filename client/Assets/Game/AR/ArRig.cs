@@ -9,7 +9,8 @@ namespace Game.AR
 {
     /// <summary>
     /// Les objets AR de la scène : session, origine XR et caméra qui affiche l'image du téléphone,
-    /// avec la détection des plans horizontaux, l'occlusion du rendu et le monde vu par le jeu.
+    /// avec la détection des plans horizontaux, le suivi du QR code de colocalisation, l'occlusion
+    /// du rendu et le monde vu par le jeu.
     /// <para>Occlusion du rendu, lue dans la documentation 6.3.5 (« Configure occlusion in your
     /// project ») : sur téléphone, <c>AROcclusionManager</c> et <c>ARCameraBackground</c> sur la
     /// caméra suffisent, le second écrivant la profondeur de l'environnement avec l'image.
@@ -27,6 +28,7 @@ namespace Game.AR
             CameraManager = camera.GetComponent<ARCameraManager>();
             Occlusion = camera.GetComponent<AROcclusionManager>();
             PlaneManager = origin.GetComponent<ARPlaneManager>();
+            TrackedImages = origin.GetComponent<ARTrackedImageManager>();
             World = origin.GetComponent<ArWorld>();
         }
 
@@ -44,6 +46,13 @@ namespace Game.AR
 
         /// <summary>Plans horizontaux détectés : sol du jeu et emprise de la navigation.</summary>
         public ARPlaneManager PlaneManager { get; }
+
+        /// <summary>
+        /// Suivi du QR code de l'hôte (colocalisation, section 5, étape 4), désactivé et sans
+        /// bibliothèque : <see cref="QrImageTracker"/> lui donne une bibliothèque mutable créée à
+        /// l'exécution, y ajoute le code, puis l'active.
+        /// </summary>
+        public ARTrackedImageManager TrackedImages { get; }
 
         /// <summary>Géométrie du monde réel et pose du joueur, pour la simulation.</summary>
         public ArWorld World { get; }
@@ -82,6 +91,15 @@ namespace Game.AR
             // portant un ARPlane.
             var planes = originGo.AddComponent<ARPlaneManager>();
             planes.requestedDetectionMode = PlaneDetectionMode.Horizontal;
+            // Suivi d'images pour la colocalisation. Lu dans les sources 6.3.5 : activé sans
+            // bibliothèque, ARTrackedImageManager se désactive au démarrage (OnBeforeStart) ; il est
+            // donc créé désactivé, sans bibliothèque sérialisée ni prefab. CreateRuntimeLibrary()
+            // crée le sous-système au besoin (EnsureSubsystemInstanceSet) : QrImageTracker peut
+            // créer la bibliothèque mutable sur un gestionnaire désactivé. Un seul code suivi.
+            var images = originGo.AddComponent<ARTrackedImageManager>();
+            images.enabled = false;
+            images.requestedMaxNumberOfMovingImages = 1;
+
             var world = originGo.AddComponent<ArWorld>();
             world.Initialize(camera.GetComponent<AROcclusionManager>(), camera.GetComponent<ARCameraManager>(), planes);
 
