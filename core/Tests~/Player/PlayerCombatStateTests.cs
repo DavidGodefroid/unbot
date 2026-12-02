@@ -117,6 +117,29 @@ namespace Game.Core.Tests.Player
             Assert.Equal(1.0f, teammate.Streak.Multiplier);
         }
 
+        // Section 5 : hors connexion, « sans score ni progression ».
+        [Fact]
+        public void An_uncredited_encounter_shows_its_points_but_gives_no_experience_and_no_recorded_score()
+        {
+            PlayerCombatState player = NewPlayer(inSquad: true);
+
+            Assert.Equal(10, player.RobotDestroyed(RobotType.Scout, credited: false));
+            Assert.Equal(8, player.TeammateDestroyedRobot(25, credited: false));
+
+            Assert.Equal(18L, player.Streak.Score);
+            Assert.Equal(1.1f, player.Streak.Multiplier);
+            Assert.Equal(0L, player.Streak.RecordedScore);
+            Assert.Equal(0L, player.Streak.BestScore);
+            Assert.Equal(0L, player.Progression.TotalXp);
+
+            // La même chose dans une rencontre créditée : 10 × 1,1 = 11 points, et 8 d'assistance.
+            Assert.Equal(11, player.RobotDestroyed(RobotType.Scout));
+            Assert.Equal(8, player.TeammateDestroyedRobot(25));
+            Assert.Equal(37L, player.Streak.Score);
+            Assert.Equal(19L, player.Streak.RecordedScore);
+            Assert.Equal(19L, player.Progression.TotalXp);
+        }
+
         [Fact]
         public void Null_configuration_is_rejected()
         {

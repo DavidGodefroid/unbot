@@ -106,7 +106,7 @@ namespace Game.Core.Tests.Spawning
             Assert.True(state.Carries(WeaponId.AssaultRifle));
             Assert.False(state.Carries(WeaponId.SniperRifle));
 
-            state.LoanedWeapon = WeaponId.SniperRifle;
+            state.SetLoaned(WeaponId.SniperRifle, true);
             Assert.True(state.Carries(WeaponId.SniperRifle));
         }
 

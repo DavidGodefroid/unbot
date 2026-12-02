@@ -32,11 +32,14 @@ namespace Game.Core.Simulation
             hash.Add(InCover);
             hash.Add(_player.Streak.Score);
             hash.Add(_player.Streak.Kills);
+            hash.Add(_player.Streak.RecordedScore);
             hash.Add(_player.Streak.BestScore);
             hash.Add(LastStreakScore);
-            hash.Add(_ledger.TotalXp);
-            hash.Add(_ledger.ServerXp);
-            hash.Add(_ledger.Level);
+            hash.Add(LastStreakRecordedScore);
+            hash.Add(TotalXp);
+            hash.Add(_confirmedXp);
+            hash.Add(UnconfirmedXp);
+            hash.Add(Level);
             AddArsenal(ref hash);
             hash.Add((int)EncounterPhase);
             hash.Add(Wave);
@@ -50,6 +53,9 @@ namespace Game.Core.Simulation
             hash.Add(_damageTaken);
             hash.Add(_kills.Count);
             hash.Add(_nextGroupSeconds);
+            hash.Add(_waitedSteps);
+            hash.Add(_retryIn);
+            hash.Add(_rewardCalls.Count);
             hash.Add(PickupsCollected);
             AddRobots(ref hash);
             IReadOnlyList<PickupEvent> pickups = _pickups.Active;

@@ -44,6 +44,7 @@ namespace Game.Core.Testing
         private readonly List<Pending> _pending = new List<Pending>();
         private readonly List<EncounterSummary> _summaries = new List<EncounterSummary>();
         private readonly List<Encounter> _delivered = new List<Encounter>();
+        private readonly List<EncounterSummary> _replay = new List<EncounterSummary>();
         private long _step;
 
         public FakeBackend(BalanceConfig config, ulong seed, long totalXp = 0)
@@ -56,6 +57,16 @@ namespace Game.Core.Testing
         }
 
         public FakeBackendMode Mode { get; set; }
+
+        /// <summary>
+        /// Vrai : comme <c>Game.Net</c>, le backend garde les résumés reçus hors ligne (il répond
+        /// <c>Offline</c>) et les rejoue au serveur, dans l'ordre, au premier appel fait une fois
+        /// revenu en ligne. Faux par défaut : un résumé reçu hors ligne est perdu.
+        /// </summary>
+        public bool ReplaysSummaries { get; set; }
+
+        /// <summary>Résumés gardés en attente de rejeu.</summary>
+        public int QueuedSummaries => _replay.Count;
 
         /// <summary>Nombre d'appels à <see cref="AdvanceStep"/> avant qu'une réponse soit disponible.</summary>
         public int LatencySteps { get; set; }
@@ -165,6 +176,8 @@ namespace Game.Core.Testing
                 return Deliver(result);
             }
 
+            Replay();
+
             result = BackendResult<Encounter>.Failure(BackendErrorCode.Unknown, "rencontres non simulées");
             Compose(request, ref result);
             return Deliver(result);
@@ -177,8 +190,15 @@ namespace Game.Core.Testing
             CompleteCalls++;
             if (Refuses(out BackendResult<EncounterReward> result))
             {
+                if (Mode == FakeBackendMode.Offline && ReplaysSummaries)
+                {
+                    _replay.Add(summary);
+                }
+
                 return Deliver(result);
             }
+
+            Replay();
 
             _summaries.Add(summary);
             result = BackendResult<EncounterReward>.Failure(BackendErrorCode.Unknown, "rencontres non simulées");
@@ -202,6 +222,19 @@ namespace Game.Core.Testing
         public Task<BackendResult<LeaderboardPage>> GetLeaderboardAsync(LeaderboardKind kind, string cursor, CancellationToken cancellationToken)
         {
             return Deliver(BackendResult<LeaderboardPage>.Failure(BackendErrorCode.Unknown, "classement non simulé"));
+        }
+
+        /// <summary>De retour en ligne : les résumés gardés sont jugés et crédités, dans l'ordre de leur envoi.</summary>
+        private void Replay()
+        {
+            for (int i = 0; i < _replay.Count; i++)
+            {
+                _summaries.Add(_replay[i]);
+                BackendResult<EncounterReward> ignored = default;
+                Judge(_replay[i], ref ignored);
+            }
+
+            _replay.Clear();
         }
 
         private bool Refuses<T>(out BackendResult<T> refusal)

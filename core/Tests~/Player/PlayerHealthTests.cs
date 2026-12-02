@@ -182,6 +182,37 @@ namespace Game.Core.Tests.Player
             Assert.Equal(100f, health.Health);
         }
 
+        // balance/pickups.json, medkit.heal_fraction : part de la vie maximale rendue par une trousse.
+        [Theory]
+        [InlineData(99, 0.5f, 51f)]
+        [InlineData(20, 0.5f, 100f)]
+        [InlineData(99, 0.25f, 26f)]
+        [InlineData(99, 1f, 100f)]
+        [InlineData(99, 3f, 100f)]
+        public void Medkit_restores_the_configured_fraction_of_max_health_and_never_more_than_the_maximum(int damage, float fraction, float expected)
+        {
+            PlayerHealth health = Solo();
+            health.ApplyDamage(damage);
+
+            Assert.True(health.Heal(fraction));
+
+            Assert.Equal(expected, health.Health);
+        }
+
+        [Theory]
+        [InlineData(0f)]
+        [InlineData(-0.5f)]
+        [InlineData(float.NaN)]
+        [InlineData(float.PositiveInfinity)]
+        public void A_heal_fraction_that_is_not_positive_and_finite_is_rejected(float fraction)
+        {
+            PlayerHealth health = Solo();
+            health.ApplyDamage(10);
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => health.Heal(fraction));
+            Assert.Equal(90f, health.Health);
+        }
+
         [Fact]
         public void Medkit_is_not_consumed_at_full_health()
         {

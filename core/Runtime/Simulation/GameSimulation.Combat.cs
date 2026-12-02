@@ -13,16 +13,18 @@ namespace Game.Core.Simulation
     /// Le combat d'un pas, avant l'avancée du cycle des groupes ; la mort est traitée en fin de pas. Ordre fixe :
     /// <list type="number">
     /// <item>armes du joueur (<see cref="PlayerShot.Step"/>) ; les cibles sont les robots vulnérables
-    /// (ni détruits, ni au début de leur Arrivée), le corps d'un robot volant étant centré sur sa position ;</item>
+    /// (ni détruits, ni au début de leur Arrivée) ;</item>
     /// <item>dégâts au robot touché, arrondis à l'entier le plus proche, la demie vers le haut, 1 au moins ;</item>
     /// <item><see cref="RobotSystem.Tick"/>, avec le joueur local pour seule cible ;</item>
     /// <item>événements des robots, dans l'ordre : un tir touche si la ligne est dégagée et la cible à
-    /// portée ; un robot détruit rapporte ses points (série) et, si la rencontre est créditée, de
-    /// l'expérience prédite ; un niveau gagné débloque aussitôt ses armes ;</item>
+    /// portée ; un robot détruit rapporte ses points (score affiché de la série) et, si la rencontre
+    /// est créditée, des points enregistrés et de l'expérience prédite ; un niveau gagné débloque
+    /// aussitôt ses armes ;</item>
     /// <item>« à couvert » : aucun robot non détruit n'a de ligne dégagée de son canon à la caméra
     /// (vrai sans robot) ;</item>
     /// <item>vie (<c>PlayerHealth.Tick</c>) ;</item>
-    /// <item>objets (<see cref="PickupDirector.Tick"/>) et leurs effets : trousse, munitions, arme prêtée.</item>
+    /// <item>objets (<see cref="PickupDirector.Tick"/>) et leurs effets : trousse (part de vie
+    /// <c>medkit.heal_fraction</c>), munitions, arme prêtée.</item>
     /// </list>
     /// </content>
     public sealed partial class GameSimulation
@@ -82,7 +84,7 @@ namespace Game.Core.Simulation
         {
             _arsenal = new PlayerArsenal(_config.Weapons, Level);
             _pickups = new PickupDirector(_config, _config.Pickups.PlacementRetrySeconds);
-            _pickupPlayers.Add(new PickupPlayerState { UnlockedWeapons = _unlocked });
+            _pickupPlayers.Add(new PickupPlayerState { UnlockedWeapons = UnlockedWeapons });
             _player.LentWeaponsLost += _arsenal.OnPlayerDeath;
         }
 
@@ -117,12 +119,7 @@ namespace Game.Core.Simulation
             }
 
             _robotEvents.Clear();
-            InCover = true;
-            for (int i = 0; i < robots.Count && InCover; i++)
-            {
-                InCover = robots[i].State == RobotState.Destroyed || !_geometry.IsLineClear(robots[i].Muzzle, camera.Position);
-            }
-
+            RefreshCover();
             if (_died)
             {
                 // La récupération commence au pas suivant la mort : elle dure exactement sa durée.
@@ -138,15 +135,25 @@ namespace Game.Core.Simulation
             StepPickups(camera.Position);
         }
 
+        /// <summary>« À couvert » : aucun robot non détruit n'a de ligne dégagée de son canon à la caméra.
+        /// Recalculé à la fin du combat de chaque pas, et dès qu'un groupe apparaît.</summary>
+        partial void RefreshCover()
+        {
+            IReadOnlyList<Robot> robots = _robots.Robots;
+            Vector3 camera = _pose.Position;
+            InCover = true;
+            for (int i = 0; i < robots.Count && InCover; i++)
+            {
+                InCover = robots[i].State == RobotState.Destroyed || !_geometry.IsLineClear(robots[i].Muzzle, camera);
+            }
+        }
+
         private ShotTarget TargetOf(Robot robot)
         {
             RobotsConfig rules = _config.Robots;
             bool vulnerable = robot.State != RobotState.Destroyed
                 && (robot.State != RobotState.Arriving || robot.StateSeconds >= rules.ArrivalInvulnerableSeconds - TimeEpsilon);
-            Vector3 feet = robot.Config.Flies
-                ? robot.Position - new Vector3(0f, robot.Config.BodyHeightMeters / 2f, 0f)
-                : robot.Position;
-            return ShotTarget.FromRobot(robot.Id, feet, robot.Config, vulnerable);
+            return ShotTarget.FromRobot(robot, vulnerable);
         }
 
         private void ApplyPlayerShot(in FiredShot shot, bool active)
@@ -217,14 +224,11 @@ namespace Game.Core.Simulation
         private void ApplyRobotDestroyed(uint id)
         {
             Robot robot = _robots.Find(id)!;
-            int points = _player.RobotDestroyed(robot.Type);
+            int points = ScoreRobot(robot.Type);
             _kills.Add(new EncounterKill { RobotId = id, Weapon = _shotWeapon, WeakPoint = _shotWeakPoint, AtMs = StepsToMs(_encounterSteps) });
             Emit(new GameEvent(
                 GameEventKind.RobotDestroyed, _step, id, points, (int)robot.Type, _shotWeakPoint, _shotWeapon, robot.Position));
-            if (_credited)
-            {
-                _predictedXp += PredictXp(points);
-            }
+            FlushLevelEvents();
         }
 
         private void StepPickups(Vector3 camera)
@@ -233,16 +237,12 @@ namespace Game.Core.Simulation
             state.IsAlive = _player.Health.CanPlay;
             state.Health = Health;
             state.Position = camera;
-            state.LoanedWeapon = null;
             IReadOnlyList<WeaponConfig> weapons = _config.Weapons.All;
             for (int i = 0; i < weapons.Count; i++)
             {
                 WeaponId id = weapons[i].Id;
                 state.SetReserve(id, _arsenal.Reserve(id) ?? 0);
-                if (state.LoanedWeapon == null && _arsenal.IsLoaned(id))
-                {
-                    state.LoanedWeapon = id;
-                }
+                state.SetLoaned(id, _arsenal.IsLoaned(id));
             }
 
             _pickups.Tick(Dt, _pickupPlayers, _geometry, _random, _pickupEvents);
@@ -268,7 +268,7 @@ namespace Game.Core.Simulation
 
             PickupsCollected++;
             int before = Health;
-            if (pickup.Type == PickupType.Medkit && _player.Health.HealFull())
+            if (pickup.Type == PickupType.Medkit && _player.Health.Heal(_config.Pickups.MedkitHealFraction))
             {
                 Emit(new GameEvent(GameEventKind.PlayerHealed, _step, pickup.PickupId, Health - before, Health));
             }

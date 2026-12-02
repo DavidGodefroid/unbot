@@ -11,6 +11,8 @@ reprises à l'identique par le serveur de match (`server/`). Toutes les valeurs 
 - Le pas qui franchit le délai ne régénère que pour la part de temps au-delà du délai : le résultat ne
   dépend pas de la fréquence des pas.
 - La régénération s'arrête au plafond (50) et ne touche jamais une vie déjà au-dessus.
+- Une trousse rend `medkit.heal_fraction` (de `balance/pickups.json`) de la vie maximale, sans la
+  dépasser ; avec la valeur de départ (1), toute la vie.
 - Une trousse n'est consommée que si le joueur est en vie, hors pause, et pas déjà à vie pleine.
 - Dégâts et trousse sont ignorés à terre, en récupération et en pause.
 - `HealthPoints` (entier pour l'affichage et le réseau) est l'entier inférieur de la vie, au moins 1
@@ -41,7 +43,16 @@ reprises à l'identique par le serveur de match (`server/`). Toutes les valeurs 
 - Assistance : `(points du tireur × 3000 + 5000) / 10000`, sur les points du tireur multiplicateur
   compris. Elle entre dans le score de série du coéquipier sans faire monter son multiplicateur.
 - Un joueur à terre, en récupération ou en pause ne marque ni points ni assistance.
-- Le meilleur score de série suit le score en cours et ne redescend jamais.
+- Score affiché et score enregistré : `Score` et le multiplicateur comptent tous les robots détruits de
+  la série, hors connexion compris. `RecordedScore` n'en garde que les points marqués dans des rencontres
+  créditées par le serveur (annexe A : « seules les rencontres validées par le serveur comptent »).
+- Le meilleur score de série suit le score ENREGISTRÉ de la série en cours. Il ne redescend que si le
+  serveur refuse une rencontre dont les points avaient été comptés d'avance (`Unrecord`).
+- Hors connexion, rien n'est enregistré : ni meilleur score, ni expérience, ni niveau.
+- Le serveur fait foi. Quand il crédite une rencontre, `Reconcile` reporte sur la série l'écart entre
+  son score et celui compté localement à la fin de cette rencontre, et reprend son multiplicateur (les
+  robots détruits hors connexion ne comptent donc plus dans le multiplicateur une fois reconnecté).
+  Au plafond, le multiplicateur ne dit plus combien de robots ont été détruits : le compte local est gardé.
 
 ## Progression (`Progression`)
 
@@ -51,3 +62,6 @@ reprises à l'identique par le serveur de match (`server/`). Toutes les valeurs 
   au lieu de déborder.
 - Une arme est débloquée quand le niveau atteint son `unlock_level` ; les armes prêtées relèvent de
   l'arsenal.
+- `AddPoints` est une prédiction locale ; `SetConfirmed` pose le total et le niveau rendus par le
+  serveur. Un niveau confirmé plus haut émet les événements de niveau et de déblocage manquants ; un
+  niveau plus bas est pris sans événement, et une arme débloquée le reste.

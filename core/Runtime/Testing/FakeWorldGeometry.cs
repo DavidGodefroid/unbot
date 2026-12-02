@@ -30,6 +30,8 @@ namespace Game.Core.Testing
         /// <param name="navSliceMin">Bas de la tranche qui doit être vide au-dessus d'une case libre.</param>
         /// <param name="navSliceMax">Haut de cette tranche.</param>
         /// <param name="lineEndMargin">Longueur ignorée à chaque bout par <see cref="IsLineClear"/>.</param>
+        /// <param name="pose">Pose du joueur à suivre (voir <see cref="Follow"/>), ou <c>null</c> pour une
+        /// position posée à la main par <see cref="PlayerPosition"/>.</param>
         public FakeWorldGeometry(
             float minX,
             float minZ,
@@ -38,7 +40,8 @@ namespace Game.Core.Testing
             float navCellSize = 0.2f,
             float navSliceMin = 0.2f,
             float navSliceMax = 1.8f,
-            float lineEndMargin = 0.2f)
+            float lineEndMargin = 0.2f,
+            IPlayerPose? pose = null)
         {
             if (!(maxX > minX) || !(maxZ > minZ) || !(navCellSize > 0f))
             {
@@ -54,6 +57,7 @@ namespace Game.Core.Testing
             NavSliceMax = navSliceMax;
             LineEndMargin = lineEndMargin;
             DetectedFloorArea = (maxX - minX) * (maxZ - minZ);
+            _pose = pose;
             InitNavigation();
         }
 

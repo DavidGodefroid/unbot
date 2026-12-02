@@ -42,6 +42,35 @@ namespace Game.Core.Tests.GameLoop
             return best.HasValue;
         }
 
+        // Section 4 : « à couvert » quand aucun robot vivant n'a de ligne dégagée vers la caméra.
+        [Theory]
+        [InlineData(FakeBackendMode.Online)]
+        [InlineData(FakeBackendMode.Offline)]
+        public void In_an_open_room_the_player_is_out_of_cover_at_the_very_step_a_group_appears(FakeBackendMode mode)
+        {
+            // Pièce nue : les robots apparaissent en vue. Hors connexion, le groupe est créé à la fin du
+            // pas (fin du scan, puis fin du délai entre deux groupes) : « à couvert » avait un pas de retard.
+            var world = new SimWorld(SimWorld.OpenRoom(), mode: mode);
+            var coverAtStart = new List<bool>();
+            world.AfterStep = () =>
+            {
+                if (world.Sim.Events.Any(e => e.Kind == GameEventKind.GroupStarted && e.Amount > 0))
+                {
+                    coverAtStart.Add(world.Sim.InCover);
+                }
+            };
+
+            world.StartFirstGroup();
+            foreach (uint id in world.Sim.Robots.Select(robot => robot.Id).ToList())
+            {
+                world.StepUntil(() => world.Robot(id)!.State != RobotState.Arriving, 5);
+                Assert.True(world.Kill(id));
+            }
+
+            Assert.True(world.StepUntil(() => world.Count(GameEventKind.GroupStarted) == 2, 45));
+            Assert.Equal(new List<bool> { false, false }, coverAtStart);
+        }
+
         [Fact]
         public void In_the_open_the_player_loses_health_and_behind_the_bookshelf_shots_are_blocked_and_health_regenerates_to_50()
         {

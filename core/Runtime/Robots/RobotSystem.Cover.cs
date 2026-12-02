@@ -19,9 +19,10 @@ namespace Game.Core.Robots
         /// En Avance, un type qui utilise les couvertures en cherche une dans le rayon de
         /// recherche, au plus une fois par <see cref="RobotSystemOptions.DecisionIntervalSeconds"/>,
         /// et ne demande pas de jeton tant qu'une recherche n'a rien donné. Le point retenu est
-        /// le plus proche du robot parmi ceux d'où la cible est à distance de combat et qui sont
-        /// assez loin du dernier poste de tir. Le Tireur d'élite demande tous les points du rayon
-        /// et prend le plus loin de sa cible.
+        /// le plus proche du robot parmi ceux d'où la cible est à distance de combat, qui sont
+        /// assez loin du dernier poste de tir et d'où un pas de côté donne une ligne de tir
+        /// (<see cref="CanFireFrom"/>). Le Tireur d'élite demande tous les points du rayon et
+        /// prend le plus loin de sa cible.
         /// </summary>
         partial void SeekCover(Robot robot, in RobotPlayerView target, float dt, ref bool mayAim)
         {
@@ -56,7 +57,7 @@ namespace Game.Core.Robots
                     float distance = HorizontalDistance(point, target.CameraPosition);
                     bool usable = distance >= config.CombatDistanceMeters.Min && distance <= max
                         && !(robot.HasPost && HorizontalDistance(point, robot.Post) < _config.RepositionMinDistanceMeters);
-                    if (usable && (chosen < 0 || distance > chosenDistance))
+                    if (usable && (chosen < 0 || distance > chosenDistance) && CanFireFrom(robot, point, target.CameraPosition))
                     {
                         chosen = n;
                         chosenDistance = distance;
@@ -74,6 +75,25 @@ namespace Game.Core.Robots
             }
 
             mayAim = robot.NoCoverNearby;
+        }
+
+        /// <summary>Vrai si, de ce point de couverture, un pas de côté praticable donne une ligne
+        /// dégagée vers la cible. Sans cela le robot sortirait viser un mur, perdrait sa visée et
+        /// repartirait vers une autre couverture, indéfiniment et sans jamais tirer.</summary>
+        private bool CanFireFrom(Robot robot, Vector3 cover, Vector3 camera)
+        {
+            Vector3 forward = Ground(camera - cover);
+            if (forward.LengthSquared() < 1e-8f)
+            {
+                return false;
+            }
+
+            forward = Vector3.Normalize(forward);
+            Vector3 side = new Vector3(-forward.Z, 0f, forward.X) * _config.CoverSidestepMeters;
+            Vector3 muzzle = robot.Muzzle - robot.Position;
+            cover.Y = 0f;
+            return (IsSegmentWalkable(cover, cover + side) && _geometry.IsLineClear(cover + side + muzzle, camera))
+                || (IsSegmentWalkable(cover, cover - side) && _geometry.IsLineClear(cover - side + muzzle, camera));
         }
 
         partial void UpdateInCover(Robot robot, in RobotPlayerView target, float dt)

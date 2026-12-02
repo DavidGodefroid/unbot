@@ -174,6 +174,19 @@ namespace Game.Core.Robots
             return (int)(MathF.Max(0f, MathF.Sqrt((dx * dx) + (dz * dz)) - reach) * Straight);
         }
 
+        /// <summary>Alloue d'avance tous les tampons pour cette géométrie, tas compris, comme
+        /// <c>GridPathfinder.Reserve</c> : les recherches n'allouent ensuite plus rien.</summary>
+        public void Reserve(IWorldGeometry geometry)
+        {
+            Prepare(geometry, null);
+            int heap = (int)Math.Min(int.MaxValue, (8L * _maxExploredNodes) + 1);
+            if (_heapKeys.Length < heap)
+            {
+                Array.Resize(ref _heapKeys, heap);
+                Array.Resize(ref _heapCells, heap);
+            }
+        }
+
         private void Prepare(IWorldGeometry geometry, float? flightHeight)
         {
             _geometry = geometry;

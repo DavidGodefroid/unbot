@@ -37,12 +37,10 @@ namespace Game.Core.Tests.GameLoop
             return null;
         }
 
-        /// <summary>Point visé : point faible, ou centre du corps. Un robot volant est centré sur sa position.</summary>
+        /// <summary>Point visé : point faible, ou centre du corps.</summary>
         public static Vector3 AimPoint(Robot robot, bool weakPoint)
         {
-            float half = robot.Config.BodyHeightMeters / 2f;
-            Vector3 feet = robot.Config.Flies ? robot.Position - new Vector3(0f, half, 0f) : robot.Position;
-            return feet + new Vector3(0f, weakPoint ? robot.Config.WeakPointHeightMeters : half, 0f);
+            return weakPoint ? RobotBody.WeakPointOf(robot.Config, robot.Position) : RobotBody.CenterOf(robot.Config, robot.Position);
         }
 
         /// <summary>Vise le robot et presse la détente un pas sur deux jusqu'au premier tir parti.

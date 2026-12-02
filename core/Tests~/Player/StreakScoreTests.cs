@@ -167,6 +167,153 @@ namespace Game.Core.Tests.Player
             Assert.Equal(1.0f, teammate.Multiplier);
         }
 
+        // Annexe A : « Seules les rencontres en solo et en escouade validées par le serveur comptent. »
+        [Fact]
+        public void Unrecorded_points_are_shown_and_raise_the_multiplier_but_never_reach_the_best_score()
+        {
+            StreakScore streak = NewStreak(best: 15);
+
+            Assert.Equal(10, streak.RegisterKill(RobotType.Scout, recorded: false));
+            Assert.Equal(28, streak.RegisterKill(RobotType.Soldier, recorded: false));
+            Assert.Equal(3, streak.RegisterAssist(10, recorded: false));
+
+            Assert.Equal(41L, streak.Score);
+            Assert.Equal(2, streak.Kills);
+            Assert.Equal(1.2f, streak.Multiplier);
+            Assert.Equal(0L, streak.RecordedScore);
+            Assert.Equal(15L, streak.BestScore);
+
+            // Un robot d'une rencontre créditée : ses points (10 × 1,2) sont les seuls enregistrés.
+            Assert.Equal(12, streak.RegisterKill(RobotType.Scout));
+            Assert.Equal(53L, streak.Score);
+            Assert.Equal(12L, streak.RecordedScore);
+            Assert.Equal(15L, streak.BestScore);
+
+            Assert.Equal(53L, streak.End());
+            Assert.Equal(12L, streak.LastEndedRecordedScore);
+            Assert.Equal(0L, streak.RecordedScore);
+            Assert.Equal(15L, streak.BestScore);
+            Assert.Equal(1, streak.Generation);
+        }
+
+        [Fact]
+        public void Unrecord_takes_refused_points_out_of_the_current_streak_or_of_the_one_that_just_ended()
+        {
+            StreakScore streak = NewStreak(best: 5);
+            streak.RegisterKill(RobotType.Scout);
+            streak.RegisterKill(RobotType.Scout);
+            Assert.Equal(21L, streak.BestScore);
+
+            // Série en cours : le score affiché reste, la part enregistrée et le meilleur score baissent.
+            streak.Unrecord(0, 11);
+            Assert.Equal(21L, streak.Score);
+            Assert.Equal(10L, streak.RecordedScore);
+            Assert.Equal(10L, streak.BestScore);
+
+            // Série qui vient de finir : son score enregistré est corrigé, le meilleur score retombe à celui d'avant.
+            streak.End();
+            Assert.Equal(10L, streak.BestScore);
+            streak.Unrecord(0, 10);
+            Assert.Equal(0L, streak.LastEndedRecordedScore);
+            Assert.Equal(5L, streak.BestScore);
+
+            // Jamais sous zéro, et une série plus ancienne n'est pas corrigée.
+            streak.RegisterKill(RobotType.Scout);
+            streak.Unrecord(1, 50);
+            Assert.Equal(0L, streak.RecordedScore);
+            streak.End();
+            streak.End();
+            streak.Unrecord(0, 10);
+            Assert.Equal(5L, streak.BestScore);
+            Assert.Throws<ArgumentOutOfRangeException>(() => streak.Unrecord(3, -1));
+        }
+
+        [Fact]
+        public void Reconcile_without_a_gap_changes_nothing()
+        {
+            StreakScore streak = WithKills(3);
+
+            // 10 + 11 + 12 = 33 points, multiplicateur ×1,3 : ce que le serveur calcule aussi.
+            streak.Reconcile(0, 33, 3, 33, 1.3f);
+
+            Assert.Equal(33L, streak.Score);
+            Assert.Equal(33L, streak.RecordedScore);
+            Assert.Equal(3, streak.Kills);
+        }
+
+        [Fact]
+        public void Reconcile_carries_the_server_gap_over_and_keeps_what_was_scored_since()
+        {
+            // Deux Éclaireurs d'une rencontre (21 points), puis un troisième de la rencontre suivante (12).
+            StreakScore streak = WithKills(3);
+
+            // Le serveur n'a compté qu'un robot pour la première rencontre : 10 points, ×1,1.
+            streak.Reconcile(0, 21, 2, 10, 1.1f);
+
+            Assert.Equal(22L, streak.Score);
+            Assert.Equal(22L, streak.RecordedScore);
+            Assert.Equal(22L, streak.BestScore);
+            Assert.Equal(2, streak.Kills);
+            Assert.Equal(1.2f, streak.Multiplier);
+        }
+
+        [Fact]
+        public void Reconcile_lowers_only_the_recorded_part_of_a_streak_played_partly_offline()
+        {
+            StreakScore streak = NewStreak();
+            streak.RegisterKill(RobotType.Scout);
+            streak.RegisterKill(RobotType.Soldier, recorded: false);
+            Assert.Equal(12, streak.RegisterKill(RobotType.Scout));
+
+            // Le serveur n'a pas vu le Soldat : pour lui, deux robots (10 + 11 = 21 points, ×1,2).
+            streak.Reconcile(0, 22, 3, 21, 1.2f);
+
+            Assert.Equal(49L, streak.Score);
+            Assert.Equal(21L, streak.RecordedScore);
+            Assert.Equal(2, streak.Kills);
+        }
+
+        [Fact]
+        public void Reconcile_at_the_multiplier_cap_keeps_the_local_kill_count()
+        {
+            StreakScore capped = WithKills(25);
+            capped.Reconcile(0, capped.RecordedScore, 25, capped.RecordedScore, 3f);
+            Assert.Equal(25, capped.Kills);
+
+            // Le serveur est au plafond (×3 dès 20 robots), le compte local à 5 : il monte à 20.
+            StreakScore behind = WithKills(5);
+            behind.Reconcile(0, behind.RecordedScore, 5, behind.RecordedScore, 3f);
+            Assert.Equal(20, behind.Kills);
+            Assert.Equal(3f, behind.Multiplier);
+
+            // Un multiplicateur illisible ne change pas le compte.
+            behind.Reconcile(0, behind.RecordedScore, 20, behind.RecordedScore, float.NaN);
+            Assert.Equal(20, behind.Kills);
+        }
+
+        [Fact]
+        public void Reconcile_after_the_death_corrects_the_ended_streak_only()
+        {
+            StreakScore streak = NewStreak(best: 4);
+            streak.RegisterKill(RobotType.Scout);
+            streak.End();
+            streak.RegisterKill(RobotType.Soldier);
+
+            // Rencontre de la série finie : le serveur lui donne 8 points au lieu de 10.
+            streak.Reconcile(0, 10, 0, 8, 1f);
+
+            Assert.Equal(8L, streak.LastEndedRecordedScore);
+            Assert.Equal(25L, streak.Score);
+            Assert.Equal(1, streak.Kills);
+            Assert.Equal(25L, streak.BestScore);
+
+            // Une série plus ancienne n'est plus corrigée.
+            streak.End();
+            streak.Reconcile(0, 8, 0, 0, 1f);
+            Assert.Equal(25L, streak.BestScore);
+            Assert.Equal(25L, streak.LastEndedRecordedScore);
+        }
+
         [Fact]
         public void Invalid_arguments_are_rejected()
         {

@@ -87,11 +87,13 @@ namespace Game.Core.Balance
         {
             get
             {
-                foreach (RobotConfig robot in All)
+                // Boucle indexée : un foreach sur l'interface alloue un énumérateur à chaque appel, et
+                // cet indexeur est lu des milliers de fois par pas et par placement de groupe.
+                for (int n = 0; n < All.Count; n++)
                 {
-                    if (robot.Type == type)
+                    if (All[n].Type == type)
                     {
-                        return robot;
+                        return All[n];
                     }
                 }
 

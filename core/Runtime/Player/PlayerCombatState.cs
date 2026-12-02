@@ -29,7 +29,8 @@ namespace Game.Core.Player
             Health.Changed += OnLifeChanged;
         }
 
-        /// <summary>Mort du joueur : score de la série qui vient de finir, à enregistrer (zéro compris).</summary>
+        /// <summary>Mort du joueur : score affiché de la série qui vient de finir (zéro compris). La part
+        /// à enregistrer est dans <c>Streak.LastEndedRecordedScore</c>.</summary>
         public event Action<long>? StreakEnded;
 
         /// <summary>Mort du joueur : les armes prêtées par les caisses sont perdues (annexe A, « Objets »).</summary>
@@ -45,16 +46,24 @@ namespace Game.Core.Player
         /// Ce joueur détruit un robot : points de la série, crédités aussi en expérience.
         /// Un joueur à terre, en récupération ou en pause ne marque rien : zéro, sans aucun changement.
         /// </summary>
+        /// <param name="type">Type du robot détruit.</param>
+        /// <param name="credited">Faux pour une rencontre que le serveur ne créditera pas (groupe généré
+        /// hors connexion, section 5) : les points entrent dans le score affiché de la série, mais ni
+        /// dans sa part enregistrée ni dans l'expérience.</param>
         /// <returns>Points marqués, à passer à <see cref="TeammateDestroyedRobot"/> chez les coéquipiers.</returns>
-        public int RobotDestroyed(RobotType type)
+        public int RobotDestroyed(RobotType type, bool credited = true)
         {
             if (!Health.CanPlay)
             {
                 return 0;
             }
 
-            int points = Streak.RegisterKill(type);
-            Progression.AddPoints(points);
+            int points = Streak.RegisterKill(type, credited);
+            if (credited)
+            {
+                Progression.AddPoints(points);
+            }
+
             return points;
         }
 
@@ -63,16 +72,21 @@ namespace Game.Core.Player
         /// Un joueur à terre, en récupération ou en pause ne reçoit rien : zéro, sans aucun changement.
         /// </summary>
         /// <param name="killPoints">Points marqués par le tireur.</param>
+        /// <param name="credited">Faux pour une rencontre que le serveur ne créditera pas.</param>
         /// <returns>Points marqués par ce joueur.</returns>
-        public int TeammateDestroyedRobot(int killPoints)
+        public int TeammateDestroyedRobot(int killPoints, bool credited = true)
         {
             if (!Health.CanPlay)
             {
                 return 0;
             }
 
-            int points = Streak.RegisterAssist(killPoints);
-            Progression.AddPoints(points);
+            int points = Streak.RegisterAssist(killPoints, credited);
+            if (credited)
+            {
+                Progression.AddPoints(points);
+            }
+
             return points;
         }
 
