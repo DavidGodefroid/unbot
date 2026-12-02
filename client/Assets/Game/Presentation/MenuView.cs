@@ -36,8 +36,12 @@ namespace Game.Presentation
         private ScreenId _shown = (ScreenId)(-1);
         private int _signature = int.MinValue;
 
-        public MenuView(VisualElement root, TextTable texts, MenuModels models)
+        private readonly float _textScale;
+
+        /// <param name="textScale">Taille du texte des réglages (<see cref="PlayerSettings.TextScale"/>).</param>
+        public MenuView(VisualElement root, TextTable texts, MenuModels models, float textScale = 1f)
         {
+            _textScale = textScale;
             _texts = texts ?? throw new ArgumentNullException(nameof(texts));
             _models = models ?? throw new ArgumentNullException(nameof(models));
             _panel = new VisualElement();
@@ -45,6 +49,8 @@ namespace Game.Presentation
             _panel.style.left = _panel.style.right = _panel.style.top = _panel.style.bottom = 0f;
             _panel.style.backgroundColor = new Color(0.05f, 0.05f, 0.07f, 0.92f);
             _panel.style.paddingTop = 48f;
+            // Hérité par les boutons, qui n'ont pas de taille propre.
+            _panel.style.fontSize = 18f * textScale;
             _panel.style.paddingLeft = _panel.style.paddingRight = 16f;
             _title = Line(_panel, string.Empty, 24f);
             _content = new ScrollView(ScrollViewMode.Vertical);
@@ -189,6 +195,7 @@ namespace Game.Presentation
             _content.Add(Labelled(TextKey.SettingsHaptics, s.Settings.Haptics ? TextKey.SettingsOn : TextKey.SettingsOff, () => Changed(s.ToggleHaptics)));
             _content.Add(Labelled(TextKey.SettingsLanguage, SettingsScreen.LanguageKeyOf(s.Settings.Language), () => Changed(s.NextLanguage)));
             _content.Add(Labelled(TextKey.SettingsHand, SettingsScreen.HandKeyOf(s.Settings.Hand), () => Changed(s.ToggleHand)));
+            _content.Add(new Button(() => Changed(s.NextTextScale)) { text = _texts.Format(TextKey.SettingsTextSize, TextTable.Number(s.TextScalePercent)) });
             foreach (ScreenId child in new[] { ScreenId.Account, ScreenId.Privacy, ScreenId.Credits })
             {
                 _content.Add(Choice(ScreenNavigator.TitleKeyOf(child), () => OpenRequested?.Invoke(child)));
@@ -298,11 +305,11 @@ namespace Game.Presentation
         }
 
         /// <param name="text">Texte déjà traduit (TextTable) ou donnée du joueur, jamais un littéral.</param>
-        private static Label Line(VisualElement parent, string text, float size = 18f)
+        private Label Line(VisualElement parent, string text, float size = 18f)
         {
             var label = new Label(text);
             label.style.color = Color.white;
-            label.style.fontSize = size;
+            label.style.fontSize = size * _textScale;
             label.style.whiteSpace = WhiteSpace.Normal;
             label.style.marginBottom = 8f;
             parent.Add(label);

@@ -18,6 +18,7 @@ namespace Game.Presentation
         private static readonly Color Red = ToColor(HudPalette.AimArrow);
         private readonly List<VisualElement> _arrows = new List<VisualElement>();
         private TextTable _texts;
+        private float _textScale = 1f;
         private VisualElement _root, _combat, _reticle, _healthFill, _cover, _warning, _permission, _denied, _scan, _pause, _recovery;
         private Label _ammo, _score, _unrecorded, _reloading, _message, _scanText, _pauseText, _recoveryText, _tierNotice;
         private Button _resume;
@@ -47,13 +48,15 @@ namespace Game.Presentation
 
         /// <param name="panelSettings">Réglages du panneau : de préférence un asset créé dans l'éditeur,
         /// qui porte le thème par défaut et donc une police.</param>
-        public static HudView Create(PanelSettings panelSettings, TextTable texts)
+        /// <param name="textScale">Taille du texte (<see cref="PlayerSettings.TextScale"/>).</param>
+        public static HudView Create(PanelSettings panelSettings, TextTable texts, float textScale = 1f)
         {
             var go = new GameObject("HUD");
             UIDocument document = go.AddComponent<UIDocument>();
             document.panelSettings = panelSettings;
             HudView view = go.AddComponent<HudView>();
             view._texts = texts;
+            view._textScale = textScale;
             view.Build(document.rootVisualElement);
             return view;
         }
@@ -204,6 +207,8 @@ namespace Game.Presentation
         {
             _root = root;
             root.pickingMode = PickingMode.Ignore;
+            // Hérité par les boutons du HUD, qui n'ont pas de taille propre.
+            root.style.fontSize = 18f * _textScale;
             _combat = Layer(root);
             _reticle = Box(_combat, Color.clear);
             _reticle.style.position = Position.Absolute;
@@ -326,7 +331,7 @@ namespace Game.Presentation
             // Clé vérifiée : une clé inconnue lève une exception au lieu de s'afficher.
             var label = new Label(key.Length == 0 ? string.Empty : _texts.Require(key)) { pickingMode = PickingMode.Ignore };
             label.style.color = Color.white;
-            label.style.fontSize = 18f;
+            label.style.fontSize = 18f * _textScale;
             label.style.whiteSpace = WhiteSpace.Normal;
             parent.Add(label);
             return label;

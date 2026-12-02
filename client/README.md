@@ -346,6 +346,21 @@ Ce que la section 7 demande au client, où c'est fait et quel test le tient. La 
 
 Hors de ce lot : sortir de la zone jouable n'est pas une pause de la spec ; les objets à 50 m au plus sur le sol détecté relèvent de `Game.Core` et de `ArWorldGeometry`.
 
+### Accessibilité (M3, issue #15)
+
+Chaque exigence de la section 7 (et de l'annexe C pour la main dominante), où elle est tenue, et le test qui la porte. Vues non compilées : la taille réelle des textes et des boutons reste à constater sur appareil.
+
+| Exigence | Où | Tests |
+|---|---|---|
+| Chaque signal sonore de visée doublé d'un indicateur visuel directionnel au bord de l'écran | `ThreatIndicators` : flèche rouge hors du cadre, marque rouge discrète (`AimingInView`) au bord, du côté du robot, quand il est dans le cadre ; indépendant du volume | `AimIndicatorTests` (pour chaque son de visée, un indicateur du même robot, du bon côté, au bord ; aussi son coupé), `ThreatIndicatorsTests` |
+| Jouable à une main | Commandes en bas côté pouce, zoom en bascule d'un appui (`InputMapper`), aucun geste à deux doigts | `InputTests` (zoom en bascule) ; placement : vue, non vérifié |
+| Gaucher (annexe C) | `PlayerSettings.Hand`, `HudView.SetControlsOnLeft` | `PlayerSettingsTests`, `InfoScreensTests` |
+| Retour haptique sur les tirs et les dégâts ; vibrations désactivables | `FeedbackRouter` (léger au tir, fort au dégât, double à la mort), `PlayerSettings.Haptics` | `FeedbackRouterTests` |
+| Laser et barre de vie lisibles pour les daltoniens | `HudPalette` : contrastes de luminance vérifiés en vision normale, protanopie, deutéranopie, tritanopie (Machado 2009). Deux couleurs corrigées : barre de vie (2,88:1 avec son rail pour un deutéranope) et flèche rouge (2,99:1 avec la blanche) | `ColorVisionTests` (et laser identique à `RobotLaser.mat`) |
+| Contraste des textes | Fond des panneaux à 85 % (55 % donnait 2,1:1 sur un mur blanc), plaques sombres sous les textes posés sur la caméra, libellé sombre sur le bouton de tir orange | `ColorVisionTests` (4,5:1 au moins, mélange en RGB linéaire, pire cas) |
+| Taille du texte | `PlayerSettings.TextScale` (100, 125, 150 %), Réglages, appliquée à tous les textes des vues | `TextScaleTests` |
+| Textes en français et en anglais | `TextTable`, `FrenchTexts`, `EnglishTexts` | `TextTableTests`, `HardcodedTextTests` |
+
 ### Robots (M3)
 
 Les quatre robots de la section 2, leurs animations, leurs effets et leurs sons (issue #13). **Aucun asset binaire** : maillages, animations et sons sont calculés par du C# pur dans `Presentation/Core/Robots/` et `Presentation/Core/Audio/`, testé hors Unity (`tools/check.sh presentation`) ; les vues Unity ne font que recopier le résultat et sont **écrites sans éditeur, jamais compilées par Unity** (compilées seulement contre des bouchons de `UnityEngine` dans un prototype jetable).

@@ -117,6 +117,7 @@ namespace Game.Presentation
             [TextKey.SettingsOn] = "on",
             [TextKey.SettingsOff] = "off",
             [TextKey.SettingsLanguage] = "Language: {0}",
+            [TextKey.SettingsTextSize] = "Text size: {0} %",
             [TextKey.SettingsHand] = "Hand: {0}",
             [TextKey.AccountLinkApple] = "Link an Apple account",
             [TextKey.AccountLinkGoogle] = "Link a Google account",

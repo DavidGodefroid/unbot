@@ -28,6 +28,12 @@ namespace Game.Presentation
         /// <summary>La main dominante a changé : le HUD replace ses commandes.</summary>
         public event Action<Handedness> HandChanged;
 
+        /// <summary>La taille du texte a changé : les vues se refont.</summary>
+        public event Action<float> TextScaleChanged;
+
+        /// <summary>Taille du texte en pour cent, pour l'affichage.</summary>
+        public int TextScalePercent => (int)MathF.Round(Settings.TextScale * 100f);
+
         /// <summary>Volume en pour cent, pour l'affichage.</summary>
         public int VolumePercent => (int)MathF.Round(Settings.Volume * 100f);
 
@@ -67,6 +73,16 @@ namespace Game.Presentation
             Settings.Hand = Settings.Hand == Handedness.Right ? Handedness.Left : Handedness.Right;
             Save();
             HandChanged?.Invoke(Settings.Hand);
+        }
+
+        /// <summary>100 % → 125 % → 150 % → 100 %.</summary>
+        public void NextTextScale()
+        {
+            float[] scales = PlayerSettings.TextScales;
+            int index = Array.IndexOf(scales, Settings.TextScale);
+            Settings.TextScale = scales[(index + 1) % scales.Length];
+            Save();
+            TextScaleChanged?.Invoke(Settings.TextScale);
         }
 
         private void Save() => _save(Settings.Serialize());

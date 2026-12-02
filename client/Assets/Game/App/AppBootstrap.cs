@@ -94,6 +94,7 @@ namespace Game.App
             var settings = new SettingsScreen(_player, text => _store.Write(PlayerSettings.StoreKey, text));
             settings.LanguageChanged += _ => BuildViews();
             settings.HandChanged += _ => _hud.SetControlsOnLeft(_player.ControlsOnLeft);
+            settings.TextScaleChanged += _ => BuildViews();
             // Compte : aucune connexion pour l'afficher ; export et suppression la demandent, après l'avertissement.
             var account = new AccountScreen(new DeferredAccountService(() => flow.WarningAccepted, ConnectAccount));
             // Compte supprimé : tout s'arrête ; un nouveau compte n'est créé qu'au geste du joueur (MenuView.RestartRequested).
@@ -180,7 +181,7 @@ namespace Game.App
             }
 
             var texts = new TextTable(TextTable.Resolve(_player.Language, Application.systemLanguage.ToString()));
-            _hud = HudView.Create(_panel, texts);
+            _hud = HudView.Create(_panel, texts, _player.TextScale);
             _hud.SetControlsOnLeft(_player.ControlsOnLeft);
             AppFlow flow = _runtime.Flow;
             _hud.AcceptWarning += () => flow.AcceptWarning(CameraPermission.IsGranted());
@@ -204,7 +205,7 @@ namespace Game.App
                     Application.OpenURL(store);
                 }
             };
-            _menu = new MenuView(_hud.Root, texts, _models);
+            _menu = new MenuView(_hud.Root, texts, _models, _player.TextScale);
             _menu.BackRequested += _screens.Back;
             _menu.OpenRequested += screen => _screens.Open(screen);
             _menu.RestartRequested += () => SceneManager.LoadScene(0);

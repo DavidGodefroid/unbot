@@ -11,7 +11,8 @@ namespace Game.Presentation
     }
 
     /// <summary>
-    /// Réglages du joueur (annexe C, écran Réglages) : volume, haptique, langue, main dominante.
+    /// Réglages du joueur (annexe C, écran Réglages) : volume, haptique, langue, main dominante,
+    /// taille du texte (accessibilité).
     /// Gardés sur l'appareil en une seule chaîne (<see cref="Serialize"/>), relue avec tolérance :
     /// une valeur absente ou illisible prend sa valeur par défaut.
     /// </summary>
@@ -34,6 +35,28 @@ namespace Game.Presentation
         public LanguagePreference Language { get; set; }
 
         public Handedness Hand { get; set; }
+
+        /// <summary>Tailles de texte proposées, en facteur de la taille de base.</summary>
+        public static readonly float[] TextScales = { 1f, 1.25f, 1.5f };
+
+        private float _textScale = 1f;
+
+        /// <summary>Facteur appliqué à tous les textes ; toujours une valeur de <see cref="TextScales"/>
+        /// (la plus proche ; 1 pour une valeur illisible).</summary>
+        public float TextScale
+        {
+            get => _textScale;
+            set
+            {
+                float best = 1f;
+                for (int i = 0; !float.IsNaN(value) && i < TextScales.Length; i++)
+                {
+                    best = MathF.Abs(TextScales[i] - value) < MathF.Abs(best - value) ? TextScales[i] : best;
+                }
+
+                _textScale = best;
+            }
+        }
 
         /// <summary>Bouton de tir, rechargement, armes et munitions à gauche de l'écran.</summary>
         public bool ControlsOnLeft => Hand == Handedness.Left;
@@ -68,6 +91,13 @@ namespace Game.Presentation
                     case "hand":
                         settings.Hand = value == "left" ? Handedness.Left : Handedness.Right;
                         break;
+                    case "text":
+                        if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float scale))
+                        {
+                            settings.TextScale = scale;
+                        }
+
+                        break;
                 }
             }
 
@@ -80,7 +110,8 @@ namespace Game.Presentation
             return "volume=" + Volume.ToString("0.00", CultureInfo.InvariantCulture)
                 + ";haptics=" + (Haptics ? "1" : "0")
                 + ";language=" + language
-                + ";hand=" + (Hand == Handedness.Left ? "left" : "right");
+                + ";hand=" + (Hand == Handedness.Left ? "left" : "right")
+                + (TextScale != 1f ? ";text=" + TextScale.ToString("0.00", CultureInfo.InvariantCulture) : string.Empty);
         }
     }
 }
