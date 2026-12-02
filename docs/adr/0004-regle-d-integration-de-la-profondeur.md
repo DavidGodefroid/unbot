@@ -44,3 +44,20 @@ Ces trois points entrent dans la check-list `docs/device-tests/M2.md`. Le test h
 
 - Les seuils des tests de scène et de conformité ont été refaits d'après les mesures de la nouvelle règle. Chaque seuil abaissé est justifié dans la PR qui le change et a été recontrôlé par un relecteur indépendant ; les cas de la lecture littérale restent testés.
 - `ArWorldGeometry.Raycast` ne rend jamais un point situé derrière un obstacle traversé, y compris au pied d'un mur.
+
+## Amendement du 2026-12-03, après la seconde relecture
+
+La règle `SurfaceAware` livrée diffère de la décision ci-dessus sur quatre points. Une seconde relecture indépendante les a mesurés ; ils sont acceptés.
+
+1. **Marge d'arrêt.** Le rayon cesse de vider à un voxel du plan de la surface touchée, et à 15 cm au moins le long du rayon (au lieu de 15 cm comptés depuis le plan). Avec 15 cm depuis le plan, une caisse de 60 cm retirée à 6 m laissait des voxels pleins pour toujours ; avec un voxel, jamais. Le couloir, le passant et la porte qui s'ouvre ne changent pas.
+2. **Discontinuité.** Sur un bord d'objet, la surface n'est pas estimée à travers le saut, mais la mesure reste enfoncée de 2 cm dans la direction disponible.
+3. **Pixels mixtes.** Un échantillon dont la profondeur tombe entre celle d'un objet et celle du fond (bord d'objet) n'incrémente aucun voxel. Coût mesuré : les objets fins sont un peu érodés (cube de 8 cm sur une table : 4 voxels sur 8 au lieu de 7 ; poteau de 5 cm : 38 sur 40).
+4. **Bruit devant une surface.** Les mesures bruitées qui tombent juste devant une surface déjà pleine sont comptées dans le voxel de cette surface, ce qui réduit l'épaississement des murs : avec un bruit d'un écart-type de 1 cm, le couloir de test garde au pire 90 % de sa surface jouable (73 % avant).
+
+Les seuils de ces règles sont aujourd'hui des constantes ; ils deviendront des réglages pour pouvoir être ajustés au test sur appareil.
+
+## Risques ajoutés, à lever sur appareil
+
+- **Profondeur lissée.** AR Foundation 6.3.5 demande par défaut le lissage temporel de la profondeur. Avec une profondeur lissée sur trois pixels aux bords d'objet, `SurfaceAware` laisse 3 à 4,5 fois plus de voxels pleins dans le vide que la lecture littérale (avec une profondeur nette ou des pixels mixtes d'un pixel, il en laisse autant ou moins). À mesurer sur appareil, lissage activé et désactivé.
+- **Vitesse et pauses de sécurité.** L'estimation de vitesse compte sur une pose AR nouvelle à chaque image de rendu, ce qu'assure le réglage par défaut `ARSession.matchFrameRateRequested`. Si des poses se répètent, la vitesse est sous-estimée et la pause au-dessus de 15 km/h peut ne pas se déclencher. Correction prévue : dater les poses par l'image caméra.
+- **Navigation.** Une case n'est bloquée que si le centre d'un voxel plein est dans la tranche 0,2 à 1,8 m : un objet de 21 à 26 cm de haut laisse sa case libre dans un tiers des cas, et un robot peut le traverser. Décision : revenir à la lecture de l'annexe E (« aucun voxel plein entre 0,2 m et 1,8 m », un voxel qui mord sur la tranche compte), qui bloque à tort certains objets de 13 à 20 cm mais ne laisse jamais traverser un objet plus haut.
