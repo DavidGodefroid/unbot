@@ -53,8 +53,16 @@ namespace Game.Presentation
         public const string ProfileTitle = "profile.title";
         public const string LeaderboardsTitle = "leaderboards.title";
         public const string ZoneTitle = "zone.title";
+        public const string ZoneThreat = "zone.threat";
+        public const string ZoneFixedThreat = "zone.threat.fixed";
+        public const string ZoneUnknown = "zone.threat.unknown";
         public const string SquadTitle = "squad.title";
         public const string SettingsTitle = "settings.title";
+        public const string SettingsLanguageSystem = "settings.language.system";
+        public const string SettingsLanguageFrench = "settings.language.french";
+        public const string SettingsLanguageEnglish = "settings.language.english";
+        public const string SettingsHandRight = "settings.hand.right";
+        public const string SettingsHandLeft = "settings.hand.left";
         public const string AccountTitle = "account.title";
         public const string DeleteTitle = "account.delete.title";
         public const string PrivacyTitle = "privacy.title";
