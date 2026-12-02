@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -27,6 +28,9 @@ type Realtime struct {
 	acks   map[string]chan *rtapi.Envelope
 	data   []*rtapi.MatchData
 	closed chan struct{}
+	// Octets de charge utile WebSocket reçus et envoyés, par code d'opération de match (0 :
+	// message qui n'est pas une donnée de match).
+	bytesIn, bytesOut map[int64]int
 }
 
 // Connect ouvre le socket temps réel de la session (format Protobuf).
@@ -42,7 +46,10 @@ func (n *Nakama) Connect(session *Session) (*Realtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("socket : %w", err)
 	}
-	r := &Realtime{UserID: session.UserID, conn: conn, acks: map[string]chan *rtapi.Envelope{}, closed: make(chan struct{})}
+	r := &Realtime{
+		UserID: session.UserID, conn: conn, acks: map[string]chan *rtapi.Envelope{}, closed: make(chan struct{}),
+		bytesIn: map[int64]int{}, bytesOut: map[int64]int{},
+	}
 	go r.read()
 	return r, nil
 }
@@ -59,6 +66,7 @@ func (r *Realtime) read() {
 			continue
 		}
 		r.mu.Lock()
+		r.bytesIn[envelope.GetMatchData().GetOpCode()] += len(raw)
 		if data := envelope.GetMatchData(); data != nil {
 			r.data = append(r.data, data)
 		} else if ack := r.acks[envelope.GetCid()]; ack != nil {
@@ -73,6 +81,9 @@ func (r *Realtime) send(envelope *rtapi.Envelope) error {
 	if err != nil {
 		return err
 	}
+	r.mu.Lock()
+	r.bytesOut[envelope.GetMatchDataSend().GetOpCode()] += len(raw)
+	r.mu.Unlock()
 	r.write.Lock()
 	defer r.write.Unlock()
 	return r.conn.WriteMessage(websocket.BinaryMessage, raw)
@@ -115,6 +126,23 @@ func (r *Realtime) Received() []*rtapi.MatchData {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]*rtapi.MatchData(nil), r.data...)
+}
+
+// Traffic rend une copie des octets reçus et envoyés jusqu'ici, par code d'opération.
+func (r *Realtime) Traffic() (in, out map[int64]int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.bytesIn), maps.Clone(r.bytesOut)
+}
+
+// Closed dit si le socket est fermé, par le serveur ou par Close.
+func (r *Realtime) Closed() bool {
+	select {
+	case <-r.closed:
+		return true
+	default:
+		return false
+	}
 }
 
 // Close ferme le socket, comme un téléphone qui perd le réseau.

@@ -107,7 +107,18 @@ func (n *Nakama) Kill() error {
 	return err
 }
 
-// Restart relance le serveur arrêté par Kill, avec le même greffon et la même base, et
+// stopTimeout est le délai entre SIGTERM et SIGKILL de « docker stop », celui de
+// stop_grace_period dans docker-compose.yml.
+const stopTimeout = "30"
+
+// Shutdown arrête le serveur comme « docker stop » : SIGTERM, délai de grâce de Nakama, puis
+// SIGKILL au bout de stopTimeout secondes. La base n'est pas touchée.
+func (n *Nakama) Shutdown() error {
+	_, err := Docker(nil, "stop", "-t", stopTimeout, n.Container)
+	return err
+}
+
+// Restart relance le serveur arrêté par Kill ou Shutdown, avec le même greffon et la même base, et
 // attend qu'il réponde. Son port a pu changer : BaseURL est mis à jour. Les sessions
 // ouvertes avant l'arrêt sont à rouvrir.
 func (n *Nakama) Restart() error {

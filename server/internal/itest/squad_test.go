@@ -80,10 +80,20 @@ func lastWave(t *testing.T, p *squadPlayer, phase matchpb.MatchPhase) *matchpb.W
 // autres, et attend le scan du premier groupe.
 func openSquad(t *testing.T, label string) (string, []*squadPlayer) {
 	t.Helper()
+	return openSquadWith(t, label, nil)
+}
+
+// openSquadWith est openSquad, avec setup appelé pour chaque joueur avant tout RPC
+// d'escouade (son état en base, par exemple).
+func openSquadWith(t *testing.T, label string, setup func(i int, s *Session)) (string, []*squadPlayer) {
+	t.Helper()
 	positions := []*matchpb.Vec3{{Y: 1.5}, {X: 3, Y: 1.5}, {Y: 1.5, Z: -3}, {X: -3, Y: 1.5}}
 	var players []*squadPlayer
 	for i, pos := range positions {
 		players = append(players, &squadPlayer{session: login(t, fmt.Sprintf("%s-%d", label, i)), pos: pos})
+		if setup != nil {
+			setup(i, players[i].session)
+		}
 	}
 	created := call(t, players[0].session, "rpc_create_squad", `{"cell":"`+sampleCell+`"}`)
 	matchID, token := created["match_id"].(string), created["join_token"].(string)
@@ -163,7 +173,7 @@ func destroy(t *testing.T, matchID string, p *squadPlayer, spawn *matchpb.RobotS
 		}
 		p.seq++
 		p.send(t, matchID, matchpb.OpCode_OP_CODE_SHOT_CLAIM, &matchpb.ShotClaim{
-			ShotSeq: p.seq, Weapon: matchpb.WeaponId_PISTOL, Origin: p.pos, Direction: &matchpb.Vec3{Z: 1},
+			ShotSeq: p.seq, Weapon: matchpb.WeaponId_PISTOL, Origin: p.pos, Direction: toward(p.pos, robotTarget),
 			RobotId: spawn.RobotId, WeakPoint: true, Distance: distance,
 		})
 		time.Sleep(400 * time.Millisecond)
