@@ -28,8 +28,10 @@ import (
 // seul cas où un RPC d'Unbot répond par une erreur Nakama plutôt que par un corps JSON.
 const codeInternal = 13
 
-// purgeInterval espace les purges de cell_state : une au démarrage, puis une par jour.
-const purgeInterval = 24 * time.Hour
+// purgeInterval espace les purges de cell_state : une au démarrage, puis une toutes les dix
+// minutes. Une ligne est donc supprimée au plus tard dix minutes après la fin de sa
+// rétention (cell_state_retention_minutes, une heure : ADR 0013).
+const purgeInterval = 10 * time.Minute
 
 // sweepInterval espace les passes de rétention des rencontres (expiration, effacement des
 // cellules) : une au démarrage, puis une toutes les dix minutes. La cellule d'une
@@ -146,9 +148,11 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		}
 	}
 	go every(ctx, purgeInterval, func() {
+		ctx, cancel := context.WithTimeout(ctx, taskTimeout)
+		defer cancel()
 		if purged, err := cells.Purge(ctx); err != nil {
 			logger.Error("purge de cell_state : %v", err)
-		} else {
+		} else if purged > 0 {
 			logger.Info("purge de cell_state : %d ligne(s) supprimée(s)", purged)
 		}
 	})

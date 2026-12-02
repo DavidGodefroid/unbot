@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/davidgodefroid/unbot/server/internal/cell"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 )
 
@@ -511,21 +512,41 @@ func TestAccountLockHoldsTheDeletionOnPostgres(t *testing.T) {
 	}
 }
 
-// joinQuery tente de retrouver la cellule d'une rencontre par cell_state : la ligne de la
-// période où elle a été terminée dont les kills valent ceux de la rencontre (colonne
-// cell_kills_applied ou kills du résultat). Rend les cellules trouvées, séparées par des
-// virgules.
-const joinQuery = `SELECT COALESCE(string_agg(DISTINCT c.cell, ','), '') FROM encounters e
-	JOIN cell_state c ON c.period_start <= e.completed_at AND e.completed_at < c.period_start + interval '30 minutes'
-		AND c.kills_in_period IN (e.cell_kills_applied, (e.result->>'kills')::int)
-	WHERE e.id = $1::uuid`
+// joinQueries tentent de retrouver la cellule d'une rencontre par cell_state. Chacune rend
+// les cellules trouvées, séparées par des virgules :
+//   - existence : une ligne dont la période recouvre la vie de la rencontre ;
+//   - xmin : une ligne réécrite par la même transaction que la rencontre (la place
+//     physique, ctid, n'a de sens que comparée avant et après : voir cellStateRows) ;
+//   - compteurs : une ligne de la période de complétion dont les kills valent ceux de la
+//     rencontre (cell_kills_applied ou kills du résultat).
+var joinQueries = map[string]string{
+	"existence": `SELECT COALESCE(string_agg(DISTINCT c.cell, ','), '') FROM encounters e JOIN cell_state c
+		ON c.period_start < GREATEST(e.completed_at, e.expires_at) AND e.issued_at < c.period_start + interval '30 minutes'
+		WHERE e.id = $1::uuid`,
+	"xmin": `SELECT COALESCE(string_agg(DISTINCT c.cell, ','), '') FROM encounters e JOIN cell_state c
+		ON c.xmin = e.xmin WHERE e.id = $1::uuid`,
+	"compteurs": `SELECT COALESCE(string_agg(DISTINCT c.cell, ','), '') FROM encounters e
+		JOIN cell_state c ON c.period_start <= e.completed_at AND e.completed_at < c.period_start + interval '30 minutes'
+			AND c.kills_in_period IN (e.cell_kills_applied, (e.result->>'kills')::int)
+		WHERE e.id = $1::uuid`,
+}
 
-// Issue #275 : après effacement, la cellule d'une rencontre n'est plus retrouvable par
-// jointure avec cell_state, ni par cell_kills_applied, ni par les kills du résultat.
+// cellStateRows rend les lignes de cell_state du test, avec leurs kills, xmin et ctid.
+func cellStateRows(t *testing.T) string {
+	t.Helper()
+	return query(t, `SELECT string_agg(cell || '=' || kills_in_period || ' ' || xmin::text || ' ' || ctid::text, ',' ORDER BY cell, period_start)
+		FROM cell_state WHERE cell LIKE 'jointure-%'`)
+}
+
+// Issue #275 et ADR 0013 : ClearCells n'écrit pas dans cell_state (une réécriture la
+// daterait du xmin de la rencontre effacée) ; la purge de cell_state, plus vieille d'une
+// heure, en retire toute ligne de la vie de la rencontre. Après effacement et purge,
+// aucune jointure (existence, xmin, compteurs) ne retrouve la cellule, et l'effacement
+// laisse cell_state telle quelle (kills, xmin et ctid de chaque ligne).
 func TestClearedCellCannotBeJoinedOnPostgres(t *testing.T) {
 	f, store := onPostgres(t)
 	ctx := context.Background()
-	now := time.Date(2027, 4, 1, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2027, 4, 1, 12, 10, 0, 0, time.UTC)
 	issued := now.Add(-25 * time.Hour)
 	done := issued.Add(10 * time.Minute)
 	id, legacy := newUser(t, f), newUser(t, f)
@@ -539,27 +560,37 @@ func TestClearedCellCannotBeJoinedOnPostgres(t *testing.T) {
 	exec(t, `INSERT INTO cell_state (cell, period_start, threat_level, kills_in_period) VALUES
 		('jointure-cible', $1, 3, 4), ('jointure-autre', $1, 2, 7), ('jointure-cible', $2, 2, 5), ('jointure-ancienne', $3, 2, 3)`,
 		done.Truncate(30*time.Minute), now.Truncate(30*time.Minute), done.Add(-5*time.Hour).Truncate(30*time.Minute))
-	if found := query(t, joinQuery, id); found != "jointure-cible" {
-		t.Fatalf("avant effacement, la jointure trouve %q : le test ne la reproduit pas", found)
+	for name, join := range joinQueries {
+		if name == "xmin" {
+			continue // lignes écrites par d'autres transactions : rien à trouver avant effacement
+		}
+		if found := query(t, join, id); !strings.Contains(found, "jointure-cible") {
+			t.Fatalf("avant effacement, la jointure %s trouve %q : le test ne la reproduit pas", name, found)
+		}
 	}
-	if found := query(t, joinQuery, legacy); found != "jointure-ancienne" {
-		t.Fatalf("avant effacement, la jointure de la rencontre ancienne trouve %q", found)
-	}
+	before := cellStateRows(t)
 	if cleared, err := store.ClearCells(ctx, now.Add(-24*time.Hour)); err != nil || cleared < 2 {
 		t.Fatalf("ClearCells : %d, %v", cleared, err)
 	}
+	if after := cellStateRows(t); after != before {
+		t.Errorf("ClearCells a réécrit cell_state :\navant %s\naprès %s", before, after)
+	}
+	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: func() time.Time { return now }, Config: cell.ConfigFrom(f.Balance)}
+	if _, err := cells.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for _, encounter := range []string{id, legacy} {
-		if found := query(t, joinQuery, encounter); found != "" {
-			t.Errorf("après effacement, la jointure retrouve la cellule %q", found)
+		for name, join := range joinQueries {
+			if found := query(t, join, encounter); found != "" {
+				t.Errorf("après effacement et purge, la jointure %s retrouve la cellule %q", name, found)
+			}
 		}
 		if row := query(t, `SELECT concat_ws(' ', cell IS NULL, cell_kills_applied IS NULL, composition = '{}'::jsonb) FROM encounters WHERE id = $1::uuid`, encounter); row != "t t t" {
 			t.Errorf("rencontre effacée : cellule, kills appliqués, composition vides ? %s", row)
 		}
 	}
-	// Seules les lignes jusqu'à la fin de la rencontre perdent leurs kills : la période en
-	// cours, que la menace relit, et les autres cellules les gardent.
-	const want = "jointure-ancienne=0,jointure-autre=7,jointure-cible=0,jointure-cible=5"
-	if kept := query(t, `SELECT string_agg(cell || '=' || kills_in_period, ',' ORDER BY cell, period_start) FROM cell_state WHERE cell LIKE 'jointure-%'`); kept != want {
-		t.Errorf("kills de cell_state après effacement : %s, attendu %s", kept, want)
+	// Seule la période en cours, que la menace relit, reste.
+	if kept := query(t, `SELECT string_agg(cell || '=' || kills_in_period, ',' ORDER BY cell, period_start) FROM cell_state WHERE cell LIKE 'jointure-%'`); kept != "jointure-cible=5" {
+		t.Errorf("cell_state après purge : %s, attendu jointure-cible=5", kept)
 	}
 }

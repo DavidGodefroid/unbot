@@ -48,7 +48,7 @@ func ConfigFrom(cfg *balance.Config) Config {
 		Period:              time.Duration(cfg.Spawn.Threat.PeriodMinutes) * time.Minute,
 		KillsBonusThreshold: cfg.Spawn.Threat.KillsBonusThreshold,
 		H3Resolution:        cfg.Spawn.Cell.H3Resolution,
-		Retention:           time.Duration(cfg.Progression.Plausibility.CellStateRetentionDays) * 24 * time.Hour,
+		Retention:           time.Duration(cfg.Progression.Plausibility.CellStateRetentionMinutes) * time.Minute,
 	}
 }
 
