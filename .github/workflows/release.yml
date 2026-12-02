@@ -165,7 +165,8 @@ jobs:
     timeout-minutes: 120
     # Signature : environnement « release » (approbation, secrets d'environnement). Essai
     # à blanc : aucun environnement, donc aucun secret de signature lisible.
-    environment: ${{ needs.gate.outputs.dry_run == 'true' && '' || 'release' }}
+    # Attention : « a && '' || b » vaut toujours b (chaîne vide fausse), d'où cet ordre.
+    environment: ${{ needs.gate.outputs.dry_run != 'true' && 'release' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
