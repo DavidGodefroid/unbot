@@ -5,7 +5,9 @@
 #   docker compose down                          # arrête ; « down -v » efface aussi les données
 #
 # Ordre de démarrage : postgres -> nakama-migrate (tables de Nakama) -> migrations
-# (tables du jeu, server/migrations/*.sql) -> nakama -> prometheus -> grafana.
+# (tables du jeu, server/migrations/*.sql) -> nakama -> prometheus -> grafana ;
+# postgres-exporter dès que postgres répond. Grafana (http://127.0.0.1:3000) ouvre le
+# tableau « Unbot : exploitation » (docker/grafana/provisioning/dashboards/).
 #
 # Les valeurs par défaut « dev-only-... » sont publiques et réservées au DÉVELOPPEMENT.
 # Hors de la machine locale, chaque variable vient de l'environnement (modèle : .env.example).
@@ -120,6 +122,7 @@ services:
         --logger.level "$$NAKAMA_LOG_LEVEL"
         --runtime.path /nakama/data/modules
         --metrics.prometheus_port 9100
+        --metrics.reporting_freq_sec 10
         --socket.server_key "$$NAKAMA_SERVER_KEY"
         --runtime.http_key "$$NAKAMA_HTTP_KEY"
         --session.encryption_key "$$NAKAMA_SESSION_KEY"
@@ -143,12 +146,27 @@ services:
       retries: 12
       start_period: 10s
 
+  # Métriques de PostgreSQL pour Prometheus (port 9187, non publié). Il se connecte avec le
+  # compte de la base ; en production, un rôle dédié membre de pg_monitor suffit.
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["--datasource.uri=postgres:5432/${POSTGRES_DB:-nakama}?sslmode=disable"]
+    environment:
+      DATA_SOURCE_USER: ${POSTGRES_USER:-unbot}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:-dev-only-postgres}
+
   prometheus:
     image: prom/prometheus:v3.16.0
     restart: unless-stopped
     depends_on:
       nakama:
         condition: service_healthy
+      postgres-exporter:
+        condition: service_started
     volumes:
       - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
