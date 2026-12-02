@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Game.Core.Balance;
 using Game.Core.Contracts;
 
@@ -12,6 +13,9 @@ namespace Game.Core.Player
     /// au niveau n+1 demande <c>facteur × n</c> points : le total cumulé pour atteindre le niveau L vaut
     /// <c>facteur × L × (L − 1) / 2</c> (300, 900, 1 800… avec un facteur de 300). Au niveau maximal,
     /// l'expérience continue de s'accumuler sans faire monter le niveau.
+    /// <para>Le serveur fait foi (section 5) : <see cref="AddPoints"/> est une prédiction locale, et
+    /// <see cref="SetConfirmed"/> pose le total et le niveau qu'il a confirmés. Une arme débloquée le
+    /// reste, même si le serveur corrige le niveau à la baisse.</para>
     /// </remarks>
     public sealed class Progression
     {
@@ -21,6 +25,7 @@ namespace Game.Core.Player
         private readonly ProgressionConfig _config;
         private readonly WeaponsConfig _weapons;
         private readonly long _xpPerPointScaled;
+        private readonly List<WeaponId> _unlocked = new List<WeaponId>();
 
         /// <param name="config">Réglages de <c>balance/progression.json</c>.</param>
         /// <param name="weapons">Réglages de <c>balance/weapons.json</c> (niveau de déblocage).</param>
@@ -36,10 +41,13 @@ namespace Game.Core.Player
             _weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
             _xpPerPointScaled = (long)Math.Round(_config.XpPerPoint * (double)Scale, MidpointRounding.AwayFromZero);
             TotalXp = totalXp;
-            Level = 1;
-            while (Level < _config.MaxLevel && TotalXp >= TotalXpForLevel(Level + 1))
+            Level = LevelForXp(totalXp);
+            foreach (WeaponConfig weapon in _weapons.All)
             {
-                Level++;
+                if (weapon.UnlockLevel <= Level)
+                {
+                    _unlocked.Add(weapon.Id);
+                }
             }
         }
 
@@ -71,8 +79,24 @@ namespace Game.Core.Player
             return (long)_config.XpPerLevelFactor * level * (level - 1) / 2;
         }
 
-        /// <summary>Vrai si l'arme est débloquée par le niveau courant (les armes prêtées sont gérées par l'arsenal).</summary>
-        public bool IsUnlocked(WeaponId weapon) => _weapons[weapon].UnlockLevel <= Level;
+        /// <summary>Armes débloquées par le niveau : celles du profil dans l'ordre de <see cref="WeaponId"/>,
+        /// puis dans l'ordre de leur déblocage. La liste ne perd jamais d'arme.</summary>
+        public IReadOnlyList<WeaponId> UnlockedWeapons => _unlocked;
+
+        /// <summary>Vrai si l'arme a été débloquée par un niveau atteint (les armes prêtées sont gérées par l'arsenal).</summary>
+        public bool IsUnlocked(WeaponId weapon) => _unlocked.Contains(weapon);
+
+        /// <summary>Niveau que donne ce total d'expérience, de 1 au niveau maximal.</summary>
+        public int LevelForXp(long totalXp)
+        {
+            int level = 1;
+            while (level < _config.MaxLevel && totalXp >= TotalXpForLevel(level + 1))
+            {
+                level++;
+            }
+
+            return level;
+        }
 
         /// <summary>
         /// Ajoute l'expérience de points marqués (kill ou assistance) : <c>points × xp_per_point</c>.
@@ -90,20 +114,54 @@ namespace Game.Core.Player
 
             long gained = ((points * _xpPerPointScaled) + (Scale / 2)) / Scale;
             TotalXp = gained > long.MaxValue - TotalXp ? long.MaxValue : TotalXp + gained;
-            while (Level < _config.MaxLevel && TotalXp >= TotalXpForLevel(Level + 1))
+            RaiseTo(LevelForXp(TotalXp));
+            return gained;
+        }
+
+        /// <summary>
+        /// Pose l'expérience et le niveau confirmés par le serveur (<c>EncounterReward.XpTotal</c> et
+        /// <c>Level</c>), à la place de ce qui avait été prédit. Un niveau plus haut que le niveau
+        /// courant émet les événements de niveau et de déblocage qui manquaient, dans l'ordre ; un
+        /// niveau plus bas est pris sans événement, et les armes déjà débloquées le restent.
+        /// </summary>
+        /// <param name="totalXp">Total confirmé, auquel l'appelant ajoute ce qui est encore prédit.</param>
+        /// <param name="level">Niveau rendu par le serveur, ramené entre 1 et le niveau maximal ;
+        /// <c>null</c> pour le déduire de <paramref name="totalXp"/>.</param>
+        public void SetConfirmed(long totalXp, int? level = null)
+        {
+            if (totalXp < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(totalXp), totalXp, "Expérience négative.");
+            }
+
+            TotalXp = totalXp;
+            int target = level is int given ? Math.Clamp(given, 1, _config.MaxLevel) : LevelForXp(totalXp);
+            if (target < Level)
+            {
+                Level = target;
+            }
+            else
+            {
+                RaiseTo(target);
+            }
+        }
+
+        /// <summary>Monte niveau par niveau jusqu'à <paramref name="target"/>, en signalant chaque niveau puis ses armes.</summary>
+        private void RaiseTo(int target)
+        {
+            while (Level < target)
             {
                 Level++;
                 LevelReached?.Invoke(Level);
                 foreach (WeaponConfig weapon in _weapons.All)
                 {
-                    if (weapon.UnlockLevel == Level)
+                    if (weapon.UnlockLevel <= Level && !_unlocked.Contains(weapon.Id))
                     {
+                        _unlocked.Add(weapon.Id);
                         WeaponUnlocked?.Invoke(weapon.Id);
                     }
                 }
             }
-
-            return gained;
         }
     }
 }

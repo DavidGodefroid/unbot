@@ -230,8 +230,11 @@ namespace Game.Core.Robots
         /// Contournement : de chaque côté, le robot longe le cercle par pas de
         /// <c>reposition.min_distance_m</c> jusqu'au premier point praticable d'où la ligne est
         /// dégagée. Le côté le plus court est celui dont le chemin A* est le plus court ; à
-        /// égalité, le gauche. Les deux A* sont pris dans le budget du pas : s'il est épuisé, la
-        /// méthode rend <see cref="FlankPending"/> et reprend au pas suivant.
+        /// égalité, le gauche. Si aucun des deux côtés ne donne de point atteignable, le robot
+        /// prend la case la plus proche d'où il voit sa cible (<see cref="NearestSightCell"/>) :
+        /// tant qu'une telle case existe, un robot sans ligne finit toujours par bouger. Les A*
+        /// sont pris dans le budget du pas : s'il est épuisé, la méthode rend
+        /// <see cref="FlankPending"/> et reprend au pas suivant.
         /// </summary>
         private int ChooseFlankPoint(Robot robot, in RobotPlayerView target)
         {
@@ -267,9 +270,52 @@ namespace Game.Core.Robots
             }
 
             bool found = robot.FlankLength < float.PositiveInfinity;
+            if (!found)
+            {
+                // Aucun point du cercle ne convient (petite pièce : le cercle sort des murs) ou aucun
+                // n'est atteignable : le contournement vise alors la case la plus proche, par le chemin.
+                if (!TakeSearch())
+                {
+                    return FlankPending;
+                }
+
+                found = NearestSightCell(robot, target, out Vector3 cell);
+                robot.Destination = found ? cell : robot.Destination;
+            }
+
             robot.FlankStage = 0;
             robot.FlankLength = float.PositiveInfinity;
             return found ? FlankFound : FlankNone;
+        }
+
+        /// <summary>
+        /// Case praticable la plus proche du robot, par le chemin, d'où sa cible est à distance de
+        /// tir avec une ligne dégagée depuis le canon. Faux s'il n'y en a aucune d'atteignable : la
+        /// cible n'est alors visible de nulle part, et le robot attend sur place.
+        /// </summary>
+        private bool NearestSightCell(Robot robot, in RobotPlayerView target, out Vector3 cell)
+        {
+            RobotConfig config = robot.Config;
+            float height = config.Flies ? robot.CruiseHeight : 0f;
+            float range = MaxAimDistance(config) - (_geometry.NavCellSize * 0.5f);
+            bool found = _rangePathfinder.FindPath(
+                _geometry,
+                robot.Position,
+                Ground(target.CameraPosition),
+                range,
+                config.Flies ? height : (float?)null,
+                height + (robot.Muzzle.Y - robot.Position.Y),
+                target.CameraPosition,
+                _flankPath);
+            if (!found || _rangePathfinder.LastWithoutSight)
+            {
+                cell = default;
+                return false;
+            }
+
+            cell = _flankPath[_flankPath.Count - 1];
+            cell.Y = height;
+            return true;
         }
 
         private float PathLength(Robot robot, Vector3 to)

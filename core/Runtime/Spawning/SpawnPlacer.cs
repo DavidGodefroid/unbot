@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using Game.Core.Balance;
 using Game.Core.Contracts;
+using Game.Core.Robots;
 
 namespace Game.Core.Spawning
 {
@@ -20,8 +21,48 @@ namespace Game.Core.Spawning
 
         public RobotType Type { get; }
 
-        /// <summary>Point au sol, ou centre du corps en vol pour un robot volant.</summary>
+        /// <summary>Position du robot au sens de <see cref="RobotBody"/> : point au sol, ou centre du
+        /// corps en vol pour un robot volant.</summary>
         public Vector3 Position { get; }
+    }
+
+    /// <summary>Tampons de <see cref="SpawnPlacer.Place"/>, à garder d'un groupe à l'autre pour que le
+    /// placement n'alloue rien : listes de candidats et verdicts déjà calculés.</summary>
+    public sealed class SpawnPlacerScratch
+    {
+        // Les deux listes ont d'emblée la taille par défaut d'une liste de candidats : la seconde ne sert
+        // que si un robot ne trouve aucun point caché, et grandirait sinon au milieu d'une partie.
+        internal List<Vector3> HiddenFirst { get; } = new List<Vector3>(SpawnPlacer.DefaultMaxCandidates);
+
+        internal List<Vector3> FarEnough { get; } = new List<Vector3>(SpawnPlacer.DefaultMaxCandidates);
+
+        internal byte[] HiddenFirstVerdicts { get; private set; } = Array.Empty<byte>();
+
+        internal byte[] FarEnoughVerdicts { get; private set; } = Array.Empty<byte>();
+
+        /// <summary>Verdicts remis à zéro pour <paramref name="count"/> cases, sans réallouer si la place suffit.</summary>
+        internal byte[] ClearedVerdicts(bool farEnough, int count)
+        {
+            byte[] verdicts = farEnough ? FarEnoughVerdicts : HiddenFirstVerdicts;
+            if (verdicts.Length < count)
+            {
+                verdicts = new byte[count];
+                if (farEnough)
+                {
+                    FarEnoughVerdicts = verdicts;
+                }
+                else
+                {
+                    HiddenFirstVerdicts = verdicts;
+                }
+            }
+            else
+            {
+                Array.Clear(verdicts, 0, count);
+            }
+
+            return verdicts;
+        }
     }
 
     /// <summary>
@@ -66,6 +107,7 @@ namespace Game.Core.Spawning
         /// <param name="placed">Reçoit les robots placés.</param>
         /// <param name="unplaced">Reçoit les robots sans point valide.</param>
         /// <param name="maxCandidates">Points demandés par liste à la géométrie.</param>
+        /// <param name="scratch">Tampons à réutiliser ; <c>null</c> pour en allouer le temps de l'appel.</param>
         public static void Place(
             BalanceConfig config,
             IReadOnlyList<EncounterRobot> robots,
@@ -74,7 +116,8 @@ namespace Game.Core.Spawning
             IRandom random,
             IList<RobotPlacement> placed,
             IList<EncounterRobot> unplaced,
-            int maxCandidates = DefaultMaxCandidates)
+            int maxCandidates = DefaultMaxCandidates,
+            SpawnPlacerScratch? scratch = null)
         {
             _ = config ?? throw new ArgumentNullException(nameof(config));
             _ = robots ?? throw new ArgumentNullException(nameof(robots));
@@ -88,7 +131,7 @@ namespace Game.Core.Spawning
                 throw new ArgumentException("Il faut au moins une caméra de joueur.", nameof(cameraPositions));
             }
 
-            var search = new Search(config, cameraPositions, geometry, placed, maxCandidates);
+            var search = new Search(config, cameraPositions, geometry, placed, maxCandidates, scratch ?? new SpawnPlacerScratch());
             for (int r = 0; r < robots.Count; r++)
             {
                 RobotConfig robot = config.Robots[robots[r].Type];
@@ -122,13 +165,20 @@ namespace Game.Core.Spawning
             private readonly int _firstPlaced;
             private readonly int _maxCandidates;
             private readonly int _typeCount;
-            private readonly List<Vector3> _hiddenFirst = new List<Vector3>();
-            private readonly List<Vector3> _farEnough = new List<Vector3>();
+            private readonly SpawnPlacerScratch _scratch;
+            private readonly List<Vector3> _hiddenFirst;
+            private readonly List<Vector3> _farEnough;
             private readonly byte[] _hiddenFirstVerdicts;
             private byte[]? _farEnoughVerdicts;
 
-            public Search(BalanceConfig config, IReadOnlyList<Vector3> cameras, IWorldGeometry geometry, IList<RobotPlacement> placed, int maxCandidates)
+            public Search(
+                BalanceConfig config, IReadOnlyList<Vector3> cameras, IWorldGeometry geometry, IList<RobotPlacement> placed, int maxCandidates, SpawnPlacerScratch scratch)
             {
+                _scratch = scratch;
+                _hiddenFirst = scratch.HiddenFirst;
+                _farEnough = scratch.FarEnough;
+                _hiddenFirst.Clear();
+                _farEnough.Clear();
                 _config = config;
                 _cameras = cameras;
                 _geometry = geometry;
@@ -137,7 +187,7 @@ namespace Game.Core.Spawning
                 _maxCandidates = maxCandidates;
                 _typeCount = config.Robots.All.Count;
                 Query(config.Spawn.SpawnMinDistanceMeters, preferOutOfSight: true, _hiddenFirst);
-                _hiddenFirstVerdicts = new byte[_hiddenFirst.Count * _typeCount];
+                _hiddenFirstVerdicts = scratch.ClearedVerdicts(farEnough: false, _hiddenFirst.Count * _typeCount);
             }
 
             public bool TryPlace(RobotConfig robot, float height, out Vector3 position)
@@ -157,7 +207,7 @@ namespace Game.Core.Spawning
                 if (_farEnoughVerdicts == null)
                 {
                     Query(_config.Spawn.SpawnMinDistanceIfVisibleMeters, preferOutOfSight: false, _farEnough);
-                    _farEnoughVerdicts = new byte[_farEnough.Count * _typeCount];
+                    _farEnoughVerdicts = _scratch.ClearedVerdicts(farEnough: true, _farEnough.Count * _typeCount);
                 }
 
                 return Scan(_farEnough, _farEnoughVerdicts, robot, height, VisibleFarEnough, out position, out _, out _);
@@ -248,11 +298,9 @@ namespace Game.Core.Spawning
                     return Invalid;
                 }
 
-                Vector3 muzzle = point + new Vector3(0f, robot.MuzzleHeightMeters, 0f);
-                Vector3 top = point + new Vector3(0f, robot.BodyHeightMeters, 0f);
                 if (robot.Flies)
                 {
-                    // Corps centré sur la position de vol (ADR 0001) : hauteur tirée, sinon bas de l'intervalle.
+                    // Corps centré sur la position de vol (RobotBody) : hauteur tirée, sinon bas de l'intervalle.
                     float half = robot.BodyHeightMeters / 2f;
                     float low = robot.FlightHeightMeters!.Min;
                     if (!IsFlightClear(point, height, half))
@@ -266,9 +314,11 @@ namespace Game.Core.Spawning
                     }
 
                     position = point + new Vector3(0f, height, 0f);
-                    muzzle = position;
-                    top = position + new Vector3(0f, half, 0f);
                 }
+
+                // Mêmes points que le robot une fois apparu : son canon et le sommet de son corps.
+                Vector3 muzzle = RobotBody.MuzzleOf(robot, position);
+                Vector3 top = RobotBody.TopOf(robot, position);
 
                 byte verdict = Hidden;
                 for (int i = 0; i < _cameras.Count; i++)

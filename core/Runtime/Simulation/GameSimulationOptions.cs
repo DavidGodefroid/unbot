@@ -37,6 +37,10 @@ namespace Game.Core.Simulation
 
         /// <summary>Groupe détruit : délai avant le suivant.</summary>
         Intermission = 4,
+
+        /// <summary>Rencontre reçue, mais aucun robot n'a encore trouvé de point d'apparition valide :
+        /// le placement est retenté, le joueur est invité à se déplacer.</summary>
+        Placing = 5,
     }
 
     /// <summary>Paramètres de <see cref="GameSimulation"/> qui ne sont pas des réglages d'équilibrage.</summary>
@@ -63,6 +67,23 @@ namespace Game.Core.Simulation
         /// plutôt que d'enchaîner des images toujours plus longues. Borne technique, pas un réglage de jeu.
         /// </summary>
         public int MaxStepsPerAdvance { get; set; } = 5;
+
+        /// <summary>
+        /// Délai de garde de chaque appel au backend, en secondes de jeu hors pause (converti en pas de
+        /// simulation, au moins un). Un appel resté sans réponse pendant ce temps est abandonné : la
+        /// simulation se replie en local (groupe généré sur place, récompense non créditée) et ignore
+        /// la réponse si elle arrive plus tard. Une réponse arrivée pendant une pause est lue au
+        /// premier pas qui suit la reprise, quelle que soit la durée de la pause. Borne technique,
+        /// pas un réglage de jeu.
+        /// </summary>
+        public double BackendTimeoutSeconds { get; set; } = 10.0;
+
+        /// <summary>
+        /// Délai, en secondes de jeu, entre deux tentatives de placement d'une rencontre dont aucun
+        /// robot n'a trouvé de point d'apparition valide (pièce trop petite, joueur mal placé). La
+        /// même rencontre est gardée : rien n'est redemandé au serveur. Borne technique, pas un réglage de jeu.
+        /// </summary>
+        public double SpawnRetrySeconds { get; set; } = 2.0;
 
         /// <summary>Bornes techniques de l'IA des robots ; <c>null</c> pour les valeurs par défaut.</summary>
         public RobotSystemOptions? Robots { get; set; }

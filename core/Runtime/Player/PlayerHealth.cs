@@ -123,18 +123,33 @@ namespace Game.Core.Player
         }
 
         /// <summary>
-        /// Trousse de soin : rend toute la vie. Sans effet hors de l'état <see cref="PlayerStatus.Alive"/>
-        /// et à vie pleine : la trousse n'est alors pas consommée.
+        /// Trousse de soin qui rend toute la vie (section 2). Voir <see cref="Heal"/>.
         /// </summary>
         /// <returns>Vrai si la trousse a été consommée.</returns>
-        public bool HealFull()
+        public bool HealFull() => Heal(1f);
+
+        /// <summary>
+        /// Trousse de soin : rend <paramref name="healFraction"/> de la vie maximale, sans dépasser
+        /// celle-ci. Sans effet hors de l'état <see cref="PlayerStatus.Alive"/> et à vie pleine : la
+        /// trousse n'est alors pas consommée.
+        /// </summary>
+        /// <param name="healFraction">Part de la vie maximale rendue, de <c>medkit.heal_fraction</c>
+        /// dans <c>balance/pickups.json</c> : 1 rend toute la vie.</param>
+        /// <returns>Vrai si la trousse a été consommée.</returns>
+        /// <exception cref="ArgumentOutOfRangeException">Part nulle, négative ou non finie.</exception>
+        public bool Heal(float healFraction)
         {
+            if (!(healFraction > 0f) || float.IsPositiveInfinity(healFraction))
+            {
+                throw new ArgumentOutOfRangeException(nameof(healFraction), healFraction, "La part de vie rendue doit être positive et finie.");
+            }
+
             if (!CanPlay || _health >= _config.MaxHealth)
             {
                 return false;
             }
 
-            _health = _config.MaxHealth;
+            _health = Math.Min(_config.MaxHealth, _health + ((double)healFraction * _config.MaxHealth));
             return true;
         }
 

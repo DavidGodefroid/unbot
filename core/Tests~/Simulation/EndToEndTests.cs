@@ -24,7 +24,14 @@ namespace Game.Core.Tests.GameLoop
         /// <summary>Empreinte de l'état après chacun des pas d'une partie jouée par le joueur simulé.</summary>
         private static ulong[] Trace(string room, ulong seed, FakeBackendMode mode, double seconds)
         {
-            var world = new SimWorld(Room(room), seed, mode);
+            return Trace(room, seed, mode, seconds, 1f, 0, out _);
+        }
+
+        /// <summary>Même chose, pour un joueur plus ou moins adroit et un profil donné ; rend aussi le nombre de morts.</summary>
+        private static ulong[] Trace(string room, ulong seed, FakeBackendMode mode, double seconds, float aimErrorDegrees, long totalXp, out int deaths)
+        {
+            var world = new SimWorld(Room(room), seed, mode, options: new GameSimulationOptions { TotalXp = totalXp });
+            world.PlayerOptions = new SimulatedPlayerOptions { AimErrorDegrees = aimErrorDegrees };
             var trace = new ulong[SimWorld.Steps(seconds)];
             for (int i = 0; i < trace.Length; i++)
             {
@@ -32,6 +39,7 @@ namespace Game.Core.Tests.GameLoop
                 trace[i] = world.Sim.ComputeFingerprint();
             }
 
+            deaths = world.Count(GameEventKind.PlayerDied);
             return trace;
         }
 
@@ -128,12 +136,44 @@ namespace Game.Core.Tests.GameLoop
             Assert.NotEqual(first[^1], second[^1]);
         }
 
+        // Des graines différentes donnent des parties différentes, dans chaque pièce, en ligne et hors ligne.
+        [Theory]
+        [InlineData("salon", 1ul, 2ul, FakeBackendMode.Online)]
+        [InlineData("salon", 11ul, 12ul, FakeBackendMode.Offline)]
+        [InlineData("couloir", 3ul, 4ul, FakeBackendMode.Online)]
+        [InlineData("couloir", 13ul, 14ul, FakeBackendMode.Offline)]
+        [InlineData("rue", 5ul, 6ul, FakeBackendMode.Offline)]
+        [InlineData("rue", 1000ul, 1001ul, FakeBackendMode.Online)]
+        public void Two_different_seeds_never_give_the_same_trace(string room, ulong seedA, ulong seedB, FakeBackendMode mode)
+        {
+            ulong[] first = Trace(room, seedA, mode, 60);
+            ulong[] second = Trace(room, seedB, mode, 60);
+
+            // Identiques pendant les 3 s de scan (89 pas), différentes dès le premier groupe et jusqu'au bout.
+            Assert.InRange(FirstDifference(first, second), 89, 92);
+            Assert.NotEqual(first[^1], second[^1]);
+            Assert.True(first.Skip(92).Zip(second.Skip(92), (a, b) => a != b).Count(different => different) > 1700);
+        }
+
+        // Régression : parties de référence où le joueur meurt (salon en ligne au niveau 10, couloir hors
+        // ligne), pour que la mort, la récupération et le nouveau scan soient dans l'empreinte figée.
+        [Theory]
+        [InlineData("salon", 6ul, FakeBackendMode.Online, 13500L, 0x423C287A788CCEA1UL)]
+        [InlineData("couloir", 4ul, FakeBackendMode.Offline, 0L, 0x058B6ED8527348E3UL)]
+        public void Final_fingerprint_of_two_reference_games_with_a_death_is_frozen(string room, ulong seed, FakeBackendMode mode, long totalXp, ulong expected)
+        {
+            ulong[] trace = Trace(room, seed, mode, 300, 8f, totalXp, out int deaths);
+
+            Assert.True(deaths >= 1, "partie de référence sans mort");
+            Assert.Equal($"{expected:X16}", $"{trace[^1]:X16}");
+        }
+
         // Régression : empreinte finale de trois parties de 5 minutes, figée. Un changement de règle, de
         // réglage dans balance/ ou d'ordre des tirages la modifie ; elle se recalcule en lançant ce test.
         [Theory]
-        [InlineData("salon", 1ul, FakeBackendMode.Online, 0x5BD063E347F44D5AUL)]
-        [InlineData("couloir", 2ul, FakeBackendMode.Offline, 0x13E533596BE3EED1UL)]
-        [InlineData("rue", 3ul, FakeBackendMode.Online, 0xEB480BA5A2E74945UL)]
+        [InlineData("salon", 1ul, FakeBackendMode.Online, 0x219B638776A330AFUL)]
+        [InlineData("couloir", 2ul, FakeBackendMode.Offline, 0xEB4DB1021FA92440UL)]
+        [InlineData("rue", 3ul, FakeBackendMode.Online, 0xC60C77A43645946BUL)]
         public void Final_fingerprint_of_three_reference_games_is_frozen(string room, ulong seed, FakeBackendMode mode, ulong expected)
         {
             ulong[] trace = Trace(room, seed, mode, 300);
@@ -188,7 +228,6 @@ namespace Game.Core.Tests.GameLoop
                 replay.Pose.Position = poses[i].Position;
                 replay.Pose.Rotation = poses[i].Rotation;
                 replay.Pose.Velocity = poses[i].Velocity;
-                replay.Geometry.PlayerPosition = poses[i].Position;
                 replay.Sim.Step(inputs[i]);
                 replay.Sim.ClearEvents();
                 replayTrace[i + 1] = replay.Sim.ComputeFingerprint();

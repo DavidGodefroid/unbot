@@ -154,6 +154,24 @@ namespace Game.Core.Navigation
             return (Straight * Math.Max(dx, dz)) + ((Diagonal - Straight) * Math.Min(dx, dz));
         }
 
+        /// <summary>
+        /// Alloue d'avance tous les tampons pour cette géométrie : les cinq tableaux de la fenêtre de
+        /// recherche (selon <c>NavCellSize</c> et le rayon maximal) et le tas à sa taille maximale (huit
+        /// voisins par case développée). Après cet appel, <see cref="FindPath"/> n'alloue plus rien
+        /// tant que la taille des cases ne change pas. Sans lui, ces tampons sont alloués à la
+        /// première recherche, soit plus d'un mégaoctet au milieu d'un combat.
+        /// </summary>
+        public void Reserve(IWorldGeometry geometry)
+        {
+            Prepare(geometry ?? throw new ArgumentNullException(nameof(geometry)));
+            int heap = (int)Math.Min(int.MaxValue, (8L * _maxExploredNodes) + 1);
+            if (_heapKeys.Length < heap)
+            {
+                Array.Resize(ref _heapKeys, heap);
+                Array.Resize(ref _heapCells, heap);
+            }
+        }
+
         private void Prepare(IWorldGeometry geometry)
         {
             _geometry = geometry;

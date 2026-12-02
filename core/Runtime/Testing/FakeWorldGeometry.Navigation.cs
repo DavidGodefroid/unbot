@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using Game.Core.Contracts;
 
 namespace Game.Core.Testing
 {
@@ -18,20 +19,36 @@ namespace Game.Core.Testing
         private byte[] _cells = Array.Empty<byte>();
         private bool[] _visited = Array.Empty<bool>();
         private int[] _queue = Array.Empty<int>();
+        private IPlayerPose? _pose;
         private Vector3 _playerPosition;
+        private Vector3 _areaOrigin;
         private float _playableArea;
         private bool _cellsDirty = true;
         private bool _areaDirty = true;
 
-        /// <summary>Position du joueur dont part le calcul de <see cref="PlayableArea"/>.</summary>
+        /// <summary>
+        /// Position du joueur dont part le calcul de <see cref="PlayableArea"/> et de la zone reliée :
+        /// celle de la pose suivie (<see cref="Follow"/>), sinon la dernière valeur posée ici. La poser
+        /// à la main cesse de suivre la pose.
+        /// </summary>
         public Vector3 PlayerPosition
         {
-            get => _playerPosition;
+            get => _pose?.Position ?? _playerPosition;
             set
             {
+                _pose = null;
                 _playerPosition = value;
                 _areaDirty = true;
             }
+        }
+
+        /// <summary>Suit cette pose : <see cref="PlayerPosition"/>, la surface jouable et les points
+        /// d'apparition partent désormais de sa position, relue à chaque requête, comme la grille
+        /// d'occupation réelle suit le téléphone.</summary>
+        public void Follow(IPlayerPose pose)
+        {
+            _pose = pose ?? throw new ArgumentNullException(nameof(pose));
+            _areaDirty = true;
         }
 
         /// <inheritdoc />
@@ -42,8 +59,10 @@ namespace Game.Core.Testing
             get
             {
                 EnsureCells();
-                if (_areaDirty)
+                Vector3 origin = PlayerPosition;
+                if (_areaDirty || origin.X != _areaOrigin.X || origin.Z != _areaOrigin.Z)
                 {
+                    _areaOrigin = origin;
                     _playableArea = FloodFill() * NavCellSize * NavCellSize;
                     _areaDirty = false;
                 }
@@ -132,8 +151,8 @@ namespace Game.Core.Testing
 
         private int FloodFill()
         {
-            int startI = (int)MathF.Floor(_playerPosition.X / NavCellSize) - _minI;
-            int startJ = (int)MathF.Floor(_playerPosition.Z / NavCellSize) - _minJ;
+            int startI = (int)MathF.Floor(_areaOrigin.X / NavCellSize) - _minI;
+            int startJ = (int)MathF.Floor(_areaOrigin.Z / NavCellSize) - _minJ;
             Array.Clear(_visited, 0, _visited.Length);
             if (CellAt(startI, startJ) != Free)
             {

@@ -110,23 +110,57 @@ namespace Game.Core.Tests.Robots
             Assert.True(world.LineClear(soldier, "p1"));
         }
 
+        /// <summary>Amène le Soldat à son point de couverture et l'y fait attendre, pause entre deux
+        /// tirs en cours : le test peut alors changer le décor avant qu'il demande son jeton.</summary>
+        private static Robot WaitingInCover(RobotWorld world)
+        {
+            Robot soldier = world.Arrived(RobotType.Soldier, 0.1f, 8.1f);
+            soldier.Cooldown = 60f;
+            world.TickUntil(() => soldier.State == RobotState.InCover && soldier.Position == CoverPoint);
+            world.Tick();
+            Assert.False(soldier.HasAttackToken);
+            return soldier;
+        }
+
         [Fact]
         public void InCover_with_no_room_on_either_side_aims_from_its_point()
         {
-            // Couloir d'une case de large derrière la caisse : le robot y est déjà caché et adossé.
+            // Deux meubles bas apparus de part et d'autre du robot pendant son attente : plus de pas de côté possible.
+            RobotWorld world = Crate();
+            Robot soldier = WaitingInCover(world);
+            world.Geometry.AddBox(new Vector3(-1f, 0f, 5.4f), new Vector3(0f, 0.6f, 6f));
+            world.Geometry.AddBox(new Vector3(0.2f, 0f, 5.4f), new Vector3(1f, 0.6f, 6f));
+            soldier.Cooldown = 0f;
+
+            world.Tick();
+
+            Assert.Equal(RobotState.Aiming, soldier.State);
+            Assert.Equal(CoverPoint, soldier.Position);
+        }
+
+        [Fact]
+        public void A_cover_point_with_no_line_of_fire_from_either_side_is_not_used()
+        {
+            // Couloir d'une case de large derrière la caisse : caché, mais sans pas de côté possible. Avant,
+            // le robot s'y mettait à couvert, sortait viser la caisse, perdait sa visée et recommençait.
             var geometry = new FakeWorldGeometry(-6f, -6f, 6f, 10f);
             geometry.AddBox(new Vector3(-1f, 0f, 5f), new Vector3(1f, 2f, 5.4f));
             geometry.AddBox(new Vector3(-1f, 0f, 5.4f), new Vector3(0f, 0.6f, 9f));
             geometry.AddBox(new Vector3(0.2f, 0f, 5.4f), new Vector3(1f, 0.6f, 9f));
             RobotWorld world = new RobotWorld(geometry).Player("p1", 0.1f, 0.1f);
             Robot soldier = world.Arrived(RobotType.Soldier, 0.1f, 8.1f);
+            var covers = new List<Vector3>();
+            geometry.FindCoverPoints(new CoverQuery(soldier.Position, 4f, world.Players[0].CameraPosition, 1f, 64), covers);
+            Assert.Contains(new Vector3(0.1f, 0f, 8.1f), covers);
+            world.AfterTick = () => Assert.False(
+                soldier.State == RobotState.InCover && soldier.Destination.X > 0f && soldier.Destination.X < 0.2f,
+                "couverture sans ligne de tir retenue");
 
-            world.Tick();
-            Assert.Equal(RobotState.InCover, soldier.State);
-            world.Tick();
-
-            Assert.Equal(RobotState.Aiming, soldier.State);
-            Assert.Equal(new Vector3(0.1f, 0f, 8.1f), soldier.Position);
+            // Il prend une couverture d'où il peut sortir tirer, au bout de la caisse, et tire sans jamais
+            // perdre une visée sur un obstacle.
+            world.TickUntil(() => world.Of(RobotEventKind.Fired).Count > 0, 30f);
+            Assert.True(world.Of(RobotEventKind.Fired)[0].LineClear);
+            Assert.Empty(world.Of(RobotEventKind.AimInterrupted));
         }
 
         [Fact]
@@ -207,18 +241,20 @@ namespace Game.Core.Tests.Robots
         [Fact]
         public void Stepping_out_never_crosses_an_obstacle()
         {
-            // Une cloison d'une case d'épaisseur longe le robot : il se cache contre elle, en (0,3 ; 8,1).
-            // À gauche, le point d'arrivée du pas de côté est libre mais la cloison est sur le trajet.
+            // Une cloison d'une case d'épaisseur apparaît à gauche du robot en attente : le point d'arrivée
+            // du pas de côté gauche (0,7 ; 5,5) est libre, mais la cloison est sur le trajet.
             RobotWorld world = Crate();
-            world.Geometry.AddBox(new Vector3(0.42f, 0f, 5.42f), new Vector3(0.58f, 2f, 9.5f));
-            Robot soldier = world.Arrived(RobotType.Soldier, 0.1f, 8.1f);
+            Robot soldier = WaitingInCover(world);
+            world.Geometry.AddBox(new Vector3(0.42f, 0f, 5.42f), new Vector3(0.58f, 2f, 6f));
             world.AfterTick = () => Assert.True(world.Geometry.IsWalkable(soldier.Position));
+            soldier.Cooldown = 0f;
 
             world.TickUntil(soldier, RobotState.Aiming);
 
-            Assert.True(world.Geometry.IsWalkable(new Vector3(0.9f, 0f, 8.1f)));
-            Assert.Equal(-0.3f, soldier.Position.X, 2);
-            Assert.Equal(8.1f, soldier.Position.Z, 1);
+            // Il sort à droite, seul côté praticable, même sans ligne dégagée.
+            Assert.True(world.Geometry.IsWalkable(new Vector3(0.7f, 0f, 5.5f)));
+            Assert.Equal(-0.5f, soldier.Position.X, 2);
+            Assert.Equal(5.5f, soldier.Position.Z, 2);
         }
 
         [Fact]

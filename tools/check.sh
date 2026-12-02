@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Vérification locale unique d'Unbot, lancée par les agents et par la CI.
 #
-# Usage :  tools/check.sh <core|server|proto|balance|client|ar|repo|all>
+# Usage :  tools/check.sh <core|server|proto|balance|client|ar|net|presentation|app|repo|all>
 #
 # Variables d'environnement :
 #   UNBOT_ROOT         racine à vérifier (défaut : racine du dépôt Git du script)
@@ -9,7 +9,8 @@
 #   UNBOT_BASE_REF     référence Git de comparaison pour buf breaking (défaut : origin/main)
 #
 # Codes de sortie : 0 tout passe, 64 usage, 66 zone absente (dossier inexistant,
-# server/ sans go.mod, ou ar sans client/Assets/Game/AR/Occupancy), 127 outil manquant, autre valeur non nulle = vérification en échec.
+# server/ sans go.mod, ar sans client/Assets/Game/AR/Occupancy, net, presentation ou app sans
+# leur dossier Core/ sous client/Assets/Game/), 127 outil manquant, autre valeur non nulle = vérification en échec.
 #
 # Aucun autre réglage ne vient de l'environnement : dotnet et gitleaks tournent dans un
 # environnement réduit à une liste blanche (voir clean_env), car MSBuild lit toute variable
@@ -21,8 +22,11 @@
 
 set -euo pipefail
 
-ZONES=(core server proto balance client ar repo)
+ZONES=(core server proto balance client ar net presentation app repo)
 AR_DIR=client/Assets/Game/AR
+NET_DIR=client/Assets/Game/Net
+PRESENTATION_DIR=client/Assets/Game/Presentation
+APP_DIR=client/Assets/Game/App
 CORE_MIN_COVERAGE=80
 SERVER_MIN_COVERAGE=70
 ASSET_EXTENSIONS='png|jpg|jpeg|tga|psd|tif|tiff|exr|hdr|gif|bmp|webp|svg|fbx|glb|gltf|obj|dae|blend|wav|ogg|mp3|aif|aiff|flac|ttf|otf|mp4|mov|webm'
@@ -32,6 +36,7 @@ TOOLS_DIR="$(dirname "$SELF")"
 ROOT="${UNBOT_ROOT:-$(git -C "$TOOLS_DIR" rev-parse --show-toplevel)}"
 ROOT="$(cd "$ROOT" && pwd)"
 BASE_REF="${UNBOT_BASE_REF:-origin/main}"
+EXTRA_PROPS=() # propriétés MSBuild supplémentaires de check_pure
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -80,6 +85,11 @@ zone_dir() {
     repo) echo "$ROOT" ;;
     # Le cœur pur de Game.AR : la zone n'existe qu'avec la grille d'occupation.
     ar) echo "$ROOT/$AR_DIR/Occupancy" ;;
+    # Le cœur pur de Game.Net : la zone n'existe qu'avec son dossier Core/.
+    net) echo "$ROOT/$NET_DIR/Core" ;;
+    # Idem pour Game.Presentation et Game.App : leur dossier Core/.
+    presentation) echo "$ROOT/$PRESENTATION_DIR/Core" ;;
+    app) echo "$ROOT/$APP_DIR/Core" ;;
     *) echo "$ROOT/$1" ;;
   esac
 }
@@ -222,54 +232,113 @@ check_client() {
   else
     note "client/Assets/Game absent : rien à vérifier statiquement."
   fi
+  if [ -d "$ROOT/client/Assets" ]; then
+    # Le paquet Nakama embarque le client d'analyse Satori : le projet ne l'instancie jamais
+    # (aucun SDK d'analyse). Le mot seul suffit à refuser le fichier, commentaires compris.
+    cd "$ROOT"
+    rc=0
+    grep -rliE --include='*.cs' --include='*.asmdef' --include='*.asmref' 'satori' client/Assets \
+      >"$TMP/satori" || rc=$?
+    [ "$rc" -le 1 ] || fail "grep a échoué (code $rc) en parcourant client/Assets."
+    mapfile -t bad <"$TMP/satori"
+    [ "${#bad[@]}" -eq 0 ] ||
+      fail "référence à Satori (client d'analyse embarqué par le paquet Nakama) :$(printf '\n    %s' "${bad[@]}")"
+    note "aucune référence à Satori dans client/Assets."
+  fi
   note "NON VÉRIFIÉ ICI : compilation, tests EditMode/PlayMode et builds Unity."
   note "Ils ne passent que par la CI (.github/workflows/client.yml) ; dis-le dans ton compte rendu."
 }
 
-# Cœur pur de Game.AR (grille d'occupation, niveaux d'appareil, monde, suivi) : compilé et
-# testé hors Unity par les projets de tools/ar-pure-tests/, qui lient les sources de client/.
-# Convention (tools/ar-pure-tests/Directory.Build.props) : tout sous-dossier de Game/AR/, sauf
-# Tests/ et Editor/, et tout sous-dossier de Tests/EditMode/ est du C# pur, lié en entier.
-check_ar() {
-  need_dir ar
+# Cœur pur de Game.AR (grille d'occupation, niveaux d'appareil, monde, suivi) et de Game.Net
+# (RPC, file des résumés, session, cellule) : compilé et testé hors Unity par les projets de
+# tools/<zone>-pure-tests/, qui lient les sources de client/.
+# Convention par défaut (Directory.Build.props de ces dossiers) : tout sous-dossier de
+# Game/AR/ ou de Game/Net/, sauf Tests/ et Editor/, et tout sous-dossier de Tests/EditMode/ est
+# du C# pur, lié en entier.
+# Game.Presentation et Game.App ont, eux, des dossiers de vues et d'assets au même niveau que
+# leur cœur : la convention ne leur convient pas. Leurs zones passent la liste explicite des
+# dossiers purs (Core) en arguments supplémentaires ; seuls ces dossiers, et le même dossier
+# sous Tests/EditMode/, sont liés et examinés.
+# check_pure <zone> <dossier de l'assembly> <nom de l'assembly> <propriété MSBuild des sorties> <non vérifié ici> [dossier pur...]
+check_pure() {
+  local zone="$1" base="$2" assembly="$3" out_property="$4" unverified="$5"
+  shift 5
+  local explicit=("$@")
+  need_dir "$zone"
   need dotnet
-  local project="$TOOLS_DIR/ar-pure-tests/Tests/Game.AR.Pure.Tests.csproj" tests dir name rc
+  local project="$TOOLS_DIR/$zone-pure-tests/Tests/$assembly.Pure.Tests.csproj" tests dir name rc
   local pure=() tested=() untested=() scanned=() bad=()
   [ -f "$ROOT/core/Game.Core.csproj" ] || fail "projet absent : $ROOT/core/Game.Core.csproj"
   cd "$ROOT"
-  for dir in "$AR_DIR"/*/; do
+  for dir in "$base"/*/; do
     [ -d "$dir" ] || continue
     name="$(basename "$dir")"
     case "$name" in Tests | Editor) continue ;; esac
+    if [ "${#explicit[@]}" -gt 0 ]; then
+      case " ${explicit[*]} " in *" $name "*) ;; *) continue ;; esac
+    fi
     pure+=("$name")
-    scanned+=("$AR_DIR/$name")
-    [ -d "$AR_DIR/Tests/EditMode/$name" ] || untested+=("$name")
+    scanned+=("$base/$name")
+    [ -d "$base/Tests/EditMode/$name" ] || untested+=("$name")
   done
-  for dir in "$AR_DIR"/Tests/EditMode/*/; do
+  for dir in "$base"/Tests/EditMode/*/; do
     [ -d "$dir" ] || continue
-    tested+=("$(basename "$dir")")
+    name="$(basename "$dir")"
+    if [ "${#explicit[@]}" -gt 0 ]; then
+      case " ${explicit[*]} " in *" $name "*) ;; *) continue ;; esac
+    fi
+    tested+=("$name")
     scanned+=("${dir%/}")
   done
 
-  step "ar : aucun fichier Unity dans les dossiers purs (${pure[*]})"
+  step "$zone : aucun fichier Unity dans les dossiers purs (${pure[*]})"
   rc=0
   grep -rlE --include='*.cs' \
     '^[[:space:]]*using[[:space:]]+(static[[:space:]]+)?(UnityEngine|UnityEditor|Unity\.)|Unity(Engine|Editor)\.[A-Za-z_]' \
-    "${scanned[@]}" >"$TMP/ar-unity" || rc=$?
-  [ "$rc" -le 1 ] || fail "grep a échoué (code $rc) en parcourant $AR_DIR."
-  mapfile -t bad <"$TMP/ar-unity"
+    "${scanned[@]}" >"$TMP/$zone-unity" || rc=$?
+  [ "$rc" -le 1 ] || fail "grep a échoué (code $rc) en parcourant $base."
+  mapfile -t bad <"$TMP/$zone-unity"
   [ "${#bad[@]}" -eq 0 ] ||
-    fail "fichier dépendant de Unity dans un dossier pur de Game.AR (sa place : la racine de $AR_DIR ou de Tests/EditMode) :$(printf '\n    %s' "${bad[@]}")"
+    fail "fichier dépendant de Unity dans un dossier pur de $assembly (sa place : la racine de $base ou de Tests/EditMode) :$(printf '\n    %s' "${bad[@]}")"
 
   # Sans fichier de test, « dotnet test » réussirait sans rien vérifier.
-  tests="$({ find "$AR_DIR/Tests/EditMode" -mindepth 2 -name '*.cs' 2>/dev/null || true; } | wc -l)"
-  [ "$tests" -gt 0 ] || fail "aucun fichier de test dans les sous-dossiers de $AR_DIR/Tests/EditMode."
+  tests=0
+  for name in "${tested[@]}"; do
+    tests=$((tests + $(find "$base/Tests/EditMode/$name" -name '*.cs' 2>/dev/null | wc -l)))
+  done
+  [ "$tests" -gt 0 ] || fail "aucun fichier de test dans les dossiers purs de $base/Tests/EditMode (${pure[*]})."
   [ "${#untested[@]}" -eq 0 ] ||
     note "NON TESTÉ : pas de dossier Tests/EditMode/ pour ${untested[*]}."
 
-  step "ar : build sans avertissement et tests NUnit hors Unity ($tests fichier(s) de test : ${tested[*]})"
-  clean_env dotnet test "$project" --nologo "-p:UnbotRoot=$ROOT" "-p:UnbotArOut=$TMP/ar/"
-  note "NON VÉRIFIÉ ICI : compilation par Unity et adaptateurs AR Foundation (CI client.yml)."
+  step "$zone : build sans avertissement et tests NUnit hors Unity ($tests fichier(s) de test : ${tested[*]})"
+  # UNBOT_ROOT : l'hôte de test démarre dans le dossier de sortie, d'où les tests qui lisent
+  # balance/ (Presentation, App) ne la retrouveraient pas.
+  clean_env env "UNBOT_ROOT=$ROOT" dotnet test "$project" --nologo "-p:UnbotRoot=$ROOT" "-p:$out_property=$TMP/$zone/" "${EXTRA_PROPS[@]}"
+  note "NON VÉRIFIÉ ICI : $unverified (CI client.yml)."
+}
+
+check_ar() {
+  check_pure ar "$AR_DIR" Game.AR UnbotArOut "compilation par Unity et adaptateurs AR Foundation"
+}
+
+check_presentation() {
+  check_pure presentation "$PRESENTATION_DIR" Game.Presentation UnbotPresentationOut \
+    "compilation par Unity et vues URP / UI Toolkit" Core
+}
+
+# Game.App référence le cœur pur de Game.Presentation (tools/presentation-pure-tests/Lib).
+check_app() {
+  # Ses sorties, comme celles de Game.App, vont dans le dossier temporaire et non dans tools/.
+  EXTRA_PROPS=("-p:UnbotPresentationOut=$TMP/app-presentation/")
+  check_pure app "$APP_DIR" Game.App UnbotAppOut \
+    "compilation par Unity, AppBootstrap et BalanceSync" Core
+}
+
+# Les tests de bout en bout (Tests/EditMode/EndToEnd) sont liés mais ignorés sans UNBOT_E2E_URL,
+# que clean_env ne transmet pas : cette zone n'appelle jamais de serveur.
+check_net() {
+  check_pure net "$NET_DIR" Game.Net UnbotNetOut \
+    "compilation par Unity, adaptateur du SDK Nakama et tests de bout en bout contre un serveur"
 }
 
 # Vrai si docs/assets-licenses.md cite le chemin exact de l'asset, ou un dossier qui le
@@ -357,7 +426,7 @@ check_all() {
 
 [ "$#" -eq 1 ] || usage
 case "$1" in
-  core | server | proto | balance | client | ar | repo | all) "check_$1" ;;
+  core | server | proto | balance | client | ar | net | presentation | app | repo | all) "check_$1" ;;
   *) usage ;;
 esac
 printf '\nOK : %s\n' "$1"
