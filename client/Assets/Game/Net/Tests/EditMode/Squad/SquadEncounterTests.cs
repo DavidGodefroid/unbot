@@ -26,8 +26,11 @@ namespace Game.Net.Tests.Squad
         {
             using (SquadBench bench = SquadBench.Open())
             {
-                bench.Bots[3].Expose(SquadArena.Open); // debout à découvert : mis à terre, puis relevé
-                Play(bench, 3, null);
+                // Le joueur imprudent reste debout à découvert ; les autres, à couvert, ne tirent qu'une fois
+                // qu'il est à terre : sans cela, les robots meurent avant d'avoir pu le mettre à terre.
+                bench.Bots[3].Expose(SquadArena.Open);
+                bench.Bots.Take(3).ToList().ForEach(b => b.HoldFire = true);
+                Play(bench, 3, null, () => bench.Bots.ForEach(b => b.HoldFire &= bench.Phones[3].Downs == 0));
                 Assert.IsTrue(bench.Hosts[0] != null && bench.FormerHosts.Count == 0, "l'hôte d'origine a tenu tout le groupe");
                 Assert.Greater(bench.Phones[3].Downs, 0, "le joueur imprudent a été mis à terre\n" + bench.Describe());
                 Assert.Greater(bench.Phones[3].Revives, 0, "puis relevé par un coéquipier\n" + bench.Describe());

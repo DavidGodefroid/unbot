@@ -53,7 +53,7 @@ namespace Game.Net.Tests.Squad
 
         /// <summary>En deçà, il s'accroupit : le rayon de relève (2 m, balance/player.json) est atteint même à travers le muret.</summary>
         private const float ReviveCrouch = 1.6f;
-        private const float AimErrorRadians = 0.08f;
+        private const float AimErrorRadians = 0.12f;
 
         /// <summary>Un joueur humain met un temps à viser une nouvelle cible et ne tire pas à la cadence maximale.</summary>
         private const float ReactionSeconds = 0.8f;
@@ -97,6 +97,9 @@ namespace Game.Net.Tests.Squad
 
         public bool Careless { get; private set; }
 
+        /// <summary>Consigne du scénario : rester accroupi sans tirer.</summary>
+        public bool HoldFire { get; set; }
+
         public int Shots { get; private set; }
 
         public int Hits { get; private set; }
@@ -132,7 +135,7 @@ namespace Game.Net.Tests.Squad
             }
 
             bool threatened = robots.Any(r => r.State == RobotState.Aiming && r.TargetSeat == _phone.Seat && r.Aim >= TakeCoverAtAim);
-            Crouched = alive && !Careless && (threatened || (reviving && to.Length() <= ReviveCrouch)); // relève à couvert, à portée
+            Crouched = alive && !Careless && (HoldFire || threatened || (reviving && to.Length() <= ReviveCrouch)); // relève à couvert, à portée
             SeenRobot? target = alive && !Crouched ? Nearest(robots) : null;
             _onTarget = target?.Id == _target ? _onTarget + dt : 0;
             _target = target?.Id;
