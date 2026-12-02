@@ -23,9 +23,16 @@ En solo, la mort est déclarée par le client et le serveur ne sait pas combien 
 ## Écart avec la section 6
 
 - Le profil reste dans le stockage Nakama, comme le dit le modèle de données, mais en copie : la valeur qui fait foi est en SQL.
-- La durée minimale d'une rencontre n'est pas la formule littérale (vie des robots divisée par les dégâts par seconde de l'arme la plus forte) : appliquée telle quelle, elle rejette des combats honnêtes qui alternent fusil de précision et autre arme. Le serveur calcule une borne plus permissive, vraie pour tout combat honnête (600 000 combats générés sans rejet), complétée par un contrôle de cadence.
+- La durée minimale d'une rencontre n'est pas la formule littérale (vie des robots divisée par les dégâts par seconde de l'arme la plus forte) : appliquée telle quelle, elle rejette des combats honnêtes qui alternent fusil de précision et autre arme. Le serveur calcule une borne plus permissive, vraie pour tout combat honnête (600 000 combats générés sans rejet par un relecteur indépendant ; le test du dépôt en rejoue 12 000 à chaque exécution), complétée par un contrôle de cadence.
 
 ## Conséquences
 
 - `docs/rpc.md` précise le rejeu, la redélivrance et la fin de série.
 - Le client attend la réponse de complétion avant de demander la rencontre suivante.
+
+## Complément après la troisième relecture
+
+- La progression vivant désormais en SQL, la suppression d'un compte doit effacer explicitement `player_state`, `encounters`, `plausibility_flags` et la file des effets dérivés : avant cette ADR, le stockage Nakama purgé avec le compte suffisait.
+- Une projection pour un compte qui n'existe plus est abandonnée ; un joueur en échec ne bloque pas la file des autres.
+- Bord de semaine : une rencontre terminée dans la dernière seconde de la semaine et projetée après lundi 00:00 UTC n'apparaît dans aucun classement hebdomadaire. Rien ne va dans la mauvaise semaine. Limite acceptée.
+- `rpc_export_data` est ajouté au contrat (`docs/rpc.md`).
