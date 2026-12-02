@@ -36,6 +36,9 @@ namespace Game.Presentation
 
         public event Action PlayOffline;
 
+        /// <summary>Racine du document : les écrans de menu s'y ajoutent (<see cref="MenuView"/>).</summary>
+        public VisualElement Root => _root;
+
         public event Action RetryConnection;
 
         /// <summary>Commandes du pouce à gauche (gaucher) ou à droite (annexe C).</summary>

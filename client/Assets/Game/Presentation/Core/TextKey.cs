@@ -98,5 +98,36 @@ namespace Game.Presentation
         public const string RecoveryRecord = "recovery.record";
         public const string BootPlayOffline = "boot.play_offline";
         public const string BootRetry = "boot.retry";
+        public const string MenuBack = "menu.back";
+        public const string SquadComingSoon = "squad.coming_soon";
+        public const string SettingsVolume = "settings.volume";
+        public const string SettingsHaptics = "settings.haptics";
+        public const string SettingsOn = "settings.on";
+        public const string SettingsOff = "settings.off";
+        public const string SettingsLanguage = "settings.language";
+        public const string SettingsHand = "settings.hand";
+        public const string AccountLinkApple = "account.link.apple";
+        public const string AccountLinkGoogle = "account.link.google";
+        public const string AccountExport = "account.export";
+        public const string AccountDelete = "account.delete";
+        public const string DeleteWarning = "account.delete.warning";
+        public const string DeleteConfirm = "account.delete.confirm";
+        public const string DeleteCancel = "account.delete.cancel";
+        public const string ProfileLevel = "profile.level";
+        public const string ProfileXp = "profile.xp";
+        public const string ProfileXpMax = "profile.xp.max";
+        public const string ProfileBestStreak = "profile.best_streak";
+        public const string ProfileTotalKills = "profile.total_kills";
+        public const string ProfileExcluded = "profile.excluded";
+        public const string LeaderboardsEntry = "leaderboards.entry";
+        public const string LeaderboardsOwn = "leaderboards.own";
+        public const string LeaderboardsNotRanked = "leaderboards.not_ranked";
+        public const string LeaderboardsMore = "leaderboards.more";
+        public const string LegalDraft = "legal.draft";
+        public const string PrivacyCamera = "privacy.camera";
+        public const string PrivacyLocation = "privacy.location";
+        public const string PrivacyServer = "privacy.server";
+        public const string PrivacyNoTracking = "privacy.no_tracking";
+        public const string PrivacyRights = "privacy.rights";
     }
 }

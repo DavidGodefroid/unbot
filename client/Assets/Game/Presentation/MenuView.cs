@@ -1,0 +1,284 @@
+using System;
+using Game.Core.Contracts;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace Game.Presentation
+{
+    /// <summary>Modèles des écrans de menu, fournis par <c>Game.App</c>.</summary>
+    public sealed class MenuModels
+    {
+        public ProfileScreen Profile { get; set; }
+
+        public LeaderboardScreen Leaderboards { get; set; }
+
+        public SettingsScreen Settings { get; set; }
+
+        public AccountScreen Account { get; set; }
+
+        /// <summary>Menace de la zone, lue à l'ouverture de l'écran.</summary>
+        public Func<ZoneInfo> Zone { get; set; }
+    }
+
+    /// <summary>
+    /// Écrans de menu de l'annexe C, construits par code en UI Toolkit par-dessus l'écran de pause :
+    /// titre, contenu défilant, bouton Retour. Le contenu n'est refait que quand l'écran ou son
+    /// modèle change. Tout texte vient de <see cref="TextTable"/>.
+    /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ, JAMAIS EXÉCUTÉ.
+    /// </summary>
+    public sealed class MenuView
+    {
+        private readonly TextTable _texts;
+        private readonly MenuModels _models;
+        private readonly VisualElement _panel;
+        private readonly Label _title;
+        private readonly ScrollView _content;
+        private ScreenId _shown = (ScreenId)(-1);
+        private int _signature = int.MinValue;
+
+        public MenuView(VisualElement root, TextTable texts, MenuModels models)
+        {
+            _texts = texts ?? throw new ArgumentNullException(nameof(texts));
+            _models = models ?? throw new ArgumentNullException(nameof(models));
+            _panel = new VisualElement();
+            _panel.style.position = Position.Absolute;
+            _panel.style.left = _panel.style.right = _panel.style.top = _panel.style.bottom = 0f;
+            _panel.style.backgroundColor = new Color(0.05f, 0.05f, 0.07f, 0.92f);
+            _panel.style.paddingTop = 48f;
+            _panel.style.paddingLeft = _panel.style.paddingRight = 16f;
+            _title = Line(_panel, string.Empty, 24f);
+            _content = new ScrollView(ScrollViewMode.Vertical);
+            _content.style.flexGrow = 1f;
+            _panel.Add(_content);
+            _panel.Add(Choice(TextKey.MenuBack, () => BackRequested?.Invoke()));
+            root.Add(_panel);
+            _panel.style.display = DisplayStyle.None;
+        }
+
+        public event Action BackRequested;
+
+        /// <summary>Bouton vers un écran enfant (compte, confidentialité, licences, suppression).</summary>
+        public event Action<ScreenId> OpenRequested;
+
+        /// <summary>À chaque image : affiche l'écran courant, refait son contenu s'il a changé.</summary>
+        public void Apply(ScreenId current)
+        {
+            _panel.style.display = current == ScreenId.None ? DisplayStyle.None : DisplayStyle.Flex;
+            int signature = Signature(current);
+            if (current == _shown && signature == _signature)
+            {
+                return;
+            }
+
+            (_shown, _signature) = (current, signature);
+            _title.text = _texts.Get(ScreenNavigator.TitleKeyOf(current));
+            _content.Clear();
+            switch (current)
+            {
+                case ScreenId.Profile: BuildProfile(); break;
+                case ScreenId.Leaderboards: BuildLeaderboards(); break;
+                case ScreenId.Zone: BuildZone(); break;
+                case ScreenId.Squad: Line(_content, _texts.Get(TextKey.SquadComingSoon)); break;
+                case ScreenId.Settings: BuildSettings(); break;
+                case ScreenId.Account: BuildAccount(); break;
+                case ScreenId.DeleteAccount: BuildDeletion(); break;
+                case ScreenId.Privacy: BuildPrivacy(); break;
+                case ScreenId.Credits: BuildCredits(); break;
+            }
+        }
+
+        private int Signature(ScreenId screen)
+        {
+            switch (screen)
+            {
+                case ScreenId.Profile: return _models.Profile.Version;
+                case ScreenId.Leaderboards: return _models.Leaderboards.Version;
+                case ScreenId.Account:
+                case ScreenId.DeleteAccount:
+                    return (_models.Account.IsBusy ? 1 : 0) + (31 * (_models.Account.MessageKey?.GetHashCode() ?? 0));
+                default: return 0;
+            }
+        }
+
+        private void BuildProfile()
+        {
+            ProfileScreen p = _models.Profile;
+            State(LoadStates.KeyOf(p.State));
+            if (p.State == LoadState.Loading)
+            {
+                return;
+            }
+
+            Line(_content, _texts.Format(TextKey.ProfileLevel, TextTable.Number(p.Level)), 22f);
+            Line(_content, p.XpToNextLevel < 0 ? _texts.Format(TextKey.ProfileXpMax, TextTable.Number(p.Xp))
+                : _texts.Format(TextKey.ProfileXp, TextTable.Number(p.Xp), TextTable.Number(p.XpToNextLevel)));
+            var bar = new VisualElement();
+            bar.style.height = 10f;
+            bar.style.backgroundColor = new Color(1f, 1f, 1f, 0.2f);
+            var fill = new VisualElement();
+            fill.style.height = Length.Percent(100f);
+            fill.style.width = Length.Percent(p.LevelProgress * 100f);
+            fill.style.backgroundColor = new Color(1f, 0.55f, 0.1f);
+            bar.Add(fill);
+            _content.Add(bar);
+            foreach (ProfileWeapon weapon in p.Weapons)
+            {
+                Line(_content, _texts.Get(HudModel.WeaponKeyOf(weapon.Weapon)) + "  "
+                    + (weapon.Unlocked ? string.Empty : _texts.Format(TextKey.HudLocked, TextTable.Number(weapon.UnlockLevel))));
+            }
+
+            Line(_content, _texts.Format(TextKey.ProfileBestStreak, TextTable.Number(p.BestStreak)));
+            if (p.TotalKills >= 0)
+            {
+                Line(_content, _texts.Format(TextKey.ProfileTotalKills, TextTable.Number(p.TotalKills)));
+            }
+
+            if (p.ExcludedFromLeaderboards)
+            {
+                Line(_content, _texts.Get(TextKey.ProfileExcluded));
+            }
+        }
+
+        private void BuildLeaderboards()
+        {
+            LeaderboardScreen board = _models.Leaderboards;
+            var tabs = new VisualElement();
+            tabs.style.flexDirection = FlexDirection.Row;
+            foreach (LeaderboardKind kind in new[] { LeaderboardKind.Weekly, LeaderboardKind.BestStreak })
+            {
+                Button tab = Choice(LeaderboardScreen.KindKeyOf(kind), () => _ = board.SelectAsync(kind, default));
+                tab.SetEnabled(kind != board.Kind);
+                tabs.Add(tab);
+            }
+
+            _content.Add(tabs);
+            State(LoadStates.KeyOf(board.State));
+            Line(_content, board.Own == null ? _texts.Get(TextKey.LeaderboardsNotRanked)
+                : _texts.Format(TextKey.LeaderboardsOwn, TextTable.Number(board.Own.Rank), TextTable.Number(board.Own.Score)));
+            foreach (LeaderboardEntry entry in board.Entries)
+            {
+                // Le pseudonyme est une donnée du joueur, pas un texte de l'interface.
+                Line(_content, _texts.Format(TextKey.LeaderboardsEntry, TextTable.Number(entry.Rank), entry.DisplayName, TextTable.Number(entry.Score)));
+            }
+
+            if (board.HasMore)
+            {
+                _content.Add(Choice(TextKey.LeaderboardsMore, () => _ = board.LoadMoreAsync(default)));
+            }
+        }
+
+        private void BuildZone()
+        {
+            ZoneInfo zone = _models.Zone();
+            Line(_content, _texts.Format(zone.MessageKey, TextTable.Number(zone.ThreatLevel)));
+        }
+
+        private void BuildSettings()
+        {
+            SettingsScreen s = _models.Settings;
+            var volume = new VisualElement();
+            volume.style.flexDirection = FlexDirection.Row;
+            volume.Add(new Button(() => Changed(() => s.SetVolume(s.Settings.Volume - SettingsScreen.VolumeStep))) { text = "−" });
+            Line(volume, _texts.Format(TextKey.SettingsVolume, TextTable.Number(s.VolumePercent)));
+            volume.Add(new Button(() => Changed(() => s.SetVolume(s.Settings.Volume + SettingsScreen.VolumeStep))) { text = "+" });
+            _content.Add(volume);
+            _content.Add(Labelled(TextKey.SettingsHaptics, s.Settings.Haptics ? TextKey.SettingsOn : TextKey.SettingsOff, () => Changed(s.ToggleHaptics)));
+            _content.Add(Labelled(TextKey.SettingsLanguage, SettingsScreen.LanguageKeyOf(s.Settings.Language), () => Changed(s.NextLanguage)));
+            _content.Add(Labelled(TextKey.SettingsHand, SettingsScreen.HandKeyOf(s.Settings.Hand), () => Changed(s.ToggleHand)));
+            foreach (ScreenId child in new[] { ScreenId.Account, ScreenId.Privacy, ScreenId.Credits })
+            {
+                _content.Add(Choice(ScreenNavigator.TitleKeyOf(child), () => OpenRequested?.Invoke(child)));
+            }
+        }
+
+        private void BuildAccount()
+        {
+            AccountScreen a = _models.Account;
+            _content.Add(Choice(TextKey.AccountLinkApple, () => _ = a.LinkAsync(AccountProvider.Apple, default), !a.IsBusy));
+            _content.Add(Choice(TextKey.AccountLinkGoogle, () => _ = a.LinkAsync(AccountProvider.Google, default), !a.IsBusy));
+            _content.Add(Choice(TextKey.AccountExport, () => _ = a.ExportAsync(default), !a.IsBusy));
+            _content.Add(Choice(TextKey.AccountDelete, () =>
+            {
+                a.ArmDeletion();
+                OpenRequested?.Invoke(ScreenId.DeleteAccount);
+            }, !a.IsBusy));
+            AccountMessage(a);
+        }
+
+        private void BuildDeletion()
+        {
+            AccountScreen a = _models.Account;
+            Line(_content, _texts.Get(TextKey.DeleteWarning));
+            _content.Add(Choice(TextKey.DeleteConfirm, () => _ = a.ConfirmDeletionAsync(default), !a.IsBusy));
+            _content.Add(Choice(TextKey.DeleteCancel, () =>
+            {
+                a.DisarmDeletion();
+                BackRequested?.Invoke();
+            }, !a.IsBusy));
+            AccountMessage(a);
+        }
+
+        private void BuildPrivacy()
+        {
+            Line(_content, _texts.Get(TextKey.LegalDraft));
+            foreach (string key in new[] { TextKey.PrivacyCamera, TextKey.PrivacyLocation, TextKey.PrivacyServer, TextKey.PrivacyNoTracking, TextKey.PrivacyRights })
+            {
+                Line(_content, _texts.Get(key));
+            }
+        }
+
+        private void BuildCredits()
+        {
+            foreach (CreditLine line in Credits.Lines)
+            {
+                // Noms propres et identifiants de licence : des données, non traduites.
+                Line(_content, line.Component + " — " + line.License);
+            }
+        }
+
+        private void AccountMessage(AccountScreen a)
+        {
+            if (a.MessageKey != null)
+            {
+                Line(_content, _texts.Format(a.MessageKey, a.ExportLocation ?? string.Empty));
+            }
+        }
+
+        private void State(string key)
+        {
+            if (key != null)
+            {
+                Line(_content, _texts.Get(key));
+            }
+        }
+
+        private void Changed(Action change)
+        {
+            change();
+            _shown = (ScreenId)(-1);
+        }
+
+        private VisualElement Labelled(string labelKey, string valueKey, Action onClick)
+        {
+            return new Button(onClick) { text = _texts.Format(labelKey, _texts.Get(valueKey)) };
+        }
+
+        private Button Choice(string key, Action onClick, bool enabled = true)
+        {
+            var button = new Button(onClick) { text = _texts.Get(key) };
+            button.SetEnabled(enabled);
+            return button;
+        }
+
+        private static Label Line(VisualElement parent, string text, float size = 18f)
+        {
+            var label = new Label(text);
+            label.style.color = Color.white;
+            label.style.fontSize = size;
+            label.style.whiteSpace = WhiteSpace.Normal;
+            label.style.marginBottom = 8f;
+            parent.Add(label);
+            return label;
+        }
+    }
+}
