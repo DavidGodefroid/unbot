@@ -72,9 +72,14 @@ namespace Game.Presentation
 
         public void ApplyCombat(CombatHud combat, StreakFeed streak)
         {
-            using (PresentationMarkers.CombatHud.Auto())
+            PresentationMarkers.CombatHud.Begin();
+            try
             {
                 ApplyCombatCore(combat, streak);
+            }
+            finally
+            {
+                PresentationMarkers.CombatHud.End();
             }
         }
 

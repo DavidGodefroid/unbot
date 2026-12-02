@@ -52,9 +52,14 @@ namespace Game.Presentation
         /// faux quand tout est prêt.</summary>
         public bool PrepareNext()
         {
-            using (PresentationMarkers.PrepareSound.Auto())
+            PresentationMarkers.PrepareSound.Begin();
+            try
             {
                 return PrepareNextCore();
+            }
+            finally
+            {
+                PresentationMarkers.PrepareSound.End();
             }
         }
 

@@ -9,8 +9,15 @@ namespace Game.AR
     /// <para>Les marqueurs des tâches (<see cref="Integrate"/>, <see cref="Planes"/>,
     /// <see cref="Navigation"/>) tournent sur le pool de threads de .NET : à vérifier qu'ils
     /// apparaissent dans la vue Timeline ; sinon, voir M3.md (<c>Profiler.BeginThreadProfiling</c>).</para>
-    /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ. API lue dans les sources C# de Unity (UnityCsReference,
-    /// branche master : <c>ProfilerMarker(string)</c>, <c>Auto()</c>), pas à la version figée.
+    /// <para>Usage : <c>Begin()</c> puis <c>End()</c> dans un <c>finally</c>, et non
+    /// <c>Auto()</c>. API lue dans les sources C# de Unity au tag <c>6000.3.29f1</c>
+    /// (UnityCsReference, <c>Runtime/Profiler/ScriptBindings/ProfilerMarker.bindings.cs</c>) :
+    /// <c>Begin()</c> et <c>End()</c> portent <c>[Conditional("ENABLE_PROFILER")]</c>, leurs
+    /// appels disparaissent donc à la compilation sans profileur (build de production) ;
+    /// <c>Auto()</c> n'en porte pas et appelle le natif dans tous les builds.</para>
+    /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ. Que Unity ne définisse <c>ENABLE_PROFILER</c> que dans
+    /// l'éditeur et les builds de développement n'est pas dans ces sources : à vérifier sur le
+    /// build de production (docs/device-tests/M3.md).
     /// </summary>
     internal static class ArMarkers
     {

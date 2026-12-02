@@ -6,8 +6,15 @@ namespace Game.Presentation
     /// Marqueurs du profileur Unity des vues (section 4 : 30 images/s au moins, 12 robots ; liste
     /// des mesures dans docs/device-tests/M3.md). Les noms sont ici et pas dans les vues : ce ne
     /// sont pas des textes affichés, et <c>HardcodedTextTests</c> lit les vues UI Toolkit.
-    /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ. API lue dans les sources C# de Unity (UnityCsReference,
-    /// branche master : <c>ProfilerMarker(string)</c>, <c>Auto()</c>), pas à la version figée.
+    /// <para>Usage : <c>Begin()</c> puis <c>End()</c> dans un <c>finally</c>, et non
+    /// <c>Auto()</c>. API lue dans les sources C# de Unity au tag <c>6000.3.29f1</c>
+    /// (UnityCsReference, <c>Runtime/Profiler/ScriptBindings/ProfilerMarker.bindings.cs</c>) :
+    /// <c>Begin()</c> et <c>End()</c> portent <c>[Conditional("ENABLE_PROFILER")]</c>, leurs
+    /// appels disparaissent donc à la compilation sans profileur (build de production) ;
+    /// <c>Auto()</c> n'en porte pas et appelle le natif dans tous les builds.</para>
+    /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ. Que Unity ne définisse <c>ENABLE_PROFILER</c> que dans
+    /// l'éditeur et les builds de développement n'est pas dans ces sources : à vérifier sur le
+    /// build de production (docs/device-tests/M3.md).
     /// </summary>
     internal static class PresentationMarkers
     {

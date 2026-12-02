@@ -113,18 +113,28 @@ namespace Game.AR
 
         void Update()
         {
-            using (ArMarkers.World.Auto())
+            ArMarkers.World.Begin();
+            try
             {
                 Step();
+            }
+            finally
+            {
+                ArMarkers.World.End();
             }
         }
 
         /// <summary>Tâche de reconstruction, marquée pour le profileur.</summary>
         void BuildBack()
         {
-            using (ArMarkers.Navigation.Auto())
+            ArMarkers.Navigation.Begin();
+            try
             {
                 _geometry.BuildBack();
+            }
+            finally
+            {
+                ArMarkers.Navigation.End();
             }
         }
 

@@ -131,9 +131,14 @@ namespace Game.AR
                         // Niveau C : une grille repartie de zéro (changement de source, tâche en
                         // échec) n'est publiée qu'une fois complète ; jusque-là l'instantané garde
                         // les volumes d'avant, au lieu de les perdre tâche après tâche.
-                        using (ArMarkers.Publish.Auto())
+                        ArMarkers.Publish.Begin();
+                        try
                         {
                             _grid.Publish();
+                        }
+                        finally
+                        {
+                            ArMarkers.Publish.End();
                         }
                     }
 
@@ -180,9 +185,14 @@ namespace Game.AR
             // _frame n'est écrit qu'ici, quand aucune intégration ne tourne, et lu par le thread
             // de travail seulement après Task.Run.
             bool read;
-            using (ArMarkers.ReadDepth.Auto())
+            ArMarkers.ReadDepth.Begin();
+            try
             {
                 read = _source.TryRead(out _frame);
+            }
+            finally
+            {
+                ArMarkers.ReadDepth.End();
             }
 
             if (read)
@@ -215,17 +225,27 @@ namespace Game.AR
 
         void IntegrateFrame()
         {
-            using (ArMarkers.Integrate.Auto())
+            ArMarkers.Integrate.Begin();
+            try
             {
                 _grid.Integrate(_frame);
+            }
+            finally
+            {
+                ArMarkers.Integrate.End();
             }
         }
 
         void VoxelizePlanes()
         {
-            using (ArMarkers.Planes.Auto())
+            ArMarkers.Planes.Begin();
+            try
             {
                 VoxelizePlanesCore();
+            }
+            finally
+            {
+                ArMarkers.Planes.End();
             }
         }
 

@@ -28,9 +28,14 @@ namespace Game.Presentation
             float deltaSeconds,
             Func<System.Numerics.Vector3, System.Numerics.Vector3> toScene)
         {
-            using (PresentationMarkers.WorldViews.Auto())
+            PresentationMarkers.WorldViews.Begin();
+            try
             {
                 ApplyCore(robots, pickups, alpha, deltaSeconds, toScene);
+            }
+            finally
+            {
+                PresentationMarkers.WorldViews.End();
             }
         }
 
