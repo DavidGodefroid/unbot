@@ -6,21 +6,24 @@ using Game.Core.Contracts;
 namespace Game.Net.Match
 {
     /// <summary>
-    /// Ce que l'ADR 0008 change aux messages envoyés, sans que la simulation ait à le savoir :
+    /// Formes envoyées (ADR 0008 et 0010), sans que la simulation ait à les connaître :
     /// <list type="bullet">
-    /// <item><c>PlayerState</c> part avec son <c>in_cover</c> et sans siège (le serveur le remplit).</item>
-    /// <item>Les robots de l'hôte partent en <c>CompactRobotSnapshot</c> (code 18) : ceux qui ont
-    /// changé depuis l'envoi précédent (comparés une fois arrondis), et tous une fois par seconde,
-    /// après chaque connexion ou reconnexion et quand le joueur local devient l'hôte.</item>
+    /// <item>la pose part en forme compacte (<c>position_cm</c>, <c>yaw_cdeg</c>, <c>pitch_cdeg</c>),
+    /// <c>position</c> et <c>rotation</c> vides, roulis perdu, sans siège (le serveur le remplit) ;</item>
+    /// <item>les robots de l'hôte partent tous, en poses absolues, toutes les 5 s, à chaque connexion
+    /// (entrée et reprise) et quand le joueur local devient l'hôte ; entre-temps, un robot changé part
+    /// en variation (<c>RobotDelta</c>) depuis sa dernière pose envoyée sur cette connexion, un robot
+    /// encore jamais envoyé en pose absolue, un robot inchangé pas du tout. Les variations se calculent
+    /// sur les entiers déjà arrondis (le lacet aussi, sans repli à ±180°) : elles ne dérivent pas ;</item>
     /// <item><c>ShotClaim.shot_seq</c> est renuméroté à partir de 1 à chaque connexion au socket.</item>
     /// </list>
     /// </summary>
     public sealed partial class MatchTransport
     {
-        /// <summary>Période des envois complets de robots (ADR 0008, point 9).</summary>
-        public const double FullRobotsPeriodSeconds = 1.0;
+        /// <summary>Période des envois complets de robots (ADR 0010, point 6).</summary>
+        public const double FullRobotsPeriodSeconds = 5.0;
 
-        private readonly Dictionary<uint, RobotKey> _sentRobots = new Dictionary<uint, RobotKey>();
+        private readonly Dictionary<uint, CompactRobotPoseData> _sentRobots = new Dictionary<uint, CompactRobotPoseData>();
         private double _lastFullRobots = double.NegativeInfinity;
         private int _fullRobotsDue = 1;
         private int _shotSeq;
@@ -40,30 +43,40 @@ namespace Game.Net.Match
 
         private void ForceFullRobots() => Interlocked.Exchange(ref _fullRobotsDue, 1);
 
-        /// <summary>Forme envoyée d'un message de la simulation.</summary>
+        /// <summary>Forme envoyée d'un événement de la simulation.</summary>
         private IMatchMessage Outgoing(IMatchMessage message)
         {
-            switch (message)
+            if (message is ShotClaimMessage shot)
             {
-                case PlayerStateMessage state when state.Seat != 0:
-                    return new PlayerStateMessage
-                    {
-                        Tick = state.Tick, Position = state.Position, Rotation = state.Rotation, Weapon = state.Weapon, Status = state.Status,
-                        InCover = state.InCover, PositionCm = state.PositionCm, YawCdeg = state.YawCdeg, PitchCdeg = state.PitchCdeg,
-                    }; // le siège est rempli par le serveur
-                case RobotSnapshotMessage snapshot:
-                    return Compacted(snapshot);
-                case CompactRobotSnapshotMessage compact:
-                    return Delta(compact.Tick, compact.Robots);
-                case ShotClaimMessage shot:
-                    return new ShotClaimMessage
-                    {
-                        ShotSeq = (uint)Interlocked.Increment(ref _shotSeq), Weapon = shot.Weapon, Origin = shot.Origin, Direction = shot.Direction,
-                        RobotId = shot.RobotId, WeakPoint = shot.WeakPoint, Distance = shot.Distance,
-                    };
-                default:
-                    return message;
+                return new ShotClaimMessage
+                {
+                    ShotSeq = (uint)Interlocked.Increment(ref _shotSeq), Weapon = shot.Weapon, Origin = shot.Origin, Direction = shot.Direction,
+                    RobotId = shot.RobotId, WeakPoint = shot.WeakPoint, Distance = shot.Distance,
+                };
             }
+
+            return message;
+        }
+
+        private ClientFrameMessage Frame(PlayerStateMessage state, IMatchMessage robots) => new ClientFrameMessage
+        {
+            State = state == null ? null : CompactPose(state),
+            Robots = robots switch
+            {
+                RobotSnapshotMessage snapshot => Compacted(snapshot),
+                CompactRobotSnapshotMessage compact => Delta(compact.Tick, compact.Robots),
+                _ => null,
+            },
+        };
+
+        private static PlayerStateMessage CompactPose(PlayerStateMessage state)
+        {
+            (int yaw, int pitch) = state.PositionCm != null ? (state.YawCdeg, state.PitchCdeg) : Compact.YawPitch(state.Rotation);
+            return new PlayerStateMessage
+            {
+                Tick = state.Tick, Weapon = state.Weapon, Status = state.Status, InCover = state.InCover,
+                PositionCm = state.PositionCm ?? Compact.ToCompact(state.Position), YawCdeg = yaw, PitchCdeg = pitch,
+            };
         }
 
         /// <summary>Forme compacte : le siège visé donné, sinon celui de <see cref="SeatOfUser"/>.</summary>
@@ -83,7 +96,8 @@ namespace Game.Net.Match
         {
             double now = _clock.ElapsedSeconds;
             bool full = Interlocked.Exchange(ref _fullRobotsDue, 0) == 1 || now - _lastFullRobots >= FullRobotsPeriodSeconds - 1e-6;
-            var changed = new List<CompactRobotPoseData>(robots.Count);
+            var absolute = new List<CompactRobotPoseData>(full ? robots.Count : 0);
+            var deltas = new List<RobotDeltaData>();
             if (full)
             {
                 _sentRobots.Clear();
@@ -92,45 +106,20 @@ namespace Game.Net.Match
 
             foreach (CompactRobotPoseData robot in robots)
             {
-                var key = new RobotKey(robot);
-                if (full || !_sentRobots.TryGetValue(robot.RobotId, out RobotKey sent) || !sent.Equals(key))
+                CompactRobotPoseData copy = Compact.Copy(robot);
+                if (full || !_sentRobots.TryGetValue(robot.RobotId, out CompactRobotPoseData sent))
                 {
-                    changed.Add(robot);
-                    _sentRobots[robot.RobotId] = key;
+                    absolute.Add(copy);
                 }
+                else if (Compact.Between(sent, copy) is RobotDeltaData delta)
+                {
+                    deltas.Add(delta);
+                }
+
+                _sentRobots[robot.RobotId] = copy;
             }
 
-            return new CompactRobotSnapshotMessage { Tick = tick, Robots = changed, Full = full };
-        }
-
-        /// <summary>Un robot tel qu'il part sur le fil : deux poses de même clé sont identiques pour les autres.</summary>
-        private readonly struct RobotKey : IEquatable<RobotKey>
-        {
-            private readonly int _x;
-            private readonly int _y;
-            private readonly int _z;
-            private readonly int _yaw;
-            private readonly RobotState _state;
-            private readonly uint _seat;
-            private readonly uint _aim;
-
-            public RobotKey(CompactRobotPoseData pose)
-            {
-                _x = pose.XCm;
-                _y = pose.YCm;
-                _z = pose.ZCm;
-                _yaw = pose.YawCdeg;
-                _state = pose.State;
-                _seat = pose.TargetSeat;
-                _aim = pose.AimProgress;
-            }
-
-            public bool Equals(RobotKey other) =>
-                _x == other._x && _y == other._y && _z == other._z && _yaw == other._yaw && _state == other._state && _seat == other._seat && _aim == other._aim;
-
-            public override bool Equals(object obj) => obj is RobotKey other && Equals(other);
-
-            public override int GetHashCode() => HashCode.Combine(_x, _y, _z, _yaw, _state, _seat, _aim);
+            return new CompactRobotSnapshotMessage { Tick = tick, Robots = absolute, Deltas = deltas, Full = full };
         }
     }
 }

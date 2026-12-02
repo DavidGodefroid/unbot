@@ -101,6 +101,41 @@ namespace Game.Net.Tests.Match
             Assert.IsEmpty(((ServerFrameMessage)m).Players);
         }
 
+        [Test]
+        public void ApplyingTheVariationGivesBackTheNextPoseExactly()
+        {
+            var random = new Random(3);
+            CompactRobotPoseData Pose() => new CompactRobotPoseData
+            {
+                RobotId = 9, XCm = random.Next(-2000, 2000), YCm = random.Next(-50, 300), ZCm = random.Next(-2000, 2000),
+                YawCdeg = random.Next(-17999, 18001), State = (RobotState)random.Next(7), TargetSeat = (uint)random.Next(5), AimProgress = (uint)random.Next(256),
+            };
+            CompactRobotPoseData current = Pose();
+            for (int i = 0; i < 2000; i++)
+            {
+                CompactRobotPoseData next = random.Next(4) == 0 ? Compact.Copy(current) : Pose();
+                RobotDeltaData d = Compact.Between(current, next);
+                CompactRobotPoseData rebuilt = d == null ? current : Compact.Apply(current, d);
+                Assert.AreEqual(
+                    (next.XCm, next.YCm, next.ZCm, next.YawCdeg, next.State, next.TargetSeat, next.AimProgress),
+                    (rebuilt.XCm, rebuilt.YCm, rebuilt.ZCm, rebuilt.YawCdeg, rebuilt.State, rebuilt.TargetSeat, rebuilt.AimProgress));
+                Assert.AreEqual(d == null, next.XCm == current.XCm && next.YawCdeg == current.YawCdeg && next.State == current.State
+                    && next.YCm == current.YCm && next.ZCm == current.ZCm && next.TargetSeat == current.TargetSeat && next.AimProgress == current.AimProgress);
+                current = next;
+            }
+        }
+
+        [TestCase(0f, 0f)]
+        [TestCase(1.2f, 0.3f)]
+        [TestCase(-3f, -1.2f)]
+        public void YawAndPitchRoundTrip(float yaw, float pitch)
+        {
+            (int y, int p) = Compact.YawPitch(Quaternion.CreateFromYawPitchRoll(yaw, pitch, 0));
+            Assert.AreEqual(Compact.ToCentidegrees(yaw), y, 1);
+            Assert.AreEqual(Compact.ToCentidegrees(pitch), p, 1);
+            Assert.AreEqual((0, 0), Compact.YawPitch(default), "rotation nulle : identité");
+        }
+
         private static float Next(Random random, float range) => (float)((random.NextDouble() * 2 - 1) * range);
     }
 }

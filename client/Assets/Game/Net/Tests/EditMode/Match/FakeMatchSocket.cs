@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Game.Core.Contracts;
@@ -79,6 +80,9 @@ namespace Game.Net.Tests.Match
 
             return messages;
         }
+
+        /// <summary>Les ClientFrame envoyées (code 20), dans l'ordre.</summary>
+        public List<ClientFrameMessage> SentFrames() => SentMessages().OfType<ClientFrameMessage>().ToList();
 
         public Task ConnectAsync(CancellationToken cancellationToken)
         {

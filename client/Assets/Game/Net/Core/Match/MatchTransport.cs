@@ -21,10 +21,11 @@ namespace Game.Net.Match
     /// <see cref="IMatchTransport"/> sur un <see cref="IMatchSocket"/> : encodage Protobuf
     /// (<see cref="MatchCodec"/>), cadence d'envoi, file de réception, membres et hôte.
     /// <list type="bullet">
-    /// <item>Envoi : <c>PlayerState</c> et les robots de l'hôte partent au plus à 10 Hz ; un état
-    /// plus récent remplace celui qui attend, et <see cref="Update"/> envoie le dernier quand
-    /// son tour vient. Tous les autres messages partent tout de suite. Formes de l'ADR 0008 :
-    /// voir MatchTransport.Outgoing.cs.</item>
+    /// <item>Envoi : la pose du joueur et les robots de l'hôte partent ensemble, au plus à 10 Hz,
+    /// dans un <c>ClientFrame</c> (code 20, ADR 0010) ; un état plus récent remplace celui qui
+    /// attend. La pose part dès que son tour vient ; les robots attendent la pose suivante ou
+    /// <see cref="Update"/> (l'hôte envoie donc ses robots avant sa pose). Tous les autres messages
+    /// partent tout de suite. Formes compactes et variations : voir MatchTransport.Outgoing.cs.</item>
     /// <item>Connexion perdue : reprise pendant 30 s, puis retour solo (MatchTransport.Reconnect.cs).</item>
     /// <item>Réception : un message inconnu ou mal formé est compté dans
     /// <see cref="RejectedMessages"/> et jeté, sans exception.</item>
@@ -34,16 +35,14 @@ namespace Game.Net.Match
     /// </summary>
     public sealed partial class MatchTransport : IMatchTransport
     {
-        /// <summary>États envoyés à 10 Hz : la pose du joueur, et les robots de l'hôte (code 2 ou 18).</summary>
-        private static readonly MatchOpCode[] Throttled = { MatchOpCode.PlayerState, MatchOpCode.CompactRobotSnapshot };
-
         private readonly IMatchSocket _socket;
         private readonly IClock _clock;
         private readonly object _gate = new object();
         private readonly ConcurrentQueue<ReceivedMatchMessage> _inbox = new ConcurrentQueue<ReceivedMatchMessage>();
         private readonly HashSet<string> _members = new HashSet<string>(StringComparer.Ordinal);
-        private readonly IMatchMessage[] _pending = new IMatchMessage[Throttled.Length];
-        private readonly double[] _due = new double[Throttled.Length];
+        private PlayerStateMessage _pendingState;
+        private IMatchMessage _pendingRobots; // RobotSnapshotMessage ou CompactRobotSnapshotMessage
+        private double _due;
         private string _matchId = string.Empty;
         private int _rejected;
         private int _closes; // fermetures du socket vues, y compris pendant une entrée ou une reprise
@@ -126,8 +125,8 @@ namespace Game.Net.Match
                 _members.Add(join.LocalUserId);
                 _members.UnionWith(join.PresentUserIds);
                 HostUserId = localCreatedMatch ? join.LocalUserId : string.Empty;
-                Array.Clear(_pending, 0, _pending.Length);
-                Array.Clear(_due, 0, _due.Length);
+                ClearPending();
+                _due = 0;
                 NewConnection(); // avant Connected : aucun tir ne part avec l'ancien numéro
                 // Socket fermé pendant l'entrée : son Closed a été vu hors de Connected.
                 lost = closes != _closes || !_socket.IsConnected;
@@ -163,15 +162,20 @@ namespace Game.Net.Match
                 return;
             }
 
-            int slot = Array.IndexOf(Throttled, message.OpCode == MatchOpCode.RobotSnapshot ? MatchOpCode.CompactRobotSnapshot : message.OpCode);
-            if (slot < 0)
+            switch (message)
             {
-                Transmit(message);
-                return;
+                case PlayerStateMessage state:
+                    _pendingState = state;
+                    Flush(_clock.ElapsedSeconds);
+                    break;
+                case RobotSnapshotMessage _:
+                case CompactRobotSnapshotMessage _:
+                    _pendingRobots = message;
+                    break;
+                default:
+                    Transmit(message);
+                    break;
             }
-
-            _pending[slot] = message;
-            Flush(slot, _clock.ElapsedSeconds);
         }
 
         /// <summary>À appeler à chaque image ou pas de simulation : envoie les états dont le tour est venu.</summary>
@@ -180,10 +184,7 @@ namespace Game.Net.Match
             double now = _clock.ElapsedSeconds;
             if (State == MatchConnectionState.Connected)
             {
-                for (int slot = 0; slot < Throttled.Length; slot++)
-                {
-                    Flush(slot, now);
-                }
+                Flush(now);
             }
 
             UpdateReconnection(now);
@@ -191,20 +192,26 @@ namespace Game.Net.Match
 
         public bool TryReceive(out ReceivedMatchMessage received) => _inbox.TryDequeue(out received);
 
-        private void Flush(int slot, double now)
+        private void Flush(double now)
         {
             const double interval = 1.0 / MatchProtocol.StateSendHz;
             const double epsilon = 1e-6; // une horloge à 30 Hz tombe sur 0,1 s à l'arrondi près
-            IMatchMessage message = _pending[slot];
-            if (message == null || now + epsilon < _due[slot])
+            if ((_pendingState == null && _pendingRobots == null) || now + epsilon < _due)
             {
                 return;
             }
 
-            _pending[slot] = null;
+            ClientFrameMessage frame = Frame(_pendingState, _pendingRobots);
+            ClearPending();
             // Garde la cadence moyenne sans rattraper un retard par une rafale.
-            _due[slot] = now - _due[slot] < interval ? _due[slot] + interval : now + interval;
-            Transmit(message);
+            _due = now - _due < interval ? _due + interval : now + interval;
+            _socket.Send(_matchId, (long)MatchOpCode.ClientFrame, MatchCodec.Encode(frame));
+        }
+
+        private void ClearPending()
+        {
+            _pendingState = null;
+            _pendingRobots = null;
         }
 
         private void Transmit(IMatchMessage message)
@@ -279,7 +286,7 @@ namespace Game.Net.Match
                 HostUserId = string.Empty;
                 _matchId = string.Empty;
                 _members.Clear();
-                Array.Clear(_pending, 0, _pending.Length);
+                ClearPending();
             }
 
             StopReconnecting();
