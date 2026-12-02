@@ -94,17 +94,31 @@ namespace Game.Core.Simulation
 
                 _unconfirmed.Add(stake);
                 UnconfirmedXp += stake.PredictedXp;
+                if (stake.Died)
+                {
+                    // Le serveur n'a peut-être pas reçu la mort : elle sera déclarée à la prochaine demande.
+                    StreakEndedUnknownToServer(stake.Streak + 1, stake.Sequence);
+                }
+
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
                 return;
             }
 
             _pendingXp = Math.Max(0, _pendingXp - stake.PredictedXp);
-            if (result.IsSuccess)
+            if (stake.Sequence < _confirmedSequence)
+            {
+                // Réponse plus ancienne qu'une récompense déjà appliquée : celle-ci a réglé expérience et
+                // série au moment où le serveur l'a jugée. Le total du serveur ne décroît jamais ; rien
+                // d'autre n'est repris, pour ne pas corriger deux fois la série.
+                ApplyStaleReward(result, stake);
+            }
+            else if (result.IsSuccess)
             {
                 // Le total du serveur fait foi : il comprend, ou non, les rencontres restées non confirmées
-                // avant celle-ci. Leur expérience prédite est retirée ; leurs points de série sont
-                // corrigés par l'écart avec le score du serveur (Reconcile).
-                _confirmedSequence = Math.Max(_confirmedSequence, stake.Sequence);
+                // avant celle-ci. Leur expérience prédite est retirée, comme celle des résumés plus anciens
+                // dont la réponse est encore attendue ; leurs points de série sont corrigés par l'écart
+                // avec le score du serveur (Reconcile).
+                _confirmedSequence = stake.Sequence;
                 for (int i = _unconfirmed.Count - 1; i >= 0; i--)
                 {
                     if (_unconfirmed[i].Sequence < stake.Sequence)
@@ -115,13 +129,23 @@ namespace Game.Core.Simulation
                     }
                 }
 
+                for (int i = 0; i < _rewardCalls.Count; i++)
+                {
+                    if (_rewardCalls[i].Stake.Sequence < stake.Sequence)
+                    {
+                        _pendingXp = Math.Max(0, _pendingXp - _rewardCalls[i].Stake.PredictedXp);
+                        _rewardCalls[i] = _rewardCalls[i].Settled();
+                    }
+                }
+
                 EncounterReward reward = result.Value!;
                 LastReward = reward;
-                _confirmedXp = Math.Max(0, reward.XpTotal);
+                _confirmedXp = Math.Max(_confirmedXp, reward.XpTotal);
                 long total = PredictedTotal();
                 int level = Math.Clamp(reward.Level, 1, _player.Progression.MaxLevel);
+                CheckDeclaration(stake, reward.StreakScore);
                 _player.Progression.SetConfirmed(total, _pendingXp == 0 ? level : Math.Max(level, _player.Progression.LevelForXp(total)));
-                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier);
+                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier, IsLowerOnly(stake));
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, amount: reward.Points, detail: reward.Level, flag: true));
             }
             else
@@ -129,6 +153,17 @@ namespace Game.Core.Simulation
                 LastBackendError = result.Error;
                 _player.Progression.SetConfirmed(PredictedTotal());
                 streak.Unrecord(stake.Streak, stake.Points);
+                if (result.Error == BackendErrorCode.Unknown)
+                {
+                    UnrecordedSinceDeclaration(stake);
+                }
+
+                if (stake.Died && result.Error == BackendErrorCode.Unknown)
+                {
+                    // Erreur hors contrat : rien ne dit que le serveur a appris la mort.
+                    StreakEndedUnknownToServer(stake.Streak + 1, stake.Sequence);
+                }
+
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
             }
 
@@ -136,6 +171,28 @@ namespace Game.Core.Simulation
             {
                 LastStreakRecordedScore = streak.LastEndedRecordedScore;
             }
+        }
+
+        /// <summary>Réponse à un résumé plus ancien que la dernière récompense appliquée.</summary>
+        private void ApplyStaleReward(in BackendResult<EncounterReward> result, in EncounterStake stake)
+        {
+            if (result.IsSuccess)
+            {
+                _confirmedXp = Math.Max(_confirmedXp, result.Value!.XpTotal);
+                long total = PredictedTotal();
+                _player.Progression.SetConfirmed(total, Math.Max(_player.Progression.Level, _player.Progression.LevelForXp(total)));
+                Emit(new GameEvent(GameEventKind.RewardReceived, _step, amount: result.Value.Points, detail: result.Value.Level, flag: true));
+                return;
+            }
+
+            LastBackendError = result.Error;
+            _player.Progression.SetConfirmed(PredictedTotal(), _player.Progression.Level);
+            if (stake.Died && (result.Error == BackendErrorCode.Unknown || result.Error == BackendErrorCode.Offline))
+            {
+                StreakEndedUnknownToServer(stake.Streak + 1, stake.Sequence);
+            }
+
+            Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
         }
 
         /// <summary>Abandonne une rencontre non confirmée : sa prédiction et ses points de série sont retirés.</summary>

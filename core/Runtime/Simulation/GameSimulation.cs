@@ -17,14 +17,23 @@ namespace Game.Core.Simulation
     /// des tâches que la simulation n'attend jamais : elle ne regarde si une tâche est terminée
     /// qu'au début d'un pas hors pause, et applique alors son résultat. Une même graine, les mêmes
     /// entrées et des réponses observées aux mêmes pas donnent donc le même état, pas à pas.
-    /// Aucune exception du backend ne sort de <see cref="Step"/> ni d'<see cref="Advance"/>, et un
-    /// appel sans réponse est abandonné après <see cref="GameSimulationOptions.BackendTimeoutSeconds"/>
-    /// (compté en pas) : dans les deux cas le jeu continue en local.</para>
+    /// Aucune exception du backend ne sort de <see cref="Step"/> ni d'<see cref="Advance"/> : un appel
+    /// qui lève, rend <c>null</c> ou une tâche en échec devient une erreur, et une réponse réussie mais
+    /// mal formée (rencontre sans robot, élément <c>null</c>, type hors énumération, identifiant vide ;
+    /// récompense aux valeurs aberrantes) est refusée avant usage (<c>ResponseValidation</c>). Un appel
+    /// sans réponse est abandonné après <see cref="GameSimulationOptions.BackendTimeoutSeconds"/>
+    /// (compté en pas). Dans tous ces cas le jeu continue en local.</para>
     /// <para>Ordre d'un pas : (1) pauses de sécurité ; en pause, rien n'avance sauf la minuterie de
     /// récupération (règle de <c>Game.Core.Player</c>), et le pas qui reprend ne simule rien ;
     /// (2) réponses du backend ; (3) selon l'état : scan, combat (ordre détaillé dans
     /// <c>GameSimulation.Combat.cs</c>) ou récupération ; (4) rappel de pause.</para>
-    /// <para>Une instance ne sert qu'à un fil à la fois. Un pas sans événement n'alloue rien.</para>
+    /// <para>Une instance ne sert qu'à un fil à la fois. Une fois ses tampons à leur taille, un pas
+    /// sans événement n'alloue rien dans la simulation, sauf la demande de rencontre qu'il envoie
+    /// (<see cref="EncounterRequest"/>, quelques dizaines d'octets) et, la première fois qu'un chemin
+    /// de robot dépasse la plus longue longueur déjà atteinte, la croissance de sa liste. Ce
+    /// qu'allouent la géométrie et le backend pendant leurs appels n'en fait pas partie : un backend
+    /// qui répond pendant l'appel (comme <c>FakeBackend</c>, qui compose la rencontre) alloue alors
+    /// dans le pas de la simulation.</para>
     /// </remarks>
     public sealed partial class GameSimulation
     {

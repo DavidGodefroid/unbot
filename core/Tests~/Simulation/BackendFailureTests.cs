@@ -78,7 +78,7 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
-        public void A_late_answer_after_the_guard_delay_is_ignored_without_any_effect()
+        public void A_late_answer_after_the_guard_delay_is_not_played_and_changes_nothing()
         {
             var answer = new TaskCompletionSource<BackendResult<Encounter>>();
             var late = World(new StubBackend { OnRequest = request => answer.Task });
@@ -90,10 +90,17 @@ namespace Game.Core.Tests.GameLoop
             late.Step(60);
             never.Step(60);
 
-            // La partie qui reçoit la réponse en retard est identique, pas à pas, à celle qui ne la reçoit jamais.
-            Assert.Equal(never.Sim.ComputeFingerprint(), late.Sim.ComputeFingerprint());
+            // La partie qui reçoit la réponse en retard joue exactement comme celle qui ne la reçoit jamais :
+            // mêmes événements, même état de jeu.
+            Assert.Equal(never.Log, late.Log);
+            Assert.Equal(never.Sim.StreakScore, late.Sim.StreakScore);
+            Assert.Equal(never.Sim.TotalXp, late.Sim.TotalXp);
+            Assert.Equal(never.Sim.EncounterPhase, late.Sim.EncounterPhase);
             Assert.False(late.Sim.IsEncounterCredited);
             Assert.Single(late.Of(GameEventKind.GroupStarted));
+
+            // ADR 0007, point 2 : plus aucune mémoire des identifiants reçus, l'état est le même.
+            Assert.Equal(never.Sim.ComputeFingerprint(), late.Sim.ComputeFingerprint());
         }
 
         [Fact]

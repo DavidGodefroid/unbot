@@ -20,7 +20,9 @@ namespace Game.Core.Simulation
     /// est gardé comme « non confirmé » (<see cref="UnconfirmedXp"/>) jusqu'à la première récompense
     /// reçue ensuite, qui fait foi. Seule une rencontre générée localement n'envoie rien. Si le
     /// serveur redélivre la rencontre qui vient d'être terminée (demande idempotente, ADR 0005),
-    /// la simulation redemande une fois, puis se replie en local. Les réponses aux résumés envoyés sont lues
+    /// son résumé n'est pas encore arrivé : la simulation redemande après
+    /// <see cref="GameSimulationOptions.RedeliveryRetrySeconds"/>, au plus
+    /// <see cref="GameSimulationOptions.RedeliveryRetries"/> fois, puis joue ce groupe en local. Les réponses aux résumés envoyés sont lues
     /// indépendamment les unes des autres, chacune avec son délai de garde ; au plus
     /// <see cref="MaxPendingRewards"/> sont attendues à la fois, la plus ancienne étant abandonnée.
     /// Le hasard d'une rencontre (placement, IA des robots) vient de sa graine, sur un flux distinct
@@ -65,9 +67,19 @@ namespace Game.Core.Simulation
         private int _waitedSteps;
         private int _summarySequence;
         private string _lastCompletedId = string.Empty;
-        private bool _askedAgain;
+        private int _redeliveryRetries;
         private int _retrySteps;
         private int _retryIn;
+        private bool _streakEndUndeclared;
+        private bool _requestDeclaresStreakEnd;
+        private int _requestSequence;
+        private int _declaredThroughSequence;
+        private int _lowerOnlyFromStreak = int.MaxValue;
+        private int _lowerOnlyThroughSequence = int.MaxValue;
+        private bool _declarationConfirmed = true;
+        private int _declaredStreak = -1;
+        private long _creditedSinceDeclaration;
+        private long _unrecordedSinceDeclaration;
 
         public EncounterPhase EncounterPhase { get; private set; }
 
@@ -107,6 +119,14 @@ namespace Game.Core.Simulation
         /// <summary>Secondes avant la demande du groupe suivant, pendant <see cref="EncounterPhase.Intermission"/>.</summary>
         public float NextGroupSeconds => EncounterPhase == EncounterPhase.Intermission ? MathF.Max(0f, _nextGroupSeconds) : 0f;
 
+        /// <summary>
+        /// Vrai tant que le serveur n'a pas appris la fin de la dernière série (ADR 0006) : le joueur
+        /// est mort dans un groupe généré localement, ou le résumé qui déclarait sa mort n'a pas été
+        /// confirmé. Chaque demande de rencontre porte alors <c>StreakEnded</c>, jusqu'à ce qu'une
+        /// demande qui le portait reçoive une rencontre, nouvelle ou redélivrée (ADR 0007).
+        /// </summary>
+        public bool StreakEndUndeclared => _streakEndUndeclared;
+
         /// <summary>Dernier résumé de rencontre construit, envoyé ou non.</summary>
         public EncounterSummary? LastSummary { get; private set; }
 
@@ -145,7 +165,18 @@ namespace Game.Core.Simulation
                 if (pending.Call.IsCompleted)
                 {
                     _rewardCalls.RemoveAt(i--);
-                    ApplyReward(BackendCalls.Unwrap(pending.Call), pending.Stake);
+                    BackendResult<EncounterReward> reward = BackendCalls.Unwrap(pending.Call);
+                    if (reward.IsSuccess && !ResponseValidation.IsWellFormed(reward.Value, _player.Progression.MaxLevel, _config.Player.StreakMaxMultiplier))
+                    {
+                        // Valeurs aberrantes : ignorée, comme une réponse absente ; la prédiction reste non confirmée.
+                        Emit(new GameEvent(GameEventKind.InvalidBackendResponse, _step, detail: 1));
+                        ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), pending.Stake);
+                        LastBackendError = BackendErrorCode.Unknown;
+                    }
+                    else
+                    {
+                        ApplyReward(reward, pending.Stake);
+                    }
                 }
                 else if (pending.WaitedSteps >= _timeoutSteps)
                 {
@@ -186,13 +217,39 @@ namespace Game.Core.Simulation
             {
                 BackendResult<Encounter> encounter = BackendCalls.Unwrap(_encounterCall);
                 _encounterCall = null;
+                if (encounter.IsSuccess && !ResponseValidation.IsWellFormed(encounter.Value))
+                {
+                    // Succès mal formé : traité comme une erreur du backend, groupe local.
+                    Emit(new GameEvent(GameEventKind.InvalidBackendResponse, _step, detail: 0));
+                    encounter = BackendResult<Encounter>.Failure(BackendErrorCode.Unknown, "rencontre mal formée");
+                }
+
+                if (encounter.IsSuccess && _streakEndUndeclared && !_requestDeclaresStreakEnd)
+                {
+                    // ADR 0007, point 3 : la demande est partie avant une mort que le serveur ignore
+                    // (apprise depuis, par un résumé resté sans réponse). Jouer cette rencontre la
+                    // créditerait dans la série close : elle est redemandée en portant StreakEnded, le
+                    // serveur la redélivrera après avoir terminé la série.
+                    RequestEncounter();
+                    return;
+                }
+
+                if (encounter.IsSuccess && _requestDeclaresStreakEnd)
+                {
+                    // ADR 0007, point 2 : le serveur a terminé la série dans la transaction de cette
+                    // demande, que la rencontre soit nouvelle ou redélivrée.
+                    StreakEndDeclared();
+                }
+
                 bool redelivered = encounter.IsSuccess && _lastCompletedId.Length > 0
                     && string.Equals(encounter.Value!.EncounterId, _lastCompletedId, StringComparison.Ordinal);
-                if (redelivered && !_askedAgain)
+                if (redelivered && _redeliveryRetries < _options.RedeliveryRetries)
                 {
-                    // Le serveur n'a pas encore reçu le résumé de cette rencontre : elle est déjà jouée.
-                    _askedAgain = true;
-                    RequestEncounter();
+                    // Le serveur n'a pas encore reçu le résumé de cette rencontre, déjà jouée : il est en
+                    // route. Nouvelle demande après un court délai, sans passer en local.
+                    _redeliveryRetries++;
+                    _nextGroupSeconds = (float)Math.Max(Dt, _options.RedeliveryRetrySeconds);
+                    EncounterPhase = EncounterPhase.Intermission;
                 }
                 else if (encounter.IsSuccess && !redelivered)
                 {
@@ -234,6 +291,12 @@ namespace Game.Core.Simulation
 
         partial void OnPlayerDied()
         {
+            if (EncounterPhase != EncounterPhase.Active || !_credited)
+            {
+                // Aucun résumé ne dira cette mort au serveur : elle sera déclarée à la prochaine demande.
+                StreakEndedUnknownToServer(_player.Streak.Generation, int.MaxValue);
+            }
+
             if (EncounterPhase == EncounterPhase.Active)
             {
                 FinishGroup(died: true);
@@ -245,6 +308,106 @@ namespace Game.Core.Simulation
             EncounterPhase = EncounterPhase.None;
             GroupsDestroyedInStreak = 0;
             ResetRobots();
+        }
+
+        /// <summary>ADR 0006 : une série s'est terminée sans que le serveur le sache. La fin de série
+        /// est à déclarer, et les séries locales à partir de <paramref name="nextStreak"/> ne reprennent
+        /// pas ce que le serveur aurait gardé de la série close (<c>StreakScore.Reconcile</c>), jusqu'à
+        /// l'acquittement de la déclaration (<see cref="StreakEndDeclared"/>).</summary>
+        /// <param name="nextStreak">Première série locale jouée après cette mort.</param>
+        /// <param name="summarySequence">Rang du résumé qui déclarait la mort, <c>int.MaxValue</c> pour une
+        /// mort sans résumé. Un résumé parti avant une demande déjà acquittée n'a rien à déclarer : le
+        /// serveur a terminé la série à cette demande, après la mort.</param>
+        private void StreakEndedUnknownToServer(int nextStreak, int summarySequence)
+        {
+            if (summarySequence <= _declaredThroughSequence)
+            {
+                return;
+            }
+
+            if (_declarationConfirmed && _lowerOnlyThroughSequence != int.MaxValue && !AwaitsStakeThrough(_lowerOnlyThroughSequence))
+            {
+                // La déclaration précédente est acquittée et ses rencontres sont réglées : nouvel épisode.
+                _lowerOnlyFromStreak = int.MaxValue;
+            }
+
+            _streakEndUndeclared = true;
+            _lowerOnlyFromStreak = Math.Min(_lowerOnlyFromStreak, nextStreak);
+            _lowerOnlyThroughSequence = int.MaxValue;
+        }
+
+        /// <summary>ADR 0007, points 2 et 4 : une demande qui portait <c>StreakEnded</c> a reçu une
+        /// rencontre. Les résumés envoyés après elle sont jugés dans la nouvelle série du serveur : leurs
+        /// corrections de série pourront de nouveau monter, une fois la première d'entre elles trouvée
+        /// cohérente avec une série terminée (<see cref="CheckDeclaration"/>).</summary>
+        private void StreakEndDeclared()
+        {
+            _streakEndUndeclared = false;
+            _declaredThroughSequence = Math.Max(_declaredThroughSequence, _requestSequence);
+            _lowerOnlyThroughSequence = _requestSequence;
+            _declarationConfirmed = false;
+            _declaredStreak = _player.Streak.Generation;
+            _creditedSinceDeclaration = 0;
+            _unrecordedSinceDeclaration = 0;
+        }
+
+        /// <summary>
+        /// Première récompense d'un résumé envoyé après l'acquittement : la série du serveur ne peut
+        /// contenir que des rencontres créditées depuis, comptées localement avec un multiplicateur au
+        /// moins aussi haut. Un score plus haut vient d'une série que le serveur n'a pas terminée (serveur
+        /// qui ignore <c>StreakEnded</c>) : les corrections restent alors à la baisse pour toute la série.
+        /// </summary>
+        private void CheckDeclaration(in EncounterStake stake, long serverScore)
+        {
+            if (_declarationConfirmed || stake.Streak != _declaredStreak || stake.Sequence <= _lowerOnlyThroughSequence)
+            {
+                return;
+            }
+
+            long bound = stake.CreditedSinceDeclaration > long.MaxValue - _unrecordedSinceDeclaration
+                ? long.MaxValue
+                : stake.CreditedSinceDeclaration + _unrecordedSinceDeclaration;
+            _declarationConfirmed = serverScore <= bound;
+            _declaredStreak = _declarationConfirmed ? _declaredStreak : -1;
+        }
+
+        /// <summary>Points d'une rencontre envoyée après l'acquittement, que le serveur a peut-être crédités
+        /// malgré une réponse illisible.</summary>
+        private void UnrecordedSinceDeclaration(in EncounterStake stake)
+        {
+            if (!_declarationConfirmed && stake.Streak == _declaredStreak && stake.Sequence > _lowerOnlyThroughSequence)
+            {
+                _unrecordedSinceDeclaration = Math.Min(long.MaxValue - stake.Points, _unrecordedSinceDeclaration) + stake.Points;
+            }
+        }
+
+        /// <summary>Vrai si la série du serveur peut, pour cet enjeu, contenir une part d'avant une mort
+        /// qu'il n'a pas apprise : sa correction ne peut que faire baisser la série locale.</summary>
+        private bool IsLowerOnly(in EncounterStake stake)
+        {
+            return stake.Streak >= _lowerOnlyFromStreak && (stake.Sequence <= _lowerOnlyThroughSequence || !_declarationConfirmed);
+        }
+
+        /// <summary>Vrai si une récompense attendue ou non confirmée vient d'un résumé de rang au plus <paramref name="sequence"/>.</summary>
+        private bool AwaitsStakeThrough(int sequence)
+        {
+            for (int i = 0; i < _rewardCalls.Count; i++)
+            {
+                if (_rewardCalls[i].Stake.Sequence <= sequence)
+                {
+                    return true;
+                }
+            }
+
+            for (int i = 0; i < _unconfirmed.Count; i++)
+            {
+                if (_unconfirmed[i].Sequence <= sequence)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Retire tous les robots. Le système est gardé, avec tous ses tampons.</summary>
@@ -267,7 +430,10 @@ namespace Game.Core.Simulation
                 Cell = _options.Cell,
                 PlayableAreaM2 = _geometry.PlayableArea,
                 DeviceTier = _options.DeviceTier,
+                StreakEnded = _streakEndUndeclared,
             };
+            _requestDeclaresStreakEnd = _streakEndUndeclared;
+            _requestSequence = _summarySequence;
             _encounterCall = BackendCalls.RequestEncounter(_backend, request, _options.CancellationToken);
             _waitedSteps = 0;
             EncounterPhase = EncounterPhase.Requesting;
@@ -300,7 +466,7 @@ namespace Game.Core.Simulation
             _threat = Math.Clamp(encounter.ThreatLevel, _config.Spawn.ThreatMin, _config.Spawn.ThreatMax);
             ResetRobots();
             _encounterRandom = new SeededRandom(encounter.Seed, EncounterStream);
-            _askedAgain = false;
+            _redeliveryRetries = 0;
             Wave = encounter.Wave;
             EncounterPhase = EncounterPhase.None;
             PlaceGroup();
@@ -365,7 +531,9 @@ namespace Game.Core.Simulation
                     _recordedPoints,
                     died ? streak.LastEndedRecordedScore : streak.RecordedScore,
                     died ? 0 : streak.Kills,
-                    ++_summarySequence);
+                    ++_summarySequence,
+                    died,
+                    _creditedSinceDeclaration = Math.Min(long.MaxValue - _recordedPoints, _creditedSinceDeclaration) + _recordedPoints);
                 _lastCompletedId = summary.EncounterId;
                 if (_rewardCalls.Count >= MaxPendingRewards)
                 {

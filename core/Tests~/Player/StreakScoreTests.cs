@@ -274,6 +274,31 @@ namespace Game.Core.Tests.Player
         }
 
         [Fact]
+        public void Reconcile_raising_points_that_were_shown_but_unrecorded_does_not_show_them_twice()
+        {
+            // Deux Éclaireurs (10, puis 10 × 1,1 = 11) ; la réponse du second est illisible alors que le
+            // serveur l'a crédité : ses points sont retirés de la part enregistrée, pas de l'affichage.
+            StreakScore streak = NewStreak();
+            streak.RegisterKill(RobotType.Scout);
+            Assert.Equal(11, streak.RegisterKill(RobotType.Scout));
+            streak.Unrecord(0, 11);
+            Assert.Equal(21L, streak.Score);
+            Assert.Equal(10L, streak.RecordedScore);
+
+            // Troisième Éclaireur (10 × 1,2 = 12) : le serveur rend 33, l'écart de 11 comble la part enregistrée.
+            Assert.Equal(12, streak.RegisterKill(RobotType.Scout));
+            streak.Reconcile(0, 22, 3, 33, 1.3f);
+
+            Assert.Equal(33L, streak.RecordedScore);
+            Assert.Equal(33L, streak.Score);
+
+            // Au-delà de l'écart (série reprise d'une session précédente), l'affichage monte aussi.
+            streak.Reconcile(0, 33, 3, 50, 1.3f);
+            Assert.Equal(50L, streak.RecordedScore);
+            Assert.Equal(50L, streak.Score);
+        }
+
+        [Fact]
         public void Reconcile_at_the_multiplier_cap_keeps_the_local_kill_count()
         {
             StreakScore capped = WithKills(25);
@@ -312,6 +337,38 @@ namespace Game.Core.Tests.Player
             streak.Reconcile(0, 8, 0, 0, 1f);
             Assert.Equal(25L, streak.BestScore);
             Assert.Equal(25L, streak.LastEndedRecordedScore);
+        }
+
+        [Fact]
+        public void Reconcile_after_a_death_the_server_did_not_learn_never_raises_the_local_streak()
+        {
+            // ADR 0006 : série close localement (mort hors connexion), puis un Éclaireur crédité : 10 points.
+            StreakScore streak = WithKills(7);
+            long before = streak.RecordedScore;
+            streak.End();
+            streak.RegisterKill(RobotType.Scout);
+
+            // Le serveur n'a pas clos sa série : il rend l'ancienne plus cet Éclaireur à ×1,7, et ×1,8.
+            streak.Reconcile(1, 10, 1, before + 17, 1.8f, lowerOnly: true);
+
+            Assert.Equal(10L, streak.Score);
+            Assert.Equal(10L, streak.RecordedScore);
+            Assert.Equal(1, streak.Kills);
+            Assert.Equal(1.1f, streak.Multiplier);
+            Assert.Equal(before, streak.BestScore);
+
+            // Même règle pour une rencontre de cette série qui finit par une mort : la série close ne monte pas.
+            streak.End();
+            streak.Reconcile(1, 10, 0, before + 17, 1f, lowerOnly: true);
+            Assert.Equal(10L, streak.LastEndedRecordedScore);
+            Assert.Equal(before, streak.BestScore);
+
+            // Vers le bas, le serveur fait toujours foi.
+            streak.RegisterKill(RobotType.Scout);
+            streak.RegisterKill(RobotType.Scout);
+            streak.Reconcile(2, 21, 2, 10, 1.1f, lowerOnly: true);
+            Assert.Equal(10L, streak.RecordedScore);
+            Assert.Equal(1, streak.Kills);
         }
 
         [Fact]

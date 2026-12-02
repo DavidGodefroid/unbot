@@ -95,8 +95,10 @@ namespace Game.Core.Simulation
     /// réponse du serveur à son résumé.</summary>
     internal readonly struct EncounterStake
     {
-        public EncounterStake(long predictedXp, int streak, long points, long recordedScore, int kills, int sequence = 0)
+        public EncounterStake(long predictedXp, int streak, long points, long recordedScore, int kills, int sequence = 0, bool died = false, long creditedSinceDeclaration = 0)
         {
+            CreditedSinceDeclaration = creditedSinceDeclaration;
+            Died = died;
             Sequence = sequence;
             PredictedXp = predictedXp;
             Streak = streak;
@@ -122,6 +124,17 @@ namespace Game.Core.Simulation
 
         /// <summary>Robots détruits dans la série à la fin de cette rencontre ; zéro si elle finit par une mort.</summary>
         public int Kills { get; }
+
+        /// <summary>Vrai si le résumé de cette rencontre déclare la mort du joueur.</summary>
+        public bool Died { get; }
+
+        /// <summary>Points enregistrés dans les rencontres créditées depuis la dernière déclaration de fin
+        /// de série acquittée, celle-ci comprise : tout ce que la nouvelle série du serveur peut contenir.</summary>
+        public long CreditedSinceDeclaration { get; }
+
+        /// <summary>Même enjeu, dont l'expérience prédite est déjà comprise dans un total confirmé
+        /// par une récompense plus récente.</summary>
+        public EncounterStake Settled() => new EncounterStake(0, Streak, Points, RecordedScore, Kills, Sequence, Died, CreditedSinceDeclaration);
     }
 
     /// <summary>Résumé de rencontre envoyé, en attente de sa récompense.</summary>
@@ -142,5 +155,7 @@ namespace Game.Core.Simulation
         public int WaitedSteps { get; }
 
         public PendingReward AfterOneMoreStep() => new PendingReward(Call, Stake, WaitedSteps + 1);
+
+        public PendingReward Settled() => new PendingReward(Call, Stake.Settled(), WaitedSteps);
     }
 }

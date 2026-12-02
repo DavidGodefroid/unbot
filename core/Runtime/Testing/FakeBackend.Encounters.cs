@@ -12,7 +12,23 @@ namespace Game.Core.Testing
     {
         private readonly Dictionary<string, Encounter> _open = new Dictionary<string, Encounter>(StringComparer.Ordinal);
         private readonly HashSet<string> _closed = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _expired = new HashSet<string>(StringComparer.Ordinal);
         private readonly Queue<Encounter> _scripted = new Queue<Encounter>();
+
+        /// <summary>Fait arriver à échéance les rencontres délivrées restées sans résumé (une heure sur
+        /// le serveur) : la série se termine (ADR 0005), et leur résumé sera refusé <c>EXPIRED</c>.</summary>
+        public void ExpireOpenEncounter()
+        {
+            if (_open.Count == 0)
+            {
+                return;
+            }
+
+            _expired.UnionWith(_open.Keys);
+            _open.Clear();
+            _streak.End();
+            GroupsDestroyedInStreak = 0;
+        }
 
         /// <summary>Impose la composition de la prochaine rencontre délivrée, au lieu de la générer :
         /// robots numérotés à partir de 1, et une caisse d'arme si <paramref name="weaponCrate"/> est donné.
@@ -41,6 +57,24 @@ namespace Game.Core.Testing
             if (!(request.PlayableAreaM2 > 0f) || float.IsInfinity(request.PlayableAreaM2))
             {
                 result = BackendResult<Encounter>.Failure(BackendErrorCode.InvalidArgument, "playable_area_m2");
+                return;
+            }
+
+            bool redeliver = RedeliversOpenEncounter && _delivered.Count > 0 && _open.ContainsKey(_delivered[_delivered.Count - 1].EncounterId);
+            if (request.StreakEnded && !IgnoresStreakEnded && (!redeliver || AppliesStreakEndedOnRedelivery))
+            {
+                // ADR 0006 et 0007 : la série se termine dans la transaction de la demande ; une rencontre
+                // nouvelle repart en vague 1, une rencontre redélivrée sera créditée dans la nouvelle série.
+                StreakEndsDeclared++;
+                _streak.End();
+                GroupsDestroyedInStreak = 0;
+            }
+
+            if (redeliver)
+            {
+                // ADR 0005 : la rencontre en cours est redélivrée à l'identique.
+                Redeliveries++;
+                result = BackendResult<Encounter>.Success(_delivered[_delivered.Count - 1]);
                 return;
             }
 
@@ -73,7 +107,11 @@ namespace Game.Core.Testing
         /// <summary>Contrôle le résumé et, s'il est vraisemblable, crédite la rencontre.</summary>
         partial void Judge(EncounterSummary summary, ref BackendResult<EncounterReward> result)
         {
-            if (_closed.Contains(summary.EncounterId))
+            if (_expired.Contains(summary.EncounterId))
+            {
+                result = BackendResult<EncounterReward>.Failure(BackendErrorCode.Expired);
+            }
+            else if (_closed.Contains(summary.EncounterId))
             {
                 result = BackendResult<EncounterReward>.Failure(BackendErrorCode.AlreadyCompleted);
             }

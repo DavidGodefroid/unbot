@@ -85,6 +85,20 @@ namespace Game.Core.Simulation
         /// </summary>
         public double SpawnRetrySeconds { get; set; } = 2.0;
 
+        /// <summary>
+        /// Délai, en secondes de jeu, avant de redemander une rencontre quand le serveur a rendu celle
+        /// que la simulation vient de terminer : son résumé, remis au backend, ne lui est pas encore
+        /// parvenu (ADR 0005, demande idempotente). Borne technique, pas un réglage de jeu.
+        /// </summary>
+        public double RedeliveryRetrySeconds { get; set; } = 2.0;
+
+        /// <summary>
+        /// Nombre de redemandes après une telle redélivrance, pour un même groupe. Au-delà, ce groupe est
+        /// généré localement ; le suivant est de nouveau demandé au serveur. Avec
+        /// <see cref="RedeliveryRetrySeconds"/>, l'attente est bornée à 10 s par défaut. Borne technique.
+        /// </summary>
+        public int RedeliveryRetries { get; set; } = 5;
+
         /// <summary>Bornes techniques de l'IA des robots ; <c>null</c> pour les valeurs par défaut.</summary>
         public RobotSystemOptions? Robots { get; set; }
 
