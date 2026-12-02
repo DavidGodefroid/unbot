@@ -209,12 +209,11 @@ func TestProjectFailuresKeepTheQueue(t *testing.T) {
 // fermeture de open (ou la fin du contexte), comme une ligne de stockage verrouillée.
 type gateMirror struct {
 	*fakeMirror
-	mu        sync.Mutex
-	held      map[string]bool
-	open      chan struct{}
-	waiting   int
-	mostHeld  int // depuis la dernière remise à zéro
-	heldCalls int
+	mu       sync.Mutex
+	held     map[string]bool
+	open     chan struct{}
+	waiting  int
+	mostHeld int // depuis la dernière remise à zéro
 }
 
 func (g *gateMirror) WriteProfile(ctx context.Context, state *profile.State) error {
@@ -222,7 +221,6 @@ func (g *gateMirror) WriteProfile(ctx context.Context, state *profile.State) err
 	held := g.held[state.UserID]
 	if held {
 		g.waiting++
-		g.heldCalls++
 		g.mostHeld = max(g.mostHeld, g.waiting)
 	}
 	g.mu.Unlock()
@@ -237,10 +235,10 @@ func (g *gateMirror) WriteProfile(ctx context.Context, state *profile.State) err
 	return g.fakeMirror.WriteProfile(ctx, state)
 }
 
-func (g *gateMirror) counts() (waiting, most, calls int) {
+func (g *gateMirror) counts() (waiting, most int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.waiting, g.mostHeld, g.heldCalls
+	return g.waiting, g.mostHeld
 }
 
 // Ordre de service du rattrapage. Des joueurs dont l'écriture est retenue (échec lent)
@@ -308,13 +306,13 @@ func TestDrainServesNeverFailedPlayersFirst(t *testing.T) {
 
 	// 2. Huit joueurs déjà en échec, retenus. Pendant qu'ils occupent les travailleurs,
 	// un joueur qui n'a jamais échoué est noté : il est servi tout de suite.
-	gate.open, gate.mostHeld, gate.heldCalls = make(chan struct{}), 0, 0
+	gate.open, gate.mostHeld = make(chan struct{}), 0
 	for i := range 8 {
 		gate.held[id("b1", i)] = true
 		enqueue(id("b1", i), 2)
 	}
 	result = drain()
-	if !within(time.Second, func() bool { waiting, _, _ := gate.counts(); return waiting == failedWorkers }) {
+	if !within(time.Second, func() bool { waiting, _ := gate.counts(); return waiting == failedWorkers }) {
 		t.Fatal("les joueurs en échec n'occupent pas leurs travailleurs")
 	}
 	time.Sleep(3 * drainPoll)
@@ -324,7 +322,7 @@ func TestDrainServesNeverFailedPlayersFirst(t *testing.T) {
 		t.Fatal("joueur noté pendant la passe : pas servi pendant que les joueurs en échec sont retenus")
 	}
 	t.Logf("joueur noté pendant la passe servi en %v", time.Since(start).Round(time.Millisecond))
-	if _, most, _ := gate.counts(); most != failedWorkers {
+	if _, most := gate.counts(); most != failedWorkers {
 		t.Errorf("%d joueurs en échec servis à la fois, attendu %d", most, failedWorkers)
 	}
 	close(gate.open)
