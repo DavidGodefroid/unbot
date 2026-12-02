@@ -1,6 +1,6 @@
 # État du projet
 
-Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-03.
+Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-03 (suite).
 
 ## Jalons
 
@@ -44,10 +44,14 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M4 | Module Go, profil, cellules, menace | #17 | Fait (PR #72 à #81, #95) |
 | M4 | Rencontres, vraisemblance, classements, suppression de compte, export | #18 | Fait (PR #102 à #247, suites #250) : cinq relectures |
 | M4 | Client Nakama, hors connexion, cellule H3 | #19 | Fait (PR #173 à #187, retouches #201 à #205, zone `check.sh net` #197). Partie réelle jouée par le joueur simulé à travers le client contre Nakama en conteneur. Adaptateur Unity **non compilé** ; DLL H3 à déposer avec leurs licences |
-| M3 | HUD complet, écrans de l'annexe C, traductions | #14 | Agent en cours (`client/14-ecrans`) |
-| M5 | Match autoritaire, cycle de vie, relève, migration d'hôte | #20 | Écrit (PR #258 à #264), en relecture. Lacunes du contrat de match relevées (codes `MatchError`, rechargement, drapeau « à couvert ») : ADR 0008 à écrire par l'orchestrateur |
-| M5 | Transport de match, interpolation, conversion de repère | #21 | Agent en cours (`client/21-transport`) |
-| M5 | Colocalisation par QR (partie AR) | #22 | Agent en cours (`client/22-coloc`) ; l'écran Escouade suivra |
+| M3 | HUD complet, écrans de l'annexe C, traductions | #14 | Fait (PR #278 à #291, #334 à #341) : relu, deux défauts bloquants corrigés (boutons d'arme et de zoom inopérants, record non validé affiché), ADR 0009. Vues **non compilées** |
+| M3 | Record de série seulement après validation du serveur | #328 | Écrit (PR #332, #333), à valider |
+| M3 | Quatre robots : modèles, animations, effets, sons synthétisés | #13 | Agent en cours (`client/13-robots`) |
+| M5 | Match autoritaire, cycle de vie, relève, migration d'hôte | #20 | Fait (PR #258 à #264, #349 à #357) : relu, trois défauts bloquants corrigés (mort évitée en coupant le socket, groupe sans fin, rafale qui coupe les coéquipiers), ADR 0008. Intégration contre Nakama : 93,7 %. Budget réseau : ADR 0010, mise en œuvre serveur en cours (`server/20-adr10`) |
+| M5 | Transport de match, interpolation, conversion de repère | #21 | Écrit et corrigé après relecture (PR #294 à #306, #329, #342 à #347). Fusion après passage aux types du contrat et mise en œuvre de l'ADR 0010 (socket Protobuf), agent en cours |
+| M5 | Colocalisation par QR (partie AR) | #22 | Écrit (PR #308 à #319), relu ; ADR 0011 (lien, jeton à usage unique, taille du code) ; corrections en cours. Écran Escouade et lien profond à suivre |
+| M6 | Test de charge, tableaux de bord, sauvegardes | #24 | Écrit (PR #320 à #331) : 1 000 joueurs tenus sur la machine locale, restauration observée ; relu, corrections en cours |
+| M6 | Confidentialité, fiches stores, check-list section 7, architecture, contribution | #25 | Fait (PR #268 à #271, #292) : brouillons relus contre le code ; écarts ouverts en issues #272, #273, #275 à #277, #293 |
 
 La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR sont fusionnées en un seul squash depuis leur sommet ; les PR inférieures sont fermées avec un renvoi. Avant chaque fusion, l'orchestrateur relance `tools/check.sh` sur `main` fusionné avec la branche, plus un sabotage.
 
@@ -97,6 +101,13 @@ La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR s
 | Hébergeur de staging et de production | Test de charge M6 | Docker Compose en local |
 | Direction artistique des robots | Rien | Annexe C |
 | Relecture juridique de la politique de confidentialité | Publication sur les stores | Brouillon |
+| Responsable de traitement, contact, pays d'hébergement, durées de conservation des journaux et sauvegardes, langue qui fait foi, réponses App Privacy, Data safety et questionnaires d'âge (`docs/privacy.md`, `docs/store/`) | Publication | Champs `[À COMPLÉTER]` |
+| Page web de demande de suppression de compte (exigée par Google Play) et URL de la politique | Publication sur Google Play | Aucune |
+| Module `com.unity.modules.unityanalytics` tiré par AR Foundation et ARCore : le retirer ou le neutraliser | Publication (règle « aucun SDK d'analyse ») | Présent, non utilisé |
+| Lien `https` vérifié (Universal Links, App Links) pour le QR d'escouade : exige un domaine (ADR 0011) | Rien | Schéma `unbot://`, jeton à usage unique de 2 min |
+| Retard d'interpolation de 200 ms au lieu de 150 ms si le test sur appareil mesure plus de 5 % d'images extrapolées (ADR 0010, écart à la section 5) | Rien avant le test sur appareil | 150 ms |
+| Feuille de partage du système pour l'export et détection des écouteurs (greffons natifs) | Rien | Export affiché et copiable ; tirs toujours à volume réduit |
+| Liens App Store et Google Play pour « mettre à jour » | Publication | Bouton inactif |
 
 ## Environnement de l'orchestrateur
 

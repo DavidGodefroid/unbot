@@ -64,6 +64,7 @@ type Composition struct {
 // Record est une ligne de la table encounters.
 type Record struct {
 	ID, UserID  string // UserID vide : rencontre d'escouade
+	MatchID     string // match d'escouade (SettleSquad) ; écrit par Tx.InsertSquad seulement
 	Cell        string // vide : localisation refusée, ou cellule effacée après 24 h
 	Seed        uint64 // inférieure à 2^63
 	Wave        int

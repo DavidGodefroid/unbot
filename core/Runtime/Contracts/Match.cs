@@ -321,6 +321,9 @@ namespace Game.Core.Contracts
         public Quaternion QrRotation { get; set; } = Quaternion.Identity;
 
         public bool Still { get; set; }
+
+        /// <summary>Côté du QR affiché par l'hôte, en mètres (ADR 0011).</summary>
+        public float QrSideM { get; set; }
     }
 
     public sealed class MatchErrorMessage : IMatchMessage
