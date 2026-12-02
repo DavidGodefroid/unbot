@@ -107,7 +107,6 @@ func TestSlowFailuresDoNotDelayOtherProjectionsEndToEnd(t *testing.T) {
 	awayFromBoundary()
 	prefix := runPrefix('5')
 	slow, legit := fairPlayers{prefix, 1, 1000}, fairPlayers{prefix, 100001, 100010}
-	everyone := fairPlayers{prefix, 1, 100010}
 	slow.seed(t)
 	legit.seed(t)
 	// Première projection de tous : crée la copie du profil que le verrou retiendra.
@@ -131,7 +130,8 @@ func TestSlowFailuresDoNotDelayOtherProjectionsEndToEnd(t *testing.T) {
 	// (échues depuis une heure, jamais réclamées), celles des 10 derrière.
 	sqlExec(t, slow.play(secondPointsSQL)+legit.play(secondPointsSQL)+
 		`UPDATE player_state SET xp = xp + `+strings.ReplaceAll(secondPointsSQL, "n", "s.n")+`, best_streak = xp + `+strings.ReplaceAll(secondPointsSQL, "n", "s.n")+`
-		FROM (SELECT `+everyone.uuid()+` AS id, n FROM `+everyone.series()+`) AS s WHERE player_state.user_id = s.id;
+		FROM (SELECT `+slow.uuid()+` AS id, n FROM `+slow.series()+` UNION ALL SELECT `+legit.uuid()+`, n FROM `+legit.series()+`) AS s
+		WHERE player_state.user_id = s.id;
 		`+slow.enqueue("1 hour")+legit.enqueue("1 second"))
 	start := time.Now()
 	err := legit.waitEmpty(30 * time.Second)
@@ -159,7 +159,7 @@ func TestSlowFailuresDoNotDelayOtherProjectionsEndToEnd(t *testing.T) {
 	audit(t, slow.members(both), "want", wantTotal, exact)
 	audit(t, legit.members(both), "want", wantTotal, exact)
 	// Toutes les projections rejouées : même résultat, rien n'est doublé.
-	sqlExec(t, everyone.enqueue("1 second"))
+	sqlExec(t, slow.enqueue("1 second")+legit.enqueue("1 second"))
 	if err := slow.waitEmpty(120 * time.Second); err != nil {
 		t.Fatal(err)
 	}

@@ -279,30 +279,41 @@ func (s SQLStore) ClearCells(ctx context.Context, issuedBefore time.Time) (int64
 // aussi le bail de l'application en cours : il dépasse projectTimeout.
 const retryDelaySQL = `make_interval(secs => LEAST(900, 15 * power(2, LEAST(attempts, 6))))`
 
-// PendingUsers implémente Store (index derived_pending_due, puis derived_pending_user).
-// Un joueur est en échec si l'une de ses lignes, due ou non, a déjà été réclamée : noter
-// une nouvelle projection ne le remet pas parmi ceux qui n'ont jamais échoué.
+// PendingUsers implémente Store. Un joueur est en échec si l'une de ses lignes, due ou
+// non, a déjà été réclamée : noter une nouvelle projection ne le remet pas parmi ceux qui
+// n'ont jamais échoué. Deux lectures qui s'arrêtent dès qu'elles ont trouvé : par la clé
+// primaire à rebours pour les joueurs qui n'ont jamais échoué, par derived_pending_due
+// pour les autres, seulement s'il en faut encore ; l'existence d'une ligne réclamée se lit
+// par derived_pending_user. Le coût d'une lecture ne croît pas avec la file.
 func (s SQLStore) PendingUsers(ctx context.Context, limit int, skip []string) ([]Pending, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT user_id::text, failed FROM (
-			SELECT d.user_id, min(d.next_attempt_at) AS due_at, max(d.id) AS newest,
-				EXISTS (SELECT 1 FROM derived_pending f WHERE f.user_id = d.user_id AND f.attempts > 0) AS failed
-			FROM derived_pending d
-			WHERE d.next_attempt_at <= now() AND d.user_id <> ALL(string_to_array($2, ',')::uuid[])
-			GROUP BY d.user_id) AS due
-		ORDER BY failed, CASE WHEN failed THEN 0 ELSE newest END DESC, due_at, newest LIMIT $1`, limit, strings.Join(skip, ","))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
+	const due = `d.next_attempt_at <= now() AND d.user_id <> ALL(string_to_array($2, ',')::uuid[])`
+	const failed = `EXISTS (SELECT 1 FROM derived_pending f WHERE f.user_id = d.user_id AND f.attempts > 0)`
 	var out []Pending
-	for rows.Next() {
-		var p Pending
-		if err := rows.Scan(&p.UserID, &p.Failed); err != nil {
+	seen := map[string]bool{}
+	for _, lane := range []struct {
+		failed bool
+		query  string
+	}{
+		{false, `SELECT d.user_id::text FROM derived_pending d WHERE ` + due + ` AND d.attempts = 0 AND NOT ` + failed + `
+			ORDER BY d.id DESC LIMIT $1`},
+		{true, `SELECT d.user_id::text FROM derived_pending d WHERE ` + due + ` AND ` + failed + `
+			ORDER BY d.next_attempt_at, d.id LIMIT $1`},
+	} {
+		if len(out) >= limit {
+			break
+		}
+		users, err := queryStrings(ctx, s.DB, lane.query, limit, strings.Join(skip, ","))
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, p)
+		for _, userID := range users {
+			if !seen[userID] && len(out) < limit {
+				seen[userID] = true
+				out = append(out, Pending{UserID: userID, Failed: lane.failed})
+			}
+		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Claim implémente Store : une seule requête, validée à son retour. De deux réclamations

@@ -30,7 +30,7 @@ type Store interface {
 	// composition, qui en dérive par le niveau de menace. Rend leur nombre.
 	ClearCells(ctx context.Context, issuedBefore time.Time) (int64, error)
 	// PendingUsers rend au plus limit joueurs qui ont des projections dues, hors ceux de
-	// skip, dans l'ordre où les servir : d'abord ceux dont aucune projection n'a encore été
+	// skip (moins si l'un d'eux a plusieurs lignes en tête), dans l'ordre où les servir : d'abord ceux dont aucune projection n'a encore été
 	// réclamée (Failed faux), la projection la plus récente en tête ; puis les autres,
 	// l'échéance la plus ancienne en tête.
 	PendingUsers(ctx context.Context, limit int, skip []string) ([]Pending, error)
