@@ -74,26 +74,32 @@ Aucune n'a été observée. Les valeurs réglables sont dans `DepthSourceSetting
 |---|---|---|
 | `Assets/Game/Net/Core/Json/` | Lecteur et écrivain JSON stricts, sans dépendance. Un nombre garde son texte : `seed` est lue en entier de 64 bits exact | C# pur, testé hors Unity. |
 | `Assets/Game/Net/Core/Rpc/` | `RpcCodec` (les sept RPC, dans les deux sens), `RpcErrors`, `ApiVersion`, `IRpcTransport` | Idem. |
-| `Assets/Game/Net/Core/RpcBackend*.cs` | `IBackend` : délai de garde par tentative, rejeu des RPC idempotents, ré-authentification, état en ligne, refus définitif sur version majeure différente, file des résumés non envoyés | Idem, et joué contre un vrai serveur. |
+| `Assets/Game/Net/Core/RpcBackend*.cs`, `PendingCompletions.cs` | `IBackend` : délai de garde par tentative, rejeu des RPC idempotents, ré-authentification, état en ligne, refus définitif sur version majeure différente, file des résumés non réglés | Idem, et joué contre un vrai serveur (tests de `EndToEnd/`, voir plus bas). |
 | `Assets/Game/Net/Core/OfflineBackend.cs` | Mode hors connexion choisi par le joueur : aucun appel | Idem. |
-| `Assets/Game/Net/Core/Cells/` | `ICellIndexer` (position vers cellule H3 de résolution 9) et `H3CellIndexer`, compilé seulement avec le symbole `UNBOT_H3` | Testé hors Unity contre 409 vecteurs de h3-go v4.6.0, aucun écart. DLL absentes du dépôt. |
-| `Assets/Game/Net/Core/Session/` | `DeviceIdentity` (UUID aléatoire gardé sur l'appareil), `NakamaEndpoint` (`localhost`, ou `NAKAMA_HOST`) | C# pur, testé hors Unity. |
+| `Assets/Game/Net/Core/Cells/` | `ICellIndexer` (position vers cellule H3 de résolution 9) ; `H3CellIndexer`, compilé seulement avec le symbole `UNBOT_H3` ; `NoCellIndexer`, le repli toujours compilé ; `CellIndexers.Create` choisit | Testé hors Unity contre 409 vecteurs de h3-go v4.6.0, aucun écart. DLL absentes du dépôt. |
+| `Assets/Game/Net/Tests/H3Vectors~/` | Programme Go qui régénère `H3Vectors.g.cs` (h3-go v4.6.0, graine fixe) ; dossier ignoré par Unity | Relancé : redonne le fichier commité, octet pour octet. |
+| `Assets/Game/Net/Core/Session/` | `DeviceIdentity` (UUID aléatoire gardé sur l'appareil), `SessionVault` (jetons de session), `NakamaEndpoint` (`localhost`, ou `NAKAMA_HOST`), `NakamaReleaseCheck` (règle des builds de release) | C# pur, testé hors Unity. |
 | `Assets/Game/Net/NakamaRpcTransport*.cs` | Transport sur le SDK Nakama : session par identifiant d'appareil, RPC, liaison Apple et Google, suppression du compte, lecture du compte | Écrit sans éditeur, non compilé par Unity. Compilé et joué hors Unity contre le client .NET Nakama 3.23.0, avec l'adaptateur HTTP .NET à la place de `UnityWebRequestAdapter`. |
 | `Assets/Game/Net/NakamaConfig.cs` | Asset d'adresse du serveur, `PlayerPrefsStore` | Écrit sans éditeur, non compilé. |
+| `Assets/Game/Net/Editor/NetBuildCheck.cs` | Fait échouer un build de release si un asset `NakamaConfig` ne passe pas `NakamaReleaseCheck` | Écrit sans éditeur, non compilé, jamais exécuté. |
 
-Branchement attendu dans `Game.App` (pas encore fait) : `new RpcBackend(NakamaRpcTransport.Create(config.ToEndpoint(), new PlayerPrefsStore()))`, créé sur le thread principal. `IsOnline` est faux tant que le serveur n'a pas répondu : appeler `GetProfileAsync` au démarrage (écran Démarrage, 5 s) puis de temps en temps pour revenir en ligne. Ne jamais bloquer le thread principal sur une tâche de ce client. Si le joueur choisit le mode hors connexion : `new OfflineBackend()`.
+Branchement attendu dans `Game.App` (pas encore fait) : `new RpcBackend(NakamaRpcTransport.Create(config.ToEndpoint(), new PlayerPrefsStore()))`, créé sur le thread principal ; pour la cellule, `CellIndexers.Create(Debug.LogWarning)`. Les appels s'exécutent sur le pool de threads et les événements (`OnlineChanged`, `CompletionSettled`, `CompletionAbandoned`) sont levés depuis un thread quelconque, jamais sous verrou : un gestionnaire peut rappeler le backend, mais doit revenir lui-même sur le thread principal avant de toucher à Unity. `IsOnline` est faux tant que le serveur n'a pas répondu : appeler `GetProfileAsync` au démarrage (écran Démarrage, 5 s) puis de temps en temps pour revenir en ligne. Ne jamais bloquer le thread principal sur une tâche de ce client. Si le joueur choisit le mode hors connexion : `new OfflineBackend()`.
 
 À savoir :
 
-- **Rejeu.** Tous les RPC sont rejoués une fois après un échec réseau, sauf `rpc_create_squad` et `rpc_join_squad`. Les appels passent un par un : la complétion d'une rencontre est répondue avant la demande de la suivante. Un `ALREADY_COMPLETED` reçu en réponse à un rejeu signifie « déjà créditée, récompense inconnue » (`RpcBackend.SettledWithoutReward`) : relire le profil.
-- **File des résumés.** Un résumé non envoyé faute de réseau est gardé en mémoire (8 au plus) et rejoué avant l'appel suivant ; son sort arrive par l'événement `CompletionSettled`. Rien n'est écrit sur disque : la file est perdue si l'appli est fermée.
-- **Serveur de développement.** `localhost:7350` et la clé `dev-only-server-key` de `server/docker-compose.yml`, publique par nature. Aucune autre clé n'entre dans le dépôt ; un build de release doit refuser un `NakamaEndpoint` dont `IsFitForRelease` est faux.
-- **Vie privée.** Les coordonnées ne quittent pas l'appareil : `ICellIndexer` rend l'index, seul transmis. Rien n'est journalisé par ce dossier.
+- **Rejeu.** Tous les RPC sont rejoués une fois après un échec réseau, sauf `rpc_create_squad` et `rpc_join_squad`. Les appels passent un par un : la complétion d'une rencontre est répondue avant la demande de la suivante. Un jeton d'annulation déjà annulé n'atteint pas le transport.
+- **File des résumés.** La boucle de simulation doit remettre à `CompleteEncounterAsync` le résumé de chaque rencontre créditée, que `IsOnline` soit vrai ou non : c'est ce client qui le garde. Cette correction de `GameSimulation` est portée par un autre lot, dans `core/` ; tant qu'elle n'est pas fusionnée, une rencontre finie alors que `IsOnline` est faux n'arrive pas jusqu'ici. Un résumé ne quitte la file que sur une réponse du contrat : succès, `ALREADY_COMPLETED`, `EXPIRED`, `NOT_FOUND`, `IMPLAUSIBLE` ou `INVALID_ARGUMENT`. Sans réseau, session refusée, refus d'un intermédiaire (4xx d'un proxy) ou corps illisible : il est gardé en mémoire (8 au plus) et rejoué avant l'appel suivant ; après une réponse hors contrat, le rejeu attend 2 s, puis le double à chaque essai, 60 s au plus. Son sort arrive par l'événement `CompletionSettled`. Si la file est pleine, le plus ancien est abandonné et annoncé par `CompletionAbandoned` (identifiant de la rencontre, motif `QueueFull`) : le serveur ne l'a jamais reçu, la rencontre arrivera à échéance. Rien n'est écrit sur disque : la file est perdue si l'appli est fermée.
+- **ADR 0005.** Le rejeu d'une complétion qui rend la sortie d'origine est un succès normal, avec sa récompense. `ALREADY_COMPLETED` reste le repli : en réponse à un rejeu, il signifie « déjà réglée, récompense inconnue » (`RpcBackend.SettledWithoutReward`) ; relire le profil. Si une demande de rencontre rend une rencontre dont le résumé est encore en file, elle n'est pas rendue à l'appelant : le résumé est rejoué tout de suite, puis la demande refaite ; s'il ne peut pas être réglé, l'appel rend l'erreur du rejeu.
+- **Session.** Après un 401, le client se ré-authentifie une fois. Si la session reste refusée, l'appel rend `Unauthenticated`, `IsOnline` passe à faux et un résumé en cours reste en file. Le serveur de développement émet des jetons de session de 60 s (défaut de Nakama) : le SDK rafraîchit donc la session avant chaque RPC. La durée se règle côté serveur (`session.token_expiry_sec`), pas dans le client. Les deux jetons sont gardés sous une seule clé (`SessionVault`) : une écriture, donc un `PlayerPrefs.Save()`, par rafraîchissement.
+- **Stockage en clair.** Les jetons de session et l'identifiant d'appareil sont dans `PlayerPrefs`, en clair. Le passage au Keychain (iOS) et au Keystore (Android) est une décision ultérieure.
+- **Serveur de développement.** `localhost:7350` et la clé `dev-only-server-key` de `server/docker-compose.yml`, publique par nature. Aucune autre clé n'entre dans le dépôt. Un build de release est refusé par `NetBuildCheck` si un asset `NakamaConfig` a un hôte vide, un schéma autre que `https` (sauf vers `localhost` ou `127.0.0.1`) ou la clé de développement.
+- **Vie privée.** Les coordonnées ne quittent pas l'appareil : `ICellIndexer` rend l'index, seul transmis. Rien n'est journalisé par ce dossier, sauf un message, une fois, quand H3 est absent ; il ne contient aucune coordonnée.
+- **Satori.** Le paquet `com.heroiclabs.nakama-unity` embarque aussi le client de Satori, le service d'analyse de Heroic Labs. Ce projet ne l'instancie jamais et `tools/check.sh client` refuse toute mention de Satori dans `Assets/`. Garder ou retirer ce code du build (il viole au moins l'esprit de la règle « aucun SDK d'analyse ») : décision humaine en attente.
 - **Export des données.** L'API client de Nakama ne sait rendre que le compte (`ReadAccountAsync`) ; l'export complet n'existe que dans l'API de la console. Il faut un RPC serveur, qui n'est pas dans `docs/rpc.md`.
 
 #### H3 : ce qu'il reste à déposer
 
-`H3CellIndexer` s'appuie sur `pocketken.H3` 4.5.0.1 (`docs/versions.md`). Les DLL ne sont pas dans le dépôt : leur compatibilité IL2CPP n'a pas pu être vérifiée ici. Pour l'activer, déposer dans `Assets/Plugins/H3/` les assemblies `netstandard2.1` des paquets NuGet, ajouter leurs lignes dans `docs/assets-licenses.md` et définir le symbole `UNBOT_H3` (Player Settings > Scripting Define Symbols, iOS et Android) :
+`H3CellIndexer` s'appuie sur `pocketken.H3` 4.5.0.1 (`docs/versions.md`). Les DLL ne sont pas dans le dépôt : leur compatibilité IL2CPP n'a pas pu être vérifiée ici. En attendant, `CellIndexers.Create` rend `NoCellIndexer` : la cellule est vide, le client l'omet et le serveur applique la menace 2, comme quand la localisation est refusée. Pour activer H3, déposer dans `Assets/Plugins/H3/` les assemblies `netstandard2.1` des paquets NuGet, ajouter leurs lignes dans `docs/assets-licenses.md` et définir le symbole `UNBOT_H3` (Player Settings > Scripting Define Symbols, iOS et Android) :
 
 | Fichier | Paquet | Licence | SHA-256 |
 |---|---|---|---|
@@ -104,13 +110,17 @@ Puis vérifier un build IL2CPP iOS et Android avec stripping, et relancer `CellI
 
 #### Tester Game.Net hors Unity
 
-Les tests de `Assets/Game/Net/Tests/EditMode/*/` n'utilisent que NUnit et `Game.Core` : ils tournent dans le Test Runner et sous `dotnet test`, à partir d'un projet qui lie ces fichiers (même principe que `tools/ar-pure-tests/` ; la zone `net` de `tools/check.sh` reste à ajouter). Ceux de `EndToEnd/` appellent un vrai serveur et sont ignorés sans la variable `UNBOT_E2E_URL` :
+Les tests de `Assets/Game/Net/Tests/EditMode/*/` n'utilisent que NUnit et `Game.Core` : ils tournent dans le Test Runner et, sans éditeur, par `tools/check.sh net` (projets de `tools/net-pure-tests/`, qui lient ces fichiers ; job `check.sh net` de la CI). Seul le projet de tests y définit `UNBOT_H3` et référence `pocketken.H3`.
+
+Ceux de `EndToEnd/` appellent un vrai serveur. Ils sont ignorés sans la variable `UNBOT_E2E_URL`, donc toujours par `tools/check.sh net`, qui ne la transmet pas. Ils lisent `balance/` : les lancer depuis le dépôt, ou définir `UNBOT_ROOT`. Le serveur doit porter les sept RPC de `docs/rpc.md` : tant que `server/` n'enregistre que `rpc_get_profile` et `rpc_enter_cell`, cinq de ces tests échouent sur « RPC function not found ».
 
 ```sh
-cd server && docker compose --profile module up -d --wait
-UNBOT_E2E_URL=http://127.0.0.1:7350 dotnet test <projet de test>   # la partie simulée est jouée en temps réel, environ 90 s
-docker compose down -v
+cd server && docker compose --profile module up -d --wait && cd ..
+UNBOT_E2E_URL=http://127.0.0.1:7350 dotnet test tools/net-pure-tests/Tests/Game.Net.Pure.Tests.csproj   # la partie simulée est jouée en temps réel, environ 90 s
+cd server && docker compose down -v
 ```
+
+Régénérer les vecteurs H3 (Go, version de `docs/versions.md`) : `cd client/Assets/Game/Net/Tests/H3Vectors~ && go run . > ../EditMode/Cells/H3Vectors.g.cs`.
 
 ### Ce que fait ProjectSetup
 

@@ -12,9 +12,12 @@ namespace Game.Net
     /// <c>RetryConfiguration</c> ; nakama-unity v3.23.0 : <c>UnityWebRequestAdapter</c>).
     /// <list type="bullet">
     /// <item>Connexion anonyme par identifiant d'appareil (<see cref="DeviceIdentity"/>), compte créé au
-    /// premier lancement. Les jetons de session sont gardés dans le <see cref="IKeyValueStore"/> ;
-    /// le SDK renouvelle le jeton de session avec le jeton de rafraîchissement
-    /// (<c>AutoRefreshSession</c>), et <see cref="AuthenticateAsync"/> refait le reste.</item>
+    /// premier lancement. Les jetons de session sont gardés, en clair, par un
+    /// <see cref="SessionVault"/> : une seule écriture par rafraîchissement. Le SDK renouvelle le
+    /// jeton de session avec le jeton de rafraîchissement (<c>AutoRefreshSession</c>), et
+    /// <see cref="AuthenticateAsync"/> refait le reste. Le serveur de développement émet des jetons
+    /// de 60 s (défaut de Nakama, <c>session.token_expiry_sec</c>) : le SDK y rafraîchit donc la
+    /// session avant presque chaque RPC.</item>
     /// <item>Aucune nouvelle tentative ici : le SDK en fait quatre par défaut
     /// (<c>GlobalRetryConfiguration</c>), remplacées à chaque appel par <see cref="NoRetry"/>.
     /// C'est <c>RpcBackend</c> qui décide de rejouer.</item>
@@ -25,9 +28,6 @@ namespace Game.Net
     /// </summary>
     public sealed partial class NakamaRpcTransport : IRpcTransport
     {
-        public const string AuthTokenKey = "unbot.session.token";
-        public const string RefreshTokenKey = "unbot.session.refresh";
-
         /// <summary>Code gRPC « UNAUTHENTICATED », rendu par Nakama avec le statut HTTP 401.</summary>
         private const int GrpcUnauthenticated = 16;
 
@@ -35,6 +35,7 @@ namespace Game.Net
 
         private readonly IClient _client;
         private readonly IKeyValueStore _store;
+        private readonly SessionVault _vault;
         private readonly SynchronizationContext _mainThread;
         private ISession _session;
 
@@ -43,6 +44,7 @@ namespace Game.Net
         {
             _client = client ?? throw new ArgumentNullException(nameof(client));
             _store = store ?? throw new ArgumentNullException(nameof(store));
+            _vault = new SessionVault(store);
             _mainThread = SynchronizationContext.Current;
             _client.ReceivedSessionUpdated += Keep;
         }
@@ -142,7 +144,7 @@ namespace Game.Net
         {
             try
             {
-                return Session.Restore(_store.Read(AuthTokenKey), _store.Read(RefreshTokenKey));
+                return _vault.TryLoad(out string authToken, out string refreshToken) ? Session.Restore(authToken, refreshToken) : null;
             }
             catch (Exception)
             {
@@ -151,18 +153,18 @@ namespace Game.Net
             }
         }
 
+        /// <summary>Appelé par <see cref="SignIn"/> et par <c>ReceivedSessionUpdated</c> du SDK, donc
+        /// parfois deux fois pour la même session : le <see cref="SessionVault"/> n'écrit qu'une fois.</summary>
         private void Keep(ISession session)
         {
             _session = session;
-            _store.Write(AuthTokenKey, session.AuthToken);
-            _store.Write(RefreshTokenKey, session.RefreshToken ?? string.Empty);
+            _vault.Save(session.AuthToken, session.RefreshToken);
         }
 
         private void ForgetSession()
         {
             _session = null;
-            _store.Remove(AuthTokenKey);
-            _store.Remove(RefreshTokenKey);
+            _vault.Clear();
         }
 
         private Task<RpcReply> OnMainThread(Func<Task<RpcReply>> work)

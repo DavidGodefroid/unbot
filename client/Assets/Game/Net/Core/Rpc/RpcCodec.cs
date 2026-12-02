@@ -21,6 +21,10 @@ namespace Game.Net
         private static readonly string[] Tiers = { "A", "B", "C" };
         private static readonly string[] Boards = { "WEEKLY", "BEST_STREAK" };
 
+        /// <summary>Plus grand décalage horaire lu : 14 heures, la borne de <see cref="DateTimeOffset"/>
+        /// (aucun fuseau réel ne va au-delà).</summary>
+        private const int MaxOffsetMinutes = 14 * 60;
+
         public static string Name(WeaponId value) => NameOf(Weapons, (int)value, nameof(WeaponId));
 
         public static string Name(RobotType value) => NameOf(Robots, (int)value, nameof(RobotType));
@@ -40,7 +44,9 @@ namespace Game.Net
         /// <summary>
         /// Lit une date RFC 3339 : <c>2026-12-01T12:30:00Z</c>, fraction de seconde de longueur
         /// quelconque (Go en écrit jusqu'à neuf chiffres, tronqués ici à sept), décalage
-        /// <c>Z</c> ou <c>±hh:mm</c>. Le résultat est en UTC.
+        /// <c>Z</c> ou <c>±hh:mm</c> de 14 heures au plus. Le résultat est en UTC. Tout le reste, dont
+        /// un décalage plus grand ou un instant hors des années 1 à 9999 une fois ramené en UTC,
+        /// lève <see cref="JsonFormatException"/> et rien d'autre.
         /// </summary>
         public static DateTimeOffset ParseDate(string text)
         {
@@ -61,7 +67,12 @@ namespace Game.Net
 
                 if (end != 20 && TryParseOffset(text.Substring(end), out TimeSpan offset))
                 {
-                    return new DateTimeOffset(local.AddTicks(ticks), offset).ToUniversalTime();
+                    // Calcul en ticks UTC : hors de ses bornes, DateTimeOffset lèverait ArgumentOutOfRangeException.
+                    long utc = local.Ticks + ticks - offset.Ticks;
+                    if (utc >= DateTime.MinValue.Ticks && utc <= DateTime.MaxValue.Ticks)
+                    {
+                        return new DateTimeOffset(utc, TimeSpan.Zero);
+                    }
                 }
             }
 
@@ -79,7 +90,7 @@ namespace Game.Net
             if (zone.Length != 6 || (zone[0] != '+' && zone[0] != '-') || zone[3] != ':' ||
                 !int.TryParse(zone.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture, out int hours) ||
                 !int.TryParse(zone.AsSpan(4, 2), NumberStyles.None, CultureInfo.InvariantCulture, out int minutes) ||
-                hours > 23 || minutes > 59)
+                minutes > 59 || (hours * 60) + minutes > MaxOffsetMinutes)
             {
                 return false;
             }

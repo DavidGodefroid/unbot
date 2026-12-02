@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading.Tasks;
+using Game.Core.Contracts;
 using NUnit.Framework;
 
 namespace Game.Net.Tests
@@ -28,6 +30,38 @@ namespace Game.Net.Tests
             {
                 Assert.IsTrue(CellIndex.IsWellFormed(line.Split(',')[2]), line);
             }
+        }
+
+        [Test]
+        public void FallbackGivesNoCellAndSaysOnceThatH3IsMissing()
+        {
+            var notices = new List<string>();
+            var indexer = new NoCellIndexer(notice =>
+            {
+                lock (notices)
+                {
+                    notices.Add(notice);
+                }
+            });
+
+            CollectionAssert.IsEmpty(notices, "rien n'est journalisé avant le premier appel");
+            Parallel.For(0, 200, i => Assert.AreEqual(string.Empty, indexer.CellOf(48.8566 + (i * 0.001), 2.3522)));
+
+            CollectionAssert.AreEqual(new[] { NoCellIndexer.MissingLibraryNotice }, notices);
+            StringAssert.DoesNotContain("48", notices[0], "aucune coordonnée dans le journal");
+            Assert.AreEqual(string.Empty, new NoCellIndexer(null).CellOf(0d, 0d), "sans journal, rien ne casse");
+        }
+
+        [Test]
+        public void WithoutACellTheRequestsCarryNone()
+        {
+            // Le projet de bibliothèque est compilé sans UNBOT_H3 : la fabrique rend le repli.
+            ICellIndexer indexer = CellIndexers.Create(null);
+            string cell = indexer.CellOf(48.8566, 2.3522);
+
+            Assert.IsInstanceOf<NoCellIndexer>(indexer);
+            StringAssert.DoesNotContain("cell", RpcCodec.Encode(new EncounterRequest { Cell = cell, PlayableAreaM2 = 20f }), "cellule omise : menace 2 côté serveur");
+            StringAssert.DoesNotContain("cell", RpcCodec.EncodeCreateSquad(cell));
         }
 
 #if UNBOT_H3
