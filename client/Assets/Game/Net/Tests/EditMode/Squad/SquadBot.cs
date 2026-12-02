@@ -6,6 +6,7 @@ using Game.Core.Combat;
 using Game.Core.Contracts;
 using Game.Core.Robots;
 using Game.Core.Simulation;
+using Game.Core.Testing;
 using Game.Net.Match;
 
 namespace Game.Net.Tests.Squad
@@ -39,8 +40,9 @@ namespace Game.Net.Tests.Squad
 
     /// <summary>
     /// Le joueur simulé d'escouade d'un téléphone, dans son repère LOCAL : il vise le centre du robot
-    /// visible le plus proche, avec un temps de réaction et une erreur de visée, et tire au pistolet (cadence et rechargement de <see cref="PlayerArsenal"/>, touche
-    /// par <see cref="ShotResolver"/>), s'accroupit derrière le muret quand un robot le vise, répond à
+    /// visible le plus proche, avec un temps de réaction et une erreur de visée, et tire au pistolet
+    /// (cadence et rechargement de <see cref="PlayerArsenal"/>, touche par <see cref="ShotResolver"/>),
+    /// s'accroupit derrière le muret quand un robot le vise, répond à
     /// chaque tir de robot par sa ligne de vue locale, va relever le coéquipier à terre dont il est le
     /// plus proche. Tout ce qui part passe par <see cref="SquadFrames.ToSquad(PlayerStateMessage, SquadTransform)"/>
     /// et <see cref="SquadFrames.ToSquad(ShotClaimMessage, SquadTransform)"/> ; tout ce qui arrive, par
@@ -73,13 +75,13 @@ namespace Game.Net.Tests.Squad
         private float _sincePress = TriggerIntervalSeconds;
         private uint _tick;
 
-        public SquadBot(SquadPhone phone, BalanceConfig config, IWorldGeometry squadGeometry, Vector3 homeInSquad, ulong seed)
+        public SquadBot(SquadPhone phone, BalanceConfig config, FakeWorldGeometry squadGeometry, Vector3 homeInSquad, ulong seed)
         {
             _phone = phone;
             _config = config;
             ToSquad = phone.Frame.LocalToSquad;
             ToLocal = ToSquad.Inverse();
-            Geometry = new LocalGeometry((Game.Core.Testing.FakeWorldGeometry)squadGeometry, ToSquad);
+            Geometry = new LocalGeometry(squadGeometry, ToSquad);
             _arsenal = new PlayerArsenal(config.Weapons, 1);
             _random = new SeededRandom(seed);
             Feet = _home = ToLocal.Apply(homeInSquad);
