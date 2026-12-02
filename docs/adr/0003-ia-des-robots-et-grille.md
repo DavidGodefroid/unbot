@@ -33,3 +33,13 @@ Les cadences de calcul (`RobotSystemOptions` : intervalle de replanification, no
 
 - Le serveur de match (M5) reprendra les règles 1 à 9 telles quelles pour les contrôles qu'il fait.
 - Les points 11 et 13 sont des risques ouverts, suivis dans `docs/status.md`.
+
+## Amendement du 2026-12-03 : job Burst reporté après la mesure sur appareil
+
+Le lot de performance de M3 (#16) a mesuré hors Unity, sur poste de travail, l'intégration d'une image de profondeur aux niveaux A et B : 1,6 à 2,2 ms en médiane. Avec un facteur estimé de 2 à 6 vers un téléphone milieu de gamme, le budget de 4 ms par image peut être tenu ou dépassé. Un job Burst ne se compile ni ne se mesure ici (pas d'éditeur ni de licence Unity en CI) : l'écrire maintenant serait réécrire à l'aveugle la règle `SurfaceAware` de l'ADR 0004.
+
+Décision :
+
+1. La tâche .NET hors du thread principal reste en place.
+2. Un repli est prêt : intégrer une image de profondeur sur deux, réglage technique de `OccupancySettings`, désactivé par défaut.
+3. Règle de décision, appliquée au test sur appareil de M3 (`docs/device-tests/M3.md`) : si le marqueur `Unbot.AR.Integrate` dépasse 4 ms en médiane sur l'appareil de niveau B de référence, on active le repli et on ouvre un lot `ar-client` « job Burst », qui commence par un prototype jetable mesuré sur appareil.
