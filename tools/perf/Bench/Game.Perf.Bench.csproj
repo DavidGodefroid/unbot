@@ -8,7 +8,10 @@
     <IsPackable>false</IsPackable>
     <!-- Une mesure en Debug ne dit rien : le programme refuse de mesurer si l'une des
          assemblies mesurées n'est pas optimisée (lancer avec « -c Release »). -->
-    <TieredPGO>true</TieredPGO>
+    <!-- Compilation complète dès le premier appel, sans PGO dynamique : pas d'effet
+         d'échauffement selon l'ordre des suites, et plus proche d'IL2CPP (compilé d'avance). -->
+    <TieredCompilation>false</TieredCompilation>
+    <TieredPGO>false</TieredPGO>
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>

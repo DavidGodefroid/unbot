@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Runtime;
 using System.Runtime.InteropServices;
 using Game.AR.Occupancy;
+using Game.AR.World;
 using Game.Core.Balance;
 
 namespace Game.Perf
@@ -60,7 +61,7 @@ namespace Game.Perf
             {
                 Console.Error.WriteLine($"== {scene.Name}");
                 OccupancyGrid gridA = null;
-                if (Wanted("A") || Wanted("requêtes"))
+                if (Wanted("A") || Wanted("requêtes") || Wanted("simulation"))
                 {
                     gridA = GridBench.Depth(bench, scene, "A", 8f, 0.005f, 240);
                 }
@@ -75,9 +76,13 @@ namespace Game.Perf
                     GridBench.Planes(bench, scene, 40);
                 }
 
-                if (gridA != null && Wanted("requêtes"))
+                if (gridA != null && (Wanted("requêtes") || Wanted("simulation")))
                 {
-                    WorldBench.Run(bench, scene, gridA, config, 100);
+                    ArWorldGeometry world = WorldBench.Run(bench, scene, gridA, config, 100);
+                    if (Wanted("simulation"))
+                    {
+                        GameBench.Run(bench, scene, world, "géométrie AR scannée au niveau A", config, 900, world.PlayableArea > 100f ? 10 : 1);
+                    }
                 }
             }
 
@@ -159,7 +164,7 @@ namespace Game.Perf
             return "## Machine\n\n"
                 + $"- Processeur : {cpu}, {Environment.ProcessorCount} cœurs logiques, {RuntimeInformation.ProcessArchitecture}\n"
                 + $"- Système : {RuntimeInformation.OSDescription}\n"
-                + $"- .NET : {RuntimeInformation.FrameworkDescription}, ramasse-miettes {(GCSettings.IsServerGC ? "serveur" : "poste de travail")}, compilation à la volée avec PGO dynamique\n"
+                + $"- .NET : {RuntimeInformation.FrameworkDescription}, ramasse-miettes {(GCSettings.IsServerGC ? "serveur" : "poste de travail")}, compilation complète au premier appel, sans PGO dynamique\n"
                 + $"- Charge de la machine au départ (1, 5, 15 min) : {load}\n"
                 + $"- Échantillons : {(scale < 1 ? "passage rapide (--quick)" : "passage complet")}, un fil, Release, meilleur temps de 3 passages par échantillon\n";
         }

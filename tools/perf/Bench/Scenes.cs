@@ -175,8 +175,8 @@ namespace Game.Perf
         }
 
         /// <summary>Plans que la détection donnerait pour les boîtes : chaque face verticale d'au
-        /// moins 50 cm de côté (hypothèse du banc de comparaison des niveaux), chaque dessus à plus
-        /// de 30 cm du sol, et le sol.</summary>
+        /// moins 50 cm de côté (hypothèse du banc de comparaison des niveaux), chaque dessus entre
+        /// 30 cm du sol et 1,8 m, et le sol.</summary>
         void FinishPlanes()
         {
             Horizontal.Add(FloorPlane);
@@ -198,7 +198,8 @@ namespace Game.Perf
                     }
                 }
 
-                if (max.Y > 0.3f && max.X - min.X >= 0.5f && max.Z - min.Z >= 0.5f)
+                // Un dessus plus haut que les yeux (toit d'un abri, d'un immeuble) n'est jamais vu.
+                if (max.Y > 0.3f && max.Y < 1.8f && max.X - min.X >= 0.5f && max.Z - min.Z >= 0.5f)
                 {
                     Horizontal.Add(Quad(max.Y, min.X, min.Z, max.X, max.Z));
                 }
