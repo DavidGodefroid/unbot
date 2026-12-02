@@ -138,7 +138,7 @@ namespace Game.Presentation
             if (pause && !ReferenceEquals(hud.PauseReasonKey, _pauseKey))
             {
                 _pauseKey = hud.PauseReasonKey;
-                _pauseText.text = _pauseKey == null ? string.Empty : _texts.Get(_pauseKey);
+                _pauseText.text = _texts.Get(TextKey.PauseTitle) + (_pauseKey == null ? string.Empty : "\n" + _texts.Get(_pauseKey));
             }
 
             if (hud.CanResume != _canResume)
@@ -150,7 +150,7 @@ namespace Game.Presentation
             if (recovery && (hud.RecoverySeconds != _recoverySeconds || hud.LastStreakScore != _lastStreak || hud.LastStreakUnrecorded != _lastUnrecorded))
             {
                 (_recoverySeconds, _lastStreak, _lastUnrecorded) = (hud.RecoverySeconds, hud.LastStreakScore, hud.LastStreakUnrecorded);
-                _recoveryText.text = _texts.Format(TextKey.RecoveryCountdown, TextTable.Number(_recoverySeconds)) + "\n"
+                _recoveryText.text = _texts.Get(TextKey.RecoveryTitle) + "\n" + _texts.Format(TextKey.RecoveryCountdown, TextTable.Number(_recoverySeconds)) + "\n"
                     + _texts.Format(TextKey.RecoveryScore, TextTable.Number(_lastStreak))
                     + (_lastUnrecorded ? "\n" + _texts.Get(TextKey.HudUnrecorded) : string.Empty);
             }

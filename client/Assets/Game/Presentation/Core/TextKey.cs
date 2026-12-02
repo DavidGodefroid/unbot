@@ -1,0 +1,45 @@
+namespace Game.Presentation
+{
+    /// <summary>Clés de traduction. Les vues n'écrivent aucun texte : elles passent une clé à
+    /// <see cref="TextTable"/>. Chaque clé a un texte dans <see cref="FrenchTexts"/> et
+    /// <see cref="EnglishTexts"/>, et sert quelque part dans le code (tests de complétude).</summary>
+    public static class TextKey
+    {
+        public const string WarningTitle = "warning.title";
+        public const string WarningWatchYourStep = "warning.rule.step";
+        public const string WarningNoDriving = "warning.rule.driving";
+        public const string WarningNoAimingAtPeople = "warning.rule.people";
+        public const string WarningNoTrespassing = "warning.rule.property";
+        public const string WarningAccept = "warning.accept";
+        public const string PermissionTitle = "permission.title";
+        public const string PermissionCameraExplain = "permission.camera.explain";
+        public const string PermissionContinue = "permission.continue";
+        public const string PermissionCameraDenied = "permission.camera.denied";
+        public const string PermissionOpenSettings = "permission.settings";
+        public const string ScanTitle = "scan.title";
+        public const string ScanHint = "scan.hint";
+        public const string HudInCover = "hud.cover";
+        public const string HudFire = "hud.fire";
+        public const string HudReload = "hud.reload";
+        public const string HudReloading = "hud.reloading";
+        public const string HudPause = "hud.pause";
+        public const string HudAmmo = "hud.ammo";
+        public const string HudUnlimited = "hud.ammo.unlimited";
+        public const string HudMultiplier = "hud.multiplier";
+        public const string HudUnrecorded = "hud.unrecorded";
+        public const string HudNoRoom = "hud.no_room";
+        public const string HudBreakReminder = "hud.break";
+        public const string WeaponPistol = "weapon.pistol";
+        public const string WeaponAssaultRifle = "weapon.assault_rifle";
+        public const string WeaponSniperRifle = "weapon.sniper_rifle";
+        public const string PauseTitle = "pause.title";
+        public const string PauseResume = "pause.resume";
+        public const string PauseManual = "pause.reason.manual";
+        public const string PauseSpeed = "pause.reason.speed";
+        public const string PauseTrackingLost = "pause.reason.tracking";
+        public const string PauseLowLight = "pause.reason.light";
+        public const string RecoveryTitle = "recovery.title";
+        public const string RecoveryCountdown = "recovery.countdown";
+        public const string RecoveryScore = "recovery.score";
+    }
+}
