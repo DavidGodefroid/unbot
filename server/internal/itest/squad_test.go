@@ -53,10 +53,10 @@ func kills(t *testing.T, p *squadPlayer) []*matchpb.KillConfirmed {
 	return received(t, p, matchpb.OpCode_OP_CODE_KILL_CONFIRMED, func() *matchpb.KillConfirmed { return &matchpb.KillConfirmed{} })
 }
 
-// await attend que cond soit vraie, au plus timeout.
-func await(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+// await attend que cond soit vraie, au plus 10 s.
+func await(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	if err := WaitFor(timeout, func() error {
+	if err := WaitFor(10*time.Second, func() error {
 		if cond() {
 			return nil
 		}
@@ -116,7 +116,7 @@ func openSquad(t *testing.T, label string) (string, []*squadPlayer) {
 		}
 		rt.Close()
 	}
-	await(t, 10*time.Second, "scan du premier groupe", func() bool { return lastWave(t, players[0], matchpb.MatchPhase_SCANNING) != nil })
+	await(t, "scan du premier groupe", func() bool { return lastWave(t, players[0], matchpb.MatchPhase_SCANNING) != nil })
 	for _, p := range players {
 		p.send(t, matchID, matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Tick: 1, Position: p.pos})
 	}
@@ -131,7 +131,7 @@ func startEncounter(t *testing.T, matchID string, host *squadPlayer) []*matchpb.
 	t.Helper()
 	host.send(t, matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 30})
 	var wave *matchpb.WaveState
-	await(t, 10*time.Second, "composition du groupe", func() bool {
+	await(t, "composition du groupe", func() bool {
 		wave = lastWave(t, host, matchpb.MatchPhase_ENCOUNTER)
 		return wave != nil
 	})
@@ -241,7 +241,7 @@ func TestSquadEncounterEndToEnd(t *testing.T) {
 		types[spawn.RobotId] = spawn.Type
 		destroy(t, matchID, players[i%len(players)], spawn)
 	}
-	await(t, 10*time.Second, "entracte après le dernier robot", func() bool {
+	await(t, "entracte après le dernier robot", func() bool {
 		return lastWave(t, players[3], matchpb.MatchPhase_INTERMISSION) != nil
 	})
 	next := lastWave(t, players[3], matchpb.MatchPhase_INTERMISSION).NextWaveInMs
@@ -266,7 +266,7 @@ func TestSquadHostMigrationEndToEnd(t *testing.T) {
 	destroy(t, matchID, players[1], spawns[0])
 	players[0].rt.Close()
 	var migration *matchpb.HostMigration
-	await(t, 10*time.Second, "migration d'hôte", func() bool {
+	await(t, "migration d'hôte", func() bool {
 		found := received(t, players[2], matchpb.OpCode_OP_CODE_HOST_MIGRATION, func() *matchpb.HostMigration { return &matchpb.HostMigration{} })
 		if len(found) > 0 {
 			migration = found[0]
@@ -281,7 +281,7 @@ func TestSquadHostMigrationEndToEnd(t *testing.T) {
 	for i, spawn := range spawns[1:] {
 		destroy(t, matchID, players[1+i%3], spawn)
 	}
-	await(t, 10*time.Second, "entracte après la migration", func() bool {
+	await(t, "entracte après la migration", func() bool {
 		return lastWave(t, players[3], matchpb.MatchPhase_INTERMISSION) != nil
 	})
 	errs := received(t, players[2], matchpb.OpCode_OP_CODE_MATCH_ERROR, func() *matchpb.MatchError { return &matchpb.MatchError{} })
