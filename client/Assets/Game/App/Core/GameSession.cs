@@ -152,6 +152,7 @@ namespace Game.App
                 // Rien n'avance ; seule la reprise demandée par le bouton pause compte.
                 _input.ClearEdges();
                 Hud.Update(null, 0f, true, frustum.VerticalFovDegrees);
+                Feedback?.ObservePause(true);
                 return 0;
             }
 
@@ -187,6 +188,7 @@ namespace Game.App
 
             Combat.Update(pose.Position, pose.Rotation, frustum);
             Feedback?.ObserveReload(Simulation.IsReloading);
+            Feedback?.ObservePause(Simulation.State == GameState.Paused);
             return steps;
         }
     }

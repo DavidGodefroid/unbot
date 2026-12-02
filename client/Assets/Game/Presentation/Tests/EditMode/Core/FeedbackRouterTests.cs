@@ -121,23 +121,57 @@ namespace Game.Presentation.Tests
             player.Volume = 0.8f;
             router.Route(new FeedbackEvent(GameEventKind.PlayerShot, weapon: WeaponId.Pistol));
             Assert.AreEqual(0.4f, output.Cues[0].Volume, 1e-6f, "haut-parleur : moitié");
+            router.Route(new FeedbackEvent(GameEventKind.RobotShot));
+            Assert.AreEqual(0.4f, output.Cues[1].Volume, 1e-6f, "ADR 0009 : les tirs des robots aussi sont réduits sur haut-parleur");
+            router.Route(new FeedbackEvent(GameEventKind.RobotDestroyed));
+            Assert.AreEqual(0.8f, output.Cues[2].Volume, 1e-6f, "un autre son garde le volume du joueur");
             router.Headphones = true;
             router.Route(new FeedbackEvent(GameEventKind.PlayerShot, weapon: WeaponId.Pistol));
-            Assert.AreEqual(0.8f, output.Cues[1].Volume, 1e-6f);
+            Assert.AreEqual(0.8f, output.Cues[3].Volume, 1e-6f);
             router.Route(new FeedbackEvent(GameEventKind.RobotShot));
-            Assert.AreEqual(0.8f, output.Cues[2].Volume, 1e-6f, "seuls les tirs du joueur sont réduits");
+            Assert.AreEqual(0.8f, output.Cues[4].Volume, 1e-6f, "écouteurs : tous les tirs à plein volume");
 
             player.Haptics = false;
             router.Route(new FeedbackEvent(GameEventKind.PlayerDamaged));
-            Assert.AreEqual(HapticPattern.None, output.Cues[3].Haptic);
+            Assert.AreEqual(HapticPattern.None, output.Cues[5].Haptic);
             router.Route(new FeedbackEvent(GameEventKind.PlayerDied));
-            Assert.AreEqual(4, output.Cues.Count, "ni son ni vibration : rien");
+            Assert.AreEqual(6, output.Cues.Count, "ni son ni vibration : rien");
 
             player.Haptics = true;
             player.Volume = 0f;
             router.Route(new FeedbackEvent(GameEventKind.PlayerDamaged));
-            Assert.AreEqual(SoundCue.None, output.Cues[4].Sound);
-            Assert.AreEqual(HapticPattern.Strong, output.Cues[4].Haptic);
+            Assert.AreEqual(SoundCue.None, output.Cues[6].Sound);
+            Assert.AreEqual(HapticPattern.Strong, output.Cues[6].Haptic);
+        }
+
+        [Test]
+        public void The_aim_sound_is_cut_when_the_aiming_robot_is_destroyed_and_every_aim_sound_at_a_pause_or_a_death()
+        {
+            var (router, output, _) = Router();
+            router.Route(new FeedbackEvent(GameEventKind.RobotAimStarted, 4, robot: RobotType.Soldier));
+            router.Route(new FeedbackEvent(GameEventKind.RobotAimStarted, 5, robot: RobotType.Marksman));
+            router.Route(new FeedbackEvent(GameEventKind.RobotDestroyed, 4));
+            CollectionAssert.AreEqual(new[] { SoundCue.RobotAim, SoundCue.RobotAim, SoundCue.RobotDestroyed, SoundCue.RobotAimStopped }, output.Cues.Select(c => c.Sound).ToArray());
+            Assert.AreEqual(4u, output.Cues[3].RobotId, "seule la visée du robot détruit");
+
+            router.Route(new FeedbackEvent(GameEventKind.RobotDestroyed, 6));
+            Assert.AreEqual(5, output.Cues.Count, "robot qui ne visait pas : pas d'arrêt");
+
+            router.ObservePause(false);
+            Assert.AreEqual(5, output.Cues.Count);
+            router.ObservePause(true);
+            Assert.AreEqual(SoundCue.RobotAimStopped, output.Cues[5].Sound);
+            Assert.AreEqual(5u, output.Cues[5].RobotId, "pause : la visée encore en cours s'arrête");
+            router.ObservePause(true);
+            Assert.AreEqual(6, output.Cues.Count, "une fois");
+
+            router.Route(new FeedbackEvent(GameEventKind.RobotAimStarted, 7, robot: RobotType.Scout));
+            router.Route(new FeedbackEvent(GameEventKind.RobotShot, 7));
+            router.Route(new FeedbackEvent(GameEventKind.RobotAimStarted, 8, robot: RobotType.Scout));
+            router.Route(new FeedbackEvent(GameEventKind.PlayerDied));
+            Assert.AreEqual(SoundCue.RobotAimStopped, output.Cues.Last().Sound);
+            Assert.AreEqual(8u, output.Cues.Last().RobotId, "mort : la visée en cours s'arrête ; le robot 7 a tiré, sa visée est finie");
+            Assert.AreEqual(1, output.Cues.Count(c => c.Sound == SoundCue.RobotAimStopped && c.RobotId == 8));
         }
 
         [Test]

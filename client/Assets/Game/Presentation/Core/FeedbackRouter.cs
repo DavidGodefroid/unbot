@@ -118,7 +118,9 @@ namespace Game.Presentation
 
     /// <summary>
     /// Routage pur événement de jeu → son et haptique (annexe C). Les réglages du joueur s'appliquent
-    /// ici : volume, haptique coupée ; sur haut-parleur, les tirs sont joués moins fort (section 7).
+    /// ici : volume, haptique coupée ; sur haut-parleur, TOUS les tirs, du joueur comme des robots,
+    /// sont joués moins fort (section 7, ADR 0009). Le son de visée d'un robot est coupé s'il est
+    /// détruit en visant, et toute visée en cours l'est à la pause et à la mort.
     /// Aucune allocation : chaque retour est remis tout de suite à <see cref="IFeedbackOutput"/>.
     /// </summary>
     public sealed class FeedbackRouter
@@ -127,7 +129,13 @@ namespace Game.Presentation
         private readonly PresentationSettings _presentation;
         private readonly PlayerSettings _player;
         private readonly IFeedbackOutput _output;
+        /// <summary>Robots dont le son de visée peut encore jouer ; capacité fixée d'avance.</summary>
+        private readonly List<uint> _aiming = new List<uint>(MaxAiming);
         private bool _reloading;
+        private bool _paused;
+
+        /// <summary>Visées suivies au plus ; au-delà, une visée de plus n'est pas suivie.</summary>
+        public const int MaxAiming = 32;
 
         public FeedbackRouter(RobotsConfig robots, PresentationSettings presentation, PlayerSettings player, IFeedbackOutput output)
         {
@@ -137,7 +145,13 @@ namespace Game.Presentation
             _output = output ?? throw new ArgumentNullException(nameof(output));
         }
 
-        /// <summary>Écouteurs branchés : les tirs gardent leur volume plein.</summary>
+        /// <summary>
+        /// Écouteurs branchés : les tirs gardent leur volume plein. Faux par défaut (réduction, le cas
+        /// prudent). NON RENSEIGNÉ : Unity 6000.3 n'expose pas la sortie audio en cours. Android :
+        /// <c>AudioManager.getDevices(GET_DEVICES_OUTPUTS)</c> par <c>AndroidJavaObject</c> (types
+        /// casque filaire, Bluetooth A2DP, USB), sans greffon ; iOS : <c>AVAudioSession.currentRoute</c>,
+        /// qui demande un greffon natif Objective-C, donc une décision humaine.
+        /// </summary>
         public bool Headphones { get; set; }
 
         public static SoundCue ShotOf(WeaponId weapon)
@@ -166,16 +180,30 @@ namespace Game.Presentation
                     break;
                 case GameEventKind.RobotDestroyed:
                     Emit(SoundCue.RobotDestroyed, HapticPattern.None, true, e.Position, e.Id, 0f, false);
+                    if (StopTracking(e.Id))
+                    {
+                        // Détruit en visant : sa visée ne finira jamais d'elle-même.
+                        Emit(SoundCue.RobotAimStopped, HapticPattern.None, true, e.Position, e.Id, 0f, false);
+                    }
+
                     break;
                 case GameEventKind.RobotAimStarted:
                     float seconds = e.Robot.HasValue ? _robots[e.Robot.Value].AimTimeSeconds : 0f;
+                    if (_aiming.Count < MaxAiming && !_aiming.Contains(e.Id))
+                    {
+                        _aiming.Add(e.Id);
+                    }
+
                     Emit(SoundCue.RobotAim, HapticPattern.None, true, e.Position, e.Id, seconds, false);
                     break;
                 case GameEventKind.RobotAimInterrupted:
+                    StopTracking(e.Id);
                     Emit(SoundCue.RobotAimStopped, HapticPattern.None, true, e.Position, e.Id, 0f, false);
                     break;
                 case GameEventKind.RobotShot:
-                    Emit(SoundCue.RobotShot, HapticPattern.None, true, e.Position, e.Id, 0f, false);
+                    // Le tir clôt la visée ; un tir de robot est un tir (ADR 0009).
+                    StopTracking(e.Id);
+                    Emit(SoundCue.RobotShot, HapticPattern.None, true, e.Position, e.Id, 0f, true);
                     break;
                 case GameEventKind.PlayerDamaged:
                     Emit(SoundCue.PlayerDamaged, HapticPattern.Strong, false, e.Position, e.Id, 0f, false);
@@ -191,6 +219,7 @@ namespace Game.Presentation
                     break;
                 case GameEventKind.PlayerDied:
                     Emit(SoundCue.None, HapticPattern.DoublePulse, false, Vector3.Zero, 0, 0f, false);
+                    StopAllAims();
                     break;
             }
         }
@@ -204,6 +233,38 @@ namespace Game.Presentation
             }
 
             _reloading = reloading;
+        }
+
+        /// <summary>À chaque image : à l'entrée en pause (du joueur ou de sécurité), toute visée se tait.</summary>
+        public void ObservePause(bool paused)
+        {
+            if (paused && !_paused)
+            {
+                StopAllAims();
+            }
+
+            _paused = paused;
+        }
+
+        private bool StopTracking(uint robotId)
+        {
+            int index = _aiming.IndexOf(robotId);
+            if (index >= 0)
+            {
+                _aiming.RemoveAt(index);
+            }
+
+            return index >= 0;
+        }
+
+        private void StopAllAims()
+        {
+            for (int i = 0; i < _aiming.Count; i++)
+            {
+                Emit(SoundCue.RobotAimStopped, HapticPattern.None, false, Vector3.Zero, _aiming[i], 0f, false);
+            }
+
+            _aiming.Clear();
         }
 
         private void Emit(SoundCue sound, HapticPattern haptic, bool spatial, Vector3 position, uint robotId, float seconds, bool shot)
