@@ -27,7 +27,7 @@ namespace Game.Net.Match
 
         public const int AimSteps = 255;
 
-        /// <summary>Mètres vers centimètres entiers, arrondis ; borné à ±21 km, 0 pour un réel non fini.</summary>
+        /// <summary>Mètres vers centimètres entiers, arrondis ; borné à ±200 km (2·10^7 cm), 0 pour un réel non fini.</summary>
         public static int ToCentimeters(float meters)
         {
             if (float.IsNaN(meters) || float.IsInfinity(meters))

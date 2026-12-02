@@ -61,12 +61,43 @@ namespace Game.Net.Tests.Match
             Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.ScoreUpdate, HexBytes.FromHex(hex), out _));
         }
 
-        [TestCase("2007", Description = "WeaponId hors contrat")]
-        [TestCase("2804", Description = "PlayerStatus hors contrat")]
         [TestCase("1205150000c07f", Description = "position.y NaN")]
         public void OutOfContractValuesAreRejected(string hex)
         {
             Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.PlayerState, HexBytes.FromHex(hex), out _));
+        }
+
+        [Test]
+        public void UnknownEnumValuesAreKeptRawLikeGo()
+        {
+            // Une ADR future peut ajouter une valeur : le message reste lisible (buf convert rend « weapon: 7 »).
+            Assert.IsTrue(MatchCodec.TryDecode((long)MatchOpCode.PlayerState, HexBytes.FromHex("2007" + "2804" + "0809"), out IMatchMessage m));
+            var state = (PlayerStateMessage)m;
+            Assert.AreEqual((WeaponId)7, state.Weapon);
+            Assert.IsFalse(Enum.IsDefined(typeof(WeaponId), state.Weapon));
+            Assert.AreEqual((PlayerStatus)4, state.Status);
+            Assert.AreEqual(9u, state.Tick);
+            StringAssert.EndsWith("2007", HexBytes.Hex(MatchCodec.Encode(new PlayerStateMessage { Weapon = (WeaponId)7 })), "réécrit tel quel");
+        }
+
+        [Test]
+        public void UnknownGroupsAreSkippedLikeGo()
+        {
+            // Champ 20 en groupe (début a301, fin a401) contenant un varint et un groupe 21 imbriqué, puis tick = 7.
+            Assert.IsTrue(MatchCodec.TryDecode((long)MatchOpCode.PlayerState, HexBytes.FromHex("a301" + "0805" + "ab01" + "ac01" + "a401" + "0807"), out IMatchMessage m));
+            Assert.AreEqual(7u, ((PlayerStateMessage)m).Tick);
+
+            Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.PlayerState, HexBytes.FromHex("a301" + "ac01"), out _), "fin d'un autre groupe");
+            Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.PlayerState, HexBytes.FromHex("a401"), out _), "fin sans début");
+            Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.PlayerState, HexBytes.FromHex("a301" + "0805"), out _), "groupe sans fin");
+        }
+
+        [Test]
+        public void FieldNumbersAboveTwoToTheTwentyNinthAreRejectedLikeGo()
+        {
+            Assert.IsTrue(MatchCodec.TryDecode((long)MatchOpCode.PlayerState, HexBytes.FromHex("f8ffffff0f00" + "0807"), out IMatchMessage m), "2^29 − 1 : inconnu, sauté");
+            Assert.AreEqual(7u, ((PlayerStateMessage)m).Tick);
+            Assert.IsFalse(MatchCodec.TryDecode((long)MatchOpCode.PlayerState, HexBytes.FromHex("808080801000" + "0807"), out _), "2^29 : hors format");
         }
 
         [Test]

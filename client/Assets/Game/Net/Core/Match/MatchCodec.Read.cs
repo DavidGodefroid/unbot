@@ -75,7 +75,7 @@ namespace Game.Net.Match
             (3, WireType.LengthDelimited) => Quat(ref r, v => m.Rotation = v),
             (4, WireType.Varint) => Enum(ref r, WeaponId.SniperRifle, v => m.Weapon = v),
             (5, WireType.Varint) => Enum(ref r, PlayerStatus.Paused, v => m.Status = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadSeated(ref ProtoReader r, int f, WireType t, SeatedPlayerState m) => (f, t) switch
@@ -90,7 +90,7 @@ namespace Game.Net.Match
             (1, WireType.Varint) => U32(ref r, v => m.Message.Tick = v),
             (2, WireType.LengthDelimited) => Add(m.Players, ReadNested(ref r, new SeatedPlayerState(), ReadSeated)),
             (3, WireType.LengthDelimited) => (m.Message.Robots = ReadNested(ref r, new CompactBuilder(), ReadCompactSnapshot)?.Build()) != null,
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadCompactSnapshot(ref ProtoReader r, int f, WireType t, CompactBuilder m) => (f, t) switch
@@ -98,7 +98,7 @@ namespace Game.Net.Match
             (1, WireType.Varint) => U32(ref r, v => m.Message.Tick = v),
             (2, WireType.LengthDelimited) => Add(m.Robots, ReadNested(ref r, new CompactRobotPose(), ReadCompactPose)),
             (3, WireType.Varint) => Bool(ref r, v => m.Message.Full = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadCompactPose(ref ProtoReader r, int f, WireType t, CompactRobotPose m) => (f, t) switch
@@ -109,14 +109,14 @@ namespace Game.Net.Match
             (4, WireType.Varint) => Enum(ref r, RobotState.Destroyed, v => m.State = v),
             (5, WireType.Varint) => U32(ref r, v => m.TargetSeat = v),
             (6, WireType.Varint) => U32(ref r, v => m.AimProgress = Math.Min(v, 255u) / 255f),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadSnapshot(ref ProtoReader r, int f, WireType t, SnapshotBuilder m) => (f, t) switch
         {
             (1, WireType.Varint) => U32(ref r, v => m.Tick = v),
             (2, WireType.LengthDelimited) => Add(m.Robots, ReadNested(ref r, new RobotPoseData(), ReadRobotPose)),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadRobotPose(ref ProtoReader r, int f, WireType t, RobotPoseData m) => (f, t) switch
@@ -127,7 +127,7 @@ namespace Game.Net.Match
             (4, WireType.Varint) => Enum(ref r, RobotState.Destroyed, v => m.State = v),
             (5, WireType.LengthDelimited) => Str(ref r, v => m.TargetUserId = v),
             (6, WireType.Fixed32) => F32(ref r, v => m.AimProgress = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadFireIntent(ref ProtoReader r, int f, WireType t, RobotFireIntentMessage m) => (f, t) switch
@@ -136,7 +136,7 @@ namespace Game.Net.Match
             (2, WireType.LengthDelimited) => Str(ref r, v => m.TargetUserId = v),
             (3, WireType.LengthDelimited) => Vec3(ref r, v => m.Muzzle = v),
             (4, WireType.Varint) => U32(ref r, v => m.ShotSeq = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadDamageReport(ref ProtoReader r, int f, WireType t, DamageReportMessage m) => (f, t) switch
@@ -144,7 +144,7 @@ namespace Game.Net.Match
             (1, WireType.Varint) => U32(ref r, v => m.RobotId = v),
             (2, WireType.Varint) => U32(ref r, v => m.ShotSeq = v),
             (3, WireType.Varint) => Bool(ref r, v => m.Blocked = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadShotClaim(ref ProtoReader r, int f, WireType t, ShotClaimMessage m) => (f, t) switch
@@ -156,7 +156,7 @@ namespace Game.Net.Match
             (5, WireType.Varint) => U32(ref r, v => m.RobotId = v),
             (6, WireType.Varint) => Bool(ref r, v => m.WeakPoint = v),
             (7, WireType.Fixed32) => F32(ref r, v => m.Distance = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadRobotDamaged(ref ProtoReader r, int f, WireType t, RobotDamagedMessage m) => (f, t) switch
@@ -164,7 +164,7 @@ namespace Game.Net.Match
             (1, WireType.Varint) => U32(ref r, v => m.RobotId = v),
             (2, WireType.Varint) => I32(ref r, v => m.Health = v),
             (3, WireType.LengthDelimited) => Str(ref r, v => m.ByUserId = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadKill(ref ProtoReader r, int f, WireType t, KillBuilder m) => (f, t) switch
@@ -173,7 +173,7 @@ namespace Game.Net.Match
             (2, WireType.LengthDelimited) => Str(ref r, v => m.Message.ByUserId = v),
             (3, WireType.Varint) => I32(ref r, v => m.Message.Points = v),
             (4, WireType.LengthDelimited) => Str(ref r, m.Assists.Add),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadScore(ref ProtoReader r, int f, WireType t, ScoreUpdateMessage m) => (f, t) switch
@@ -182,7 +182,7 @@ namespace Game.Net.Match
             (2, WireType.Varint) => U64(ref r, v => m.StreakScore = unchecked((long)v)),
             (3, WireType.Fixed32) => F32(ref r, v => m.Multiplier = v),
             (4, WireType.Varint) => I32(ref r, v => m.Health = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadWave(ref ProtoReader r, int f, WireType t, WaveBuilder m) => (f, t) switch
@@ -193,14 +193,14 @@ namespace Game.Net.Match
             (4, WireType.LengthDelimited) => Add(m.Spawns, ReadNested(ref r, new RobotSpawnData(), ReadSpawn)),
             (5, WireType.LengthDelimited) => Add(m.Pickups, ReadNested(ref r, new PickupData(), ReadPickup)),
             (6, WireType.Varint) => U32(ref r, v => m.Message.NextWaveInMs = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadSpawn(ref ProtoReader r, int f, WireType t, RobotSpawnData m) => (f, t) switch
         {
             (1, WireType.Varint) => U32(ref r, v => m.RobotId = v),
             (2, WireType.Varint) => Enum(ref r, RobotType.Marksman, v => m.Type = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadPickup(ref ProtoReader r, int f, WireType t, PickupData m) => (f, t) switch
@@ -209,7 +209,7 @@ namespace Game.Net.Match
             (2, WireType.Varint) => Enum(ref r, PickupType.WeaponCrate, v => m.Type = v),
             (3, WireType.LengthDelimited) => Vec3(ref r, v => m.Position = v),
             (4, WireType.Varint) => Enum(ref r, WeaponId.SniperRifle, v => m.Weapon = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadPlacement(ref ProtoReader r, int f, WireType t, PlacementBuilder m) => (f, t) switch
@@ -217,24 +217,24 @@ namespace Game.Net.Match
             (1, WireType.LengthDelimited) => Add(m.Robots, ReadNested(ref r, new RobotPlacementData(), ReadRobotPlacement)),
             (2, WireType.LengthDelimited) => Add(m.Pickups, ReadNested(ref r, new PickupData(), ReadPickup)),
             (3, WireType.Fixed32) => F32(ref r, v => m.Message.PlayableAreaM2 = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadRobotPlacement(ref ProtoReader r, int f, WireType t, RobotPlacementData m) => (f, t) switch
         {
             (1, WireType.Varint) => U32(ref r, v => m.RobotId = v),
             (2, WireType.LengthDelimited) => Vec3(ref r, v => m.Position = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadPickupClaim(ref ProtoReader r, int f, WireType t, PickupClaimMessage m) =>
-            f == 1 && t == WireType.Varint ? U32(ref r, v => m.PickupId = v) : r.Skip(t);
+            f == 1 && t == WireType.Varint ? U32(ref r, v => m.PickupId = v) : r.Skip(f, t);
 
         private static bool ReadPickupGranted(ref ProtoReader r, int f, WireType t, PickupGrantedMessage m) => (f, t) switch
         {
             (1, WireType.Varint) => U32(ref r, v => m.PickupId = v),
             (2, WireType.LengthDelimited) => Str(ref r, v => m.UserId = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadDowned(ref ProtoReader r, int f, WireType t, DownedStateMessage m) => (f, t) switch
@@ -243,14 +243,14 @@ namespace Game.Net.Match
             (2, WireType.Varint) => U32(ref r, v => m.RemainingMs = v),
             (3, WireType.LengthDelimited) => Str(ref r, v => m.ReviverUserId = v),
             (4, WireType.Fixed32) => F32(ref r, v => m.ReviveProgress = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadHostMigration(ref ProtoReader r, int f, WireType t, HostMigrationMessage m) => (f, t) switch
         {
             (1, WireType.LengthDelimited) => Str(ref r, v => m.NewHostUserId = v),
             (2, WireType.LengthDelimited) => (m.LastSnapshot = ReadNested(ref r, new SnapshotBuilder(), ReadSnapshot)?.Build()) != null,
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadColoc(ref ProtoReader r, int f, WireType t, ColocSampleMessage m) => (f, t) switch
@@ -260,14 +260,14 @@ namespace Game.Net.Match
             (3, WireType.LengthDelimited) => Vec3(ref r, v => m.QrPosition = v),
             (4, WireType.LengthDelimited) => Quat(ref r, v => m.QrRotation = v),
             (5, WireType.Varint) => Bool(ref r, v => m.Still = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         private static bool ReadError(ref ProtoReader r, int f, WireType t, MatchErrorMessage m) => (f, t) switch
         {
             (1, WireType.LengthDelimited) => Str(ref r, v => m.Code = v),
             (2, WireType.LengthDelimited) => Str(ref r, v => m.Detail = v),
-            _ => r.Skip(t),
+            _ => r.Skip(f, t),
         };
 
         // ---- Scalaires ----
@@ -297,16 +297,15 @@ namespace Game.Net.Match
 
         private static bool Bool(ref ProtoReader r, Action<bool> set) => U64(ref r, v => set(v != 0));
 
-        private static bool Enum<TEnum>(ref ProtoReader r, TEnum max, Action<TEnum> set)
+        /// <summary>
+        /// Énumération : une valeur au-delà de <paramref name="last"/> (ajoutée par une ADR future)
+        /// est gardée brute, tronquée à 32 bits comme en Go, au lieu de faire rejeter tout le message.
+        /// </summary>
+        private static bool Enum<TEnum>(ref ProtoReader r, TEnum last, Action<TEnum> set)
             where TEnum : struct, System.Enum
         {
-            if (!r.Varint(out ulong v) || v > (ulong)Convert.ToInt32(max, System.Globalization.CultureInfo.InvariantCulture))
-            {
-                return false;
-            }
-
-            set((TEnum)(object)(int)v);
-            return true;
+            _ = last; // dernière valeur du contrat, pour la lecture ; voir Enum.IsDefined côté appelant
+            return U64(ref r, v => set((TEnum)(object)unchecked((int)v)));
         }
 
         private static bool F32(ref ProtoReader r, Action<float> set)
@@ -366,7 +365,7 @@ namespace Game.Net.Match
         {
             var cm = new int[3];
             if (ReadNested(ref r, cm, (ref ProtoReader inner, int f, WireType t, int[] v) =>
-                f >= 1 && f <= 3 && t == WireType.Varint ? S32(ref inner, x => v[f - 1] = x) : inner.Skip(t)) == null)
+                f >= 1 && f <= 3 && t == WireType.Varint ? S32(ref inner, x => v[f - 1] = x) : inner.Skip(f, t)) == null)
             {
                 return false;
             }
@@ -378,7 +377,7 @@ namespace Game.Net.Match
         /// <summary>Vec3 (champs 1 à 3) et Quat (champs 1 à 4) : des réels fixed32.</summary>
         private static bool ReadFloats(ref ProtoReader r, int f, WireType t, float[] v)
         {
-            return f >= 1 && f <= v.Length && t == WireType.Fixed32 ? F32(ref r, x => v[f - 1] = x) : r.Skip(t);
+            return f >= 1 && f <= v.Length && t == WireType.Fixed32 ? F32(ref r, x => v[f - 1] = x) : r.Skip(f, t);
         }
 
         private static bool Add<T>(List<T> list, T item)

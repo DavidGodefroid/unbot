@@ -9,6 +9,8 @@ namespace Game.Net.Match
         Varint = 0,
         Fixed64 = 1,
         LengthDelimited = 2,
+        StartGroup = 3,
+        EndGroup = 4,
         Fixed32 = 5,
     }
 
@@ -118,6 +120,12 @@ namespace Game.Net.Match
     /// </summary>
     internal struct ProtoReader
     {
+        /// <summary>Plus grand numéro de champ valide (2^29 − 1), comme <c>protowire.MaxValidNumber</c> en Go.</summary>
+        public const int MaxFieldNumber = (1 << 29) - 1;
+
+        /// <summary>Profondeur maximale de groupes imbriqués sautés.</summary>
+        private const int MaxGroupDepth = 64;
+
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
         private readonly byte[] _bytes;
@@ -138,7 +146,7 @@ namespace Game.Net.Match
         {
             field = 0;
             type = WireType.Varint;
-            if (!Varint(out ulong tag) || tag >> 3 == 0 || tag >> 3 > int.MaxValue)
+            if (!Varint(out ulong tag) || tag >> 3 == 0 || tag >> 3 > MaxFieldNumber)
             {
                 return false;
             }
@@ -220,7 +228,53 @@ namespace Game.Net.Match
             }
         }
 
-        /// <summary>Passe un champ inconnu : un champ ajouté plus tard par ADR est ignoré.</summary>
+        /// <summary>
+        /// Passe un champ inconnu, groupes compris (comme Go, qui les saute jusqu'à leur fin de
+        /// même numéro) : un champ ajouté plus tard par ADR est ignoré. Une fin de groupe sans
+        /// début est une erreur.
+        /// </summary>
+        public bool Skip(int field, WireType type)
+        {
+            if (type != WireType.StartGroup)
+            {
+                return Skip(type);
+            }
+
+            var open = new System.Collections.Generic.Stack<int>();
+            open.Push(field);
+            while (open.Count > 0)
+            {
+                if (!NextField(out int f, out WireType t))
+                {
+                    return false;
+                }
+
+                if (t == WireType.EndGroup)
+                {
+                    if (open.Pop() != f)
+                    {
+                        return false;
+                    }
+                }
+                else if (t == WireType.StartGroup)
+                {
+                    if (open.Count >= MaxGroupDepth)
+                    {
+                        return false;
+                    }
+
+                    open.Push(f);
+                }
+                else if (!Skip(t))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>Passe la valeur d'un champ d'un type qui n'est pas un groupe.</summary>
         public bool Skip(WireType type)
         {
             switch (type)
@@ -234,7 +288,7 @@ namespace Game.Net.Match
                 case WireType.Fixed32:
                     return Advance(4);
                 default:
-                    return false; // groupes (3, 4) et types 6, 7 : absents de proto3
+                    return false; // groupes : voir Skip(int, WireType) ; types 6 et 7 : invalides
             }
         }
 

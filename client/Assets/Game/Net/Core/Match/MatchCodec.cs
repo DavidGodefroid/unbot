@@ -16,8 +16,10 @@ namespace Game.Net.Match
     /// produits par <c>buf convert</c>) : champs par numéro croissant, scalaires nuls omis,
     /// messages imbriqués toujours écrits.</item>
     /// <item><see cref="TryDecode"/> ne lève jamais. Il rejette un code d'opération inconnu, une
-    /// entrée tronquée, un UTF-8 invalide, une valeur d'énumération hors contrat et un réel non
-    /// fini (NaN, infini). Un champ inconnu est ignoré, comme en Go.</item>
+    /// entrée tronquée, un UTF-8 invalide et un réel non fini (NaN, infini). Comme en Go : un
+    /// champ inconnu est ignoré (groupes compris), un numéro de champ au-delà de 2^29 − 1 est une
+    /// erreur, et une valeur d'énumération hors contrat est gardée brute (un ajout futur ne fait
+    /// pas rejeter tout le message ; <see cref="Enum.IsDefined(Type, object)"/> la repère).</item>
     /// <item>Une rotation absente ou nulle est lue comme l'identité (Go rendrait (0, 0, 0, 0)).</item>
     /// </list>
     /// </summary>
