@@ -135,8 +135,11 @@ func tokenExpiry(token string) (time.Time, error) {
 	if err == nil {
 		err = json.Unmarshal(raw, &claims)
 	}
-	if err != nil || claims.Exp == 0 {
-		return time.Time{}, fmt.Errorf("jeton de session : échéance illisible (%v)", err)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("jeton de session illisible : %w", err)
+	}
+	if claims.Exp == 0 {
+		return time.Time{}, errors.New("jeton de session sans échéance")
 	}
 	return time.Unix(claims.Exp, 0), nil
 }
