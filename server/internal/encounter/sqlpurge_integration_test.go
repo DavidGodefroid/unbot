@@ -205,9 +205,8 @@ func TestOrphansAndAbandonedProjectionsOnPostgres(t *testing.T) {
 // avant la première insertion d'une demande : l'index unique refuse alors cette insertion.
 type plantingStore struct {
 	SQLStore
-	once    *sync.Once
-	planted string
-	plant   func(userID string)
+	once  *sync.Once
+	plant func(userID string)
 }
 
 func (p plantingStore) Tx(ctx context.Context, fn func(tx Tx) error) error {
