@@ -16,9 +16,10 @@ const (
 	codeTransport = "TRANSPORT"
 )
 
-// expectedCodes sont les erreurs du contrat qu'un joueur honnête rencontre normalement :
-// elles ne comptent pas comme des échecs du serveur.
-var expectedCodes = map[string]bool{"RATE_LIMITED": true}
+// expectedCodes sont les issues qu'un joueur honnête rencontre normalement : elles ne
+// comptent pas comme des échecs du serveur. Une clé est un code, ou « opération code » :
+// le refus d'un jeton de rafraîchissement échu, après quoi le joueur se réauthentifie.
+var expectedCodes = map[string]bool{"RATE_LIMITED": true, "session_refresh HTTP_401": true}
 
 // Recorder accumule les mesures de tous les joueurs simulés. Sûr en concurrence.
 type Recorder struct {
@@ -110,7 +111,7 @@ func (r *Recorder) Snapshot(window time.Duration) []OpStats {
 		for code, n := range r.codes[op] {
 			s.Codes[code] = n
 			s.Calls += n
-			if code != codeOK && !expectedCodes[code] {
+			if code != codeOK && !expectedCodes[code] && !expectedCodes[op+" "+code] {
 				s.Failures += n
 			}
 		}
