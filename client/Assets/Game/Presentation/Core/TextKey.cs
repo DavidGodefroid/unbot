@@ -41,6 +41,10 @@ namespace Game.Presentation
         public const string RecoveryTitle = "recovery.title";
         public const string RecoveryCountdown = "recovery.countdown";
         public const string RecoveryScore = "recovery.score";
+        public const string DownedTitle = "downed.title";
+        public const string DownedRevive = "downed.revive";
+        public const string HudMate = "hud.mate";
+        public const string HudMateDowned = "hud.mate.downed";
         public const string ToastLevelUp = "toast.level_up";
         public const string ToastWeaponUnlocked = "toast.weapon_unlocked";
         public const string ToastMedkit = "toast.medkit";

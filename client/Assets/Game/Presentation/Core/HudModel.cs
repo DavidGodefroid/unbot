@@ -136,6 +136,16 @@ namespace Game.Presentation
         /// <summary>Minutes de jeu annoncées par le dernier rappel de pause.</summary>
         public int BreakReminderMinutes { get; private set; }
 
+        /// <summary>En escouade : la session d'escouade remplace la simulation pour le combat ; la
+        /// simulation ne sert plus qu'aux pauses de sécurité et au rappel de pause (section 7).</summary>
+        public ISquadHudSource Squad { get; set; }
+
+        /// <summary>Titre de l'écran Récupération : hors de combat (solo), ou à terre (escouade).</summary>
+        public string RecoveryTitleKey { get; private set; } = TextKey.RecoveryTitle;
+
+        /// <summary>Relève en cours, de 0 à 1, quand le joueur est à terre en escouade ; 0 sinon.</summary>
+        public float ReviveProgress { get; private set; }
+
         public static string WeaponKeyOf(WeaponId weapon)
         {
             return weapon == WeaponId.AssaultRifle ? TextKey.WeaponAssaultRifle
@@ -182,6 +192,20 @@ namespace Game.Presentation
             return texts.Format(TextKey.HudAmmo, TextTable.Number(Magazine), reserve);
         }
 
+        /// <summary>Texte de l'écran Récupération : titre, compte à rebours, relève en escouade, score de la série.</summary>
+        public string RecoveryText(TextTable texts)
+        {
+            _ = texts ?? throw new ArgumentNullException(nameof(texts));
+            string text = texts.Get(RecoveryTitleKey) + "\n" + texts.Format(TextKey.RecoveryCountdown, TextTable.Number(RecoverySeconds));
+            if (RecoveryTitleKey == TextKey.DownedTitle)
+            {
+                text += "\n" + texts.Format(TextKey.DownedRevive, TextTable.Number((int)MathF.Round(ReviveProgress * 100f)));
+            }
+
+            return text + "\n" + texts.Format(TextKey.RecoveryScore, TextTable.Number(LastStreakScore))
+                + (LastStreakUnrecorded ? "\n" + texts.Get(TextKey.HudUnrecorded) : string.Empty);
+        }
+
         /// <summary>« ×1,2 ».</summary>
         public string MultiplierText(TextTable texts) => texts.Format(TextKey.HudMultiplier, texts.OneDecimal(Multiplier));
 
@@ -207,6 +231,14 @@ namespace Game.Presentation
             CanResume = paused && _pose.IsTracking && _pose.IsLightSufficient && !stillFast;
             ResumeHintKey = paused && stillFast ? TextKey.PauseSpeedStillFast : null;
 
+            if (Squad != null)
+            {
+                RefreshSquad(paused, verticalFovDegrees);
+                return;
+            }
+
+            RecoveryTitleKey = TextKey.RecoveryTitle;
+            ReviveProgress = 0f;
             Health = sim.Health;
             MaxHealth = sim.MaxHealth;
             HealthFraction = Fraction(sim.HealthExact, sim.MaxHealth);
@@ -235,6 +267,36 @@ namespace Game.Presentation
             LastStreakScore = sim.LastStreakScore;
             LastStreakUnrecorded = sim.PredictedLastStreakRecordedScore < sim.LastStreakScore;
             NoRoom = sim.EncounterPhase == EncounterPhase.Placing;
+        }
+
+        /// <summary>Escouade : tout vient de <see cref="Squad"/>, sauf la pause (déjà posée).</summary>
+        private void RefreshSquad(bool paused, float verticalFovDegrees)
+        {
+            ISquadHudSource squad = Squad;
+            bool down = squad.Status == PlayerStatus.Downed || squad.Status == PlayerStatus.Recovering;
+            Screen = paused ? HudScreen.Pause : down ? HudScreen.Recovery : HudScreen.Combat;
+            Health = squad.Health;
+            MaxHealth = squad.MaxHealth;
+            HealthFraction = Fraction(squad.Health, squad.MaxHealth);
+            InCover = squad.InCover;
+            WeaponKey = WeaponKeyOf(squad.Weapon);
+            Magazine = squad.Magazine;
+            ReserveUnlimited = !squad.Reserve.HasValue;
+            Reserve = squad.Reserve ?? 0;
+            IsReloading = squad.IsReloading;
+            float halfFov = Math.Clamp(verticalFovDegrees, 1f, 179f) * 0.5f * DegreesToRadians;
+            float spread = Math.Clamp(squad.SpreadDegrees, 0f, 89f) * DegreesToRadians;
+            ReticleRadius = MathF.Max(_settings.ReticleMinRadius, MathF.Tan(spread) / MathF.Tan(halfFov));
+            StreakScore = squad.StreakScore;
+            Multiplier = squad.Multiplier;
+            ScoreUnrecorded = false; // le serveur du match compte la série
+            (ScanAreaFraction, ScanTimeFraction, ScanHint, NoRoom) = (1f, 1f, false, false);
+            bool downed = squad.Status == PlayerStatus.Downed;
+            RecoveryTitleKey = downed ? TextKey.DownedTitle : TextKey.RecoveryTitle;
+            RecoverySeconds = downed ? (int)MathF.Ceiling(MathF.Max(0f, squad.DownedSecondsRemaining)) : 0;
+            ReviveProgress = downed ? Math.Clamp(squad.ReviveProgress, 0f, 1f) : 0f;
+            LastStreakScore = squad.StreakScore;
+            LastStreakUnrecorded = false;
         }
     }
 }
