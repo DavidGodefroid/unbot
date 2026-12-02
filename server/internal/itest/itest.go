@@ -56,6 +56,20 @@ func ComposeDefault(name string) (string, error) {
 	return string(match[1]), nil
 }
 
+// ComposeNodeName rend le nom de nœud Nakama de server/docker-compose.yml (option --name) :
+// il fait partie de chaque identifiant de match, donc de chaque message (ADR 0010, point 9).
+func ComposeNodeName() (string, error) {
+	compose, err := os.ReadFile(filepath.Join(ServerDir(), "docker-compose.yml"))
+	if err != nil {
+		return "", err
+	}
+	match := regexp.MustCompile(`--name (\S+)`).FindSubmatch(compose)
+	if match == nil {
+		return "", fmt.Errorf("docker-compose.yml : pas d'option --name pour Nakama")
+	}
+	return string(match[1]), nil
+}
+
 // Docker lance « docker args... » et rend sa sortie standard. L'erreur porte la sortie
 // d'erreur de la commande.
 func Docker(stdin io.Reader, args ...string) (string, error) {

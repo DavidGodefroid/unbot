@@ -75,7 +75,7 @@ func errorCode(out map[string]any) string {
 func TestCreateAndJoinSquad(t *testing.T) {
 	h := newHarness(t)
 	matches := &fakeMatches{h: h, matches: map[string]*Squad{}}
-	service := &Service{Matches: matches, Resolution: 9, LoadState: h.loadState}
+	service := &Service{Matches: matches, Resolution: 9, LoadState: h.loadState, Now: func() time.Time { return h.now }}
 
 	if got := errorCode(callRPC(t, service.HandleCreateSquad, "host", `{"cell":"bad"}`)); got != "INVALID_ARGUMENT" {
 		t.Errorf("cellule invalide : %q", got)
@@ -83,24 +83,25 @@ func TestCreateAndJoinSquad(t *testing.T) {
 	created := callRPC(t, service.HandleCreateSquad, "host", `{"cell":"891f1d48a37ffff"}`)
 	matchID, token := created["match_id"].(string), created["join_token"].(string)
 	expires, _ := time.Parse(time.RFC3339, created["join_token_expires_at"].(string))
-	if matchID == "" || MatchIDOfToken(token) != matchID || expires.Sub(h.now) != JoinTokenTTL || matches.params["cell"] != "891f1d48a37ffff" {
+	if matchID == "" || len(token) != 43 || expires.Sub(h.now) != JoinTokenTTL || matches.params["cell"] != "891f1d48a37ffff" {
 		t.Fatalf("création : %v", created)
 	}
-	// L'hôte redemande : même match, nouveau jeton.
-	again := callRPC(t, service.HandleCreateSquad, "host", `{}`)
-	if again["match_id"] != matchID || again["join_token"] == token || len(matches.matches) != 1 {
-		t.Errorf("nouveau jeton : %v", again)
-	}
+	// L'hôte redemande : même match, nouveau jeton (ADR 0011 : un jeton par entrée).
 	for _, user := range []string{"p2", "p3", "p4"} {
 		if out := callRPC(t, service.HandleJoinSquad, user, `{"join_token":"`+token+`"}`); out["match_id"] != matchID {
 			t.Fatalf("%s : %v", user, out)
 		}
+		again := callRPC(t, service.HandleCreateSquad, "host", `{}`)
+		if again["match_id"] != matchID || again["join_token"] == token || len(matches.matches) != 1 {
+			t.Fatalf("nouveau jeton : %v", again)
+		}
+		token = again["join_token"].(string)
 	}
 	cases := map[string]string{
-		`{"join_token":"` + token + `"}`:                       "SQUAD_FULL",
-		`{"join_token":""}`:                                    "INVALID_ARGUMENT",
-		`{"join_token":"opaque"}`:                              "NOT_FOUND",
-		`{"join_token":"` + strings.Repeat("0", 32) + `.x.y"}`: "NOT_FOUND",
+		`{"join_token":"` + token + `"}`:                   "SQUAD_FULL",
+		`{"join_token":""}`:                                "INVALID_ARGUMENT",
+		`{"join_token":"opaque"}`:                          "NOT_FOUND",
+		`{"join_token":"` + strings.Repeat("A", 43) + `"}`: "NOT_FOUND",
 	}
 	for payload, want := range cases {
 		if got := errorCode(callRPC(t, service.HandleJoinSquad, "p5", payload)); got != want {
@@ -118,6 +119,12 @@ func TestCreateAndJoinSquad(t *testing.T) {
 	}
 	if out := callRPC(t, service.HandleCreateSquad, "host", `{}`); out["match_id"] == matchID || len(matches.matches) != 1 {
 		t.Errorf("recréation : %v", out)
+	}
+	// Les jetons échus depuis plus d'une heure sont oubliés du service.
+	h.now = h.now.Add(2 * time.Hour)
+	callRPC(t, service.HandleCreateSquad, "host", `{}`)
+	if len(service.routes) != 1 || service.matchOfToken(token) != "" {
+		t.Errorf("jetons gardés : %d", len(service.routes))
 	}
 }
 
@@ -169,7 +176,8 @@ func TestStateReadOutsideTheLoop(t *testing.T) {
 	if squad.level(squad.members["p2"]) != 8 || squad.CanJoin("broken") {
 		t.Errorf("état lu par le RPC : niveau %d", squad.level(squad.members["p2"]))
 	}
-	if reply := squad.Signal(`{"op":"join","user_id":"p3","token":"`+token+`"}`, h.now); !strings.Contains(reply, "INVALID_ARGUMENT") {
+	token = callRPC(t, service.HandleCreateSquad, "host", `{}`)["join_token"].(string)
+	if reply := squad.Signal(`{"op":"join","user_id":"p3","token":"`+token+`"}`, h.now); !strings.Contains(reply, "INVALID_ARGUMENT") || squad.tokens[token].usedBy != "" {
 		t.Errorf("place sans état : %s", reply)
 	}
 }

@@ -61,7 +61,7 @@ func errorCodes(t *testing.T, p *squadPlayer) []string {
 func damagedBy(t *testing.T, p *squadPlayer, userID string) int {
 	n := 0
 	for _, d := range received(t, p, matchpb.OpCode_OP_CODE_ROBOT_DAMAGED, func() *matchpb.RobotDamaged { return &matchpb.RobotDamaged{} }) {
-		if d.ByUserId == userID {
+		if d.BySeat == seatOf(userID) {
 			n++
 		}
 	}
@@ -72,7 +72,7 @@ func damagedBy(t *testing.T, p *squadPlayer, userID string) int {
 func healthOf(t *testing.T, p *squadPlayer, userID string) int32 {
 	health := int32(-1)
 	for _, u := range received(t, p, matchpb.OpCode_OP_CODE_SCORE_UPDATE, func() *matchpb.ScoreUpdate { return &matchpb.ScoreUpdate{} }) {
-		if u.UserId == userID {
+		if u.Seat == seatOf(userID) {
 			health = u.Health
 		}
 	}
@@ -82,7 +82,7 @@ func healthOf(t *testing.T, p *squadPlayer, userID string) int32 {
 func downedStates(t *testing.T, p *squadPlayer, userID string) []*matchpb.DownedState {
 	var out []*matchpb.DownedState
 	for _, d := range received(t, p, matchpb.OpCode_OP_CODE_DOWNED_STATE, func() *matchpb.DownedState { return &matchpb.DownedState{} }) {
-		if d.UserId == userID {
+		if d.Seat == seatOf(userID) {
 			out = append(out, d)
 		}
 	}
@@ -264,8 +264,8 @@ func TestSquadSilentHostIsReplacedEndToEnd(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if migration.NewHostUserId != players[1].id() {
-		t.Fatalf("nouvel hôte %s, attendu %s", migration.NewHostUserId, players[1].id())
+	if migration.NewHostSeat != 2 {
+		t.Fatalf("nouvel hôte au siège %d, attendu 2", migration.NewHostSeat)
 	}
 	players[1].send(t, matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 30})
 	await(t, "composition par le nouvel hôte", func() bool { return lastWave(t, players[3], matchpb.MatchPhase_ENCOUNTER) != nil })
