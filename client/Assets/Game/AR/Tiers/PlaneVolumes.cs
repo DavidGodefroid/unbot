@@ -20,21 +20,18 @@ namespace Game.AR.Tiers
     /// bloc de la grille, et le bloc courant reste en cache, côté propriétaires comme côté grille
     /// (<see cref="BlockLookups"/>) ; <see cref="OperationBudget"/> étale un gros calcul sur
     /// plusieurs mises à jour, retrait des anciens volumes compris.</para>
-    /// <para>Retrait en deux temps (issue #531) : un ancien volume est d'abord rendu (ses voxels
-    /// perdent un plan ; un voxel qui n'en a plus est noté « en attente » et reste plein dans la
-    /// grille), puis, seulement quand la mise à jour est complète, les voxels encore en attente
-    /// sont vidés. Le rendu se découpe volume par volume sur plusieurs mises à jour sans rien
-    /// retirer de la grille. Sans budget (mise à jour forcée comprise), il passe avant les plans,
-    /// dont les volumes reprennent les listes rendues, la mieux ajustée d'abord : rien n'est
-    /// alloué une fois les réserves à la taille de la scène.</para>
+    /// <para>Retrait en deux temps (issue #531) : un ancien volume est rendu (un voxel sans plus
+    /// aucun plan passe « en attente » et reste plein), volume par volume, sans rien retirer de la
+    /// grille ; les voxels en attente ne sont vidés qu'à la mise à jour complète. Sans budget
+    /// (mise à jour forcée comprise), le rendu passe avant les plans, qui reprennent les listes
+    /// rendues : rien n'est alloué une fois les réserves à la taille de la scène.</para>
     /// Sans Unity ; un seul thread à la fois, celui de la grille.
     /// </summary>
     public sealed class PlaneVolumes
     {
         /// <summary>Au-delà de ce nombre de mises à jour incomplètes de suite, la suivante (la
         /// 9ᵉ) va au bout sans budget : les volumes remplacés ne s'accumulent pas. Son coût n'est
-        /// pas borné par le budget (docs/device-tests/M3.md, « mise à jour forcée ») : les plans
-        /// restants et les anciens volumes pas encore rendus.</summary>
+        /// pas borné par le budget (docs/device-tests/M3.md, « mise à jour forcée »).</summary>
         public const int MaxIncompleteUpdates = 8;
 
         /// <summary>Nombre de plans d'un voxel sans plan mais encore plein dans la grille.</summary>
@@ -43,7 +40,7 @@ namespace Game.AR.Tiers
         readonly PlaneVoxelizer _voxelizer;
         readonly VoxelLayout _layout;
         readonly Dictionary<long, Owners> _owners = new Dictionary<long, Owners>();
-        readonly List<Owners> _ownersPool = new List<Owners>();
+        readonly Stack<Owners> _ownersPool = new Stack<Owners>();
         readonly List<Entry> _entries = new List<Entry>();
         readonly List<Entry> _pool = new List<Entry>();
         readonly List<int> _todo = new List<int>();
@@ -52,7 +49,6 @@ namespace Game.AR.Tiers
         Owners _ownersBlock;
         Owners _pendingBlocks;
         int _created;
-        int _ownersCreated;
         int _unseen;
         int _voxelCount;
         long _pending;
@@ -97,8 +93,7 @@ namespace Game.AR.Tiers
         public int Recomputed { get; private set; }
 
         /// <summary>Opérations de la dernière mise à jour : colonnes et voxels examinés par le
-        /// voxéliseur, plus un par voxel d'ancien volume rendu. Le vidage final des voxels restés
-        /// sans plan, au plus un par voxel rendu, n'y est pas compté.</summary>
+        /// voxéliseur, plus un par voxel d'ancien volume rendu (vidage final non compté).</summary>
         public long Visited => _voxelizer.Visited + _removedOperations;
 
         /// <summary>Recherches dans la table des propriétaires pendant la dernière mise à jour :
@@ -191,8 +186,7 @@ namespace Game.AR.Tiers
                 _unseen += _entries[n].Seen ? 0 : 1;
             }
 
-            // Sans budget, la mise à jour sera complète : les anciens volumes sont rendus d'abord,
-            // et leurs listes servent aux plans qui suivent.
+            // Sans budget (complète) : anciens volumes rendus d'abord, leurs listes resservent.
             if (!limited)
             {
                 Release(long.MaxValue);
@@ -223,8 +217,7 @@ namespace Game.AR.Tiers
                 }
             }
 
-            // Avec budget : après les plans, les anciens volumes qui tiennent dans ce qui reste ;
-            // sans plan calculé, tous (le retrait seul, une unité).
+            // Avec budget : ceux qui tiennent dans le reste ; sans plan calculé, tous ensemble.
             if (limited)
             {
                 Release(Recomputed > 0 ? OperationBudget : long.MaxValue);
@@ -296,33 +289,23 @@ namespace Game.AR.Tiers
         /// leur taille d'un calcul à l'autre au lieu de grandir au hasard des prêts.</summary>
         Entry Rent(object boundary, in HorizontalPlane values, int layer)
         {
-            int need = _scratch.Count;
-            int best = -1;
+            int need = _scratch.Count, best = -1;
             for (int n = 0; n < _pool.Count; n++)
             {
-                int capacity = _pool[n].Voxels.Capacity;
-                int current = best < 0 ? 0 : _pool[best].Voxels.Capacity;
-                bool better = best < 0
-                    || (capacity >= need ? current < need || capacity < current : current < need && capacity > current);
-                best = better ? n : best;
+                int capacity = _pool[n].Voxels.Capacity, current = best < 0 ? 0 : _pool[best].Voxels.Capacity;
+                best = best < 0 || (capacity >= need ? current < need || capacity < current : current < need && capacity > current) ? n : best;
             }
 
-            Entry entry;
+            // Seule allocation : un plan de plus que jamais ; la réserve pourra tous les reprendre.
+            Entry entry = best >= 0 ? _pool[best] : new Entry();
             if (best >= 0)
             {
-                entry = _pool[best];
                 _pool[best] = _pool[_pool.Count - 1];
                 _pool.RemoveAt(_pool.Count - 1);
             }
-            else
+            else if (_pool.Capacity < ++_created)
             {
-                // Seule allocation : un plan de plus que jamais. La réserve pourra tous les reprendre.
-                entry = new Entry();
-                _created++;
-                if (_pool.Capacity < _created)
-                {
-                    _pool.Capacity = 2 * _created;
-                }
+                _pool.Capacity = 2 * _created;
             }
 
             (entry.Boundary, entry.Values, entry.Layer, entry.Seen) = (boundary, values, layer, true);
@@ -343,7 +326,7 @@ namespace Game.AR.Tiers
         void Recycle(Owners block)
         {
             (block.NonZero, block.Waiting, block.NextPending, block.Listed) = (0, 0, null, false);
-            _ownersPool.Add(block);
+            _ownersPool.Push(block);
         }
 
         void Own(Entry entry, OccupancyGrid grid)
@@ -474,20 +457,7 @@ namespace Game.AR.Tiers
             BlockLookups++;
             if (!_owners.TryGetValue(key, out Owners block) && create)
             {
-                if (_ownersPool.Count > 0)
-                {
-                    block = _ownersPool[_ownersPool.Count - 1];
-                    _ownersPool.RemoveAt(_ownersPool.Count - 1);
-                }
-                else
-                {
-                    block = new Owners(_layout.Volume);
-                    if (_ownersPool.Capacity < ++_ownersCreated)
-                    {
-                        _ownersPool.Capacity = 2 * _ownersCreated;
-                    }
-                }
-
+                block = _ownersPool.Count > 0 ? _ownersPool.Pop() : new Owners(_layout.Volume);
                 block.Key = key;
                 _owners.Add(key, block);
             }
@@ -497,8 +467,7 @@ namespace Game.AR.Tiers
             return block;
         }
 
-        /// <summary>Nombre de plans qui remplissent chaque voxel d'un bloc de la grille
-        /// (<see cref="Pending"/> : aucun, voxel encore plein en attente de vidage).</summary>
+        /// <summary>Nombre de plans qui remplissent chaque voxel d'un bloc de la grille.</summary>
         sealed class Owners
         {
             public readonly ushort[] Counts;
