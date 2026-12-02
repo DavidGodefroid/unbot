@@ -108,6 +108,9 @@ func (s *Squad) robotSnapshot(snapshot *matchpb.RobotSnapshot, now time.Time) {
 // si une variation n'a pas de pose de base : elle est ignorée.
 func (s *Squad) compactSnapshot(snapshot *matchpb.CompactRobotSnapshot, now time.Time) bool {
 	s.hostTick = snapshot.GetTick()
+	if len(snapshot.GetRobots())+len(snapshot.GetDeltas()) > 0 {
+		s.hostHeard = now // l'hôte simule les robots (hostRobotsTimeout)
+	}
 	for _, pose := range snapshot.GetRobots() {
 		if r := s.robots[pose.GetRobotId()]; r != nil {
 			s.hostMove(r, pose, now)

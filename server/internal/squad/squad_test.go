@@ -128,7 +128,9 @@ func TestSeatsHostMigrationAndClose(t *testing.T) {
 	if h.s.Host() != "p2" || len(migrations) != 1 || h.s.userAt(migrations[0].NewHostSeat) != "p2" || migrations[0].LastSnapshot.GetTick() != 7 {
 		t.Fatalf("migration : hôte %q, %v", h.s.Host(), migrations)
 	}
-	h.advance(29 * time.Second)
+	h.advance(15 * time.Second)
+	h.send("p2", matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT, snapshot) // nouvel hôte actif : pas de migration en combat
+	h.advance(14 * time.Second)
 	if !h.s.CanJoin("host") {
 		t.Fatal("place perdue avant 30 s")
 	}

@@ -18,6 +18,7 @@ const robotShotTTL = 5 * time.Second
 const (
 	placementTimeout  = 10 * time.Second // robot que l'hôte n'a pas placé : retiré du groupe
 	hostReportTimeout = 20 * time.Second // aucun PlacementReport de l'hôte en SCANNING : migration
+	hostRobotsTimeout = 20 * time.Second // aucun robot reçu de l'hôte en ENCOUNTER : migration
 )
 
 type robot struct {
@@ -110,7 +111,8 @@ func (s *Squad) waveState(now time.Time) *matchpb.WaveState {
 // stepPhase enchaîne les phases de l'annexe D et de l'ADR 0008 : LOBBY, puis SCANNING dès
 // que l'escouade compte assez de joueurs connectés ; ENCOUNTER sur le PlacementReport de
 // l'hôte, l'hôte passant au membre connecté suivant s'il se tait 20 s ; robots non placés
-// retirés 10 s après l'entrée en ENCOUNTER ; INTERMISSION au dernier robot placé détruit ;
+// retirés 10 s après l'entrée en ENCOUNTER ; en ENCOUNTER, l'hôte passe aussi au suivant
+// s'il n'envoie aucun robot pendant 20 s ; INTERMISSION au dernier robot placé détruit ;
 // SCANNING à la fin de l'entracte.
 func (s *Squad) stepPhase(now time.Time) {
 	switch s.phase {
@@ -121,9 +123,13 @@ func (s *Squad) stepPhase(now time.Time) {
 	case matchpb.MatchPhase_SCANNING:
 		if now.Sub(s.phaseStarted) >= hostReportTimeout {
 			s.phaseStarted = now
-			s.passHost()
+			s.passHost(now)
 		}
 	case matchpb.MatchPhase_ENCOUNTER:
+		if now.Sub(s.hostHeard) >= hostRobotsTimeout {
+			s.hostHeard = now // seul connecté : il reste hôte, le délai repart
+			s.passHost(now)
+		}
 		if !s.withdrawn && now.Sub(s.phaseStarted) >= placementTimeout {
 			s.withdrawUnplaced(now)
 		}
@@ -221,7 +227,7 @@ func (s *Squad) compose(area float32, now time.Time) error {
 		s.pickups[id] = &pickup{msg: &matchpb.Pickup{PickupId: id, Type: matchpb.PickupType(matchpb.PickupType_value[p.Type]),
 			Weapon: matchpb.WeaponId(matchpb.WeaponId_value[p.Weapon])}}
 	}
-	s.phase, s.phaseStarted = matchpb.MatchPhase_ENCOUNTER, now
+	s.phase, s.phaseStarted, s.hostHeard = matchpb.MatchPhase_ENCOUNTER, now, now
 	s.broadcast(matchpb.OpCode_OP_CODE_WAVE_STATE, s.waveState(now))
 	return nil
 }
