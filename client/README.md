@@ -237,8 +237,8 @@ Règles tenues par le code :
 - **Pas de VContainer.** Une scène, une poignée d'objets construits dans `AppBootstrap` : un conteneur n'apporterait rien ici.
 - **Pas à pas.** `GameSession.Tick` compte les pas de 1/30 s dus par la même règle qu'`Advance` et exécute chacun, pour que l'affichage interpole entre les deux derniers pas (rendu à 60 Hz). Les fronts d'entrée vont au premier pas seulement.
 - **Occlusion et matériaux.** Sur téléphone, `ARCameraBackground` applique l'occlusion d'`AROcclusionManager` (documentation d'AR Foundation 6.3.5, « Configure occlusion »). Les robots doivent être **opaques et écrire la profondeur**. Hors éditeur, URP ne fournit pas de matériau par défaut et `Shader.Find` peut rendre `null` : les formes prennent les matériaux de `Presentation/Materials/` (Lit et Unlit par GUID, `_Surface` = 0, `_ZWrite` = 1, file 2000, `_EMISSION` pour la lumière), embarqués par `Resources/PresentationAssets.asset`. Asset absent : un message d'erreur, robots magenta, aucune exception.
-- **Silhouette.** Engin à chenilles : coque basse et large, caisson d'un bloc, bandeau capteur encastré, canon central, cœur orange du point faible (un cube sur arête) entre deux montants sous un toit plat. Ni tête, ni bras, ni jambes (section 7, `docs/art-direction.md`). Les volumes suivent l'emprise de `balance/robots.json`, qui place le point faible du Soldat à 1,55 m.
-- **Son et haptique.** Routage pur par `FeedbackRouter` (M3, voir [Écrans et HUD](#écrans-et-hud-m3)) ; sortie muette (`SilentFeedbackOutput`) jusqu'aux sons du lot #13.
+- **Silhouette.** Remplacée en M3 par les quatre modèles générés : voir [Robots (M3)](#robots-m3).
+- **Son et haptique.** Routage pur par `FeedbackRouter` (M3, voir [Écrans et HUD](#écrans-et-hud-m3)) ; sons des robots synthétisés (lot #13, [Robots (M3)](#robots-m3)), sortie encore muette tant que `Game.App` branche `SilentFeedbackOutput`.
 
 Tester le cœur pur hors Unity : un projet .NET calqué sur `tools/net-pure-tests/` lie `Presentation/Core` et `Presentation/Tests/EditMode/Core`, un autre `App/Core` et `App/Tests/EditMode/Core` (zones `tools/check.sh presentation` et `app`, apportées par devops). Les tests retrouvent `balance/` depuis le chemin de leur propre source : ni `UNBOT_ROOT` ni dossier de lancement à fournir quand ils tournent depuis le dépôt.
 
@@ -306,6 +306,57 @@ Choix à valider par l'humain :
 6. Réglages : le volume, les vibrations, la langue (les textes changent aussitôt), la main (gaucher : tir, rechargement, armes et munitions passent à gauche). Les réglages survivent à un redémarrage.
 7. Compte : l'export affiche les données et **Copier les données** les met dans le presse-papiers ; **Supprimer mon compte** ouvre la confirmation, **Supprimer définitivement** supprime le compte, arrête le jeu et n'affiche plus que **Recommencer avec un nouveau compte**, qui relance l'application.
 8. Le texte reste lisible (taille, contraste blanc sur fond sombre) sur un petit écran ; la police Inter n'est pas encore là.
+
+### Robots (M3)
+
+Les quatre robots de la section 2, leurs animations, leurs effets et leurs sons (issue #13). **Aucun asset binaire** : maillages, animations et sons sont calculés par du C# pur dans `Presentation/Core/Robots/` et `Presentation/Core/Audio/`, testé hors Unity (`tools/check.sh presentation`) ; les vues Unity ne font que recopier le résultat et sont **écrites sans éditeur, jamais compilées par Unity** (compilées seulement contre des bouchons de `UnityEngine` dans un prototype jetable).
+
+| Chemin | Rôle |
+|---|---|
+| `Core/Robots/MeshBuilder.cs`, `RobotModel.cs`, `RobotModels.cs` | Pavés, prismes et gemmes à normales plates, faces avant dans l'ordre de Unity (testé triangle par triangle) ; un modèle par type en segments rigides (corps, pattes, rotors, canon, caisson), toutes cotes tirées de `balance/robots.json`. |
+| `Core/Robots/Silhouette.cs` | Détecteur de silhouette humaine, géométrie seule (voir plus bas). |
+| `Core/Robots/RobotAnimator*.cs`, `Debris.cs` | Animation choisie par l'état de l'annexe B : largage (chute de 1,5 m au moins, tassement, yeux qui s'allument), marche à quatre pattes par paires diagonales ou trépied, chenille, vol stationnaire incliné selon la vitesse, mise à couvert pieds au sol, visée (yeux qui pulsent de plus en plus vite), recul à chaque balle de la rafale, éclat d'impact, destruction en éclats déterministes. |
+| `Core/Robots/RobotEffects.cs` | Laser qui s'épaissit avec la visée, éclair de bouche au bout du canon (plus gros pour un tir plus lourd), impact (plus gros, orange et plus long sur le point faible), souffle et seize éclats. |
+| `Core/Audio/SoundBuffer.cs`, `RobotSounds.cs` | Sons synthétisés : tir par type, visée qui monte sur le temps de visée du type, atterrissage, pas mécaniques (aucun pour l'Éclaireur), explosion sur la durée de l'état Détruit, impact sur blindage et sur point faible. Déterministes, crête fixe sous 1, aucun écrêtage. |
+| `Core/FeedbackRouter.cs` | Chaque retour de robot porte son type ; `IsShot` est la seule règle des tirs réduits sur haut-parleur, testée pour les trois armes du joueur et les quatre robots (ADR 0009). |
+| `RobotMeshes.cs`, `RobotView.cs`, `WorldViews.cs`, `SynthFeedbackOutput.cs` | Vues : un `Mesh` par segment et par type (trois sous-maillages : métal, blindage, lumière), intensité de la lumière par `MaterialPropertyBlock`, effets en gemmes et pavés, clips créés par `AudioClip.Create` à la première demande. |
+
+Silhouettes, lisibles à 10 m (test : 40 px au moins sur un écran de 1080 px couvrant 50°, hypothèse à vérifier) :
+
+- **Éclaireur** : drone plat, anneau octogonal ouvert où flotte la gemme du point faible, quatre bras et quatre rotors, barre de capteur devant, canon court.
+- **Soldat** : marcheur à quatre pattes d'insecte (genou plus haut que la hanche), mât central, cage ouverte du point faible au sommet, fusil sous la cage.
+- **Brute** : engin sur une seule chenille large, deux tours encadrant une baie ouverte où brille le point faible, fusil à deux canons, cheminées.
+- **Tireur d'élite** : trépied haut et grêle, canon très long, lunette au-dessus du point faible.
+
+**Jamais humain, mesuré.** `Silhouette` ne lit que les boîtes englobantes des volumes, pas les rôles que le générateur leur donne. Il reconnaît la topologie humaine : deux appuis au sol, une paire symétrique d'appendices allongés en haut du corps (des bras), un volume étroit centré au-dessus (une tête), et une hauteur de 2 à 6 fois la largeur. Un humain en pavés est reconnu, bras le long du corps ou tendus comme un tireur ; chaque trait retiré suffit à le rejeter. Aucun robot n'est reconnu, et, plus fort, aucun ne se tient sur deux appuis : 0 (vol), 4, 1 et 3.
+
+**Budget.** 600 triangles au plus par modèle (mesuré : Éclaireur 384, Soldat 328, Brute 292, Tireur d'élite 260) et 218 pour les effets d'un robot (plafond 400) : 12 robots prennent au plus 12 000 triangles, la moitié des 60 000 de la section 4 reste au décor.
+
+**Point faible.** La gemme lumineuse est centrée exactement sur la sphère touchable de `Game.Core` (`RobotBody.WeakPointOf`), à son rayon, et un lancer de rayon vérifie qu'on la voit de face et à 30° de côté.
+
+**Branchements à faire dans `Game.App`** (hors du périmètre de ce lot) :
+
+1. `AppBootstrap.StartSession` : `SynthFeedbackOutput.Create(_balance.Robots, _toScene)` à la place de `new SilentFeedbackOutput()`, et `_views.Feedback = session.Feedback` pour les pas mécaniques.
+2. `GameSession.Tick`, dans la boucle des événements : pour `GameEventKind.RobotHit`, `Robots.ObserveHit(e.Id, e.Position, e.Flag)`, sinon l'impact n'est pas placé (le robot brille quand même, d'après la baisse de sa vie).
+
+À vérifier dans l'éditeur (rien n'a été observé) :
+
+1. Compilation de `RobotMeshes.cs`, `RobotView.cs`, `WorldViews.cs` et `SynthFeedbackOutput.cs`, sans avertissement.
+2. Mode Play avec XR Simulation : les quatre types apparaissent (forcer chaque type au besoin) ; aucune face inversée (on ne voit pas l'intérieur des volumes), métal sombre, blindage un peu plus clair, yeux et point faible orange lumineux.
+3. Lumière par `MaterialPropertyBlock` : le point faible flamboie à l'impact, les yeux s'éteignent à la destruction. Le bloc de propriétés sort ces rendus du SRP Batcher : relever le coût dans le Frame Debugger avec 12 robots.
+4. Sons : chaque événement a son son, spatialisé ; le signal de visée s'arrête à la pause, à la destruction et au tir ; pas de craquement au début ni à la fin d'un son. Première explosion : pas d'à-coup à la synthèse du clip (sinon, préparer les clips au scan).
+5. Profiler : 12 robots, moins de 60 000 triangles affichés, aucune allocation par image dans `WorldViews`.
+
+À vérifier sur appareil, captures d'écran attendues dans `docs/device-tests/` :
+
+1. Une capture de chaque type à 3 m et à 10 m, de face et de profil : silhouettes distinctes, **aucune forme humaine**, point faible visible de face.
+2. Largage : le robot tombe d'au moins 1,5 m, se tasse à l'atterrissage, son d'atterrissage.
+3. Marche du Soldat et du Tireur d'élite (pattes qui se lèvent, pieds au sol, pas audibles mais discrets), chenille de la Brute, vol incliné de l'Éclaireur.
+4. Visée : laser qui s'épaissit, signal qui monte jusqu'au tir ; rafale de trois éclairs du Soldat ; tir de la Brute qui secoue l'engin.
+5. Tir du joueur sur le point faible : éclat orange plus gros que sur le blindage, son distinct.
+6. Destruction : souffle orange, éclats qui retombent sans passer sous le sol, son d'explosion d'une seconde.
+7. Sur haut-parleur, les tirs des robots sont nettement moins forts que l'explosion ; avec des écouteurs (quand `Headphones` sera renseigné), au même niveau.
+8. 12 robots à l'écran sur un téléphone milieu de gamme de 2022 : 30 images/s au moins.
 
 ### Ce que fait ProjectSetup
 
