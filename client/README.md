@@ -7,7 +7,7 @@ Projet Unity 6000.3.29f1 du jeu : AR Foundation 6.3.5 (ARKit et ARCore), URP, IL
 ## Ouvrir le projet
 
 1. Installer Unity `6000.3.29f1` avec les modules **Android Build Support** (SDK, NDK, OpenJDK) et **iOS Build Support**. Xcode 26.0 ou plus pour iOS.
-2. Ouvrir le dossier `client/` dans Unity Hub. La première ouverture télécharge les paquets, dont VContainer et UniTask par URL Git (il faut `git` dans le `PATH`).
+2. Ouvrir le dossier `client/` dans Unity Hub. La première ouverture télécharge les paquets, dont VContainer, UniTask et le SDK Nakama par URL Git (il faut `git` dans le `PATH`).
 3. Lancer **Unbot > Appliquer la configuration du projet**, ou en ligne de commande :
 
    ```sh
@@ -23,7 +23,7 @@ Projet Unity 6000.3.29f1 du jeu : AR Foundation 6.3.5 (ARKit et ARCore), URP, IL
 | `Packages/manifest.json` | Paquets. `dev.unbot.core` pointe sur `../../core` : `Game.Core` est le même code que celui testé par `dotnet test`. |
 | `ProjectSettings/` | Seuls les fichiers indispensables sont écrits ; Unity crée les autres avec leurs valeurs par défaut. |
 | `Assets/Game/AR/` | `Game.AR` : adaptateurs AR Foundation. `ArRig.Create()` construit la session, l'origine XR et la caméra (avec `AROcclusionManager`). Grille d'occupation dans `Occupancy/`, niveau d'appareil dans `Tiers/` : voir [Grille d'occupation](#grille-doccupation). |
-| `Assets/Game/Net/` | `Game.Net` : client Nakama (vide, le SDK arrive avec le lot `net-client`). |
+| `Assets/Game/Net/` | `Game.Net` : client Nakama, `IBackend` sur les RPC : voir [Game.Net](#gamenet). |
 | `Assets/Game/Presentation/` | `Game.Presentation` : robots, effets, HUD (vide). |
 | `Assets/Game/App/` | `Game.App` : scène `Main`, `AppBootstrap`, et `Editor/ProjectSetup.cs`. |
 | `Assets/Game/*/Tests/{EditMode,PlayMode}/` | Une assembly de tests par assembly et par mode. |
@@ -65,6 +65,52 @@ Aucune n'a été observée. Les valeurs réglables sont dans `DepthSourceSetting
 - **Horodatage.** Une image de profondeur n'est intégrée qu'une fois, d'après `XRCpuImage.timestamp`. Si un appareil rendait un horodatage constant, la grille ne recevrait plus rien après la première image.
 - **Niveau d'appareil.** ARKit ne rapporte la profondeur d'environnement que sur LiDAR ; ARCore ne connaît la prise en charge qu'une fois la session démarrée, donc le détecteur peut répondre C puis B.
 - **Temps d'intégration.** Budget de la spec : 4 ms hors du thread principal. Mesuré sur un serveur x86, pas sur téléphone ; le pire cas mesuré (mur à 7,5 m) est déjà autour de 4 ms. La spec prévoit un job Burst : à faire si la mesure sur appareil dépasse le budget.
+
+### Game.Net
+
+`Game.Net` implémente `IBackend` de `Game.Core` sur les RPC de [`docs/rpc.md`](../docs/rpc.md). Comme pour `Game.AR`, les sous-dossiers sont du C# pur, compilé et testé hors Unity ; le code qui dépend de Unity ou du SDK Nakama reste à la racine du dossier.
+
+| Chemin | Rôle | État |
+|---|---|---|
+| `Assets/Game/Net/Core/Json/` | Lecteur et écrivain JSON stricts, sans dépendance. Un nombre garde son texte : `seed` est lue en entier de 64 bits exact | C# pur, testé hors Unity. |
+| `Assets/Game/Net/Core/Rpc/` | `RpcCodec` (les sept RPC, dans les deux sens), `RpcErrors`, `ApiVersion`, `IRpcTransport` | Idem. |
+| `Assets/Game/Net/Core/RpcBackend*.cs` | `IBackend` : délai de garde par tentative, rejeu des RPC idempotents, ré-authentification, état en ligne, refus définitif sur version majeure différente, file des résumés non envoyés | Idem, et joué contre un vrai serveur. |
+| `Assets/Game/Net/Core/OfflineBackend.cs` | Mode hors connexion choisi par le joueur : aucun appel | Idem. |
+| `Assets/Game/Net/Core/Cells/` | `ICellIndexer` (position vers cellule H3 de résolution 9) et `H3CellIndexer`, compilé seulement avec le symbole `UNBOT_H3` | Testé hors Unity contre 409 vecteurs de h3-go v4.6.0, aucun écart. DLL absentes du dépôt. |
+| `Assets/Game/Net/Core/Session/` | `DeviceIdentity` (UUID aléatoire gardé sur l'appareil), `NakamaEndpoint` (`localhost`, ou `NAKAMA_HOST`) | C# pur, testé hors Unity. |
+| `Assets/Game/Net/NakamaRpcTransport*.cs` | Transport sur le SDK Nakama : session par identifiant d'appareil, RPC, liaison Apple et Google, suppression du compte, lecture du compte | Écrit sans éditeur, non compilé par Unity. Compilé et joué hors Unity contre le client .NET Nakama 3.23.0, avec l'adaptateur HTTP .NET à la place de `UnityWebRequestAdapter`. |
+| `Assets/Game/Net/NakamaConfig.cs` | Asset d'adresse du serveur, `PlayerPrefsStore` | Écrit sans éditeur, non compilé. |
+
+Branchement attendu dans `Game.App` (pas encore fait) : `new RpcBackend(NakamaRpcTransport.Create(config.ToEndpoint(), new PlayerPrefsStore()))`, créé sur le thread principal. `IsOnline` est faux tant que le serveur n'a pas répondu : appeler `GetProfileAsync` au démarrage (écran Démarrage, 5 s) puis de temps en temps pour revenir en ligne. Ne jamais bloquer le thread principal sur une tâche de ce client. Si le joueur choisit le mode hors connexion : `new OfflineBackend()`.
+
+À savoir :
+
+- **Rejeu.** Tous les RPC sont rejoués une fois après un échec réseau, sauf `rpc_create_squad` et `rpc_join_squad`. Les appels passent un par un : la complétion d'une rencontre est répondue avant la demande de la suivante. Un `ALREADY_COMPLETED` reçu en réponse à un rejeu signifie « déjà créditée, récompense inconnue » (`RpcBackend.SettledWithoutReward`) : relire le profil.
+- **File des résumés.** Un résumé non envoyé faute de réseau est gardé en mémoire (8 au plus) et rejoué avant l'appel suivant ; son sort arrive par l'événement `CompletionSettled`. Rien n'est écrit sur disque : la file est perdue si l'appli est fermée.
+- **Serveur de développement.** `localhost:7350` et la clé `dev-only-server-key` de `server/docker-compose.yml`, publique par nature. Aucune autre clé n'entre dans le dépôt ; un build de release doit refuser un `NakamaEndpoint` dont `IsFitForRelease` est faux.
+- **Vie privée.** Les coordonnées ne quittent pas l'appareil : `ICellIndexer` rend l'index, seul transmis. Rien n'est journalisé par ce dossier.
+- **Export des données.** L'API client de Nakama ne sait rendre que le compte (`ReadAccountAsync`) ; l'export complet n'existe que dans l'API de la console. Il faut un RPC serveur, qui n'est pas dans `docs/rpc.md`.
+
+#### H3 : ce qu'il reste à déposer
+
+`H3CellIndexer` s'appuie sur `pocketken.H3` 4.5.0.1 (`docs/versions.md`). Les DLL ne sont pas dans le dépôt : leur compatibilité IL2CPP n'a pas pu être vérifiée ici. Pour l'activer, déposer dans `Assets/Plugins/H3/` les assemblies `netstandard2.1` des paquets NuGet, ajouter leurs lignes dans `docs/assets-licenses.md` et définir le symbole `UNBOT_H3` (Player Settings > Scripting Define Symbols, iOS et Android) :
+
+| Fichier | Paquet | Licence | SHA-256 |
+|---|---|---|---|
+| `pocketken.H3.dll` | `pocketken.H3` 4.5.0.1, `lib/netstandard2.1/` | Apache-2.0 | `ebb543fc0f28b22e03c006b697953b861d7542bf7f9f8fae70de49d5318f4e66` |
+| `NetTopologySuite.dll` | `NetTopologySuite` 2.6.0, `lib/netstandard2.1/` | BSD-3-Clause | `98fa6bae8b75b5f9445236679883fa27750d990aec11e985b85b57a30c37a858` |
+
+Puis vérifier un build IL2CPP iOS et Android avec stripping, et relancer `CellIndexerTests` dans le Test Runner. En cas d'échec, le repli de `docs/versions.md` s'applique : porter la seule conversion derrière `ICellIndexer`.
+
+#### Tester Game.Net hors Unity
+
+Les tests de `Assets/Game/Net/Tests/EditMode/*/` n'utilisent que NUnit et `Game.Core` : ils tournent dans le Test Runner et sous `dotnet test`, à partir d'un projet qui lie ces fichiers (même principe que `tools/ar-pure-tests/` ; la zone `net` de `tools/check.sh` reste à ajouter). Ceux de `EndToEnd/` appellent un vrai serveur et sont ignorés sans la variable `UNBOT_E2E_URL` :
+
+```sh
+cd server && docker compose --profile module up -d --wait
+UNBOT_E2E_URL=http://127.0.0.1:7350 dotnet test <projet de test>   # la partie simulée est jouée en temps réel, environ 90 s
+docker compose down -v
+```
 
 ### Ce que fait ProjectSetup
 

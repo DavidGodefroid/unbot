@@ -1,0 +1,250 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Game.Core.Contracts;
+using Game.Net.Json;
+
+namespace Game.Net
+{
+    /// <summary>Réglages techniques de <see cref="RpcBackend"/> ; aucun n'est un réglage d'équilibrage.</summary>
+    public sealed class RpcBackendOptions
+    {
+        /// <summary>Délai de garde de chaque tentative (annexe C : sans réseau après 5 s, hors connexion).</summary>
+        public TimeSpan CallTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+        /// <summary>Nouvelles tentatives d'un RPC idempotent après un échec réseau.</summary>
+        public int MaxRetries { get; set; } = 1;
+
+        public TimeSpan RetryDelay { get; set; } = TimeSpan.FromMilliseconds(300);
+
+        /// <summary>Résumés de rencontre gardés en attente de réseau.</summary>
+        public int MaxPendingCompletions { get; set; } = 8;
+    }
+
+    /// <summary>
+    /// <see cref="IBackend"/> sur les RPC de docs/rpc.md, par un <see cref="IRpcTransport"/>.
+    /// <list type="bullet">
+    /// <item>Aucune méthode ne lève d'exception : toute erreur devient un <see cref="BackendResult{T}"/>.</item>
+    /// <item>Les appels passent un par un, dans l'ordre où ils ont été faits : la complétion d'une
+    /// rencontre est donc toujours répondue avant la demande de la suivante.</item>
+    /// <item>Chaque tentative est bornée par <see cref="RpcBackendOptions.CallTimeout"/>, même si le
+    /// transport ignore le jeton d'annulation.</item>
+    /// <item>Délai dépassé, réseau, HTTP 5xx, panne interne : <see cref="BackendErrorCode.Offline"/>,
+    /// après <see cref="RpcBackendOptions.MaxRetries"/> nouvelles tentatives pour les RPC
+    /// idempotents (tous sauf <c>rpc_create_squad</c> et <c>rpc_join_squad</c>).</item>
+    /// <item>HTTP 401 ou code <c>UNAUTHENTICATED</c> : une ré-authentification, puis l'appel est
+    /// refait une fois (il n'avait pas été exécuté).</item>
+    /// <item><see cref="IsOnline"/> est faux au départ, devient vrai à la première réponse du
+    /// module (succès ou erreur du contrat) et faux après un échec réseau. <c>GameSimulation</c>
+    /// n'appelle rien tant qu'il est faux : <c>Game.App</c> appelle <see cref="GetProfileAsync"/>
+    /// au démarrage, puis de temps en temps pour revenir en ligne.</item>
+    /// <item>Un majeur d'<c>api_version</c> différent, lu dans une sortie ou rendu en
+    /// <c>VERSION_MISMATCH</c>, est définitif : le client refuse de jouer en ligne
+    /// (<see cref="IsVersionMismatch"/>) et n'appelle plus le serveur.</item>
+    /// <item>Un résumé de rencontre non envoyé faute de réseau est gardé (<see cref="PendingCompletions"/>)
+    /// et rejoué, dans l'ordre, avant l'appel suivant ; son sort est annoncé par
+    /// <see cref="CompletionSettled"/>.</item>
+    /// </list>
+    /// Les événements sont levés depuis un thread quelconque, jamais sous verrou.
+    /// </summary>
+    public sealed partial class RpcBackend : IBackend
+    {
+        /// <summary>
+        /// Message d'un <c>ALREADY_COMPLETED</c> reçu en réponse à un REJEU : le serveur avait réglé la
+        /// rencontre lors d'une tentative dont la réponse s'est perdue. Pour le client c'est un
+        /// succès sans récompense connue : <see cref="BackendResult{T}"/> ne sait pas porter un
+        /// succès sans valeur, donc l'erreur est rendue avec ce message et l'appli relit le profil.
+        /// </summary>
+        public const string SettledWithoutReward = "rencontre déjà réglée par le serveur, récompense inconnue";
+
+        private readonly IRpcTransport _transport;
+        private readonly RpcBackendOptions _options;
+        private readonly PendingCompletions _pending;
+        private readonly object _gate = new object();
+        private Task _tail = Task.CompletedTask;
+        private volatile bool _online;
+        private volatile bool _versionMismatch;
+
+        public RpcBackend(IRpcTransport transport, RpcBackendOptions options = null)
+        {
+            _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+            _options = options ?? new RpcBackendOptions();
+            _pending = new PendingCompletions(_options.MaxPendingCompletions);
+        }
+
+        /// <summary>Levé quand <see cref="IsOnline"/> change.</summary>
+        public event Action<bool> OnlineChanged;
+
+        /// <summary>
+        /// Sort d'un résumé rejoué depuis la file : identifiant de la rencontre et réponse du serveur.
+        /// <see cref="BackendErrorCode.AlreadyCompleted"/> y vaut succès sans récompense connue ;
+        /// <see cref="BackendErrorCode.Expired"/> avec un résultat sans message de serveur signale
+        /// un résumé abandonné parce que la file était pleine.
+        /// </summary>
+        public event Action<string, BackendResult<EncounterReward>> CompletionSettled;
+
+        public bool IsOnline => _online && !_versionMismatch;
+
+        /// <summary>Vrai dès que le serveur a montré un majeur d'API différent : proposer la mise à jour.</summary>
+        public bool IsVersionMismatch => _versionMismatch;
+
+        /// <summary>Résumés de rencontre en attente de réseau.</summary>
+        public int PendingCompletionCount => _pending.Count;
+
+        public Task<BackendResult<PlayerProfile>> GetProfileAsync(CancellationToken cancellationToken)
+        {
+            return Send(RpcIds.GetProfile, RpcCodec.EncodeGetProfile, RpcCodec.DecodeProfile, true, cancellationToken);
+        }
+
+        public Task<BackendResult<CellInfo>> EnterCellAsync(string cell, CancellationToken cancellationToken)
+        {
+            return Send(RpcIds.EnterCell, () => RpcCodec.EncodeEnterCell(cell), RpcCodec.DecodeCell, true, cancellationToken);
+        }
+
+        /// <summary>Idempotent côté serveur : tant que la rencontre délivrée n'est ni complétée ni échue,
+        /// une nouvelle demande la redélivre telle quelle. Elle se rejoue donc après une coupure.</summary>
+        public Task<BackendResult<Encounter>> RequestEncounterAsync(EncounterRequest request, CancellationToken cancellationToken)
+        {
+            return Send(RpcIds.RequestEncounter, () => RpcCodec.Encode(Required(request, nameof(request))), RpcCodec.DecodeEncounter, true, cancellationToken);
+        }
+
+        /// <summary>
+        /// Idempotent côté serveur : le rejeu du même résumé rend la sortie d'origine. Si le réseau
+        /// manque, le résumé est mis en file et l'appel rend <see cref="BackendErrorCode.Offline"/> ;
+        /// la récompense arrivera par <see cref="CompletionSettled"/>.
+        /// </summary>
+        public Task<BackendResult<EncounterReward>> CompleteEncounterAsync(EncounterSummary summary, CancellationToken cancellationToken)
+        {
+            return Serialize(async () =>
+            {
+                if (!TryEncode(() => RpcCodec.Encode(Required(summary, nameof(summary))), out string payload, out BackendResult<EncounterReward> invalid))
+                {
+                    return invalid;
+                }
+
+                BackendResult<EncounterReward> result = await FlushPending<EncounterReward>(cancellationToken).ConfigureAwait(false);
+                if (result.Error == BackendErrorCode.None)
+                {
+                    result = await CompleteOnce(payload, cancellationToken).ConfigureAwait(false);
+                }
+
+                if (result.Error == BackendErrorCode.Offline)
+                {
+                    Park(summary.EncounterId, payload);
+                }
+
+                return result;
+            });
+        }
+
+        public Task<BackendResult<SquadTicket>> CreateSquadAsync(string cell, CancellationToken cancellationToken)
+        {
+            return Send(RpcIds.CreateSquad, () => RpcCodec.EncodeCreateSquad(cell), RpcCodec.DecodeSquadTicket, false, cancellationToken);
+        }
+
+        public Task<BackendResult<SquadTicket>> JoinSquadAsync(string joinToken, CancellationToken cancellationToken)
+        {
+            return Send(RpcIds.JoinSquad, () => RpcCodec.EncodeJoinSquad(joinToken), RpcCodec.DecodeSquadTicket, false, cancellationToken);
+        }
+
+        public Task<BackendResult<LeaderboardPage>> GetLeaderboardAsync(LeaderboardKind kind, string cursor, CancellationToken cancellationToken)
+        {
+            return Send(RpcIds.GetLeaderboard, () => RpcCodec.EncodeGetLeaderboard(kind, cursor), RpcCodec.DecodeLeaderboard, true, cancellationToken);
+        }
+
+        private static T Required<T>(T value, string name)
+            where T : class
+        {
+            return value ?? throw new ArgumentNullException(name);
+        }
+
+        /// <summary>Une entrée que JSON ne peut pas porter (nombre non fini, énumération inconnue) n'atteint pas le réseau.</summary>
+        private static bool TryEncode<T>(Func<string> encode, out string payload, out BackendResult<T> invalid)
+            where T : class
+        {
+            invalid = default;
+            try
+            {
+                payload = encode();
+                return true;
+            }
+            catch (ArgumentException e)
+            {
+                payload = null;
+                invalid = BackendResult<T>.Failure(BackendErrorCode.InvalidArgument, e.Message);
+                return false;
+            }
+        }
+
+        private Task<BackendResult<T>> Send<T>(string rpcId, Func<string> encode, Func<JsonValue, T> decode, bool idempotent, CancellationToken cancellationToken)
+            where T : class
+        {
+            return Serialize(async () =>
+            {
+                if (!TryEncode(encode, out string payload, out BackendResult<T> invalid))
+                {
+                    return invalid;
+                }
+
+                BackendResult<T> blocked = await FlushPending<T>(cancellationToken).ConfigureAwait(false);
+                return blocked.Error != BackendErrorCode.None
+                    ? blocked
+                    : (await Call(rpcId, payload, decode, idempotent, cancellationToken).ConfigureAwait(false)).Result;
+            });
+        }
+
+        /// <summary>Met l'appel derrière ceux qui sont en cours : un seul RPC à la fois, dans l'ordre.</summary>
+        private Task<BackendResult<T>> Serialize<T>(Func<Task<BackendResult<T>>> work)
+            where T : class
+        {
+            lock (_gate)
+            {
+                Task<BackendResult<T>> next = After(_tail, work);
+                _tail = next;
+                return next;
+            }
+        }
+
+        private static async Task<BackendResult<T>> After<T>(Task previous, Func<Task<BackendResult<T>>> work)
+            where T : class
+        {
+            // Les maillons de la chaîne ne lèvent jamais : voir le catch ci-dessous.
+            await previous.ConfigureAwait(false);
+            try
+            {
+                return await work().ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // IBackend promet un résultat, jamais d'exception.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                return BackendResult<T>.Failure(BackendErrorCode.Unknown, e.GetType().Name + " : " + e.Message);
+            }
+        }
+
+        private void SetOnline(bool online)
+        {
+            bool changed;
+            lock (_gate)
+            {
+                changed = _online != online;
+                _online = online;
+            }
+
+            if (changed && !_versionMismatch)
+            {
+                OnlineChanged?.Invoke(online);
+            }
+        }
+
+        private void RefuseOnlinePlay()
+        {
+            bool wasOnline = IsOnline;
+            _versionMismatch = true;
+            if (wasOnline)
+            {
+                OnlineChanged?.Invoke(false);
+            }
+        }
+    }
+}
