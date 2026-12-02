@@ -11,6 +11,8 @@ reprises à l'identique par le serveur de match (`server/`). Toutes les valeurs 
 - Le pas qui franchit le délai ne régénère que pour la part de temps au-delà du délai : le résultat ne
   dépend pas de la fréquence des pas.
 - La régénération s'arrête au plafond (50) et ne touche jamais une vie déjà au-dessus.
+- Une trousse rend `medkit.heal_fraction` (de `balance/pickups.json`) de la vie maximale, sans la
+  dépasser ; avec la valeur de départ (1), toute la vie.
 - Une trousse n'est consommée que si le joueur est en vie, hors pause, et pas déjà à vie pleine.
 - Dégâts et trousse sont ignorés à terre, en récupération et en pause.
 - `HealthPoints` (entier pour l'affichage et le réseau) est l'entier inférieur de la vie, au moins 1

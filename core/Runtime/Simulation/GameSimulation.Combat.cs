@@ -23,7 +23,8 @@ namespace Game.Core.Simulation
     /// <item>« à couvert » : aucun robot non détruit n'a de ligne dégagée de son canon à la caméra
     /// (vrai sans robot) ;</item>
     /// <item>vie (<c>PlayerHealth.Tick</c>) ;</item>
-    /// <item>objets (<see cref="PickupDirector.Tick"/>) et leurs effets : trousse, munitions, arme prêtée.</item>
+    /// <item>objets (<see cref="PickupDirector.Tick"/>) et leurs effets : trousse (part de vie
+    /// <c>medkit.heal_fraction</c>), munitions, arme prêtée.</item>
     /// </list>
     /// </content>
     public sealed partial class GameSimulation
@@ -228,16 +229,12 @@ namespace Game.Core.Simulation
             state.IsAlive = _player.Health.CanPlay;
             state.Health = Health;
             state.Position = camera;
-            state.LoanedWeapon = null;
             IReadOnlyList<WeaponConfig> weapons = _config.Weapons.All;
             for (int i = 0; i < weapons.Count; i++)
             {
                 WeaponId id = weapons[i].Id;
                 state.SetReserve(id, _arsenal.Reserve(id) ?? 0);
-                if (state.LoanedWeapon == null && _arsenal.IsLoaned(id))
-                {
-                    state.LoanedWeapon = id;
-                }
+                state.SetLoaned(id, _arsenal.IsLoaned(id));
             }
 
             _pickups.Tick(Dt, _pickupPlayers, _geometry, _random, _pickupEvents);
@@ -263,7 +260,7 @@ namespace Game.Core.Simulation
 
             PickupsCollected++;
             int before = Health;
-            if (pickup.Type == PickupType.Medkit && _player.Health.HealFull())
+            if (pickup.Type == PickupType.Medkit && _player.Health.Heal(_config.Pickups.MedkitHealFraction))
             {
                 Emit(new GameEvent(GameEventKind.PlayerHealed, _step, pickup.PickupId, Health - before, Health));
             }

@@ -120,7 +120,7 @@ namespace Game.Core.Tests.Spawning
             Player.SetReserve(weapon, reserve);
             Assert.Empty(Run(5f));
 
-            Player.LoanedWeapon = weapon;
+            Player.SetLoaned(weapon, true);
             List<PickupEvent> events = Run(200f, PickupEventKind.Spawned);
 
             // Une seule à la fois : après 120 s la première disparaît et une autre la remplace.
@@ -256,11 +256,53 @@ namespace Game.Core.Tests.Spawning
         }
 
         [Fact]
+        public void Several_loaned_weapons_all_count_for_the_ammo_crate()
+        {
+            // Deux armes prêtées : le fusil d'assaut plein (180), le fusil de précision presque vide (5 sur 30).
+            Player.SetReserve(WeaponId.AssaultRifle, 180);
+            Player.SetReserve(WeaponId.SniperRifle, 5);
+            Player.SetLoaned(WeaponId.AssaultRifle, true);
+            Assert.Empty(Run(5f));
+
+            Player.SetLoaned(WeaponId.SniperRifle, true);
+            Assert.True(Player.IsLoaned(WeaponId.AssaultRifle) && Player.IsLoaned(WeaponId.SniperRifle));
+            Assert.True(Player.Carries(WeaponId.AssaultRifle) && Player.Carries(WeaponId.SniperRifle));
+
+            Assert.Equal(PickupType.AmmoCrate, Assert.Single(Run(Step)).Type);
+
+            // Le prêt se rend arme par arme.
+            Player.SetLoaned(WeaponId.SniperRifle, false);
+            Assert.False(Player.Carries(WeaponId.SniperRifle));
+            Assert.True(Player.Carries(WeaponId.AssaultRifle));
+        }
+
+        [Fact]
+        public void At_30_steps_per_second_a_pickup_disappears_exactly_3600_steps_after_it_appeared()
+        {
+            // Annexe A : « Un objet non ramassé disparaît après 120 s. »
+            Assert.Equal(120f, Config.Pickups.DespawnSeconds);
+            Player.Health = 40;
+            _director.Tick(1f / 30f, _players, _geometry, _random, _events);
+            Assert.Equal(PickupEventKind.Spawned, Assert.Single(_events).Kind);
+            _geometry.SpawnPoints.Clear();
+            _events.Clear();
+
+            for (int step = 1; step < 3600; step++)
+            {
+                _director.Tick(1f / 30f, _players, _geometry, _random, _events);
+            }
+
+            Assert.Empty(_events);
+            _director.Tick(1f / 30f, _players, _geometry, _random, _events);
+            Assert.Equal(PickupEventKind.Despawned, Assert.Single(_events).Kind);
+        }
+
+        [Fact]
         public void A_dead_player_triggers_nothing()
         {
             Player.Health = 0;
             Player.IsAlive = false;
-            Player.LoanedWeapon = WeaponId.SniperRifle;
+            Player.SetLoaned(WeaponId.SniperRifle, true);
             _director.BeginGroup(new[] { Crate(WeaponId.AssaultRifle) });
 
             Assert.Empty(Run(10f));
@@ -282,7 +324,7 @@ namespace Game.Core.Tests.Spawning
 
             // La trousse attend 10 s ; la caisse de munitions, demandée ensuite, n'attend pas.
             _geometry.SpawnPoints.Add(Spot);
-            Player.LoanedWeapon = WeaponId.SniperRifle;
+            Player.SetLoaned(WeaponId.SniperRifle, true);
             director.Tick(Step, _players, _geometry, _random, _events);
 
             Assert.Equal(PickupType.AmmoCrate, Assert.Single(_events).Type);
@@ -293,7 +335,7 @@ namespace Game.Core.Tests.Spawning
         {
             // Un objet présent, un joueur blessé à qui il manque des munitions : tous les chemins tournent.
             Player.Health = 40;
-            Player.LoanedWeapon = WeaponId.SniperRifle;
+            Player.SetLoaned(WeaponId.SniperRifle, true);
             Run(5f);
             _geometry.SpawnPoints.Clear();
             Assert.Equal(2, _director.Active.Count);

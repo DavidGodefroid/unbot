@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
+using Game.Core.Balance;
 using Game.Core.Contracts;
 using Game.Core.Robots;
 using Game.Core.Simulation;
@@ -66,6 +67,66 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
+        public void A_medkit_gives_back_the_fraction_of_health_set_in_the_pickups_file()
+        {
+            // medkit.heal_fraction vaut 1 dans balance/ ; ici 0,5 : la clé n'était lue par personne.
+            BalanceConfig half = Game.Core.Tests.Player.PlayerHealthTests.ConfigWith(
+                BalanceLoader.PickupsFile, "\"heal_fraction\": 1.0", "\"heal_fraction\": 0.5");
+            Assert.Equal(0.5f, half.Pickups.MedkitHealFraction);
+            var world = new SimWorld(SimWorld.OpenRoom(), config: half);
+            world.Backend.QueueEncounter(new[] { RobotType.Brute });
+            world.StartFirstGroup();
+            Assert.True(world.StepUntil(() => world.Sim.Health < 50, 60));
+            GameEvent spawned = Assert.Single(world.Of(GameEventKind.PickupSpawned));
+
+            int before = world.Sim.Health;
+            world.Teleport(spawned.Position.X + 1.4f, spawned.Position.Z);
+            world.Step();
+
+            // La moitié de 100 points de vie, pas toute la vie.
+            GameEvent healed = Assert.Single(world.Of(GameEventKind.PlayerHealed));
+            Assert.Equal(50, healed.Amount);
+            Assert.Equal(before + 50, healed.Detail);
+            Assert.Equal(before + 50, world.Sim.Health);
+        }
+
+        [Fact]
+        public void Two_weapon_crates_lend_two_weapons_at_once()
+        {
+            SimWorld world = World();
+            world.Backend.QueueEncounter(new[] { RobotType.Soldier }, WeaponId.AssaultRifle);
+            world.Backend.QueueEncounter(new[] { RobotType.Soldier }, WeaponId.SniperRifle);
+            world.StartFirstGroup();
+            for (int crate = 1; crate <= 2; crate++)
+            {
+                Assert.True(world.StepUntil(() => Crates(world).Count >= crate, 5));
+                GameEvent spawned = Crates(world)[crate - 1];
+                world.Teleport(spawned.Position.X, spawned.Position.Z);
+                world.Step();
+                Assert.True(world.StepUntil(() => world.Sim.Robots.Count == 1 && world.Sim.Robots[0].State != RobotState.Arriving, 5));
+                Assert.True(world.Kill(world.Sim.Robots[0].Id));
+                Assert.Equal(0, world.Count(GameEventKind.PlayerDied));
+                if (crate == 1)
+                {
+                    Assert.True(world.StepUntil(() => world.Count(GameEventKind.GroupStarted) == 2, 45));
+                }
+            }
+
+            // Annexe A : fusil d'assaut prêté avec 60 munitions, fusil de précision avec 10, jusqu'à la mort.
+            // Les deux prêts tiennent en même temps, et aucun n'est un déblocage.
+            Assert.True(world.Sim.HasWeapon(WeaponId.AssaultRifle));
+            Assert.True(world.Sim.HasWeapon(WeaponId.SniperRifle));
+            Assert.Equal(10, world.Sim.MagazineOf(WeaponId.SniperRifle) + world.Sim.ReserveOf(WeaponId.SniperRifle));
+            Assert.DoesNotContain(WeaponId.AssaultRifle, world.Sim.UnlockedWeapons);
+            Assert.DoesNotContain(WeaponId.SniperRifle, world.Sim.UnlockedWeapons);
+        }
+
+        private static System.Collections.Generic.List<GameEvent> Crates(SimWorld world)
+        {
+            return world.Of(GameEventKind.PickupSpawned).FindAll(e => e.Detail == (int)PickupType.WeaponCrate);
+        }
+
+        [Fact]
         public void An_unclaimed_pickup_disappears_after_120_seconds()
         {
             // Couloir de 0,8 m de large : trop étroit pour qu'un robot y apparaisse (0,5 m de dégagement),
@@ -81,13 +142,15 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal((int)PickupType.AmmoCrate, spawned.Detail);
             Assert.Equal(120f, SimWorld.Config.Pickups.DespawnSeconds);
 
-            // L'âge est une somme de pas en simple précision : la disparition tombe à un pas près.
-            world.Step(3598);
+            // 120 s à 30 Hz : exactement 3 600 pas après son apparition, ni un de moins ni un de plus.
+            world.Step(3599);
             Assert.Equal(0, world.Count(GameEventKind.PickupDespawned));
-            world.Step(3);
+            world.Step();
 
             // Une caisse disparue est remplacée : la réserve est toujours sous le seuil.
-            Assert.Equal(spawned.Id, Assert.Single(world.Of(GameEventKind.PickupDespawned)).Id);
+            GameEvent despawned = Assert.Single(world.Of(GameEventKind.PickupDespawned));
+            Assert.Equal(spawned.Id, despawned.Id);
+            Assert.Equal(spawned.Step + 3600, despawned.Step);
             Assert.Equal(spawned.Id + 1, world.Of(GameEventKind.PickupSpawned)[1].Id);
             Assert.Equal(0, world.Sim.PickupsCollected);
         }

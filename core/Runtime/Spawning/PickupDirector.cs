@@ -22,19 +22,21 @@ namespace Game.Core.Spawning
     /// Chaque objet reçoit ici un identifiant unique et croissant sur toute la partie, y compris ceux
     /// de la rencontre, dont l'identifiant d'origine est gardé dans <see cref="PickupEvent.EncounterPickupId"/>.
     /// Ordre d'un pas : ramassages, disparitions, objets de la rencontre en attente, trousse, caisse
-    /// de munitions. Un pas sans événement n'alloue rien.
+    /// de munitions. Un pas sans événement n'alloue rien. Les durées (âge d'un objet, délai entre deux
+    /// trousses, attente avant une nouvelle recherche) sont cumulées en double précision : à 30 Hz un
+    /// objet disparaît exactement 3 600 pas après son apparition, pas à un pas près.
     /// </remarks>
     public sealed class PickupDirector
     {
         private readonly BalanceConfig _config;
         private readonly PickupsConfig _pickups;
         private readonly float _placementRetrySeconds;
-        private readonly float[] _retryIn = new float[Enum.GetValues(typeof(PickupType)).Length];
+        private readonly double[] _retryIn = new double[Enum.GetValues(typeof(PickupType)).Length];
         private readonly List<PickupEvent> _active = new List<PickupEvent>();
-        private readonly List<float> _ages = new List<float>();
+        private readonly List<double> _ages = new List<double>();
         private readonly List<EncounterPickup> _pending = new List<EncounterPickup>();
         private readonly List<Vector3> _scratch = new List<Vector3>();
-        private float _sinceMedkit = float.PositiveInfinity;
+        private double _sinceMedkit = double.PositiveInfinity;
         private uint _nextId = 1;
 
         /// <param name="config">Réglages.</param>
@@ -114,7 +116,7 @@ namespace Game.Core.Spawning
                 && _sinceMedkit >= _pickups.MedkitMinIntervalSeconds
                 && TrySpawn(PickupType.Medkit, null, 0, 0, players[hurt], geometry, random, events))
             {
-                _sinceMedkit = 0f;
+                _sinceMedkit = 0.0;
             }
 
             int low = FirstPlayer(players, PickupType.AmmoCrate);
@@ -217,7 +219,7 @@ namespace Game.Core.Spawning
 
             var spawned = new PickupEvent(PickupEventKind.Spawned, _nextId++, type, point, -1, weapon, loanAmmo, encounterPickupId);
             _active.Add(spawned);
-            _ages.Add(0f);
+            _ages.Add(0.0);
             events.Add(spawned);
             return true;
         }

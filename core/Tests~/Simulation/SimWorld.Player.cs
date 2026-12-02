@@ -11,7 +11,7 @@ namespace Game.Core.Tests.GameLoop
         /// <summary>Réglages du joueur simulé, à fixer avant le premier <see cref="Play"/>.</summary>
         public SimulatedPlayerOptions PlayerOptions { get; set; } = new SimulatedPlayerOptions();
 
-        public SimulatedPlayer Player => _player ??= new SimulatedPlayer(Sim, Pose, Geometry, Config, _seed + 2000, PlayerOptions);
+        public SimulatedPlayer Player => _player ??= new SimulatedPlayer(Sim, Pose, Geometry, Balance, _seed + 2000, PlayerOptions);
 
         /// <summary>Un pas piloté par le joueur simulé.</summary>
         public void Play()
