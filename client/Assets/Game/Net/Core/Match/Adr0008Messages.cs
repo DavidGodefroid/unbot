@@ -6,7 +6,7 @@ namespace Game.Net.Match
 {
     /// <summary>Unités des formes compactes de l'ADR 0008 : les types sont ceux du contrat
     /// (<see cref="CompactRobotPoseData"/>), ces fonctions convertissent vers et depuis les unités du jeu.</summary>
-    public static class Compact
+    public static partial class Compact
     {
         public const float CentimetersPerMeter = 100f;
 
