@@ -75,6 +75,11 @@ namespace Game.Presentation
             [TextKey.DeleteTitle] = "Supprimer le compte",
             [TextKey.PrivacyTitle] = "Confidentialité",
             [TextKey.CreditsTitle] = "Licences",
+            [TextKey.LeaderboardsWeekly] = "Cette semaine",
+            [TextKey.LeaderboardsBestStreak] = "Meilleure série",
+            [TextKey.ScreenLoading] = "Chargement…",
+            [TextKey.ScreenOffline] = "Hors connexion : valeurs de cet appareil, non confirmées.",
+            [TextKey.ScreenFailed] = "Chargement impossible. Réessayez plus tard.",
         };
     }
 }

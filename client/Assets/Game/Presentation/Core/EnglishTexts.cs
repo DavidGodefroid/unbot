@@ -73,6 +73,11 @@ namespace Game.Presentation
             [TextKey.DeleteTitle] = "Delete account",
             [TextKey.PrivacyTitle] = "Privacy",
             [TextKey.CreditsTitle] = "Licences",
+            [TextKey.LeaderboardsWeekly] = "This week",
+            [TextKey.LeaderboardsBestStreak] = "Best streak",
+            [TextKey.ScreenLoading] = "Loading…",
+            [TextKey.ScreenOffline] = "Offline: values from this device, not confirmed.",
+            [TextKey.ScreenFailed] = "Could not load. Try again later.",
         };
     }
 }

@@ -67,5 +67,10 @@ namespace Game.Presentation
         public const string DeleteTitle = "account.delete.title";
         public const string PrivacyTitle = "privacy.title";
         public const string CreditsTitle = "credits.title";
+        public const string LeaderboardsWeekly = "leaderboards.weekly";
+        public const string LeaderboardsBestStreak = "leaderboards.best_streak";
+        public const string ScreenLoading = "screen.loading";
+        public const string ScreenOffline = "screen.offline";
+        public const string ScreenFailed = "screen.failed";
     }
 }
