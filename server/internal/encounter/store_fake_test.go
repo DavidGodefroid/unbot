@@ -172,6 +172,20 @@ func (t memoryTx) Insert(record Record) error {
 	return nil
 }
 
+func (t memoryTx) InsertSquad(record Record, completedAt time.Time, cellKills int) (bool, error) {
+	if err := t.m.fail["InsertSquad"]; err != nil {
+		return false, err
+	}
+	if t.m.records[record.ID] != nil {
+		return false, nil
+	}
+	t.m.records[record.ID], t.m.completedAt[record.ID] = &record, completedAt
+	if cellKills > 0 {
+		t.m.cellKills[record.ID] = cellKills
+	}
+	return true, nil
+}
+
 func (t memoryTx) Close(id, status string, result []byte, at time.Time, cellKills int) error {
 	record := t.m.records[id]
 	switch {

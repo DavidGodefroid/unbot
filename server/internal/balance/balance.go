@@ -50,6 +50,9 @@ type Weapons struct {
 	WeakPointMultiplier Decimal           `json:"weak_point_multiplier"`
 	SwitchTimeS         Decimal           `json:"switch_time_s"`
 	Weapons             map[string]Weapon `json:"weapons"`
+	// Falloff et MaxShotDistanceM servent au serveur de match (squad.go).
+	Falloff          Falloff `json:"falloff"`
+	MaxShotDistanceM float64 `json:"max_shot_distance_m"`
 }
 
 // Weapon est une arme du joueur.
@@ -58,6 +61,11 @@ type Weapon struct {
 	Damage       int     `json:"damage"`
 	FireRatePerS Decimal `json:"fire_rate_per_s"`
 	Magazine     int     `json:"magazine"`
+	// Clés lues par le serveur de match (squad.go).
+	EffectiveRangeM float64 `json:"effective_range_m"`
+	ReloadS         float64 `json:"reload_s"`
+	ReserveMax      *int    `json:"reserve_max"` // nil : réserve illimitée
+	AmmoCrateRefill int     `json:"ammo_crate_refill"`
 }
 
 // Spawn reprend les clés de spawn.json utiles au serveur.
@@ -67,6 +75,8 @@ type Spawn struct {
 	GuaranteedTypes []string      `json:"guaranteed_types"`
 	Threat          Threat        `json:"threat"`
 	Cell            Cell          `json:"cell"`
+	// NextGroupDelayS est lu par le serveur de match (squad.go).
+	NextGroupDelayS Range `json:"next_group_delay_s"`
 }
 
 // Threat règle le niveau de menace par cellule (docs/spec.md, section 6).
@@ -179,5 +189,6 @@ func (c *Config) validate() error {
 			errs = append(errs, fmt.Errorf("weapons.json : weapons.%s.unlock_level doit être >= 1", name))
 		}
 	}
-	return errors.Join(append(errs, c.validateGame()...)...)
+	errs = append(errs, c.validateGame()...)
+	return errors.Join(append(errs, c.validateSquad()...)...)
 }

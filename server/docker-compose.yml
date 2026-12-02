@@ -5,7 +5,10 @@
 #   docker compose down                          # arrête ; « down -v » efface aussi les données
 #
 # Ordre de démarrage : postgres -> nakama-migrate (tables de Nakama) -> migrations
-# (tables du jeu, server/migrations/*.sql) -> nakama -> prometheus -> grafana.
+# (tables du jeu, server/migrations/*.sql) -> nakama -> prometheus -> grafana ;
+# monitor-role (rôle de supervision) puis postgres-exporter dès que postgres répond.
+# Grafana (http://127.0.0.1:3000) ouvre le tableau « Unbot : exploitation »
+# (docker/grafana/provisioning/dashboards/).
 #
 # Les valeurs par défaut « dev-only-... » sont publiques et réservées au DÉVELOPPEMENT.
 # Hors de la machine locale, chaque variable vient de l'environnement (modèle : .env.example).
@@ -21,6 +24,11 @@
 
 name: unbot
 
+# Images figées par tag ET digest (docs/versions.md) : un tag republié sur le registre ne
+# change pas ce qui tourne. Monter une version, c'est changer les deux ici et là-bas.
+x-postgres-image: &postgres-image postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+x-nakama-image: &nakama-image heroiclabs/nakama:3.42.0@sha256:009bfadc8264e4c4e82f1c1bd8b800a74e4dfeb03be59e0faab79117d394cfb8
+
 x-database-env: &database-env
   PGHOST: postgres
   PGPORT: "5432"
@@ -30,7 +38,7 @@ x-database-env: &database-env
 
 services:
   postgres:
-    image: postgres:16.16-bookworm
+    image: *postgres-image
     restart: unless-stopped
     # Nombre de connexions acceptées. Nakama n'en prend qu'une partie (voir
     # NAKAMA_DB_MAX_OPEN_CONNS) : le reste sert aux migrations, à la console, à psql.
@@ -52,7 +60,7 @@ services:
 
   # Tables internes de Nakama. Sans effet si elles sont à jour.
   nakama-migrate:
-    image: heroiclabs/nakama:3.42.0
+    image: *nakama-image
     restart: "no"
     depends_on:
       postgres:
@@ -65,7 +73,7 @@ services:
 
   # Tables du jeu : server/migrations/*.sql, dans l'ordre, une seule fois chacune.
   migrations:
-    image: postgres:16.16-bookworm
+    image: *postgres-image
     restart: "no"
     depends_on:
       nakama-migrate:
@@ -77,7 +85,7 @@ services:
     entrypoint: ["/bin/sh", "/usr/local/bin/unbot-migrate"]
 
   nakama:
-    image: heroiclabs/nakama:3.42.0
+    image: *nakama-image
     restart: unless-stopped
     depends_on:
       migrations:
@@ -108,6 +116,11 @@ services:
       # rafraîchir avant chaque appel) et du jeton de rafraîchissement.
       NAKAMA_SESSION_TOKEN_EXPIRY_SEC: ${NAKAMA_SESSION_TOKEN_EXPIRY_SEC:-3600}
       NAKAMA_REFRESH_TOKEN_EXPIRY_SEC: ${NAKAMA_REFRESH_TOKEN_EXPIRY_SEC:-604800}
+      # Délai de grâce à l'arrêt : les matchs d'escouade règlent leur groupe en cours
+      # (MatchTerminate) avant la sortie. Nakama le règle à 0 par défaut : arrêt immédiat.
+      NAKAMA_SHUTDOWN_GRACE_SEC: ${NAKAMA_SHUTDOWN_GRACE_SEC:-20}
+    # Plus long que le délai de grâce : « docker stop » n'envoie SIGKILL qu'après.
+    stop_grace_period: 30s
     entrypoint:
       - /bin/sh
       - -ec
@@ -120,12 +133,14 @@ services:
         --logger.level "$$NAKAMA_LOG_LEVEL"
         --runtime.path /nakama/data/modules
         --metrics.prometheus_port 9100
+        --metrics.reporting_freq_sec 10
         --socket.server_key "$$NAKAMA_SERVER_KEY"
         --runtime.http_key "$$NAKAMA_HTTP_KEY"
         --session.encryption_key "$$NAKAMA_SESSION_KEY"
         --session.refresh_encryption_key "$$NAKAMA_REFRESH_KEY"
         --session.token_expiry_sec "$$NAKAMA_SESSION_TOKEN_EXPIRY_SEC"
         --session.refresh_token_expiry_sec "$$NAKAMA_REFRESH_TOKEN_EXPIRY_SEC"
+        --shutdown_grace_sec "$$NAKAMA_SHUTDOWN_GRACE_SEC"
         --console.username "$$NAKAMA_CONSOLE_USER"
         --console.password "$$NAKAMA_CONSOLE_PASSWORD"
         --console.signing_key "$$NAKAMA_CONSOLE_SIGNING_KEY"
@@ -143,12 +158,43 @@ services:
       retries: 12
       start_period: 10s
 
+  # Rôle de supervision de PostgreSQL (docker/monitor-role.sh) : membre de pg_monitor,
+  # sans droit sur les tables. Créé ou remis à jour à chaque démarrage.
+  monitor-role:
+    image: *postgres-image
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *database-env
+      MONITOR_USER: ${POSTGRES_EXPORTER_USER:-unbot_monitor}
+      MONITOR_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:-dev-only-exporter}
+    volumes:
+      - ./docker/monitor-role.sh:/usr/local/bin/unbot-monitor-role:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/unbot-monitor-role"]
+
+  # Métriques de PostgreSQL pour Prometheus (port 9187, non publié), lues avec le rôle de
+  # supervision, pas avec le compte propriétaire de la base.
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+    restart: unless-stopped
+    depends_on:
+      monitor-role:
+        condition: service_completed_successfully
+    command: ["--datasource.uri=postgres:5432/${POSTGRES_DB:-nakama}?sslmode=disable"]
+    environment:
+      DATA_SOURCE_USER: ${POSTGRES_EXPORTER_USER:-unbot_monitor}
+      DATA_SOURCE_PASS: ${POSTGRES_EXPORTER_PASSWORD:-dev-only-exporter}
+
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     restart: unless-stopped
     depends_on:
       nakama:
         condition: service_healthy
+      postgres-exporter:
+        condition: service_started
     volumes:
       - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -161,7 +207,7 @@ services:
       retries: 12
 
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
     restart: unless-stopped
     depends_on:
       prometheus:
@@ -191,14 +237,41 @@ services:
   # compilation échoue au lieu d'en télécharger un que Nakama ne pourrait pas charger.
   module-build:
     profiles: ["module"]
-    image: heroiclabs/nakama-pluginbuilder:3.42.0
+    image: heroiclabs/nakama-pluginbuilder:3.42.0@sha256:5d4a0016e6b0ef41cb459b90b853c75d0d55af7196b389ca6774b6675c19053b
     restart: "no"
     working_dir: /backend
     volumes:
       - ./:/backend
     command: ["build", "-buildvcs=false", "-trimpath", "-buildmode=plugin", "-o", "build/unbot.so", "."]
 
+  # Sauvegardes de la base (docker/backup.sh, format custom de pg_dump) : une par jour, les
+  # BACKUP_KEEP dernières gardées. Hors du démarrage normal (profil « backup ») :
+  #   docker compose --profile backup up -d backup   # sauvegardes quotidiennes
+  #   docker compose run --rm backup dump            # une sauvegarde maintenant
+  #   docker compose run --rm backup list
+  # Chaque sauvegarde est relue (pg_restore --list) et a son empreinte SHA-256 à côté. Un
+  # BACKUP_KEEP ou BACKUP_INTERVAL_S invalide arrête le service avant toute sauvegarde.
+  # Restauration, refusée tant que Nakama est connecté : voir server/README.md. Par défaut dans le volume
+  # « backups » ; BACKUP_DIR (chemin absolu, hors du dépôt) les met sur la machine.
+  backup:
+    profiles: ["backup"]
+    image: *postgres-image
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *database-env
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_INTERVAL_S: ${BACKUP_INTERVAL_S:-86400}
+    volumes:
+      - ./docker/backup.sh:/usr/local/bin/unbot-backup:ro
+      - ${BACKUP_DIR:-backups}:/backups
+    entrypoint: ["/bin/sh", "/usr/local/bin/unbot-backup"]
+    command: ["loop"]
+
 volumes:
+  backups:
   postgres-data:
   prometheus-data:
   grafana-data:

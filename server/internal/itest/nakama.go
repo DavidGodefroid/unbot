@@ -73,6 +73,7 @@ func StartNakama(pg *Postgres, modulesDir string) (*Nakama, error) {
 	for option, variable := range map[string]string{
 		"--database.max_open_conns": "NAKAMA_DB_MAX_OPEN_CONNS", "--database.max_idle_conns": "NAKAMA_DB_MAX_IDLE_CONNS",
 		"--session.token_expiry_sec": "NAKAMA_SESSION_TOKEN_EXPIRY_SEC", "--session.refresh_token_expiry_sec": "NAKAMA_REFRESH_TOKEN_EXPIRY_SEC",
+		"--shutdown_grace_sec": "NAKAMA_SHUTDOWN_GRACE_SEC",
 	} {
 		value, err := ComposeDefault(variable)
 		if err != nil {
@@ -107,7 +108,18 @@ func (n *Nakama) Kill() error {
 	return err
 }
 
-// Restart relance le serveur arrêté par Kill, avec le même greffon et la même base, et
+// stopTimeout est le délai entre SIGTERM et SIGKILL de « docker stop » : stop_grace_period
+// de docker-compose.yml.
+const stopTimeout = "30"
+
+// Shutdown arrête le serveur comme « docker stop » : SIGTERM, délai de grâce de Nakama,
+// SIGKILL au bout de stopTimeout secondes. La base n'est pas touchée.
+func (n *Nakama) Shutdown() error {
+	_, err := Docker(nil, "stop", "-t", stopTimeout, n.Container)
+	return err
+}
+
+// Restart relance le serveur arrêté par Kill ou Shutdown, avec le même greffon et la même base, et
 // attend qu'il réponde. Son port a pu changer : BaseURL est mis à jour. Les sessions
 // ouvertes avant l'arrêt sont à rouvrir.
 func (n *Nakama) Restart() error {

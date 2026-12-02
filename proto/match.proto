@@ -264,6 +264,8 @@ message ColocSample {
   Vec3 qr_position = 3;
   Quat qr_rotation = 4;
   bool still = 5;
+  // ADR 0011 : cote du QR affiche par l'hote, en metres.
+  float qr_side_m = 6;
 }
 
 // 16 serveur -> un client. Codes : docs/rpc.md, section « Erreurs de match ».

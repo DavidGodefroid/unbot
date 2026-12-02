@@ -29,8 +29,8 @@ func roundedProduct(value, rateScaled int64) int64 {
 // Rules porte les règles de score : série (balance/player.json), points par robot
 // (balance/robots.json) et expérience par point (balance/progression.json).
 type Rules struct {
-	bonusScaled, maxScaled, xpPerPointScaled int64
-	points                                   map[string]int
+	bonusScaled, maxScaled, xpPerPointScaled, assistScaled int64
+	points                                                 map[string]int
 }
 
 // NewRules lit les règles dans les réglages.
@@ -39,6 +39,7 @@ func NewRules(cfg *balance.Config) Rules {
 		bonusScaled:      ToScaled(cfg.Player.Streak.BonusPerKill),
 		maxScaled:        ToScaled(cfg.Player.Streak.MaxMultiplier),
 		xpPerPointScaled: ToScaled(cfg.Progression.XPPerPoint),
+		assistScaled:     ToScaled(cfg.Player.AssistBonus),
 		points:           make(map[string]int, len(cfg.Robots.Robots)),
 	}
 	for name, robot := range cfg.Robots.Robots {
@@ -64,6 +65,13 @@ func (r Rules) Multiplier(kills int) float64 {
 // Comme en C#, le résultat sature à la valeur maximale d'un int de 32 bits.
 func (r Rules) KillPoints(robotType string, kills int) int {
 	return int(min(math.MaxInt32, roundedProduct(int64(r.points[robotType]), r.MultiplierScaled(kills))))
+}
+
+// AssistPoints rend le bonus d'assistance versé à un coéquipier quand le tireur marque
+// killPoints, multiplicateur compris (StreakScore.AssistPoints) : même arrondi, saturé
+// comme en C#.
+func (r Rules) AssistPoints(killPoints int) int {
+	return int(min(math.MaxInt32, roundedProduct(int64(max(0, killPoints)), r.assistScaled)))
 }
 
 // XP rend l'expérience gagnée pour des points marqués (Progression.AddPoints) :
@@ -96,6 +104,15 @@ type Streak struct {
 func (s *Streak) RegisterKill(rules Rules, robotType string) int {
 	points := rules.KillPoints(robotType, s.Kills)
 	s.Kills++
+	s.Score += int64(points)
+	return points
+}
+
+// RegisterAssist ajoute à la série le bonus d'assistance d'un robot détruit par un
+// coéquipier qui a marqué killPoints, et le rend. Il compte dans le score de la série sans
+// faire monter son multiplicateur (StreakScore.RegisterAssist).
+func (s *Streak) RegisterAssist(rules Rules, killPoints int) int {
+	points := rules.AssistPoints(killPoints)
 	s.Score += int64(points)
 	return points
 }
