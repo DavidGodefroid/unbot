@@ -82,6 +82,7 @@ func (s *Squad) playerState(m *member, state *matchpb.PlayerState) {
 	}
 	m.weapon = state.GetWeapon().String()
 	m.life.paused = state.GetStatus() == matchpb.PlayerStatus_PAUSED
+	m.life.cover = state.GetInCover()
 	state.Status = m.life.shownStatus()
 	s.send(matchpb.OpCode_OP_CODE_PLAYER_STATE, state, nil, m.userID)
 }

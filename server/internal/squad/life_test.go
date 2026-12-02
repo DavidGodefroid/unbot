@@ -75,7 +75,17 @@ func TestReviveWinsOnTheStepTheTimerExpires(t *testing.T) {
 func TestRegenerationAfterDelayUpToCap(t *testing.T) {
 	l := newLife(loadBalance(t).Player)
 	l.damage(80)
+	run(l, 6, far)
+	if l.points() != 20 {
+		t.Fatalf("à découvert : %d", l.points())
+	}
+	l.cover = true
+	l.damage(1)
 	run(l, 4, far)
+	if l.points() != 19 {
+		t.Fatalf("pendant le délai : %d", l.points())
+	}
+	l.heal(0.01)
 	if l.points() != 20 {
 		t.Fatalf("pendant le délai : %d", l.points())
 	}

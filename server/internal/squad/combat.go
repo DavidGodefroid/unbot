@@ -15,7 +15,8 @@ import (
 // réseau, pas un réglage de jeu.
 const jitterS = 0.3
 
-// Codes de MatchError (proto/match.proto, opcode 16). Le contrat ne les fixe pas.
+// Codes de MatchError (opcode 16) : exactement ceux de docs/rpc.md, section « Erreurs de
+// match » (ADR 0008, point 1).
 const (
 	ErrInvalidMessage   = "INVALID_MESSAGE"
 	ErrRateLimited      = "RATE_LIMITED"

@@ -25,9 +25,9 @@ const (
 // par un coéquipier à moins du rayon pendant le temps de maintien ; sans relève, mort,
 // puis récupération et retour en vie pleine.
 //
-// Le serveur ne sait pas si le joueur est à couvert : la régénération est admise dès que le
-// délai sans dégât est écoulé, comme si le joueur l'était (PlayerState ne porte pas
-// l'information). La vie du serveur peut donc dépasser celle du téléphone, jamais l'inverse.
+// La vie ne remonte qu'à couvert, selon le drapeau in_cover du dernier PlayerState (ADR
+// 0008, point 2). Le serveur ne peut pas le vérifier : limite assumée, comme
+// DamageReport.blocked.
 type life struct {
 	cfg            balance.Player
 	health         float64
@@ -36,6 +36,7 @@ type life struct {
 	reviveProgress float64
 	status         matchpb.PlayerStatus // ALIVE, DOWNED ou RECOVERING
 	paused         bool
+	cover          bool
 }
 
 func newLife(cfg balance.Player) *life {
@@ -127,7 +128,7 @@ func (l *life) regenerate(dt float64) {
 	before := l.sinceDamage
 	l.sinceDamage += dt
 	regenCap := float64(l.cfg.Regen.Cap)
-	if l.health >= regenCap {
+	if !l.cover || l.health >= regenCap {
 		return
 	}
 	if active := l.sinceDamage - math.Max(before, l.cfg.Regen.DelayS); active > 0 {
