@@ -85,6 +85,46 @@ namespace Game.App.Tests
             Assert.AreEqual(new Vector3(4f, 0f, -1f), points[1]);
         }
 
+        [Test]
+        public void Seen_through_a_frame_and_back_the_yard_answers_like_itself()
+        {
+            FakeWorldGeometry squad = SquadYard.Build();
+            var frame = new YawFrame(0.52f, new Vector3(2f, 0, -1f));
+
+            // Le téléphone voit la cour dans son repère local ; FrameGeometry la remet dans celui de l'escouade.
+            var local = new FrameGeometry(squad, frame.Inverse());
+            var back = new FrameGeometry(local, frame);
+            var standing = new Vector3(0, SquadYard.StandingEye, -3.2f);
+            var crouched = new Vector3(0, SquadYard.CrouchedEye, -3.2f);
+            var robot = new Vector3(0, 1.2f, 2f);
+            Assert.IsTrue(back.IsLineClear(robot, standing));
+            Assert.IsFalse(back.IsLineClear(robot, crouched), "le muret couvre le joueur accroupi");
+            Assert.AreEqual(squad.IsWalkable(new Vector3(0, 0, 0)), back.IsWalkable(new Vector3(0, 0, 0)));
+            Assert.AreEqual(squad.IsOccupied(new Vector3(0, 0.5f, -2.1f)), back.IsOccupied(new Vector3(0, 0.5f, -2.1f)));
+            Assert.AreEqual(squad.PlayableArea, back.PlayableArea);
+
+            Assert.IsTrue(back.Raycast(robot, Vector3.Normalize(crouched - robot), 20f, out GeometryHit hit));
+            Assert.IsTrue(squad.Raycast(robot, Vector3.Normalize(crouched - robot), 20f, out GeometryHit expected));
+            Assert.Less(Vector3.Distance(expected.Point, hit.Point), 1e-3f);
+
+            var points = new List<Vector3>();
+            var reference = new List<Vector3>();
+            var query = new SpawnQuery(standing, 2f, 6f, 0.3f, false, 8);
+            int count = back.FindSpawnPoints(query, points);
+            Assert.AreEqual(squad.FindSpawnPoints(query, reference), count);
+            Assert.Greater(count, 0);
+            for (int i = 0; i < count; i++)
+            {
+                Assert.Less(Vector3.Distance(reference[i], points[i]), 1e-3f);
+            }
+
+            points.Clear();
+            reference.Clear();
+            var cover = new CoverQuery(standing, 4f, robot, 1f, 8);
+            Assert.AreEqual(squad.FindCoverPoints(cover, reference), back.FindCoverPoints(cover, points));
+            CollectionAssert.IsNotEmpty(points);
+        }
+
         private static FakeWorldGeometry Box()
         {
             var local = new FakeWorldGeometry(-6f, -6f, 6f, 6f);
