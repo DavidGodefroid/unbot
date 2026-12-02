@@ -35,7 +35,8 @@ namespace Game.AR.Occupancy
 
     /// <summary>
     /// Réglages de la grille d'occupation. Les valeurs par défaut sont celles de l'annexe E de
-    /// la spec. La grille en garde une copie à sa construction : les modifier ensuite est sans effet.
+    /// la spec, sauf la règle d'intégration : <see cref="IntegrationRule.SurfaceAware"/> par
+    /// défaut (ADR 0004), la lecture littérale restant disponible. La grille en garde une copie à sa construction : les modifier ensuite est sans effet.
     /// </summary>
     public sealed class OccupancySettings
     {
@@ -82,8 +83,9 @@ namespace Game.AR.Occupancy
         /// perpendiculairement à la surface touchée.</summary>
         public float CarveStopBeforeHit { get; set; } = 0.15f;
 
-        /// <summary>Règle d'intégration. <see cref="IntegrationRule.Literal"/> rend la lecture
-        /// littérale de l'annexe E.</summary>
+        /// <summary>Règle d'intégration. <see cref="IntegrationRule.SurfaceAware"/> par défaut
+        /// (ADR 0004) ; <see cref="IntegrationRule.Literal"/> rend la lecture littérale de
+        /// l'annexe E.</summary>
         public IntegrationRule Rule { get; set; } = IntegrationRule.SurfaceAware;
 
         /// <summary>Règle <see cref="IntegrationRule.SurfaceAware"/> : profondeur dont la mesure

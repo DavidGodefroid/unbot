@@ -55,7 +55,7 @@ namespace Game.AR
         /// <param name="occlusion">Gestionnaire d'occlusion de la caméra AR.</param>
         /// <param name="cameraManager">Gestionnaire de la caméra AR.</param>
         /// <param name="planeManager">Gestionnaire de plans de l'origine XR.</param>
-        /// <param name="occupancy">Réglages de la grille ; <c>null</c> pour ceux de l'annexe E.</param>
+        /// <param name="occupancy">Réglages de la grille ; <c>null</c> pour les valeurs par défaut (annexe E, règle d'intégration de l'ADR 0004).</param>
         /// <param name="world">Réglages du sol et de la navigation ; <c>null</c> pour ceux de l'annexe E.</param>
         /// <param name="pose">Réglages de la pose ; <c>null</c> pour les valeurs par défaut.</param>
         public void Initialize(

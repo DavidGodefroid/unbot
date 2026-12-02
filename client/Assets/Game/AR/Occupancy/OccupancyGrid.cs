@@ -33,7 +33,7 @@ namespace Game.AR.Occupancy
         long _cachedKey = -1;
         Block _cachedBlock;
 
-        /// <param name="settings">Réglages ; <c>null</c> pour ceux de l'annexe E.</param>
+        /// <param name="settings">Réglages ; <c>null</c> pour les valeurs par défaut (annexe E, règle d'intégration de l'ADR 0004).</param>
         public OccupancyGrid(OccupancySettings settings = null)
         {
             _settings = (settings ?? new OccupancySettings()).ValidatedCopy();

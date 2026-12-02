@@ -29,7 +29,7 @@ namespace Game.AR
 
         /// <param name="occlusion">Gestionnaire d'occlusion de la caméra AR.</param>
         /// <param name="cameraManager">Gestionnaire de la caméra AR.</param>
-        /// <param name="settings">Réglages de la grille ; <c>null</c> pour ceux de l'annexe E.</param>
+        /// <param name="settings">Réglages de la grille ; <c>null</c> pour les valeurs par défaut (annexe E, règle d'intégration de l'ADR 0004).</param>
         /// <param name="source">Réglages de lecture de la profondeur ; <c>null</c> pour les valeurs par défaut.</param>
         public OccupancyGridRunner(
             AROcclusionManager occlusion,
