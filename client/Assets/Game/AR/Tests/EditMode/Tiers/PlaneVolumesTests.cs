@@ -41,7 +41,7 @@ namespace Game.AR.Tests
             horizontal.Add(Quad(0.5f, -6f, -6.5f, -4f, -4f));
         }
 
-        static HorizontalPlane Quad(float height, float minX, float minZ, float maxX, float maxZ)
+        internal static HorizontalPlane Quad(float height, float minX, float minZ, float maxX, float maxZ)
         {
             return HorizontalPlane.FromBoundary(height, new[] { new Vector2(minX, minZ), new Vector2(maxX, minZ), new Vector2(maxX, maxZ), new Vector2(minX, maxZ) });
         }
@@ -58,7 +58,7 @@ namespace Game.AR.Tests
         }
 
         /// <summary>La grille tenue plan par plan est exactement celle d'un calcul complet.</summary>
-        static void AssertSameAsFullRecompute(OccupancySnapshot snapshot, List<VerticalPlane> vertical, List<HorizontalPlane> horizontal)
+        internal static void AssertSameAsFullRecompute(OccupancySnapshot snapshot, List<VerticalPlane> vertical, List<HorizontalPlane> horizontal)
         {
             var points = new List<Vector3>();
             new PlaneVoxelizer().Voxelize(vertical, horizontal, Camera, points, out _);
