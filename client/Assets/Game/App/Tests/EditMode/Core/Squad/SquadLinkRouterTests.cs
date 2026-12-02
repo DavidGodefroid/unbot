@@ -43,7 +43,7 @@ namespace Game.App.Tests
             target.MatchId = Match;
             target.Member = false;
             router.Offer(ResyncUrl());
-            Assert.AreEqual(SquadLinkOutcome.ResyncRefused, router.Update(true, target), "membre déconnecté");
+            Assert.AreEqual(SquadLinkOutcome.ResyncWhileReconnecting, router.Update(true, target), "membre en reprise de connexion : ni refus ni resynchronisation");
             Assert.IsEmpty(target.Calls);
 
             target.Member = true;

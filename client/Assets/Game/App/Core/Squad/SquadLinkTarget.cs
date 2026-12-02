@@ -20,7 +20,8 @@ namespace Game.App
 
         public void JoinWithToken(string matchId, string joinToken) => _ = _screen.JoinAsync(matchId, joinToken, CancellationToken.None);
 
-        public void Resync() => _screen.Resync();
+        /// <summary>Lien de resynchronisation : l'invité se réaligne, l'hôte garde son code.</summary>
+        public void Resync() => _screen.ResyncFromLink();
 
         /// <summary>Lien reçu (système ou saisi) : décodé par le routeur ; un lien d'Unbot illisible laisse
         /// son message. Rend vrai si l'écran Escouade doit s'ouvrir.</summary>
@@ -42,6 +43,9 @@ namespace Game.App
                     return true;
                 case SquadLinkOutcome.ResyncRefused:
                     _screen.ShowMessage(SquadScreen.LinkMessageKey(false, true));
+                    return true;
+                case SquadLinkOutcome.ResyncWhileReconnecting:
+                    _screen.ShowMessage(SquadScreen.LinkMessageKey(false, true, true));
                     return true;
                 case SquadLinkOutcome.JoinRequested:
                 case SquadLinkOutcome.Resynced:

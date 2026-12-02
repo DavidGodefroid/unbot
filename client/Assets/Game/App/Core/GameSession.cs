@@ -52,6 +52,7 @@ namespace Game.App
                 options.Cell = string.Empty;
             }
 
+            Cell = options.Cell ?? string.Empty;
             Simulation = new GameSimulation(config, world.Geometry, world.Pose, seed, backend, options);
             _clock = new FixedStepClock(GameSimulation.StepSeconds, options.MaxStepsPerAdvance);
             Hud = new HudModel(config, Settings, Simulation, world.Geometry, world.Pose);
@@ -63,6 +64,10 @@ namespace Game.App
         }
 
         public GameSimulation Simulation { get; }
+
+        /// <summary>Cellule de la session : celle des options, vide sans localisation. L'escouade passe la
+        /// même à <c>rpc_create_squad</c>.</summary>
+        public string Cell { get; }
 
         public PresentationSettings Settings { get; }
 

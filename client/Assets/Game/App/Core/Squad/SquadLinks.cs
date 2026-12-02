@@ -90,6 +90,12 @@ namespace Game.App
 
         /// <summary>Lien d'entrée du match où le joueur est déjà : rien n'est appelé, le jeton reste libre.</summary>
         AlreadyMember = 6,
+
+        /// <summary>Resynchronisation du match en cours pendant une reprise de connexion : à refaire après.</summary>
+        ResyncWhileReconnecting = 7,
+
+        /// <summary>Pas d'escouade possible (hors connexion, mode test) : le lien est abandonné.</summary>
+        Unavailable = 8,
     }
 
     /// <summary>
@@ -150,11 +156,23 @@ namespace Game.App
         /// <paramref name="target"/> existe.</summary>
         /// <param name="consented">Avertissement accepté et permissions répondues (<c>AppFlow.Consent</c>).</param>
         /// <param name="target">L'écran Escouade, ou <c>null</c> tant qu'il ne peut rien faire (pas de backend).</param>
-        public SquadLinkOutcome Update(bool consented, ISquadLinkTarget target)
+        public SquadLinkOutcome Update(bool consented, ISquadLinkTarget target) => Update(consented, target, true);
+
+        /// <param name="consented">Avertissement accepté et permissions répondues.</param>
+        /// <param name="target">L'écran Escouade, ou <c>null</c> tant qu'il n'existe pas encore.</param>
+        /// <param name="squadAvailable">Faux si aucune escouade n'est possible dans cette session (hors
+        /// connexion, mode test) : après le consentement, le lien est abandonné avec <see cref="SquadLinkOutcome.Unavailable"/>.</param>
+        public SquadLinkOutcome Update(bool consented, ISquadLinkTarget target, bool squadAvailable)
         {
             if (!_pending.HasValue)
             {
                 return SquadLinkOutcome.None;
+            }
+
+            if (consented && !squadAvailable)
+            {
+                (_pending, _pendingUrl) = (null, null);
+                return LastOutcome = SquadLinkOutcome.Unavailable;
             }
 
             if (!consented || target == null)
@@ -169,7 +187,8 @@ namespace Game.App
             {
                 if (!member)
                 {
-                    return LastOutcome = SquadLinkOutcome.ResyncRefused;
+                    bool thisMatch = target.CurrentMatchId.Length > 0 && string.Equals(target.CurrentMatchId, link.MatchId, StringComparison.Ordinal);
+                    return LastOutcome = thisMatch ? SquadLinkOutcome.ResyncWhileReconnecting : SquadLinkOutcome.ResyncRefused;
                 }
 
                 target.Resync();

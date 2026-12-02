@@ -25,16 +25,23 @@ namespace Game.App
 
         public ScreenId Current => Navigator.Current;
 
-        /// <summary>Consentement donné, session en cours et en pause : tous les menus.</summary>
+        /// <summary>Consentement donné, session en cours et en pause (celle du solo, ou celle de l'escouade
+        /// pendant une escouade) : tous les menus.</summary>
         public bool MenusAllowed
         {
             get
             {
                 GameSession session = _runtime.Session;
                 return _runtime.Flow.Stage == AppStage.Playing && _runtime.Flow.Consent != null
-                    && session != null && session.Hud.Screen == HudScreen.Pause;
+                    && session != null && (SquadPlaying() ? SquadPaused() : session.Hud.Screen == HudScreen.Pause);
             }
         }
+
+        /// <summary>Une escouade remplace le jeu solo : sa pause, et non celle du solo figé, ouvre les menus.</summary>
+        public Func<bool> SquadPlaying { get; set; } = () => false;
+
+        /// <summary>Pause (du joueur ou de sécurité) de l'escouade en cours.</summary>
+        public Func<bool> SquadPaused { get; set; } = () => false;
 
         /// <summary>Réglages et ses enfants : atteignables aussi sans session.</summary>
         public static bool IsSettingsScreen(ScreenId screen)
