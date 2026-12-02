@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/heroiclabs/nakama-common/runtime"
@@ -65,6 +66,7 @@ type Registrar interface {
 	AccountHooks
 	RegisterRpc(id string, fn RPCFunc) error
 	RegisterMatch(name string, fn MatchFactory) error
+	RegisterShutdown(fn func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule)) error
 }
 
 // Getenv lit une variable dans l'environnement du runtime Nakama (--runtime.env), puis
@@ -111,8 +113,15 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	// L'état du joueur qui fait foi est en SQL (player_state), tenu par les rencontres.
 	profiles.States = encounters
 	squads := &squad.Service{Matches: nk, Resolution: cfg.Spawn.Cell.H3Resolution, LoadState: encounters.LoadState}
-	if err := reg.RegisterMatch(squad.ModuleName, squad.NewMatch(squadDeps(ctx, logger, cfg, table, cells, encounters, squads.Forget))); err != nil {
+	settling := &sync.WaitGroup{}
+	if err := reg.RegisterMatch(squad.ModuleName, squad.NewMatch(squadDeps(ctx, logger, cfg, table, cells, encounters, squads.Forget, settling))); err != nil {
 		return fmt.Errorf("module: enregistrement du match d'escouade : %w", err)
+	}
+	// À l'arrêt (shutdown_grace_sec > 0), les règlements en cours finissent avant la sortie.
+	if err := reg.RegisterShutdown(func(ctx context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule) {
+		awaitSettlements(ctx, settling)
+	}); err != nil {
+		return fmt.Errorf("module: arrêt du serveur : %w", err)
 	}
 	handlers := []struct {
 		id      string
@@ -255,9 +264,20 @@ const (
 	settleSquadTries   = 3
 )
 
+// awaitSettlements attend la fin des règlements d'escouade en cours, au plus jusqu'à la
+// fin de ctx (délai de grâce de Nakama).
+func awaitSettlements(ctx context.Context, settling *sync.WaitGroup) {
+	done := make(chan struct{})
+	go func() { settling.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
 // squadDeps relie le match d'escouade aux services du module.
 func squadDeps(ctx context.Context, logger runtime.Logger, cfg *balance.Config, table *progression.Table,
-	cells *cell.Service, encounters *encounter.Service, left func(matchID, userID string),
+	cells *cell.Service, encounters *encounter.Service, left func(matchID, userID string), settling *sync.WaitGroup,
 ) squad.Deps {
 	return squad.Deps{
 		Config: cfg, Table: table, Rules: score.NewRules(cfg),
@@ -276,9 +296,14 @@ func squadDeps(ctx context.Context, logger runtime.Logger, cfg *balance.Config, 
 		},
 		Left: left,
 		// Le règlement passe par la base : il ne retient pas la boucle du match. Rejouable,
-		// il est retenté ; un échec persistant est journalisé.
-		Settle: func(wave encounter.SquadWave) {
+		// il est retenté ; un échec persistant est journalisé. settling le compte, pour que
+		// l'arrêt du serveur l'attende.
+		Settle: func(wave encounter.SquadWave) <-chan struct{} {
+			done := make(chan struct{})
+			settling.Add(1)
 			go func() {
+				defer settling.Done()
+				defer close(done)
 				var err error
 				for try := 1; try <= settleSquadTries; try++ {
 					settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleSquadTimeout)
@@ -291,6 +316,7 @@ func squadDeps(ctx context.Context, logger runtime.Logger, cfg *balance.Config, 
 				}
 				logger.Error("match %s : règlement du groupe %d en échec : %v", wave.MatchID, wave.Wave, err)
 			}()
+			return done
 		},
 		Random: func() uint64 {
 			var raw [8]byte

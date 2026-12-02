@@ -32,6 +32,7 @@ type matchState struct {
 	squad     *Squad
 	presences map[string]runtime.Presence // présence courante de chaque joueur connecté
 	queues    map[string][]Outgoing       // messages pas encore envoyés, par joueur
+	closing   <-chan struct{}             // MatchTerminate : fermé à la fin du règlement
 }
 
 func (m *match) MatchInit(ctx context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, params map[string]any) (any, int, string) {
@@ -85,6 +86,14 @@ func (m *match) MatchLeave(_ context.Context, _ runtime.Logger, _ *sql.DB, _ run
 // MatchLoop traite les messages du pas puis avance le match ; nil ferme le match.
 func (m *match) MatchLoop(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, dispatcher runtime.MatchDispatcher, _ int64, state any, messages []runtime.MatchData) any {
 	st := state.(*matchState)
+	if st.closing != nil { // arrêt du serveur : le match finit quand le règlement est fait
+		select {
+		case <-st.closing:
+			return nil
+		default:
+			return st
+		}
+	}
 	now := m.now()
 	for _, msg := range messages {
 		if current := st.presences[msg.GetUserId()]; current != nil && current.GetSessionId() == msg.GetSessionId() {
@@ -99,13 +108,20 @@ func (m *match) MatchLoop(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runt
 	return st
 }
 
-// MatchTerminate (arrêt du serveur) règle le groupe en cours tel qu'il est.
+// MatchTerminate (arrêt du serveur) règle le groupe en cours tel qu'il est. Pendant le
+// délai de grâce de Nakama (shutdown_grace_sec), le match reste ouvert jusqu'à la fin du
+// règlement : le serveur ne s'arrête qu'une fois tous les matchs finis.
 func (m *match) MatchTerminate(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, dispatcher runtime.MatchDispatcher, _ int64, state any, _ int) any {
 	st := state.(*matchState)
-	st.squad.Close(m.now())
+	if st.closing = st.squad.Close(m.now()); st.closing == nil {
+		st.closing = closed
+	}
 	st.flush(dispatcher)
 	return st
 }
+
+// closed est un canal déjà fermé : aucun règlement à attendre.
+var closed = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
 
 func (m *match) MatchSignal(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, _ runtime.MatchDispatcher, _ int64, state any, data string) (any, string) {
 	st := state.(*matchState)

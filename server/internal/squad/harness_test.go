@@ -22,15 +22,16 @@ var harnessStart = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 // harness pilote un Squad sans Nakama : horloge à la main, messages encodés comme par
 // les clients, sorties décodées.
 type harness struct {
-	t       *testing.T
-	s       *Squad
-	now     time.Time
-	settled []encounter.SquadWave
-	left    []string // joueurs dont la place s'est libérée (Deps.Left)
-	states  map[string]*profile.State
-	seq     map[string]uint32
-	random  uint64
-	out     []Outgoing
+	t        *testing.T
+	s        *Squad
+	now      time.Time
+	settled  []encounter.SquadWave
+	left     []string      // joueurs dont la place s'est libérée (Deps.Left)
+	settling chan struct{} // rendu par Settle : fermé quand le test le décide
+	states   map[string]*profile.State
+	seq      map[string]uint32
+	random   uint64
+	out      []Outgoing
 }
 
 func newHarness(t *testing.T) *harness {
@@ -40,12 +41,12 @@ func newHarness(t *testing.T) *harness {
 	for name, weapon := range cfg.Weapons.Weapons {
 		unlocks[name] = weapon.UnlockLevel
 	}
-	h := &harness{t: t, now: harnessStart, states: map[string]*profile.State{}, seq: map[string]uint32{}}
+	h := &harness{t: t, now: harnessStart, states: map[string]*profile.State{}, seq: map[string]uint32{}, settling: make(chan struct{})}
 	deps := Deps{
 		Config: cfg, Table: progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlocks), Rules: score.NewRules(cfg),
 		Threat: func(string) int { return 2 },
 		Left:   func(_, userID string) { h.left = append(h.left, userID) },
-		Settle: func(wave encounter.SquadWave) { h.settled = append(h.settled, wave) },
+		Settle: func(wave encounter.SquadWave) <-chan struct{} { h.settled = append(h.settled, wave); return h.settling },
 		Random: func() uint64 { h.random += 0x9e3779b97f4a7c15; return h.random ^ h.random>>29 },
 		Warn:   func(format string, args ...any) { t.Logf(format, args...) },
 	}

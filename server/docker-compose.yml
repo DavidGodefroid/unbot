@@ -108,6 +108,11 @@ services:
       # rafraîchir avant chaque appel) et du jeton de rafraîchissement.
       NAKAMA_SESSION_TOKEN_EXPIRY_SEC: ${NAKAMA_SESSION_TOKEN_EXPIRY_SEC:-3600}
       NAKAMA_REFRESH_TOKEN_EXPIRY_SEC: ${NAKAMA_REFRESH_TOKEN_EXPIRY_SEC:-604800}
+      # Délai de grâce à l'arrêt : les matchs d'escouade règlent leur groupe en cours
+      # (MatchTerminate) avant la sortie. Nakama le règle à 0 par défaut : arrêt immédiat.
+      NAKAMA_SHUTDOWN_GRACE_SEC: ${NAKAMA_SHUTDOWN_GRACE_SEC:-20}
+    # Plus long que le délai de grâce : « docker stop » n'envoie SIGKILL qu'après.
+    stop_grace_period: 30s
     entrypoint:
       - /bin/sh
       - -ec
@@ -126,6 +131,7 @@ services:
         --session.refresh_encryption_key "$$NAKAMA_REFRESH_KEY"
         --session.token_expiry_sec "$$NAKAMA_SESSION_TOKEN_EXPIRY_SEC"
         --session.refresh_token_expiry_sec "$$NAKAMA_REFRESH_TOKEN_EXPIRY_SEC"
+        --shutdown_grace_sec "$$NAKAMA_SHUTDOWN_GRACE_SEC"
         --console.username "$$NAKAMA_CONSOLE_USER"
         --console.password "$$NAKAMA_CONSOLE_PASSWORD"
         --console.signing_key "$$NAKAMA_CONSOLE_SIGNING_KEY"

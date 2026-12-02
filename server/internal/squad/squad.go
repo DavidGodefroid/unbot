@@ -49,7 +49,8 @@ type Deps struct {
 	Left func(matchID, userID string)
 	// Settle règle un groupe terminé (encounter.Service.SettleSquad). Appelé dans la boucle
 	// du match : il ne doit pas la bloquer.
-	Settle func(encounter.SquadWave)
+	// Le canal rendu se ferme à la fin du règlement, réussi ou non.
+	Settle func(encounter.SquadWave) <-chan struct{}
 	// Random rend 64 bits imprévisibles : graines, jetons, délais entre deux groupes.
 	Random func() uint64
 	// Warn journalise ce qui demande l'attention de l'exploitant.

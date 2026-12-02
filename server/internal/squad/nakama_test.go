@@ -150,3 +150,25 @@ func TestNakamaAdapter(t *testing.T) {
 		t.Error("le match vide depuis 60 s doit se fermer")
 	}
 }
+
+// Relecture, N7 : à l'arrêt du serveur, MatchTerminate règle le groupe en cours et le match
+// ne se ferme qu'à la fin du règlement, dans le délai de grâce de Nakama.
+func TestTerminateWaitsForSettlement(t *testing.T) {
+	h := combat(t)
+	m := &match{deps: h.s.deps, now: func() time.Time { return h.now }}
+	st := &matchState{squad: h.s, presences: map[string]runtime.Presence{}, queues: map[string][]Outgoing{}}
+	d := &dispatcher{}
+	m.MatchTerminate(context.Background(), nil, nil, nil, d, 0, st, 20)
+	if len(h.settled) != 1 || h.settled[0].Destroyed || len(h.settled[0].Players) != 3 {
+		t.Fatalf("règlement à l'arrêt : %+v", h.settled)
+	}
+	for tick := int64(1); tick < 3; tick++ {
+		if m.MatchLoop(context.Background(), nil, nil, nil, d, tick, st, nil) == nil {
+			t.Fatal("match fermé avant la fin du règlement")
+		}
+	}
+	close(h.settling)
+	if m.MatchLoop(context.Background(), nil, nil, nil, d, 3, st, nil) != nil || len(h.settled) != 1 {
+		t.Error("le match doit se fermer une fois le règlement fait, sans régler deux fois")
+	}
+}

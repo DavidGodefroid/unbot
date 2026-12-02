@@ -217,10 +217,11 @@ func (s *Squad) endWave(now time.Time) {
 	s.broadcast(matchpb.OpCode_OP_CODE_WAVE_STATE, s.waveState(now))
 }
 
-// settle passe le groupe au règlement : chaque membre et chaque joueur qui y a marqué.
-func (s *Squad) settle(now time.Time, destroyed bool) {
+// settle passe le groupe au règlement : chaque membre et chaque joueur qui y a marqué. Il
+// rend le canal fermé à la fin du règlement, nil sans groupe à régler.
+func (s *Squad) settle(now time.Time, destroyed bool) <-chan struct{} {
 	if s.log == nil {
-		return
+		return nil
 	}
 	wave := encounter.SquadWave{
 		MatchID: s.id, Wave: int(s.wave), Seed: s.log.seed, Cell: s.cell, Composition: s.log.composition,
@@ -240,13 +241,14 @@ func (s *Squad) settle(now time.Time, destroyed bool) {
 		}
 	}
 	s.log = nil
-	s.deps.Settle(wave)
+	return s.deps.Settle(wave)
 }
 
 // Close règle le groupe en cours tel qu'il est : le match se ferme. Hors d'un groupe, les
 // événements en attente (mort pendant l'entracte) sont réglés seuls, sous le rang du
-// groupe qui aurait suivi.
-func (s *Squad) Close(now time.Time) {
+// groupe qui aurait suivi. Il rend le canal fermé à la fin du règlement, nil sans
+// règlement.
+func (s *Squad) Close(now time.Time) <-chan struct{} {
 	if s.log == nil && len(s.pending) > 0 {
 		if s.phase == matchpb.MatchPhase_INTERMISSION {
 			s.wave++
@@ -254,10 +256,11 @@ func (s *Squad) Close(now time.Time) {
 		s.log = &waveLog{started: now, events: s.pending}
 		s.pending = map[string][]encounter.SquadEvent{}
 	}
-	s.settle(now, false)
+	done := s.settle(now, false)
 	for _, id := range s.order {
 		s.deps.Left(s.id, id)
 	}
+	return done
 }
 
 // record note un événement dans le groupe en cours ; hors d'un groupe, il attend le suivant.
