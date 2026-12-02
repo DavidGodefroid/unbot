@@ -138,12 +138,13 @@ namespace Game.App
             (_health, _status) = (health, status);
         }
 
-        /// <summary>Tir du joueur et impact, rechargement, objets donnés à ce joueur.</summary>
+        /// <summary>Tir du joueur (direction dispersée de la balle, comme en solo) et impact, rechargement,
+        /// objets donnés à ce joueur.</summary>
         private void Own(Pose camera)
         {
             if (_session.LastShot is ShotResult shot)
             {
-                _router.Route(new FeedbackEvent(GameEventKind.PlayerShot, shot.RobotId, (int)shot.Kind, _session.Arsenal.Equipped, camera.Position, camera.Forward, shot.Distance));
+                _router.Route(new FeedbackEvent(GameEventKind.PlayerShot, shot.RobotId, (int)shot.Kind, _session.Arsenal.Equipped, camera.Position, _session.LastShotDirection, shot.Distance));
                 if (shot.Kind == ShotHitKind.Robot)
                 {
                     _router.Route(new FeedbackEvent(GameEventKind.RobotHit, shot.RobotId, position: shot.Point, robot: TypeOf(shot.RobotId), flag: shot.WeakPoint));
