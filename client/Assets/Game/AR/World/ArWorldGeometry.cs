@@ -24,6 +24,13 @@ namespace Game.AR.World
     /// </summary>
     public sealed class ArWorldGeometry : IWorldGeometry
     {
+        /// <summary>Borne du nombre de voxels du sol qu'un rayon rasant peut traverser avant
+        /// y = 0 ; au-delà, le dernier voxel rencontré arrête le rayon.</summary>
+        const int MaxFloorVoxelsPerRay = 1024;
+
+        /// <summary>Avance minimale entre deux voxels du sol traversés, en mètres.</summary>
+        const float FloorVoxelStep = 1e-3f;
+
         readonly OccupancySnapshot _occupancy;
         readonly WorldSettings _settings;
         readonly FloorEstimate _floor;
@@ -180,28 +187,110 @@ namespace Game.AR.World
 
         /// <inheritdoc />
         /// <remarks>Premier voxel plein, à un voxel près. Le sol détecté arrête les rayons qui
-        /// descendent, à y = 0 exactement : un impact sur un voxel de la bande du sol est
-        /// remplacé par le point où le rayon atteint le sol, si ce point est sur le sol détecté.</remarks>
+        /// descendent, à y = 0 exactement : les voxels du sol nu (<see cref="IsBareFloorVoxel"/>)
+        /// sont traversés jusqu'au point où le rayon atteint le sol, si ce point est sur le sol
+        /// détecté. Tout autre voxel plein rencontré avant arrête le rayon à son entrée : le
+        /// point rendu n'est jamais derrière un obstacle traversé.</remarks>
         public bool Raycast(Vector3 origin, Vector3 direction, float maxDistance, out GeometryHit hit)
         {
-            bool found = _occupancy.Raycast(Frame.ToSession(origin), direction, maxDistance, out GeometryHit voxel);
-            Vector3 point = Frame.ToGame(voxel.Point);
-            if (origin.Y > 0f && direction.Y < 0f)
+            hit = default;
+            float length = direction.Length();
+            if (!(length > 1e-6f) || float.IsInfinity(length))
             {
-                float length = direction.Length();
-                float distance = -origin.Y * length / direction.Y;
-                float x = origin.X + (direction.X / length * distance);
-                float z = origin.Z + (direction.Z / length * distance);
-                bool beforeVoxel = !found || distance < voxel.Distance || point.Y <= _settings.VoxelFloorBand;
-                if (beforeVoxel && distance <= maxDistance && _front.IsOnFloor(_front.Coord(x), _front.Coord(z)))
+                return false;
+            }
+
+            // Point où le rayon atteint y = 0, retenu s'il est à portée et sur le sol détecté.
+            Vector3 unit = direction / length;
+            float floorDistance = float.PositiveInfinity;
+            Vector3 floorPoint = default;
+            if (origin.Y > 0f && unit.Y < 0f)
+            {
+                float reach = -origin.Y / unit.Y;
+                floorPoint = new Vector3(origin.X + (unit.X * reach), 0f, origin.Z + (unit.Z * reach));
+                if (reach <= maxDistance && _front.IsOnFloor(_front.Coord(floorPoint.X), _front.Coord(floorPoint.Z)))
                 {
-                    hit = new GeometryHit(new Vector3(x, 0f, z), distance);
-                    return true;
+                    floorDistance = reach;
                 }
             }
 
-            hit = found ? new GeometryHit(point, voxel.Distance) : default;
-            return found;
+            // Le sol ne remplace que des voxels du sol nu : le parcours continue derrière eux
+            // jusqu'à y = 0 et s'arrête au premier voxel d'obstacle. Jamais de point rendu
+            // derrière un obstacle traversé (le pied d'un muret arrête le tir).
+            Vector3 start = Frame.ToSession(origin);
+            float from = 0f;
+            float reachLimit = MathF.Min(maxDistance, floorDistance);
+            for (int n = 0; n < MaxFloorVoxelsPerRay; n++)
+            {
+                if (!_occupancy.RaycastVoxel(start, unit, from, reachLimit, out float distance, out VoxelIndex voxel))
+                {
+                    break;
+                }
+
+                if (float.IsPositiveInfinity(floorDistance) || n == MaxFloorVoxelsPerRay - 1 || !IsBareFloorVoxel(voxel))
+                {
+                    // Voxel voisin du précédent : l'entrée est la sortie de celui-ci, pas la
+                    // distance de reprise.
+                    distance = n > 0 && distance <= from ? from - FloorVoxelStep : distance;
+                    hit = new GeometryHit(origin + (unit * distance), distance);
+                    return true;
+                }
+
+                from = MathF.Max(distance, ExitDistance(start, unit, voxel)) + FloorVoxelStep;
+            }
+
+            if (float.IsPositiveInfinity(floorDistance))
+            {
+                return false;
+            }
+
+            hit = new GeometryHit(floorPoint, floorDistance);
+            return true;
+        }
+
+        /// <summary>
+        /// Vrai si ce voxel plein est du sol nu : son centre est dans la bande du sol, sa
+        /// colonne n'est pas pleine juste au-dessus de cette bande (deux couches regardées) et
+        /// sa case de navigation ne porte pas d'obstacle. Le pied d'un mur, d'un muret ou d'un
+        /// meuble n'en est donc pas. Sous une table, la case est bloquée : le voxel du sol y
+        /// arrête le rayon à son entrée, un voxel au plus au-dessus du sol.
+        /// </summary>
+        bool IsBareFloorVoxel(VoxelIndex voxel)
+        {
+            float size = _occupancy.VoxelSize;
+            float top = Frame.FloorHeight + _settings.VoxelFloorBand;
+            if (((voxel.Y + 0.5f) * size) > top)
+            {
+                return false;
+            }
+
+            // Première couche dont le centre est au-dessus de la bande du sol.
+            int above = (int)MathF.Floor((top / size) - 0.5f) + 1;
+            if (_occupancy.IsVoxelFull(voxel.X, above, voxel.Z) || _occupancy.IsVoxelFull(voxel.X, above + 1, voxel.Z))
+            {
+                return false;
+            }
+
+            return !_front.HasObstacle(_front.Coord((voxel.X + 0.5f) * size), _front.Coord((voxel.Z + 0.5f) * size));
+        }
+
+        /// <summary>Distance à laquelle le rayon sort du voxel.</summary>
+        float ExitDistance(Vector3 origin, Vector3 unit, VoxelIndex voxel)
+        {
+            float size = _occupancy.VoxelSize;
+            float exit = float.PositiveInfinity;
+            Leave(origin.X, unit.X, voxel.X * size, size, ref exit);
+            Leave(origin.Y, unit.Y, voxel.Y * size, size, ref exit);
+            Leave(origin.Z, unit.Z, voxel.Z * size, size, ref exit);
+            return exit;
+        }
+
+        static void Leave(float origin, float direction, float min, float size, ref float exit)
+        {
+            if (MathF.Abs(direction) > 1e-9f)
+            {
+                exit = MathF.Min(exit, ((direction > 0f ? min + size : min) - origin) / direction);
+            }
         }
 
         /// <inheritdoc />
