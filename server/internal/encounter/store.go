@@ -26,8 +26,10 @@ type Store interface {
 	// Overdue rend au plus limit rencontres encore « issued » et échues avant now, les
 	// plus anciennes d'abord.
 	Overdue(ctx context.Context, now time.Time, limit int) ([]OverdueEncounter, error)
-	// ClearCells efface la cellule des rencontres délivrées avant issuedBefore, et leur
-	// composition, qui en dérive par le niveau de menace. Rend leur nombre.
+	// ClearCells efface la cellule des rencontres délivrées avant issuedBefore, leur
+	// composition, qui en dérive par le niveau de menace, et ce qui permettrait de la
+	// retrouver par cell_state (kills appliqués à la cellule, kills de ses périodes jusqu'à
+	// la fin de la rencontre). Rend leur nombre.
 	ClearCells(ctx context.Context, issuedBefore time.Time) (int64, error)
 	// PendingUsers rend au plus limit joueurs qui ont des projections dues, hors ceux de
 	// skip (moins si l'un d'eux a plusieurs lignes en tête), dans l'ordre où les servir :

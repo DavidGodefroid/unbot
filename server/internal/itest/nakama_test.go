@@ -76,6 +76,17 @@ func run(m *testing.M) int {
 		FROM (VALUES (1, interval '25 hours'), (2, interval '2 hours'), (3, interval '30 minutes')) AS v(n, age)`); err != nil {
 		return fail(err)
 	}
+	// Issue #275 : rencontre terminée il y a 25 h et les lignes de cell_state de sa période,
+	// pour la tentative de jointure après la rétention lancée au chargement.
+	if _, err := pg.SQL(`INSERT INTO users (id, username) VALUES ('` + joinUser + `', 'retention-jointure');
+		INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at, status, result, completed_at, cell_kills_applied)
+		VALUES ('` + joinEncounter + `', '` + joinUser + `', 'jointure-cible', 1, 1, '{"robots":[]}', now() - interval '25 hours',
+			now() - interval '24 hours', 'completed', '{"kills":4}', now() - interval '24 hours 50 minutes', 4);
+		INSERT INTO cell_state (cell, period_start, threat_level, kills_in_period)
+		SELECT cell, to_timestamp(floor(extract(epoch FROM now() - interval '24 hours 50 minutes') / 1800) * 1800), 3, kills
+		FROM (VALUES ('jointure-cible', 4), ('jointure-autre', 7)) AS v(cell, kills)`); err != nil {
+		return fail(err)
+	}
 	nakama, err = StartNakama(pg, modules)
 	if nakama != nil {
 		defer nakama.Stop()
@@ -154,7 +165,7 @@ func TestModuleLoadedAndPurgedAtStartup(t *testing.T) {
 	if err := WaitFor(15*time.Second, swept); err != nil {
 		t.Error(err)
 	}
-	if !strings.Contains(nakama.Logs(), "rétention des rencontres : 2 expirée(s), 1 cellule(s) effacée(s)") {
+	if !strings.Contains(nakama.Logs(), "rétention des rencontres : 2 expirée(s), 2 cellule(s) effacée(s)") {
 		t.Error("journal de Nakama sans le compte rendu de la rétention")
 	}
 }

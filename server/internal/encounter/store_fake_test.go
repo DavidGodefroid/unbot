@@ -262,9 +262,12 @@ func (m *memoryStore) ClearCells(_ context.Context, issuedBefore time.Time) (int
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var count int64
-	for _, record := range m.records {
-		if m.fail["ClearCells"] == nil && record.Cell != "" && record.IssuedAt.Before(issuedBefore) {
+	// Les kills de cell_state ne sont gardés ici que par cellule, sans période : seule
+	// cell_kills_applied est effacée. Le test sur PostgreSQL couvre la remise à zéro.
+	for id, record := range m.records {
+		if _, applied := m.cellKills[id]; m.fail["ClearCells"] == nil && (record.Cell != "" || applied) && record.IssuedAt.Before(issuedBefore) {
 			record.Cell, record.Composition = "", Composition{}
+			delete(m.cellKills, id)
 			count++
 		}
 	}

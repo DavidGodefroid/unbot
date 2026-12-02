@@ -341,9 +341,30 @@ func (s SQLStore) Overdue(ctx context.Context, now time.Time, limit int) ([]Over
 
 // ClearCells implémente Store. Une rencontre sans cellule (localisation refusée) n'a rien
 // qui en dérive : sa menace est la valeur par défaut.
+//
+// Ce qui permettrait de retrouver la cellule effacée en joignant cell_state (gardée
+// plusieurs jours) part avec elle, dans la même instruction :
+//   - cell_kills_applied, égal aux kills ajoutés à la ligne de cell_state de la période ;
+//   - kills_in_period des lignes de cell_state de cette cellule jusqu'à la fin de la
+//     rencontre : le nombre de kills du résultat, joint à la période de complétion, la
+//     désignerait. Ces lignes ont alors près de 24 h ; la menace ne relit que la période
+//     précédente. Une rencontre dont la cellule a déjà été effacée sans ces deux
+//     colonnes (avant cette règle) remet à zéro les lignes de toutes les cellules
+//     jusqu'à sa fin.
+//
+// Verrous : la rencontre, puis les lignes de cell_state, comme la complétion.
 func (s SQLStore) ClearCells(ctx context.Context, issuedBefore time.Time) (int64, error) {
-	result, err := s.DB.ExecContext(ctx,
-		`UPDATE encounters SET cell = NULL, composition = '{}'::jsonb WHERE cell IS NOT NULL AND issued_at < $1`, issuedBefore.UTC())
+	result, err := s.DB.ExecContext(ctx, `
+		WITH old AS (
+			SELECT id, cell, GREATEST(completed_at, expires_at) AS until FROM encounters
+			WHERE (cell IS NOT NULL OR cell_kills_applied IS NOT NULL) AND issued_at < $1
+			FOR UPDATE
+		), scrubbed AS (
+			UPDATE cell_state AS c SET kills_in_period = 0 FROM old
+			WHERE c.kills_in_period <> 0 AND c.period_start <= old.until AND (old.cell IS NULL OR c.cell = old.cell)
+		)
+		UPDATE encounters AS e SET cell = NULL, composition = '{}'::jsonb, cell_kills_applied = NULL
+		FROM old WHERE e.id = old.id`, issuedBefore.UTC())
 	if err != nil {
 		return 0, err
 	}
