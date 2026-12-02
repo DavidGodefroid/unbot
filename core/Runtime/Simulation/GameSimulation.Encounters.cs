@@ -20,7 +20,9 @@ namespace Game.Core.Simulation
     /// est gardé comme « non confirmé » (<see cref="UnconfirmedXp"/>) jusqu'à la première récompense
     /// reçue ensuite, qui fait foi. Seule une rencontre générée localement n'envoie rien. Si le
     /// serveur redélivre la rencontre qui vient d'être terminée (demande idempotente, ADR 0005),
-    /// la simulation redemande une fois, puis se replie en local. Les réponses aux résumés envoyés sont lues
+    /// son résumé n'est pas encore arrivé : la simulation redemande après
+    /// <see cref="GameSimulationOptions.RedeliveryRetrySeconds"/>, au plus
+    /// <see cref="GameSimulationOptions.RedeliveryRetries"/> fois, puis joue ce groupe en local. Les réponses aux résumés envoyés sont lues
     /// indépendamment les unes des autres, chacune avec son délai de garde ; au plus
     /// <see cref="MaxPendingRewards"/> sont attendues à la fois, la plus ancienne étant abandonnée.
     /// Le hasard d'une rencontre (placement, IA des robots) vient de sa graine, sur un flux distinct
@@ -68,7 +70,7 @@ namespace Game.Core.Simulation
         private int _waitedSteps;
         private int _summarySequence;
         private string _lastCompletedId = string.Empty;
-        private bool _askedAgain;
+        private int _redeliveryRetries;
         private int _retrySteps;
         private int _retryIn;
         private bool _streakEndUndeclared;
@@ -236,11 +238,13 @@ namespace Game.Core.Simulation
 
                 bool redelivered = encounter.IsSuccess && _lastCompletedId.Length > 0
                     && string.Equals(encounter.Value!.EncounterId, _lastCompletedId, StringComparison.Ordinal);
-                if (redelivered && !_askedAgain)
+                if (redelivered && _redeliveryRetries < _options.RedeliveryRetries)
                 {
-                    // Le serveur n'a pas encore reçu le résumé de cette rencontre : elle est déjà jouée.
-                    _askedAgain = true;
-                    RequestEncounter();
+                    // Le serveur n'a pas encore reçu le résumé de cette rencontre, déjà jouée : il est en
+                    // route. Nouvelle demande après un court délai, sans passer en local.
+                    _redeliveryRetries++;
+                    _nextGroupSeconds = (float)Math.Max(Dt, _options.RedeliveryRetrySeconds);
+                    EncounterPhase = EncounterPhase.Intermission;
                 }
                 else if (encounter.IsSuccess && !redelivered)
                 {
@@ -403,7 +407,7 @@ namespace Game.Core.Simulation
             _threat = Math.Clamp(encounter.ThreatLevel, _config.Spawn.ThreatMin, _config.Spawn.ThreatMax);
             ResetRobots();
             _encounterRandom = new SeededRandom(encounter.Seed, EncounterStream);
-            _askedAgain = false;
+            _redeliveryRetries = 0;
             Wave = encounter.Wave;
             EncounterPhase = EncounterPhase.None;
             PlaceGroup();

@@ -46,6 +46,9 @@ namespace Game.Core.Testing
         private readonly List<Encounter> _delivered = new List<Encounter>();
         private readonly List<EncounterSummary> _replay = new List<EncounterSummary>();
         private readonly List<EncounterRequest> _requests = new List<EncounterRequest>();
+        private readonly List<(EncounterSummary, TaskCompletionSource<BackendResult<EncounterReward>>)> _held =
+            new List<(EncounterSummary, TaskCompletionSource<BackendResult<EncounterReward>>)>();
+        private bool _holdsSummaries;
         private long _step;
 
         public FakeBackend(BalanceConfig config, ulong seed, long totalXp = 0)
@@ -85,6 +88,30 @@ namespace Game.Core.Testing
         /// pour le retour de la réponse. Zéro par défaut : le résumé est jugé à l'appel.
         /// </summary>
         public int SummaryDelaySteps { get; set; }
+
+        /// <summary>
+        /// Vrai : les résumés reçus en ligne restent en route (le serveur simulé ne les voit pas) jusqu'à
+        /// ce que la propriété repasse à faux ; ils sont alors jugés, dans l'ordre d'envoi, au prochain
+        /// <see cref="AdvanceStep"/>, et leur réponse suit après <see cref="LatencySteps"/>.
+        /// </summary>
+        public bool HoldsSummaries
+        {
+            get => _holdsSummaries;
+            set
+            {
+                _holdsSummaries = value;
+                for (int i = 0; !value && i < _held.Count; i++)
+                {
+                    (EncounterSummary summary, TaskCompletionSource<BackendResult<EncounterReward>> source) = _held[i];
+                    _pending.Add(new Pending(_step + 1 + Math.Max(0, LatencySteps), () => source.SetResult(Receive(summary))));
+                }
+
+                _held.Clear();
+            }
+        }
+
+        /// <summary>Résumés retenus par <see cref="HoldsSummaries"/>.</summary>
+        public int HeldSummaries => _held.Count;
 
         /// <summary>Nombre d'appels à <see cref="AdvanceStep"/> avant qu'une réponse soit disponible.</summary>
         public int LatencySteps { get; set; }
@@ -235,6 +262,13 @@ namespace Game.Core.Testing
             }
 
             Replay();
+            if (_holdsSummaries)
+            {
+                var held = new TaskCompletionSource<BackendResult<EncounterReward>>();
+                _held.Add((summary, held));
+                return held.Task;
+            }
+
             if (SummaryDelaySteps > 0)
             {
                 // Le résumé est en route : le serveur ne le voit qu'à son arrivée.
