@@ -283,13 +283,17 @@ func TestSQLStoreTransaction(t *testing.T) {
 	if again, err := store.Claim(ctx, user); err != nil || len(again.IDs) != 0 {
 		t.Errorf("seconde réclamation avant l'échéance : %+v, %v", again, err)
 	}
-	if users, err := store.PendingUsers(ctx, 100000, nil); err != nil || strings.Contains(fmt.Sprint(users), user) {
+	if users, err := store.PendingUsers(ctx, 100000, nil, false); err != nil || strings.Contains(fmt.Sprint(users), user) {
 		t.Errorf("joueur repoussé encore dans la file des joueurs dus : %v", err)
 	}
 	// À l'échéance elles sont dues de nouveau, et le report double.
 	exec(t, `UPDATE derived_pending SET next_attempt_at = now() WHERE user_id = $1::uuid`, user)
-	if users, err := store.PendingUsers(ctx, 100000, nil); err != nil || !strings.Contains(fmt.Sprint(users), user) {
+	if users, err := store.PendingUsers(ctx, 100000, nil, false); err != nil || !strings.Contains(fmt.Sprint(users), user) {
 		t.Errorf("file à l'échéance : %v, %v", users, err)
+	}
+	// Déjà réclamé : plus parmi les jamais tentés, dans aucun des deux ordres.
+	if users, err := store.PendingUsers(ctx, 100000, nil, true); err != nil || strings.Contains(fmt.Sprint(users), user) {
+		t.Errorf("joueur réclamé parmi les jamais tentés les plus anciens : %v", err)
 	}
 	if claim, err = store.Claim(ctx, user); err != nil || len(claim.IDs) != 3 || pendingRows() != "profile 2 30, weekly 2 30, weekly 2 30" {
 		t.Fatalf("réclamation à l'échéance : %+v, %v, file %q", claim, err, pendingRows())
@@ -348,6 +352,38 @@ func issuedOf(t *testing.T, store SQLStore, userID string) (record Record, found
 		t.Fatal(err)
 	}
 	return record, found, err
+}
+
+// Ordre de la file contre PostgreSQL. old et recent n'ont jamais été tentés, failed l'a
+// été (notés dans cet ordre) : par défaut recent, old puis failed ; avec oldest, old puis
+// recent, sans failed.
+func TestPendingUsersOrderOnPostgres(t *testing.T) {
+	f, store := onPostgres(t)
+	old, failed, recent := newUser(t, f), newUser(t, f), newUser(t, f)
+	exec(t, `INSERT INTO derived_pending (user_id, kind, attempts) VALUES ($1::uuid, 'weekly', 0), ($2::uuid, 'weekly', 1), ($3::uuid, 'weekly', 0)`, old, failed, recent)
+	t.Cleanup(func() {
+		exec(t, `DELETE FROM derived_pending WHERE user_id IN ($1::uuid, $2::uuid, $3::uuid)`, old, failed, recent)
+	})
+	order := func(oldest bool) string {
+		users, err := store.PendingUsers(context.Background(), 100000, nil, oldest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, u := range users {
+			switch u.UserID {
+			case old, failed, recent:
+				out = append(out, map[string]string{old: "old", failed: "failed", recent: "recent"}[u.UserID]+fmt.Sprint(u.Failed))
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	if got := order(false); got != "recentfalse oldfalse failedtrue" {
+		t.Errorf("ordre par défaut : %q", got)
+	}
+	if got := order(true); got != "oldfalse recentfalse" {
+		t.Errorf("plus anciens jamais tentés : %q", got)
+	}
 }
 
 // 60 demandes simultanées d'un même joueur, contre PostgreSQL : une seule rencontre

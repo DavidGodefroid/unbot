@@ -30,10 +30,12 @@ type Store interface {
 	// composition, qui en dérive par le niveau de menace. Rend leur nombre.
 	ClearCells(ctx context.Context, issuedBefore time.Time) (int64, error)
 	// PendingUsers rend au plus limit joueurs qui ont des projections dues, hors ceux de
-	// skip (moins si l'un d'eux a plusieurs lignes en tête), dans l'ordre où les servir : d'abord ceux dont aucune projection n'a encore été
-	// réclamée (Failed faux), la projection la plus récente en tête ; puis les autres,
-	// l'échéance la plus ancienne en tête.
-	PendingUsers(ctx context.Context, limit int, skip []string) ([]Pending, error)
+	// skip (moins si l'un d'eux a plusieurs lignes en tête), dans l'ordre où les servir :
+	// d'abord ceux dont aucune projection n'a encore été réclamée (Failed faux), la
+	// projection la plus récente en tête ; puis les autres, l'échéance la plus ancienne en
+	// tête. Avec oldest : seulement ceux dont aucune projection n'a été réclamée, la
+	// projection la plus ancienne en tête.
+	PendingUsers(ctx context.Context, limit int, skip []string, oldest bool) ([]Pending, error)
 	// Claim réclame les projections dues du joueur : leur prochaine tentative est repoussée
 	// d'un délai qui croît avec le nombre d'essais, et ce report est validé avant le
 	// retour. Les lignes restent dans la file tant que Release ne les retire pas : si

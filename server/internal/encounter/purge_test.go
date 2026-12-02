@@ -257,7 +257,7 @@ func TestFailingPlayersDoNotStarveTheOthers(t *testing.T) {
 		due  bool
 	}{{29 * time.Second, false}, {time.Second, true}, {59 * time.Second, false}, {time.Second, true}} {
 		f.now = f.now.Add(step.wait)
-		users, _ := f.store.PendingUsers(context.Background(), 1000, nil)
+		users, _ := f.store.PendingUsers(context.Background(), 1000, nil, false)
 		if (len(users) == 520) != step.due || (len(users) == 0) == step.due {
 			t.Fatalf("après %v de plus : %d joueur(s) dus, dus attendus %v", step.wait, len(users), step.due)
 		}

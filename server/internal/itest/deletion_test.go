@@ -64,7 +64,7 @@ func playAll(t *testing.T, members []*member, cell string) {
 // compte supprimé, ne tombe en panne, ni n'écrive quoi que ce soit, même un instant.
 func TestAccountDeletionLeavesNothingEndToEnd(t *testing.T) {
 	awayFromBoundary()
-	cell := encounterCell(t, 0)
+	cell := encounterCell(t, cellDeletion)
 	members := crowd(t, "suppression", 20)
 	playAll(t, members, cell)
 	// Projections en attente, repoussées : la suppression doit les retirer aussi.
@@ -200,7 +200,7 @@ func TestOrphanedProjectionsDoNotStarveLivePlayersEndToEnd(t *testing.T) {
 func TestAccountDeletedDuringCompletionEndToEnd(t *testing.T) {
 	members := crowd(t, "course", 40)
 	each(members, 16, func(_ int, m *member) { rpcBody(m.session, "rpc_get_profile", "") })
-	askAll(t, members, encounterCell(t, 0))
+	askAll(t, members, encounterCell(t, cellDeletionDuringCompletion))
 	var mu sync.Mutex
 	outcomes := map[string]int{}
 	each(members, 20, func(i int, m *member) {
