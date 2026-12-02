@@ -11,8 +11,8 @@ import (
 
 // ServerFrame de l'ADR 0010 (point 5) : à chaque pas du match, chaque joueur connecté
 // reçoit au plus une trame, et seulement si elle a du nouveau pour lui :
-//   - les PlayerState reçus depuis la trame précédente ; au premier envoi après sa
-//     connexion, le dernier PlayerState de chaque membre ;
+//   - les PlayerState reçus depuis la trame précédente, en variation (deltas.go) ; au
+//     premier envoi après sa connexion, la dernière pose de chaque membre ;
 //   - les robots changés depuis la dernière pose de ce robot envoyée à ce joueur ; tous les
 //     robots toutes les 5 s et après une entrée, une reprise ou une migration d'hôte. L'hôte,
 //     qui les déplace, ne les reçoit pas ;
@@ -42,7 +42,7 @@ var frameEventOps = map[matchpb.OpCode]bool{
 
 // resetFrames repart de zéro pour un joueur qui (re)vient : rien d'envoyé, robots complets.
 func (m *member) resetFrames() {
-	m.sentSeats, m.sentRobots, m.needFull = map[uint32]bool{}, map[uint32]*matchpb.CompactRobotPose{}, true
+	m.sentSeats, m.sentRobots, m.needFull = map[uint32]*seatPose{}, map[uint32]*matchpb.CompactRobotPose{}, true
 }
 
 // stepFrames envoie le ServerFrame du pas à chaque joueur connecté qui a du nouveau.
@@ -74,9 +74,9 @@ func (s *Squad) stepFrames(now time.Time) {
 func (s *Squad) sendFrame(to *member, full bool, events []frameEvent) {
 	frame := &matchpb.ServerFrame{Tick: s.frame}
 	for _, id := range s.order {
-		if m := s.members[id]; id != to.userID && m.state != nil && !m.departed && (m.stateChanged || !to.sentSeats[m.seat]) {
-			frame.Players = append(frame.Players, m.state)
-			to.sentSeats[m.seat] = true
+		m := s.members[id]
+		if base := to.sentSeats[m.seat]; id != to.userID && m.state != nil && !m.departed && (m.stateChanged || base == nil) {
+			addPlayer(frame, to, m, base)
 		}
 	}
 	if to.userID != s.host {

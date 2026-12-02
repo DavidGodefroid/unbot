@@ -94,7 +94,7 @@ type member struct {
 	state        *matchpb.PlayerState
 	stateChanged bool
 	needFull     bool
-	sentSeats    map[uint32]bool
+	sentSeats    map[uint32]*seatPose
 	sentRobots   map[uint32]*matchpb.CompactRobotPose
 	// departed : place libérée pendant une mise à terre ; la mise à terre se résout quand
 	// même, relève ou mort (ADR 0008, point 7), puis le joueur est retiré.
