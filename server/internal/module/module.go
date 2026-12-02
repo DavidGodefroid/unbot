@@ -123,7 +123,7 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	}
 	// L'état du joueur qui fait foi est en SQL (player_state), tenu par les rencontres.
 	profiles.States = encounters
-	squads := &squad.Service{Matches: nk, Resolution: cfg.Spawn.Cell.H3Resolution, LoadState: encounters.LoadState}
+	squads := &squad.Service{Matches: nk, Resolution: cfg.Spawn.Cell.H3Resolution, LoadState: encounters.LoadState, Accounts: accounts{nk}}
 	settling := &sync.WaitGroup{}
 	if err := reg.RegisterMatch(squad.ModuleName, squad.NewMatch(squadDeps(ctx, logger, cfg, table, cells, encounters, squads.Forget, settling))); err != nil {
 		return fmt.Errorf("module: enregistrement du match d'escouade : %w", err)
