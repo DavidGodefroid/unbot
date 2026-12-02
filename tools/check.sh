@@ -352,6 +352,12 @@ check_app() {
   EXTRA_PROPS=("-p:UnbotPresentationOut=$TMP/app-presentation/")
   check_pure app "$APP_DIR" Game.App UnbotAppOut \
     "compilation par Unity, AppBootstrap et BalanceSync" Core
+  # Adaptateurs de l'escouade (App/Squad) entre Game.Net et Game.AR, testés hors Unity.
+  step "app : adaptateurs de l'escouade, tests hors Unity"
+  clean_env env "UNBOT_ROOT=$ROOT" dotnet test "$TOOLS_DIR/app-squad-tests/Game.App.Squad.Tests.csproj" --nologo \
+    "-p:UnbotRoot=$ROOT" "-p:UnbotAppSquadOut=$TMP/app-squad/" "-p:UnbotAppOut=$TMP/app-squad-app/" \
+    "-p:UnbotNetOut=$TMP/app-squad-net/" "-p:UnbotArOut=$TMP/app-squad-ar/" \
+    "-p:UnbotPresentationOut=$TMP/app-squad-presentation/" || fail "app : tests des adaptateurs de l'escouade"
 }
 
 # Les tests de bout en bout (Tests/EditMode/EndToEnd) sont liés mais ignorés sans UNBOT_E2E_URL,
