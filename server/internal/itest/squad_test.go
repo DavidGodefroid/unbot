@@ -29,18 +29,57 @@ func (p *squadPlayer) send(t *testing.T, matchID string, op matchpb.OpCode, msg 
 	}
 }
 
-// received décode les messages d'un code reçus par le joueur.
+// received décode les messages d'un code reçus par le joueur. Les événements du pas (3, 6,
+// 7, 8, 13) arrivent dans les ServerFrame (ADR 0010, point 5) : ils y sont lus.
 func received[T proto.Message](t *testing.T, p *squadPlayer, op matchpb.OpCode, factory func() T) []T {
 	t.Helper()
 	var out []T
+	decode := func(data []byte) {
+		msg := factory()
+		if err := proto.Unmarshal(data, msg); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, msg)
+	}
 	for _, data := range p.rt.Received() {
-		if data.GetOpCode() == int64(op) {
-			msg := factory()
-			if err := proto.Unmarshal(data.GetData(), msg); err != nil {
+		switch data.GetOpCode() {
+		case int64(op):
+			decode(data.GetData())
+		case int64(matchpb.OpCode_OP_CODE_SERVER_FRAME):
+			frame := &matchpb.ServerFrame{}
+			if err := proto.Unmarshal(data.GetData(), frame); err != nil {
 				t.Fatal(err)
 			}
-			out = append(out, msg)
+			for _, event := range frameEvents(frame, op) {
+				raw, _ := proto.Marshal(event)
+				decode(raw)
+			}
 		}
+	}
+	return out
+}
+
+// frameEvents rend les événements d'un code portés par une trame.
+func frameEvents(frame *matchpb.ServerFrame, op matchpb.OpCode) []proto.Message {
+	var out []proto.Message
+	switch op {
+	case matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT:
+		out = appendAll(out, frame.FireIntents)
+	case matchpb.OpCode_OP_CODE_ROBOT_DAMAGED:
+		out = appendAll(out, frame.RobotsDamaged)
+	case matchpb.OpCode_OP_CODE_KILL_CONFIRMED:
+		out = appendAll(out, frame.Kills)
+	case matchpb.OpCode_OP_CODE_SCORE_UPDATE:
+		out = appendAll(out, frame.Scores)
+	case matchpb.OpCode_OP_CODE_DOWNED_STATE:
+		out = appendAll(out, frame.Downed)
+	}
+	return out
+}
+
+func appendAll[T proto.Message](out []proto.Message, items []T) []proto.Message {
+	for _, item := range items {
+		out = append(out, item)
 	}
 	return out
 }

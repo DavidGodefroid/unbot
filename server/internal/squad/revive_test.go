@@ -42,6 +42,7 @@ func TestRobotFireDownedAndRevive(t *testing.T) {
 	if seq := h.s.members["p3"].life; seq.points() != 0 {
 		t.Fatal("à terre avec de la vie")
 	}
+	h.advance(time.Second / TickRate) // les intentions partent dans la trame du pas
 	intents := find(h, matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, "p3", h.drain(), func() *matchpb.RobotFireIntent { return &matchpb.RobotFireIntent{} })
 	if len(intents) != 18 { // 17 balles de 6 dégâts, plus le tir bloqué
 		t.Errorf("%d intentions relayées à la cible", len(intents))

@@ -113,19 +113,62 @@ func (h *harness) drain() []Outgoing {
 }
 
 // find décode les messages d'un code envoyés à userID ("" : peu importe le destinataire).
+// Les événements du pas (3, 6, 7, 8, 13) sont lus dans les ServerFrame de userID.
 func find[T proto.Message](h *harness, op matchpb.OpCode, userID string, out []Outgoing, factory func() T) []T {
 	var found []T
-	for _, o := range out {
-		if o.Op != op || (userID != "" && (o.Except == userID || (o.To != nil && !contains(o.To, userID)))) {
-			continue
-		}
+	decode := func(data []byte) {
 		msg := factory()
-		if err := proto.Unmarshal(o.Data, msg); err != nil {
+		if err := proto.Unmarshal(data, msg); err != nil {
 			h.t.Fatal(err)
 		}
 		found = append(found, msg)
 	}
+	for _, o := range out {
+		if userID != "" && (o.Except == userID || (o.To != nil && !contains(o.To, userID))) {
+			continue
+		}
+		if o.Op == op {
+			decode(o.Data)
+		}
+		if o.Op != matchpb.OpCode_OP_CODE_SERVER_FRAME || !frameEventOps[op] {
+			continue
+		}
+		if userID == "" {
+			h.t.Fatalf("événement %v cherché sans destinataire", op)
+		}
+		frame := &matchpb.ServerFrame{}
+		if err := proto.Unmarshal(o.Data, frame); err != nil {
+			h.t.Fatal(err)
+		}
+		for _, event := range eventsOf(frame, op) {
+			data, _ := proto.Marshal(event)
+			decode(data)
+		}
+	}
 	return found
+}
+
+// eventsOf rend les événements d'un code portés par une trame.
+func eventsOf(frame *matchpb.ServerFrame, op matchpb.OpCode) []proto.Message {
+	var out []proto.Message
+	add := func(n int, at func(int) proto.Message) {
+		for i := 0; i < n; i++ {
+			out = append(out, at(i))
+		}
+	}
+	switch op {
+	case matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT:
+		add(len(frame.FireIntents), func(i int) proto.Message { return frame.FireIntents[i] })
+	case matchpb.OpCode_OP_CODE_ROBOT_DAMAGED:
+		add(len(frame.RobotsDamaged), func(i int) proto.Message { return frame.RobotsDamaged[i] })
+	case matchpb.OpCode_OP_CODE_KILL_CONFIRMED:
+		add(len(frame.Kills), func(i int) proto.Message { return frame.Kills[i] })
+	case matchpb.OpCode_OP_CODE_SCORE_UPDATE:
+		add(len(frame.Scores), func(i int) proto.Message { return frame.Scores[i] })
+	case matchpb.OpCode_OP_CODE_DOWNED_STATE:
+		add(len(frame.Downed), func(i int) proto.Message { return frame.Downed[i] })
+	}
+	return out
 }
 
 func contains(list []string, value string) bool {

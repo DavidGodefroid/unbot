@@ -88,12 +88,15 @@ type member struct {
 	stateWarned   time.Time // dernier MatchError d'un message d'état
 	lastScore     time.Time // dernier ScoreUpdate de régénération
 	shownHealth   int32
-	// ServerFrame (ADR 0008, point 9) : siège stable, dernier PlayerState reçu et changé
-	// depuis la trame précédente, trame complète à envoyer.
+	// ServerFrame (ADR 0008, point 9 ; ADR 0010, points 5 et 6) : siège stable, dernier
+	// PlayerState reçu, reçu depuis la trame précédente ; robots complets à envoyer ; poses de
+	// chaque siège et de chaque robot envoyées à ce joueur sur sa connexion (deltas.go).
 	seat         uint32
 	state        *matchpb.PlayerState
 	stateChanged bool
 	needFull     bool
+	sentSeats    map[uint32]*seatPose
+	sentRobots   map[uint32]*matchpb.CompactRobotPose
 	// departed : place libérée pendant une mise à terre ; la mise à terre se résout quand
 	// même, relève ou mort (ADR 0008, point 7), puis le joueur est retiré.
 	departed bool
@@ -117,9 +120,11 @@ type Squad struct {
 	// pending garde les événements survenus hors d'un groupe (mort pendant l'entracte) :
 	// ils sont réglés avec le groupe suivant, ou seuls à la fermeture du match.
 	pending map[string][]encounter.SquadEvent
-	// ServerFrame : rang de la trame, dernier tick de l'hôte, échéances.
-	frame, hostTick     uint32
-	nextFrame, nextFull time.Time
+	// ServerFrame : rang du pas, dernier tick de l'hôte, prochain envoi complet des robots,
+	// événements du pas.
+	frame, hostTick uint32
+	nextFull        time.Time
+	events          []frameEvent
 	// rosterDirty : les sièges, leur connexion ou l'hôte ont changé ; SquadRoster part avec
 	// les prochains messages (Drain), à tous (ADR 0010, point 2).
 	rosterDirty bool
@@ -165,7 +170,13 @@ func (s *Squad) Drain() []Outgoing {
 	return out
 }
 
+// send envoie msg à to (nil : tous les joueurs connectés sauf except). Les événements du
+// pas partent dans les ServerFrame (ADR 0010, point 5).
 func (s *Squad) send(op matchpb.OpCode, msg proto.Message, to []string, except string) {
+	if frameEventOps[op] {
+		s.events = append(s.events, frameEvent{msg: msg, to: to, except: except})
+		return
+	}
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		s.deps.Warn("match %s : message %v non sérialisable : %v", s.id, op, err)
@@ -283,10 +294,14 @@ func (s *Squad) Connect(userID string, now time.Time) {
 	if !m.everConnected {
 		s.load(m)
 	}
-	m.connected, m.everConnected, m.needFull = true, true, true
+	m.connected, m.everConnected = true, true
 	m.lastShotSeq, m.shot = 0, false
+	m.resetFrames()
 	s.emptySince = time.Time{}
 	s.electHost()
+	if s.host == userID {
+		s.forgetHostPoses() // nouvelle connexion de l'hôte : ses variations repartent d'une pose absolue
+	}
 	// Sièges et hôte : d'abord au nouveau venu, puis aux autres (ADR 0010, point 2).
 	roster := s.roster()
 	s.send(matchpb.OpCode_OP_CODE_SQUAD_ROSTER, roster, []string{userID}, "")
@@ -374,6 +389,7 @@ func (s *Squad) passHost() {
 // dernières poses des robots, et suivi de trames complètes.
 func (s *Squad) setHost(id string) {
 	s.host = id
+	s.forgetHostPoses()
 	if s.hosted {
 		s.broadcast(matchpb.OpCode_OP_CODE_HOST_MIGRATION, &matchpb.HostMigration{
 			NewHostUserId: s.host, NewHostSeat: s.seatOf(s.host), LastSnapshot: s.lastSnapshot(),

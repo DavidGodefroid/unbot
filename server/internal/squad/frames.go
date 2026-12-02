@@ -9,12 +9,9 @@ import (
 	"github.com/davidgodefroid/unbot/server/gen/matchpb"
 )
 
-// Cadences de l'ADR 0008, point 9 (protocole du match, pas des réglages de jeu) : un
-// ServerFrame par client à 10 Hz ; robots et coéquipiers complets une fois par seconde.
-const (
-	frameInterval = 100 * time.Millisecond
-	fullInterval  = time.Second
-)
+// fullInterval est la période des envois complets de robots (ADR 0010, point 6) :
+// protocole du match, pas un réglage de jeu.
+const fullInterval = 5 * time.Second
 
 // seatOf rend le siège de userID, 0 s'il n'a pas de place.
 func (s *Squad) seatOf(userID string) uint32 {
@@ -73,8 +70,8 @@ func meters(c *matchpb.CompactVec3) *matchpb.Vec3 {
 	return &matchpb.Vec3{X: float32(c.GetXCm()) / 100, Y: float32(c.GetYCm()) / 100, Z: float32(c.GetZCm()) / 100}
 }
 
-// moveRobot applique une pose de l'hôte : la première place le robot ; l'état « détruit »
-// est celui du serveur ; sans position, la précédente est gardée.
+// moveRobot applique une pose de l'hôte ou de son placement : la première place le
+// robot ; l'état « détruit » est celui du serveur ; sans position, la précédente est gardée.
 func (s *Squad) moveRobot(r *robot, pose *matchpb.CompactRobotPose, now time.Time) {
 	pose = proto.CloneOf(pose)
 	if pose.Position == nil {
@@ -89,7 +86,6 @@ func (s *Squad) moveRobot(r *robot, pose *matchpb.CompactRobotPose, now time.Tim
 	if r.placedAt.IsZero() {
 		r.placedAt = now
 	}
-	r.changed = r.changed || !proto.Equal(r.pose, pose)
 	r.pose, r.pos = pose, meters(pose.Position)
 }
 
@@ -105,12 +101,45 @@ func (s *Squad) robotSnapshot(snapshot *matchpb.RobotSnapshot, now time.Time) {
 	s.compactSnapshot(compact, now)
 }
 
-func (s *Squad) compactSnapshot(snapshot *matchpb.CompactRobotSnapshot, now time.Time) {
+// compactSnapshot applique les poses absolues, puis les variations de l'hôte, ajoutées à
+// la dernière pose reçue de cet hôte sur cette connexion (ADR 0010, point 6). Il rend faux
+// si une variation n'a pas de pose de base : elle est ignorée.
+func (s *Squad) compactSnapshot(snapshot *matchpb.CompactRobotSnapshot, now time.Time) bool {
 	s.hostTick = snapshot.GetTick()
 	for _, pose := range snapshot.GetRobots() {
 		if r := s.robots[pose.GetRobotId()]; r != nil {
-			s.moveRobot(r, pose, now)
+			s.hostMove(r, pose, now)
 		}
+	}
+	based := true
+	for _, delta := range snapshot.GetDeltas() {
+		if r := s.robots[delta.GetRobotId()]; r != nil && r.hostPose == nil {
+			based = false
+		} else if r != nil {
+			s.hostMove(r, applyRobotDelta(r.hostPose, delta), now)
+		}
+	}
+	return based
+}
+
+// hostMove retient pose comme la dernière pose de l'hôte pour r, puis l'applique.
+func (s *Squad) hostMove(r *robot, pose *matchpb.CompactRobotPose, now time.Time) {
+	pose = proto.CloneOf(pose)
+	if pose.Position == nil {
+		if r.pose == nil {
+			return
+		}
+		pose.Position = r.pose.Position
+	}
+	r.hostPose = pose
+	s.moveRobot(r, pose, now)
+}
+
+// forgetHostPoses oublie les poses reçues de l'hôte : une variation suit toujours une pose
+// absolue envoyée sur la même connexion du même hôte.
+func (s *Squad) forgetHostPoses() {
+	for _, r := range s.robots {
+		r.hostPose = nil
 	}
 }
 
@@ -123,60 +152,6 @@ func (s *Squad) lastSnapshot() *matchpb.RobotSnapshot {
 		}
 	}
 	return snapshot
-}
-
-// stepFrames envoie à 10 Hz un ServerFrame à chaque joueur connecté : PlayerState des
-// autres membres et robots qui ont changé depuis la trame précédente ; tout, une fois par
-// seconde et après une entrée, une reconnexion ou une migration d'hôte.
-func (s *Squad) stepFrames(now time.Time) {
-	if now.Before(s.nextFrame) {
-		return
-	}
-	s.nextFrame = next(s.nextFrame, frameInterval, now)
-	full := !now.Before(s.nextFull)
-	if full {
-		s.nextFull = next(s.nextFull, fullInterval, now)
-	}
-	s.frame++
-	for _, id := range s.order {
-		m := s.members[id]
-		if m.life != nil && m.state != nil && m.state.Status != m.life.shownStatus() {
-			m.state.Status, m.stateChanged = m.life.shownStatus(), true
-		}
-	}
-	for _, id := range s.order {
-		if m := s.members[id]; m.connected {
-			s.sendFrame(m, full || m.needFull)
-			m.needFull = false
-		}
-	}
-	for _, m := range s.members {
-		m.stateChanged = false
-	}
-	for _, r := range s.robots {
-		r.changed = false
-	}
-}
-
-func (s *Squad) sendFrame(to *member, whole bool) {
-	frame := &matchpb.ServerFrame{Tick: s.frame}
-	for _, id := range s.order {
-		if m := s.members[id]; id != to.userID && m.state != nil && !m.departed && (whole || m.stateChanged) {
-			frame.Players = append(frame.Players, m.state)
-		}
-	}
-	robots := &matchpb.CompactRobotSnapshot{Tick: s.hostTick, Full: whole}
-	for _, id := range sortedKeys(s.robots) {
-		if r := s.robots[id]; r.pose != nil && (whole || r.changed) {
-			robots.Robots = append(robots.Robots, r.pose)
-		}
-	}
-	if whole || len(robots.Robots) > 0 {
-		frame.Robots = robots
-	}
-	if len(frame.Players) > 0 || frame.Robots != nil {
-		s.send(matchpb.OpCode_OP_CODE_SERVER_FRAME, frame, []string{to.userID}, "")
-	}
 }
 
 // next rend l'échéance suivante d'une cadence ; après un retard, la cadence repart de now.
