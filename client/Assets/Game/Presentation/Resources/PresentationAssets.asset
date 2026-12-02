@@ -1,0 +1,17 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7706dac6337e4d9f8496d9b0f9bc60f4, type: 3}
+  m_Name: PresentationAssets
+  m_EditorClassIdentifier: 
+  _metal: {fileID: 2100000, guid: 0850375b8ac249e9adb02041276249ba, type: 2}
+  _glow: {fileID: 2100000, guid: b21e977368e449e9ab26f239d2436702, type: 2}
+  _laser: {fileID: 2100000, guid: 48c5bae1db694c3cae430e01b46bc63b, type: 2}
