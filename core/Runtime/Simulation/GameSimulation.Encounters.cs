@@ -42,6 +42,9 @@ namespace Game.Core.Simulation
         /// 20 s au moins et un délai de garde de 10 s, elle n'en contient qu'une en pratique.</summary>
         private const int MaxPendingRewards = 4;
 
+        /// <summary>Borne technique des identifiants de rencontres déjà reçues gardés en mémoire.</summary>
+        private const int MaxKnownEncounters = 8;
+
         private readonly List<RobotEvent> _robotEvents = new List<RobotEvent>();
         private readonly List<PendingReward> _rewardCalls = new List<PendingReward>();
         private GroupSpawner _spawner = null!;
@@ -71,6 +74,10 @@ namespace Game.Core.Simulation
         private bool _streakEndUndeclared;
         private bool _requestDeclaresStreakEnd;
         private int _lowerOnlyFromStreak = int.MaxValue;
+        private readonly string[] _knownEncounters = new string[MaxKnownEncounters];
+        private int _knownCount;
+        private int _knownNext;
+        private Task<BackendResult<Encounter>>? _abandonedEncounterCall;
 
         public EncounterPhase EncounterPhase { get; private set; }
 
@@ -170,13 +177,25 @@ namespace Game.Core.Simulation
                 }
             }
 
+            if (_abandonedEncounterCall != null && _abandonedEncounterCall.IsCompleted)
+            {
+                // Réponse arrivée trop tard pour servir : le serveur a quand même ouvert cette
+                // rencontre, il la redélivrera. Elle n'est pas « nouvelle » pour l'ADR 0006.
+                BackendResult<Encounter> late = BackendCalls.Unwrap(_abandonedEncounterCall);
+                _abandonedEncounterCall = null;
+                if (late.IsSuccess && late.Value != null)
+                {
+                    RememberEncounter(late.Value.EncounterId);
+                }
+            }
+
             bool waiting = _cellCall != null || _encounterCall != null;
             _waitedSteps += waiting ? 1 : 0;
             if (waiting && !(_cellCall ?? (Task)_encounterCall!).IsCompleted && _waitedSteps >= _timeoutSteps)
             {
                 // Le serveur ne répond pas : ce groupe sera local, la réponse tardive ignorée.
                 _cellCall = null;
-                _encounterCall = null;
+                AbandonEncounterCall();
                 StartLocalEncounter(BackendErrorCode.Offline);
             }
             else if (_cellCall != null && _cellCall.IsCompleted)
@@ -208,8 +227,10 @@ namespace Game.Core.Simulation
                 else if (encounter.IsSuccess && !redelivered)
                 {
                     // Rencontre nouvelle : le serveur a terminé la série avant de la composer. Une
-                    // redélivrance ne lit pas l'entrée, la déclaration reste donc à faire.
-                    _streakEndUndeclared &= !_requestDeclaresStreakEnd;
+                    // redélivrance (rencontre déjà reçue) ne lit pas l'entrée : la déclaration reste à faire.
+                    string id = encounter.Value!.EncounterId ?? string.Empty;
+                    _streakEndUndeclared &= !(_requestDeclaresStreakEnd && !IsKnownEncounter(id));
+                    RememberEncounter(id);
                     StartEncounter(encounter.Value!, credited: true);
                 }
                 else
@@ -261,7 +282,7 @@ namespace Game.Core.Simulation
 
             // Une réponse encore attendue ne sert plus : le prochain scan refera la demande.
             _cellCall = null;
-            _encounterCall = null;
+            AbandonEncounterCall();
             EncounterPhase = EncounterPhase.None;
             GroupsDestroyedInStreak = 0;
             ResetRobots();
@@ -274,6 +295,39 @@ namespace Game.Core.Simulation
         {
             _streakEndUndeclared = true;
             _lowerOnlyFromStreak = Math.Min(_lowerOnlyFromStreak, nextStreak);
+        }
+
+        /// <summary>Une demande en cours ne sera pas lue ; son identifiant, s'il arrive, est gardé.</summary>
+        private void AbandonEncounterCall()
+        {
+            _abandonedEncounterCall = _encounterCall ?? _abandonedEncounterCall;
+            _encounterCall = null;
+        }
+
+        private bool IsKnownEncounter(string id)
+        {
+            for (int i = 0; i < _knownCount; i++)
+            {
+                if (string.Equals(_knownEncounters[i], id, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Garde l'identifiant d'une rencontre reçue du serveur (les <see cref="MaxKnownEncounters"/> dernières).</summary>
+        private void RememberEncounter(string id)
+        {
+            if (id.Length == 0 || IsKnownEncounter(id))
+            {
+                return;
+            }
+
+            _knownEncounters[_knownNext] = id;
+            _knownNext = (_knownNext + 1) % MaxKnownEncounters;
+            _knownCount = Math.Min(_knownCount + 1, MaxKnownEncounters);
         }
 
         /// <summary>Retire tous les robots. Le système est gardé, avec tous ses tampons.</summary>
