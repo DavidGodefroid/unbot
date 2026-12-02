@@ -31,6 +31,11 @@ namespace Game.Net.Tests.EndToEnd
 
         public int Authentications { get; private set; }
 
+        public string BaseUrl => _baseUrl;
+
+        /// <summary>Jeton de session, pour le socket temps réel ; null avant l'authentification.</summary>
+        public string Token => _token;
+
         /// <summary>Nombre de réponses à perdre : la requête atteint le serveur, mais le client ne voit qu'une coupure.</summary>
         public int ResponsesToLose { get; set; }
 
