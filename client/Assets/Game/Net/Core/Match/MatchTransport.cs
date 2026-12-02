@@ -231,12 +231,7 @@ namespace Game.Net.Match
                 return;
             }
 
-            if (message is HostMigrationMessage migration)
-            {
-                SetHost(migration.NewHostUserId);
-            }
-
-            _inbox.Enqueue(new ReceivedMatchMessage(data.SenderUserId, message));
+            _inbox.Enqueue(new ReceivedMatchMessage(data.SenderUserId, Incoming(message)));
         }
 
         private void OnPresenceChanged(IReadOnlyList<string> joined, IReadOnlyList<string> left)

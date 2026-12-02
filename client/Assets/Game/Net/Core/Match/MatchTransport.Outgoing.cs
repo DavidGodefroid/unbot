@@ -30,8 +30,8 @@ namespace Game.Net.Match
 
         /// <summary>
         /// Siège d'un joueur, pour traduire <c>RobotPoseData.TargetUserId</c> en <c>target_seat</c>
-        /// quand la simulation n'a pas rempli <c>TargetSeat</c>. Sans fonction, ou pour un joueur
-        /// inconnu, la cible part à 0 (aucune).
+        /// quand la simulation n'a pas rempli <c>TargetSeat</c>. Sans fonction, le dernier
+        /// <c>SquadRoster</c> (<see cref="SeatOf"/>) ; pour un joueur inconnu, la cible part à 0.
         /// </summary>
         public Func<string, uint> SeatOfUser { get; set; }
 
@@ -39,6 +39,7 @@ namespace Game.Net.Match
         {
             Interlocked.Exchange(ref _shotSeq, 0);
             ForceFullRobots();
+            ResetIncoming();
         }
 
         private void ForceFullRobots() => Interlocked.Exchange(ref _fullRobotsDue, 1);
@@ -85,7 +86,8 @@ namespace Game.Net.Match
             var robots = new List<CompactRobotPoseData>(snapshot.Robots.Count);
             foreach (RobotPoseData r in snapshot.Robots)
             {
-                uint seat = r.TargetSeat != 0 || string.IsNullOrEmpty(r.TargetUserId) ? r.TargetSeat : SeatOfUser?.Invoke(r.TargetUserId) ?? 0;
+                uint seat = r.TargetSeat != 0 || string.IsNullOrEmpty(r.TargetUserId) ? r.TargetSeat
+                    : SeatOfUser != null ? SeatOfUser(r.TargetUserId) : SeatOf(r.TargetUserId);
                 robots.Add(Compact.FromPose(r, seat));
             }
 
