@@ -51,6 +51,7 @@ namespace Game.App
         private Func<System.Numerics.Vector3, System.Numerics.Vector3> _toScene;
         private int _cameraAnswer;
         private TierNotice _tierNotice;
+        private SquadRuntime _squad;
 
         /// <summary>Rig AR ; nul avant le consentement.</summary>
         public ArRig Rig { get; private set; }
@@ -127,7 +128,13 @@ namespace Game.App
 
             Camera camera = Rig.Camera;
             var frustum = new ViewFrustum(camera.fieldOfView, camera.aspect);
-            session.Tick(Time.unscaledDeltaTime, _hud.Input.Read(), frustum);
+            RawInput raw = _hud.Input.Read();
+            if (UpdateSquad(raw))
+            {
+                return;
+            }
+
+            session.Tick(Time.unscaledDeltaTime, raw, frustum);
             _hud.Apply(session.Hud, session.Threats);
             _hud.ApplyCombat(session.Combat, session.Streak);
             _tierNotice.Update(session.Hud.Screen);
@@ -155,6 +162,7 @@ namespace Game.App
 
         void OnDestroy()
         {
+            _squad?.Dispose();
             if (_runtime != null)
             {
                 _runtime.Flow.StageChanged -= OnStage;
@@ -210,6 +218,36 @@ namespace Game.App
             _menu.OpenRequested += screen => _screens.Open(screen);
             _menu.RestartRequested += () => SceneManager.LoadScene(0);
             OnStage(flow.Stage);
+        }
+
+        /// <summary>
+        /// Escouade (issue #22) : liens profonds, écran Escouade, et, pendant une escouade, le jeu
+        /// d'escouade à la place du solo, qui reste figé. Rend vrai si l'escouade a tenu l'image. Le HUD de
+        /// combat n'est pas encore branché sur <see cref="SquadSession"/> (vie, à terre, relève) : voir le
+        /// README du client.
+        /// </summary>
+        private bool UpdateSquad(in RawInput raw)
+        {
+            if (_squad == null)
+            {
+                return false;
+            }
+
+            _squad.Update(_runtime.Flow.Consent != null, Time.unscaledDeltaTime, raw, _screens.Current == ScreenId.Squad);
+            if (_squad.OpenRequested)
+            {
+                _squad.OpenRequested = false;
+                _screens.Open(ScreenId.Squad);
+            }
+
+            if (_squad.Session == null)
+            {
+                return false;
+            }
+
+            var none = Array.Empty<Game.Core.Spawning.PickupEvent>();
+            _views.Apply(_squad.Robots.Robots, none, _squad.Alpha, Time.unscaledDeltaTime, _toScene);
+            return true;
         }
 
         /// <summary>Un écran qui lit le serveur se charge à son ouverture.</summary>
@@ -293,6 +331,17 @@ namespace Game.App
             _models.Leaderboards = new LeaderboardScreen(backend);
 
             _models.Zone = () => ZoneInfo.From(session.Simulation, consent.LocationGranted, _balance.Spawn.ThreatDefaultWithoutLocation);
+            if (UsesServer() && backend is RpcBackend)
+            {
+                // Le socket du match lit le jeton de la session gardé par le transport des RPC (SessionVault).
+                NakamaEndpoint endpoint = _nakama.ToEndpoint();
+                var vault = new SessionVault(new PlayerPrefsStore());
+                _squad = new SquadRuntime(_balance, backend, Rig, world, new UriBuilder(endpoint.Scheme, endpoint.Host, endpoint.Port).Uri,
+                    () => vault.TryLoad(out string auth, out _) ? auth : string.Empty, profile?.Level ?? 1);
+                _models.Squad = _squad.Screen;
+                _screens.SquadInProgress = () => _squad.InProgress;
+            }
+
             return session;
         }
     }
