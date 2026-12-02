@@ -169,7 +169,8 @@ namespace Game.Core.Player
         /// (<c>EncounterReward.StreakScore</c> et <c>Multiplier</c>, relevés après cette rencontre).
         /// L'écart avec ce qui avait été compté localement à la fin de la rencontre est reporté sur le
         /// score affiché, sa part enregistrée et le nombre de robots qui fait le multiplicateur ; les
-        /// points marqués depuis sont gardés. Sans écart, rien ne change.
+        /// points marqués depuis sont gardés. Sans écart, rien ne change. Une hausse comble d'abord
+        /// l'écart entre score affiché et part enregistrée, sans compter deux fois ces points à l'écran.
         /// </summary>
         /// <param name="generation"><see cref="Generation"/> de la série de cette rencontre : la série en
         /// cours, ou celle qui vient de finir (seul son score enregistré est alors corrigé).</param>
@@ -197,8 +198,19 @@ namespace Game.Core.Player
                 return;
             }
 
-            RecordedScore = Math.Max(0, RecordedScore + delta);
-            Score = Math.Max(RecordedScore, Score + delta);
+            if (delta < 0)
+            {
+                RecordedScore = Math.Max(0, RecordedScore + delta);
+                Score = Math.Max(RecordedScore, Score + delta);
+            }
+            else
+            {
+                // Une hausse comble d'abord les points affichés mais non enregistrés (réponse illisible
+                // alors que le serveur les avait crédités) : ils sont déjà dans le score affiché.
+                long unrecorded = Math.Max(0, Score - RecordedScore);
+                RecordedScore += delta;
+                Score = Math.Max(RecordedScore, Score + Math.Max(0, delta - unrecorded));
+            }
             long scaled = ToScaled(serverMultiplier);
             if (_bonusScaled <= 0 || float.IsNaN(serverMultiplier))
             {

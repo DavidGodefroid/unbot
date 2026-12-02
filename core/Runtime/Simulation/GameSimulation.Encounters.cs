@@ -44,9 +44,6 @@ namespace Game.Core.Simulation
         /// 20 s au moins et un délai de garde de 10 s, elle n'en contient qu'une en pratique.</summary>
         private const int MaxPendingRewards = 4;
 
-        /// <summary>Borne technique des identifiants de rencontres déjà reçues gardés en mémoire.</summary>
-        private const int MaxKnownEncounters = 8;
-
         private readonly List<RobotEvent> _robotEvents = new List<RobotEvent>();
         private readonly List<PendingReward> _rewardCalls = new List<PendingReward>();
         private GroupSpawner _spawner = null!;
@@ -75,11 +72,14 @@ namespace Game.Core.Simulation
         private int _retryIn;
         private bool _streakEndUndeclared;
         private bool _requestDeclaresStreakEnd;
+        private int _requestSequence;
+        private int _declaredThroughSequence;
         private int _lowerOnlyFromStreak = int.MaxValue;
-        private readonly string[] _knownEncounters = new string[MaxKnownEncounters];
-        private int _knownCount;
-        private int _knownNext;
-        private Task<BackendResult<Encounter>>? _abandonedEncounterCall;
+        private int _lowerOnlyThroughSequence = int.MaxValue;
+        private bool _declarationConfirmed = true;
+        private int _declaredStreak = -1;
+        private long _creditedSinceDeclaration;
+        private long _unrecordedSinceDeclaration;
 
         public EncounterPhase EncounterPhase { get; private set; }
 
@@ -123,7 +123,7 @@ namespace Game.Core.Simulation
         /// Vrai tant que le serveur n'a pas appris la fin de la dernière série (ADR 0006) : le joueur
         /// est mort dans un groupe généré localement, ou le résumé qui déclarait sa mort n'a pas été
         /// confirmé. Chaque demande de rencontre porte alors <c>StreakEnded</c>, jusqu'à ce qu'une
-        /// demande qui le portait délivre une rencontre nouvelle.
+        /// demande qui le portait reçoive une rencontre, nouvelle ou redélivrée (ADR 0007).
         /// </summary>
         public bool StreakEndUndeclared => _streakEndUndeclared;
 
@@ -190,25 +190,13 @@ namespace Game.Core.Simulation
                 }
             }
 
-            if (_abandonedEncounterCall != null && _abandonedEncounterCall.IsCompleted)
-            {
-                // Réponse arrivée trop tard pour servir : le serveur a quand même ouvert cette
-                // rencontre, il la redélivrera. Elle n'est pas « nouvelle » pour l'ADR 0006.
-                BackendResult<Encounter> late = BackendCalls.Unwrap(_abandonedEncounterCall);
-                _abandonedEncounterCall = null;
-                if (late.IsSuccess && late.Value != null)
-                {
-                    RememberEncounter(late.Value.EncounterId);
-                }
-            }
-
             bool waiting = _cellCall != null || _encounterCall != null;
             _waitedSteps += waiting ? 1 : 0;
             if (waiting && !(_cellCall ?? (Task)_encounterCall!).IsCompleted && _waitedSteps >= _timeoutSteps)
             {
                 // Le serveur ne répond pas : ce groupe sera local, la réponse tardive ignorée.
                 _cellCall = null;
-                AbandonEncounterCall();
+                _encounterCall = null;
                 StartLocalEncounter(BackendErrorCode.Offline);
             }
             else if (_cellCall != null && _cellCall.IsCompleted)
@@ -236,6 +224,23 @@ namespace Game.Core.Simulation
                     encounter = BackendResult<Encounter>.Failure(BackendErrorCode.Unknown, "rencontre mal formée");
                 }
 
+                if (encounter.IsSuccess && _streakEndUndeclared && !_requestDeclaresStreakEnd)
+                {
+                    // ADR 0007, point 3 : la demande est partie avant une mort que le serveur ignore
+                    // (apprise depuis, par un résumé resté sans réponse). Jouer cette rencontre la
+                    // créditerait dans la série close : elle est redemandée en portant StreakEnded, le
+                    // serveur la redélivrera après avoir terminé la série.
+                    RequestEncounter();
+                    return;
+                }
+
+                if (encounter.IsSuccess && _requestDeclaresStreakEnd)
+                {
+                    // ADR 0007, point 2 : le serveur a terminé la série dans la transaction de cette
+                    // demande, que la rencontre soit nouvelle ou redélivrée.
+                    StreakEndDeclared();
+                }
+
                 bool redelivered = encounter.IsSuccess && _lastCompletedId.Length > 0
                     && string.Equals(encounter.Value!.EncounterId, _lastCompletedId, StringComparison.Ordinal);
                 if (redelivered && _redeliveryRetries < _options.RedeliveryRetries)
@@ -248,11 +253,6 @@ namespace Game.Core.Simulation
                 }
                 else if (encounter.IsSuccess && !redelivered)
                 {
-                    // Rencontre nouvelle : le serveur a terminé la série avant de la composer. Une
-                    // redélivrance (rencontre déjà reçue) ne lit pas l'entrée : la déclaration reste à faire.
-                    string id = encounter.Value!.EncounterId ?? string.Empty;
-                    _streakEndUndeclared &= !(_requestDeclaresStreakEnd && !IsKnownEncounter(id));
-                    RememberEncounter(id);
                     StartEncounter(encounter.Value!, credited: true);
                 }
                 else
@@ -294,7 +294,7 @@ namespace Game.Core.Simulation
             if (EncounterPhase != EncounterPhase.Active || !_credited)
             {
                 // Aucun résumé ne dira cette mort au serveur : elle sera déclarée à la prochaine demande.
-                StreakEndedUnknownToServer(_player.Streak.Generation);
+                StreakEndedUnknownToServer(_player.Streak.Generation, int.MaxValue);
             }
 
             if (EncounterPhase == EncounterPhase.Active)
@@ -304,7 +304,7 @@ namespace Game.Core.Simulation
 
             // Une réponse encore attendue ne sert plus : le prochain scan refera la demande.
             _cellCall = null;
-            AbandonEncounterCall();
+            _encounterCall = null;
             EncounterPhase = EncounterPhase.None;
             GroupsDestroyedInStreak = 0;
             ResetRobots();
@@ -312,44 +312,102 @@ namespace Game.Core.Simulation
 
         /// <summary>ADR 0006 : une série s'est terminée sans que le serveur le sache. La fin de série
         /// est à déclarer, et les séries locales à partir de <paramref name="nextStreak"/> ne reprennent
-        /// jamais ce que le serveur aurait gardé de la série close (<c>StreakScore.Reconcile</c>).</summary>
-        private void StreakEndedUnknownToServer(int nextStreak)
+        /// pas ce que le serveur aurait gardé de la série close (<c>StreakScore.Reconcile</c>), jusqu'à
+        /// l'acquittement de la déclaration (<see cref="StreakEndDeclared"/>).</summary>
+        /// <param name="nextStreak">Première série locale jouée après cette mort.</param>
+        /// <param name="summarySequence">Rang du résumé qui déclarait la mort, <c>int.MaxValue</c> pour une
+        /// mort sans résumé. Un résumé parti avant une demande déjà acquittée n'a rien à déclarer : le
+        /// serveur a terminé la série à cette demande, après la mort.</param>
+        private void StreakEndedUnknownToServer(int nextStreak, int summarySequence)
         {
+            if (summarySequence <= _declaredThroughSequence)
+            {
+                return;
+            }
+
+            if (_declarationConfirmed && _lowerOnlyThroughSequence != int.MaxValue && !AwaitsStakeThrough(_lowerOnlyThroughSequence))
+            {
+                // La déclaration précédente est acquittée et ses rencontres sont réglées : nouvel épisode.
+                _lowerOnlyFromStreak = int.MaxValue;
+            }
+
             _streakEndUndeclared = true;
             _lowerOnlyFromStreak = Math.Min(_lowerOnlyFromStreak, nextStreak);
+            _lowerOnlyThroughSequence = int.MaxValue;
         }
 
-        /// <summary>Une demande en cours ne sera pas lue ; son identifiant, s'il arrive, est gardé.</summary>
-        private void AbandonEncounterCall()
+        /// <summary>ADR 0007, points 2 et 4 : une demande qui portait <c>StreakEnded</c> a reçu une
+        /// rencontre. Les résumés envoyés après elle sont jugés dans la nouvelle série du serveur : leurs
+        /// corrections de série pourront de nouveau monter, une fois la première d'entre elles trouvée
+        /// cohérente avec une série terminée (<see cref="CheckDeclaration"/>).</summary>
+        private void StreakEndDeclared()
         {
-            _abandonedEncounterCall = _encounterCall ?? _abandonedEncounterCall;
-            _encounterCall = null;
+            _streakEndUndeclared = false;
+            _declaredThroughSequence = Math.Max(_declaredThroughSequence, _requestSequence);
+            _lowerOnlyThroughSequence = _requestSequence;
+            _declarationConfirmed = false;
+            _declaredStreak = _player.Streak.Generation;
+            _creditedSinceDeclaration = 0;
+            _unrecordedSinceDeclaration = 0;
         }
 
-        private bool IsKnownEncounter(string id)
+        /// <summary>
+        /// Première récompense d'un résumé envoyé après l'acquittement : la série du serveur ne peut
+        /// contenir que des rencontres créditées depuis, comptées localement avec un multiplicateur au
+        /// moins aussi haut. Un score plus haut vient d'une série que le serveur n'a pas terminée (serveur
+        /// qui ignore <c>StreakEnded</c>) : les corrections restent alors à la baisse pour toute la série.
+        /// </summary>
+        private void CheckDeclaration(in EncounterStake stake, long serverScore)
         {
-            for (int i = 0; i < _knownCount; i++)
+            if (_declarationConfirmed || stake.Streak != _declaredStreak || stake.Sequence <= _lowerOnlyThroughSequence)
             {
-                if (string.Equals(_knownEncounters[i], id, StringComparison.Ordinal))
+                return;
+            }
+
+            long bound = stake.CreditedSinceDeclaration > long.MaxValue - _unrecordedSinceDeclaration
+                ? long.MaxValue
+                : stake.CreditedSinceDeclaration + _unrecordedSinceDeclaration;
+            _declarationConfirmed = serverScore <= bound;
+            _declaredStreak = _declarationConfirmed ? _declaredStreak : -1;
+        }
+
+        /// <summary>Points d'une rencontre envoyée après l'acquittement, que le serveur a peut-être crédités
+        /// malgré une réponse illisible.</summary>
+        private void UnrecordedSinceDeclaration(in EncounterStake stake)
+        {
+            if (!_declarationConfirmed && stake.Streak == _declaredStreak && stake.Sequence > _lowerOnlyThroughSequence)
+            {
+                _unrecordedSinceDeclaration = Math.Min(long.MaxValue - stake.Points, _unrecordedSinceDeclaration) + stake.Points;
+            }
+        }
+
+        /// <summary>Vrai si la série du serveur peut, pour cet enjeu, contenir une part d'avant une mort
+        /// qu'il n'a pas apprise : sa correction ne peut que faire baisser la série locale.</summary>
+        private bool IsLowerOnly(in EncounterStake stake)
+        {
+            return stake.Streak >= _lowerOnlyFromStreak && (stake.Sequence <= _lowerOnlyThroughSequence || !_declarationConfirmed);
+        }
+
+        /// <summary>Vrai si une récompense attendue ou non confirmée vient d'un résumé de rang au plus <paramref name="sequence"/>.</summary>
+        private bool AwaitsStakeThrough(int sequence)
+        {
+            for (int i = 0; i < _rewardCalls.Count; i++)
+            {
+                if (_rewardCalls[i].Stake.Sequence <= sequence)
+                {
+                    return true;
+                }
+            }
+
+            for (int i = 0; i < _unconfirmed.Count; i++)
+            {
+                if (_unconfirmed[i].Sequence <= sequence)
                 {
                     return true;
                 }
             }
 
             return false;
-        }
-
-        /// <summary>Garde l'identifiant d'une rencontre reçue du serveur (les <see cref="MaxKnownEncounters"/> dernières).</summary>
-        private void RememberEncounter(string id)
-        {
-            if (id.Length == 0 || IsKnownEncounter(id))
-            {
-                return;
-            }
-
-            _knownEncounters[_knownNext] = id;
-            _knownNext = (_knownNext + 1) % MaxKnownEncounters;
-            _knownCount = Math.Min(_knownCount + 1, MaxKnownEncounters);
         }
 
         /// <summary>Retire tous les robots. Le système est gardé, avec tous ses tampons.</summary>
@@ -375,6 +433,7 @@ namespace Game.Core.Simulation
                 StreakEnded = _streakEndUndeclared,
             };
             _requestDeclaresStreakEnd = _streakEndUndeclared;
+            _requestSequence = _summarySequence;
             _encounterCall = BackendCalls.RequestEncounter(_backend, request, _options.CancellationToken);
             _waitedSteps = 0;
             EncounterPhase = EncounterPhase.Requesting;
@@ -473,7 +532,8 @@ namespace Game.Core.Simulation
                     died ? streak.LastEndedRecordedScore : streak.RecordedScore,
                     died ? 0 : streak.Kills,
                     ++_summarySequence,
-                    died);
+                    died,
+                    _creditedSinceDeclaration = Math.Min(long.MaxValue - _recordedPoints, _creditedSinceDeclaration) + _recordedPoints);
                 _lastCompletedId = summary.EncounterId;
                 if (_rewardCalls.Count >= MaxPendingRewards)
                 {

@@ -274,6 +274,31 @@ namespace Game.Core.Tests.Player
         }
 
         [Fact]
+        public void Reconcile_raising_points_that_were_shown_but_unrecorded_does_not_show_them_twice()
+        {
+            // Deux Éclaireurs (10, puis 10 × 1,1 = 11) ; la réponse du second est illisible alors que le
+            // serveur l'a crédité : ses points sont retirés de la part enregistrée, pas de l'affichage.
+            StreakScore streak = NewStreak();
+            streak.RegisterKill(RobotType.Scout);
+            Assert.Equal(11, streak.RegisterKill(RobotType.Scout));
+            streak.Unrecord(0, 11);
+            Assert.Equal(21L, streak.Score);
+            Assert.Equal(10L, streak.RecordedScore);
+
+            // Troisième Éclaireur (10 × 1,2 = 12) : le serveur rend 33, l'écart de 11 comble la part enregistrée.
+            Assert.Equal(12, streak.RegisterKill(RobotType.Scout));
+            streak.Reconcile(0, 22, 3, 33, 1.3f);
+
+            Assert.Equal(33L, streak.RecordedScore);
+            Assert.Equal(33L, streak.Score);
+
+            // Au-delà de l'écart (série reprise d'une session précédente), l'affichage monte aussi.
+            streak.Reconcile(0, 33, 3, 50, 1.3f);
+            Assert.Equal(50L, streak.RecordedScore);
+            Assert.Equal(50L, streak.Score);
+        }
+
+        [Fact]
         public void Reconcile_at_the_multiplier_cap_keeps_the_local_kill_count()
         {
             StreakScore capped = WithKills(25);

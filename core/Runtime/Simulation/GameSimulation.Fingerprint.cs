@@ -83,6 +83,7 @@ namespace Game.Core.Simulation
             hash.Add(stake.RecordedScore);
             hash.Add(stake.Kills);
             hash.Add(stake.Died);
+            hash.Add(stake.CreditedSinceDeclaration);
         }
 
         /// <summary>Ce qui attend le serveur ou en dépend (ADR 0005 et 0006).</summary>
@@ -111,14 +112,15 @@ namespace Game.Core.Simulation
             hash.Add(_streakEndUndeclared);
             hash.Add(_requestDeclaresStreakEnd);
             hash.Add(_lowerOnlyFromStreak);
+            hash.Add(_lowerOnlyThroughSequence);
+            hash.Add(_requestSequence);
+            hash.Add(_declaredThroughSequence);
+            hash.Add(_declarationConfirmed);
+            hash.Add(_declaredStreak);
+            hash.Add(_creditedSinceDeclaration);
+            hash.Add(_unrecordedSinceDeclaration);
             hash.Add(_lastCompletedId);
             hash.Add(_redeliveryRetries);
-            hash.Add(_knownCount);
-            hash.Add(_knownNext);
-            for (int i = 0; i < _knownCount; i++)
-            {
-                hash.Add(_knownEncounters[i]);
-            }
         }
 
         private void AddArsenal(ref StateHash hash)

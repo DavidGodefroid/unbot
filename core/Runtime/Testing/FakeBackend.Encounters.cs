@@ -60,20 +60,22 @@ namespace Game.Core.Testing
                 return;
             }
 
-            if (RedeliversOpenEncounter && _delivered.Count > 0 && _open.ContainsKey(_delivered[_delivered.Count - 1].EncounterId))
+            bool redeliver = RedeliversOpenEncounter && _delivered.Count > 0 && _open.ContainsKey(_delivered[_delivered.Count - 1].EncounterId);
+            if (request.StreakEnded && !IgnoresStreakEnded && (!redeliver || AppliesStreakEndedOnRedelivery))
             {
-                // ADR 0005 : la rencontre en cours est redélivrée à l'identique, quelle que soit l'entrée.
-                Redeliveries++;
-                result = BackendResult<Encounter>.Success(_delivered[_delivered.Count - 1]);
-                return;
-            }
-
-            if (request.StreakEnded && !IgnoresStreakEnded)
-            {
-                // ADR 0006 : la série se termine avant la composition, la rencontre repart en vague 1.
+                // ADR 0006 et 0007 : la série se termine dans la transaction de la demande ; une rencontre
+                // nouvelle repart en vague 1, une rencontre redélivrée sera créditée dans la nouvelle série.
                 StreakEndsDeclared++;
                 _streak.End();
                 GroupsDestroyedInStreak = 0;
+            }
+
+            if (redeliver)
+            {
+                // ADR 0005 : la rencontre en cours est redélivrée à l'identique.
+                Redeliveries++;
+                result = BackendResult<Encounter>.Success(_delivered[_delivered.Count - 1]);
+                return;
             }
 
             var unlocked = new List<WeaponId>();

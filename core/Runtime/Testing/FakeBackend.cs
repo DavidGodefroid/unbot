@@ -74,12 +74,20 @@ namespace Game.Core.Testing
 
         /// <summary>
         /// Vrai : comme le serveur (ADR 0005), une demande faite alors qu'une rencontre délivrée n'a
-        /// pas encore reçu son résumé redélivre cette rencontre à l'identique, sans tenir compte de
-        /// l'entrée (<c>StreakEnded</c> compris). Faux par défaut : chaque demande compose une rencontre.
+        /// pas encore reçu son résumé redélivre cette rencontre à l'identique, sans lire le reste de
+        /// l'entrée (voir <see cref="AppliesStreakEndedOnRedelivery"/> pour <c>StreakEnded</c>). Faux par
+        /// défaut : chaque demande compose une rencontre.
         /// </summary>
         public bool RedeliversOpenEncounter { get; set; }
 
-        /// <summary>Vrai : serveur d'avant l'ADR 0006, qui ne lit pas <c>StreakEnded</c>. Faux par défaut.</summary>
+        /// <summary>
+        /// Vrai par défaut, comme le serveur de l'ADR 0007 : <c>StreakEnded</c> termine la série aussi
+        /// quand la rencontre en cours est redélivrée, qui est alors créditée dans la nouvelle série.
+        /// Faux : serveur de l'ADR 0006, qui ne lit le champ que pour composer une rencontre nouvelle.
+        /// </summary>
+        public bool AppliesStreakEndedOnRedelivery { get; set; } = true;
+
+        /// <summary>Vrai : serveur d'avant l'ADR 0006, qui ne lit jamais <c>StreakEnded</c>. Faux par défaut.</summary>
         public bool IgnoresStreakEnded { get; set; }
 
         /// <summary>

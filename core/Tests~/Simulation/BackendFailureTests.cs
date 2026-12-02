@@ -78,7 +78,7 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
-        public void A_late_answer_after_the_guard_delay_is_not_played_and_only_its_id_is_remembered()
+        public void A_late_answer_after_the_guard_delay_is_not_played_and_changes_nothing()
         {
             var answer = new TaskCompletionSource<BackendResult<Encounter>>();
             var late = World(new StubBackend { OnRequest = request => answer.Task });
@@ -99,9 +99,8 @@ namespace Game.Core.Tests.GameLoop
             Assert.False(late.Sim.IsEncounterCredited);
             Assert.Single(late.Of(GameEventKind.GroupStarted));
 
-            // Seule différence (ADR 0006) : l'identifiant de cette rencontre, que le serveur a ouverte, est
-            // retenu ; s'il la redélivre, elle ne passera pas pour une rencontre nouvelle. L'empreinte le voit.
-            Assert.NotEqual(never.Sim.ComputeFingerprint(), late.Sim.ComputeFingerprint());
+            // ADR 0007, point 2 : plus aucune mémoire des identifiants reçus, l'état est le même.
+            Assert.Equal(never.Sim.ComputeFingerprint(), late.Sim.ComputeFingerprint());
         }
 
         [Fact]

@@ -87,10 +87,39 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
-        public void In_redelivery_mode_the_open_encounter_is_delivered_again_whatever_the_request_says()
+        public void In_redelivery_mode_a_declared_end_of_streak_ends_it_and_the_open_encounter_counts_in_the_new_one()
         {
-            // ADR 0005 : au plus une rencontre ouverte ; elle est redélivrée à l'identique tant que son résumé manque.
+            // ADR 0007, point 1 : la rencontre en cours est redélivrée à l'identique, mais StreakEnded
+            // termine la série dans la même transaction ; la rencontre est créditée dans la nouvelle série.
             var backend = new FakeBackend(Config, 1) { RedeliversOpenEncounter = true };
+            Assert.True(backend.AppliesStreakEndedOnRedelivery);
+            Complete(backend, Summary(Deliver(backend)));
+            Encounter open = Deliver(backend);
+            long streak = backend.StreakScore;
+            Assert.True(streak > 0);
+
+            var declaring = new EncounterRequest { PlayableAreaM2 = 55f, StreakEnded = true };
+            Encounter again = Now(backend.RequestEncounterAsync(declaring, CancellationToken.None)).Value!;
+
+            Assert.Same(open, again);
+            Assert.Equal(1, backend.Redeliveries);
+            Assert.Equal(2, backend.Delivered.Count);
+            Assert.Equal(1, backend.StreakEndsDeclared);
+            Assert.Equal(0, backend.StreakScore);
+            Assert.Equal(0, backend.GroupsDestroyedInStreak);
+            Assert.Equal(streak, backend.BestStreakScore);
+
+            // Son résumé compte dans la nouvelle série, à ×1,0 pour le premier robot.
+            EncounterReward reward = Complete(backend, Summary(open)).Value!;
+            Assert.Equal(reward.Points, reward.StreakScore);
+            Assert.Equal(reward.Points, backend.StreakScore);
+            Assert.Equal(streak, backend.BestStreakScore);
+        }
+
+        [Fact]
+        public void An_adr_0006_server_redelivers_the_open_encounter_without_reading_the_request()
+        {
+            var backend = new FakeBackend(Config, 1) { RedeliversOpenEncounter = true, AppliesStreakEndedOnRedelivery = false };
             Complete(backend, Summary(Deliver(backend)));
             Encounter open = Deliver(backend);
             long streak = backend.StreakScore;
@@ -100,7 +129,6 @@ namespace Game.Core.Tests.GameLoop
 
             Assert.Same(open, again);
             Assert.Equal(1, backend.Redeliveries);
-            Assert.Equal(2, backend.Delivered.Count);
             Assert.Equal(0, backend.StreakEndsDeclared);
             Assert.Equal(streak, backend.StreakScore);
 
@@ -110,6 +138,14 @@ namespace Game.Core.Tests.GameLoop
             Assert.NotEqual(open.EncounterId, next.EncounterId);
             Assert.Equal(1, next.Wave);
             Assert.Equal(1, backend.StreakEndsDeclared);
+
+            // Un serveur qui ignore le champ ne termine jamais la série, redélivrance ou non.
+            var old = new FakeBackend(Config, 1) { RedeliversOpenEncounter = true, IgnoresStreakEnded = true };
+            Complete(old, Summary(Deliver(old)));
+            Deliver(old);
+            Now(old.RequestEncounterAsync(declaring, CancellationToken.None));
+            Assert.Equal(0, old.StreakEndsDeclared);
+            Assert.True(old.StreakScore > 0);
         }
 
         [Fact]

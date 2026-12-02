@@ -158,8 +158,8 @@ namespace Game.Core.Tests.GameLoop
         // Régression : parties de référence où le joueur meurt (salon en ligne au niveau 10, couloir hors
         // ligne), pour que la mort, la récupération et le nouveau scan soient dans l'empreinte figée.
         [Theory]
-        [InlineData("salon", 6ul, FakeBackendMode.Online, 13500L, 0x65088169D030E22EUL)]
-        [InlineData("couloir", 4ul, FakeBackendMode.Offline, 0L, 0xB77D4845C8FBECC3UL)]
+        [InlineData("salon", 6ul, FakeBackendMode.Online, 13500L, 0x56A5DDC95EF982BBUL)]
+        [InlineData("couloir", 4ul, FakeBackendMode.Offline, 0L, 0xDFD4D71A6B3067A6UL)]
         public void Final_fingerprint_of_two_reference_games_with_a_death_is_frozen(string room, ulong seed, FakeBackendMode mode, long totalXp, ulong expected)
         {
             ulong[] trace = Trace(room, seed, mode, 300, 8f, totalXp, out int deaths);
@@ -171,9 +171,9 @@ namespace Game.Core.Tests.GameLoop
         // Régression : empreinte finale de trois parties de 5 minutes, figée. Un changement de règle, de
         // réglage dans balance/ ou d'ordre des tirages la modifie ; elle se recalcule en lançant ce test.
         [Theory]
-        [InlineData("salon", 1ul, FakeBackendMode.Online, 0xAC7A39A5CDDAA151UL)]
-        [InlineData("couloir", 2ul, FakeBackendMode.Offline, 0x660BF8D3570FD66CUL)]
-        [InlineData("rue", 3ul, FakeBackendMode.Online, 0xFD36D42EB66D712BUL)]
+        [InlineData("salon", 1ul, FakeBackendMode.Online, 0xF1F5A8CB3F1A97E9UL)]
+        [InlineData("couloir", 2ul, FakeBackendMode.Offline, 0x22F35171ADE769B1UL)]
+        [InlineData("rue", 3ul, FakeBackendMode.Online, 0x91B056BC6AD32508UL)]
         public void Final_fingerprint_of_three_reference_games_is_frozen(string room, ulong seed, FakeBackendMode mode, ulong expected)
         {
             ulong[] trace = Trace(room, seed, mode, 300);

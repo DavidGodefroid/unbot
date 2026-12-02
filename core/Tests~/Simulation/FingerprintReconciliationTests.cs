@@ -45,6 +45,9 @@ namespace Game.Core.Tests.GameLoop
             yield return new object[] { "_streakEndUndeclared", true };
             yield return new object[] { "_requestDeclaresStreakEnd", true };
             yield return new object[] { "_lowerOnlyFromStreak", 3 };
+            yield return new object[] { "_lowerOnlyThroughSequence", 5 };
+            yield return new object[] { "_requestSequence", 6 };
+            yield return new object[] { "_declaredThroughSequence", 8 };
             yield return new object[] { "_lastCompletedId", "autre" };
             yield return new object[] { "_streakGeneration", 4 };
             yield return new object[] { "_redeliveryRetries", 2 };
@@ -98,19 +101,6 @@ namespace Game.Core.Tests.GameLoop
 
             unconfirmed[0] = new EncounterStake(0, 0, 0, 0, 0, 2);
             Assert.NotEqual(one, world.Sim.ComputeFingerprint());
-        }
-
-        [Fact]
-        public void Known_encounters_are_in_the_fingerprint()
-        {
-            SimWorld world = Waiting();
-            ulong before = world.Sim.ComputeFingerprint();
-            var known = (string[])Field("_knownEncounters").GetValue(world.Sim)!;
-            string first = known[0];
-            known[0] = "autre";
-            Assert.NotEqual(before, world.Sim.ComputeFingerprint());
-            known[0] = first;
-            Assert.Equal(before, world.Sim.ComputeFingerprint());
         }
     }
 }

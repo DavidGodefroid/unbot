@@ -97,7 +97,7 @@ namespace Game.Core.Simulation
                 if (stake.Died)
                 {
                     // Le serveur n'a peut-être pas reçu la mort : elle sera déclarée à la prochaine demande.
-                    StreakEndedUnknownToServer(stake.Streak + 1);
+                    StreakEndedUnknownToServer(stake.Streak + 1, stake.Sequence);
                 }
 
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
@@ -143,8 +143,9 @@ namespace Game.Core.Simulation
                 _confirmedXp = Math.Max(_confirmedXp, reward.XpTotal);
                 long total = PredictedTotal();
                 int level = Math.Clamp(reward.Level, 1, _player.Progression.MaxLevel);
+                CheckDeclaration(stake, reward.StreakScore);
                 _player.Progression.SetConfirmed(total, _pendingXp == 0 ? level : Math.Max(level, _player.Progression.LevelForXp(total)));
-                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier, stake.Streak >= _lowerOnlyFromStreak);
+                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier, IsLowerOnly(stake));
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, amount: reward.Points, detail: reward.Level, flag: true));
             }
             else
@@ -152,10 +153,15 @@ namespace Game.Core.Simulation
                 LastBackendError = result.Error;
                 _player.Progression.SetConfirmed(PredictedTotal());
                 streak.Unrecord(stake.Streak, stake.Points);
+                if (result.Error == BackendErrorCode.Unknown)
+                {
+                    UnrecordedSinceDeclaration(stake);
+                }
+
                 if (stake.Died && result.Error == BackendErrorCode.Unknown)
                 {
                     // Erreur hors contrat : rien ne dit que le serveur a appris la mort.
-                    StreakEndedUnknownToServer(stake.Streak + 1);
+                    StreakEndedUnknownToServer(stake.Streak + 1, stake.Sequence);
                 }
 
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
@@ -183,7 +189,7 @@ namespace Game.Core.Simulation
             _player.Progression.SetConfirmed(PredictedTotal(), _player.Progression.Level);
             if (stake.Died && (result.Error == BackendErrorCode.Unknown || result.Error == BackendErrorCode.Offline))
             {
-                StreakEndedUnknownToServer(stake.Streak + 1);
+                StreakEndedUnknownToServer(stake.Streak + 1, stake.Sequence);
             }
 
             Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));

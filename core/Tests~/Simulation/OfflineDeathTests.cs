@@ -214,7 +214,7 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
-        public void A_redelivered_encounter_leaves_the_end_of_streak_to_declare()
+        public void A_redelivered_encounter_answers_the_declaration_and_ends_the_streak()
         {
             SimWorld world = OnlineStreak(61);
 
@@ -226,32 +226,30 @@ namespace Game.Core.Tests.GameLoop
             Assert.True(world.PlayUntil(() => world.Sim.UnconfirmedXp > 0, 60));
             DieOffline(world);
 
-            // Retour : le serveur redélivre la rencontre déjà jouée, sans lire StreakEnded.
+            // Retour : la demande porte StreakEnded ; le serveur termine la série et redélivre la
+            // rencontre déjà jouée (ADR 0007, point 1). La déclaration est acquise (point 2).
             world.Backend.Mode = FakeBackendMode.Online;
             int requests = world.Backend.Requests.Count;
-            Assert.True(world.PlayUntil(() => world.Sim.EncounterPhase == EncounterPhase.Active, 120));
-            Assert.True(world.Backend.Redeliveries >= 1);
-            Assert.Equal(lost, world.Backend.Delivered[^1].EncounterId);
-            Assert.All(world.Backend.Requests.Skip(requests), request => Assert.True(request.StreakEnded));
-            Assert.Equal(0, world.Backend.StreakEndsDeclared);
-            Assert.True(world.Sim.StreakEndUndeclared);
-            Assert.False(world.Sim.IsEncounterCredited);
-
-            // La rencontre perdue arrive à échéance (ADR 0005) : la demande suivante délivre une
-            // rencontre nouvelle, la fin de série est déclarée et le drapeau baissé.
-            world.Backend.ExpireOpenEncounter();
-            world.Backend.QueueEncounter(OneScout);
-            Assert.True(world.PlayUntil(() => world.Backend.Delivered.Count > 0 && world.Backend.Delivered[^1].EncounterId != lost, 900));
-            Assert.True(world.Backend.Requests[^1].StreakEnded);
+            Assert.True(world.PlayUntil(() => world.Backend.Redeliveries >= 1, 120));
+            Assert.True(world.Backend.Requests[requests].StreakEnded);
             Assert.Equal(1, world.Backend.StreakEndsDeclared);
-            world.Play();
+            Assert.Equal(0, world.Backend.StreakScore);
+            world.Step();
             Assert.False(world.Sim.StreakEndUndeclared);
+
+            // La rencontre redélivrée est celle déjà terminée : redemandée sans rien déclarer, puis jouée en local.
+            Assert.True(world.PlayUntil(() => world.Sim.EncounterPhase == EncounterPhase.Active, 120));
+            Assert.Equal(lost, world.Backend.Delivered[^1].EncounterId);
+            Assert.All(world.Backend.Requests.Skip(requests + 1), request => Assert.False(request.StreakEnded));
+            Assert.False(world.Sim.IsEncounterCredited);
+            Assert.Equal(1, world.Backend.StreakEndsDeclared);
         }
 
         [Fact]
-        public void A_late_encounter_delivered_again_after_a_death_offline_is_played_but_does_not_lower_the_flag()
+        public void A_late_encounter_delivered_again_after_a_death_offline_counts_in_the_new_streak()
         {
             SimWorld world = OnlineStreak(61);
+            long serverBest = world.Backend.BestStreakScore;
 
             // Le serveur ouvre la rencontre suivante mais répond après le délai de garde (10 s) : groupe local.
             world.Backend.LatencySteps = 20 * GameSimulation.StepsPerSecond;
@@ -261,24 +259,23 @@ namespace Game.Core.Tests.GameLoop
             string late = world.Backend.Delivered[^1].EncounterId;
             DieOffline(world);
 
-            // Retour : la demande déclare la fin de série, le serveur redélivre la rencontre ouverte sans la lire.
+            // Retour : la demande déclare la fin de série ; le serveur la termine, puis redélivre la rencontre ouverte.
             world.Backend.LatencySteps = 0;
             world.Backend.Mode = FakeBackendMode.Online;
             Assert.True(world.PlayUntil(() => world.Sim.EncounterPhase == EncounterPhase.Active, 120));
             Assert.Equal(late, world.Backend.Delivered[^1].EncounterId);
             Assert.True(world.Backend.Requests[^1].StreakEnded);
             Assert.True(world.Backend.Redeliveries >= 1);
-            Assert.Equal(0, world.Backend.StreakEndsDeclared);
-            Assert.True(world.Sim.IsEncounterCredited);
-            Assert.True(world.Sim.StreakEndUndeclared);
-
-            // Elle est jouée et créditée ; la demande suivante déclare encore la fin de série, cette fois lue.
-            Assert.True(world.PlayUntil(() => world.Backend.Delivered[^1].EncounterId != late, 300));
-            Assert.True(world.Backend.Requests[^1].StreakEnded);
             Assert.Equal(1, world.Backend.StreakEndsDeclared);
-            Assert.Equal(1, world.Backend.Delivered[^1].Wave);
-            Assert.True(world.PlayUntil(() => world.Sim.EncounterPhase == EncounterPhase.Active, 60));
+            Assert.True(world.Sim.IsEncounterCredited);
             Assert.False(world.Sim.StreakEndUndeclared);
+
+            // Jouée et créditée dans la nouvelle série : le meilleur score du serveur n'a pas bougé.
+            int rewards = Rewards(world);
+            Assert.True(world.PlayUntil(() => Rewards(world) > rewards, 300));
+            Assert.Equal(serverBest, world.Backend.BestStreakScore);
+            Assert.Equal(world.Backend.StreakScore, world.Sim.RecordedStreakScore);
+            Assert.True(world.Backend.StreakScore <= world.Sim.StreakScore);
         }
 
         [Fact]
