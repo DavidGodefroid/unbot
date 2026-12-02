@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Code pur de Game.Net : ni UnityEngine ni SDK Nakama ni H3, seulement Game.Core. Même
+       cible que Game.Core (netstandard2.1). -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Game.Net.Pure</AssemblyName>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Tous les sous-dossiers de Game/Net/ (convention de Directory.Build.props), mais
+         aucun fichier de sa racine. -->
+    <Compile Include="$(UnbotNet)/*/**/*.cs" Exclude="$(UnbotNet)/Tests/**;$(UnbotNet)/Editor/**" />
+    <ProjectReference Include="$(UnbotRoot)/core/Game.Core.csproj" />
+  </ItemGroup>
+</Project>
