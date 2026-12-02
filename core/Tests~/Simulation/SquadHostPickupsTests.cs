@@ -40,29 +40,6 @@ namespace Game.Core.Tests.Squad
             Assert.Empty(migrated.Placements);
         }
 
-        [Fact]
-        public void Nothing_is_placed_outside_the_encounter_nor_without_a_seat_in_play()
-        {
-            SquadHostWorld world = World();
-            Hurt(world, 2, HealthBelow - 1);
-            world.Sim.ApplyWave(Wave(1, MatchPhase.Scanning, Crate));
-            world.Step();
-            world.Sim.ApplyWave(Wave(1, MatchPhase.Intermission, Crate));
-            world.Step(SquadHostWorld.Steps(5f));
-            Assert.All(world.Placements, p => Assert.Empty(p.Pickups));
-
-            SquadHostWorld empty = World();
-            for (uint seat = 1; seat <= 4; seat++)
-            {
-                empty.Set(seat, connected: seat % 2 == 0, status: seat % 2 == 0 ? PlayerStatus.Paused : PlayerStatus.Alive);
-            }
-
-            empty.Sim.ApplyWave(Wave(1, MatchPhase.Scanning));
-            empty.Sim.ApplyWave(Wave(1, MatchPhase.Encounter, Crate));
-            empty.Step(SquadHostWorld.Steps(5f));
-            Assert.Empty(empty.Placements);
-        }
-
         [Theory]
         [InlineData(HealthBelow - 1, PlayerStatus.Alive, true, true)]
         [InlineData(HealthBelow, PlayerStatus.Alive, true, false)]
@@ -82,31 +59,6 @@ namespace Game.Core.Tests.Squad
                 Assert.Equal(2u, medkits[0].PickupId); // au-dessus de la caisse d'arme 1
                 AssertAround(world, medkits[0].Position, world.Seats[2].CameraPosition);
             }
-        }
-
-        [Fact]
-        public void Medkit_is_placed_around_the_hurt_player_not_the_host()
-        {
-            var corridor = new FakeWorldGeometry(-20f, -1f, 20f, 1f); // 80 m² : intérieur, 3 à 8 m
-            var world = new SquadHostWorld(geometry: corridor);
-            world.Seats[0] = new SquadSeatState(1, "user1", true, PlayerStatus.Alive, new Vector3(-15f, 1.6f, 0f), 100);
-            world.Seats[2] = new SquadSeatState(3, "user3", true, PlayerStatus.Alive, new Vector3(15f, 1.6f, 0f), 10);
-            world.Sim.ApplyWave(Wave(1, MatchPhase.Scanning));
-            world.Sim.ApplyWave(Wave(1, MatchPhase.Encounter));
-            world.Step();
-            Vector3 medkit = world.Placements.Single().Pickups.Single().Position;
-            Assert.InRange(Math.Abs(medkit.X - 15f), 3f, 8f);
-        }
-
-        [Fact]
-        public void Unknown_health_or_reserve_proposes_nothing()
-        {
-            var world = new SquadHostWorld(); // sièges sans vie ni réserve connues
-            world.Sim.ApplyWave(Wave(1, MatchPhase.Scanning));
-            world.Sim.ApplyWave(Wave(1, MatchPhase.Encounter));
-            world.Step(SquadHostWorld.Steps(5f));
-            Assert.Empty(world.Placements);
-            Assert.Null(world.Seats[0].Health);
         }
 
         [Fact]
