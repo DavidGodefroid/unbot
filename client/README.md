@@ -375,7 +375,7 @@ Les quatre robots de la section 2, leurs animations, leurs effets et leurs sons 
 |---|---|
 | `Core/Robots/MeshBuilder.cs`, `RobotModel.cs`, `RobotModels.cs` | Pavés, prismes et gemmes à normales plates, faces avant dans l'ordre de Unity (testé triangle par triangle) ; un modèle par type en segments rigides (corps, pattes, rotors, canon, caisson), toutes cotes tirées de `balance/robots.json`. |
 | `Core/Robots/Silhouette.cs` | Détecteur de silhouette humaine, géométrie seule (voir plus bas). |
-| `Core/Robots/RobotAnimator*.cs`, `Debris.cs` | Animation choisie par l'état de l'annexe B : largage (chute de 1,5 m au moins, tassement, yeux qui s'allument), marche à quatre pattes par paires diagonales ou trépied, chenille, vol stationnaire incliné selon la vitesse, mise à couvert pieds au sol, visée (yeux qui pulsent de plus en plus vite), recul à chaque balle de la rafale, éclat d'impact, destruction en éclats déterministes. |
+| `Core/Robots/RobotAnimator*.cs`, `Debris.cs` | Animation choisie par l'état de l'annexe B : largage (chute de 1,5 m au moins, posé à `arrival.invulnerable_s`, l'instant où `Game.Core` le rend touchable, puis tassement sur les genoux, yeux qui s'allument), marche à quatre pattes par paires diagonales ou trépied, chenille, vol stationnaire incliné selon la vitesse, mise à couvert à l'arrêt seulement (les pattes plient au genou, pieds au sol, corps et point faible immobiles), visée (yeux qui pulsent de plus en plus vite), recul à chaque balle de la rafale, éclat d'impact, destruction en éclats déterministes dont aucun sommet ne passe sous le sol. |
 | `Core/Robots/RobotEffects.cs` | Laser qui s'épaissit avec la visée, éclair de bouche au bout du canon (plus gros pour un tir plus lourd), impact (plus gros, orange et plus long sur le point faible), souffle et seize éclats. |
 | `Core/Audio/SoundBuffer.cs`, `RobotSounds.cs` | Sons synthétisés : tir par type, visée qui monte sur le temps de visée du type, atterrissage, pas mécaniques (aucun pour l'Éclaireur), explosion sur la durée de l'état Détruit, impact sur blindage et sur point faible. Déterministes, crête fixe sous 1, aucun écrêtage. |
 | `Core/FeedbackRouter.cs` | Chaque retour de robot porte son type ; `IsShot` est la seule règle des tirs réduits sur haut-parleur, testée pour les trois armes du joueur et les quatre robots (ADR 0009). |
@@ -392,7 +392,9 @@ Silhouettes, lisibles à 10 m (test : 40 px au moins sur un écran de 1080 px co
 
 **Budget.** 600 triangles au plus par modèle (mesuré : Éclaireur 384, Soldat 328, Brute 292, Tireur d'élite 260) et 218 pour les effets d'un robot (plafond 400) : 12 robots prennent au plus 12 000 triangles, la moitié des 60 000 de la section 4 reste au décor.
 
-**Point faible.** La gemme lumineuse est centrée exactement sur la sphère touchable de `Game.Core` (`RobotBody.WeakPointOf`), à son rayon, et un lancer de rayon vérifie qu'on la voit de face et à 30° de côté.
+**Point faible.** La gemme lumineuse est centrée exactement sur la sphère touchable de `Game.Core` (`RobotBody.WeakPointOf`), à son rayon, et un lancer de rayon vérifie qu'on la voit de face et à 30° de côté. Animée, elle ne s'en écarte jamais de plus d'un quart de rayon tant que le robot est touchable (largage après `invulnerable_s`, marche, mise à couvert, visée, tir, sous sept lacets : `WeakPointTrackingTests`).
+
+**Sol.** Les pièces de la destruction sont bornées par le sommet le plus bas de chaque pièce tournée, et les éclats par leur demi-diagonale (`Size·√3/2`) : les tests vérifient chaque sommet et chaque coin, à chaque image.
 
 **Branchements à faire dans `Game.App`** (hors du périmètre de ce lot) :
 
@@ -410,7 +412,7 @@ Silhouettes, lisibles à 10 m (test : 40 px au moins sur un écran de 1080 px co
 À vérifier sur appareil, captures d'écran attendues dans `docs/device-tests/` :
 
 1. Une capture de chaque type à 3 m et à 10 m, de face et de profil : silhouettes distinctes, **aucune forme humaine**, point faible visible de face.
-2. Largage : le robot tombe d'au moins 1,5 m, se tasse à l'atterrissage, son d'atterrissage.
+2. Largage : le robot tombe d'au moins 1,5 m, touche le sol à 0,5 s avec le son d'atterrissage, se tasse sur les genoux.
 3. Marche du Soldat et du Tireur d'élite (pattes qui se lèvent, pieds au sol, pas audibles mais discrets), chenille de la Brute, vol incliné de l'Éclaireur.
 4. Visée : laser qui s'épaissit, signal qui monte jusqu'au tir ; rafale de trois éclairs du Soldat ; tir de la Brute qui secoue l'engin.
 5. Tir du joueur sur le point faible : éclat orange plus gros que sur le blindage, son distinct.
