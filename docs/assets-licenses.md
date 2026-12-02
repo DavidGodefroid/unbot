@@ -1,6 +1,6 @@
 # Licences des assets
 
-**Règle : aucun asset sans ligne.** Tout fichier qui n'est pas du code (modèle 3D, texture, image, son, police, animation, shader repris d'un tiers) a une ligne dans le tableau ci-dessous avant d'entrer dans le dépôt. La ligne est ajoutée dans la même série de changements que l'asset. Une vérification automatique de cette règle est prévue dans la CI.
+**Règle : aucun asset sans ligne.** Tout fichier qui n'est pas du code (modèle 3D, texture, image, son, police, animation, shader repris d'un tiers) a une ligne dans le tableau ci-dessous avant d'entrer dans le dépôt. La ligne est ajoutée dans la même série de changements que l'asset. `tools/check.sh repo`, lancé aussi par la CI, échoue si un fichier d'asset de `client/Assets/` n'est cité ni par son chemin ni par un dossier qui le contient (chemin terminé par `/`).
 
 ## Licences par défaut
 
