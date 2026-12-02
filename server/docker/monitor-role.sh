@@ -12,6 +12,8 @@ set -eu
 
 : "${MONITOR_USER:?nom du rôle de supervision attendu}"
 : "${MONITOR_PASSWORD:?mot de passe du rôle de supervision attendu}"
+# Pas de NOTICE « already been granted » à chaque relance.
+export PGOPTIONS="${PGOPTIONS:-} -c client_min_messages=warning"
 
 # Variables psql lues dans l'environnement (\getenv, psql 15 et plus), citées par psql
 # (:'v' littéral, :"v" identifiant) : aucune valeur n'est collée dans le SQL ni dans la
