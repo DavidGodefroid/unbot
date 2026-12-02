@@ -204,13 +204,13 @@ namespace Game.AR.Tests
 
         // Mesuré, points de la requête du directeur (3 à 12 m, dégagement 0,5 m, hors de vue
         // d'abord, 256 au plus) : nombre côté AR et part valide selon la référence, dégagement
-        // jugé à un voxel près. Salon 49 (48 valides) et 38 (37 valides), couloir 21 et 20,
-        // rue 256 et 256, tous valides. Le point non valide du salon est dans le coin derrière
-        // la bibliothèque, à 30 cm de sa face arrière, que le scan ne voit jamais. À la lettre,
-        // le salon aligné ne donnait que 29 points : ce coin, dont l'accès fait une case de
-        // large, était fermé par un voxel de trop.
-        [TestCase(ConformanceRoom.Living, false, 0.97)]
-        [TestCase(ConformanceRoom.Living, true, 0.97)]
+        // jugé à un voxel près. Salon 48 et 36, couloir 21 et 20, rue 256 et 256, tous
+        // valides. Le scan du salon s'arrête aussi dans le coin derrière la bibliothèque, seul
+        // endroit d'où se voit sa face arrière : sans cet arrêt, un point à 30 cm de cette face
+        // jamais vue n'était pas valide. À la lettre, le salon aligné ne donnait que 29 points :
+        // ce coin, dont l'accès fait une case de large, était fermé par un voxel de trop.
+        [TestCase(ConformanceRoom.Living, false, 1.0)]
+        [TestCase(ConformanceRoom.Living, true, 1.0)]
         [TestCase(ConformanceRoom.Corridor, false, 1.0)]
         [TestCase(ConformanceRoom.Corridor, true, 1.0)]
         [TestCase(ConformanceRoom.Street, false, 1.0)]

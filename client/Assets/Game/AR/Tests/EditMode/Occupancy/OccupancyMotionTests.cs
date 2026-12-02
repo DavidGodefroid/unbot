@@ -170,6 +170,18 @@ namespace Game.AR.Tests
             Assert.That(slowest, Is.LessThanOrEqualTo(maxImagesToClear), "images pour dégager la ligne après son départ");
         }
 
+        // Ancien cas, gardé pour la lecture littérale : sur la seule phase 0 (face du passant
+        // posée sur une limite de voxel au départ), 46 images coupées sur 47 à 15 Hz.
+        [Test]
+        public void LiteralRuleCutsTheLineOfAPasserByStartingOnAVoxelBoundary()
+        {
+            Approach(IntegrationRule.Literal, 15f, 0f, out int cut, out int images, out int imagesToClear);
+
+            Console.WriteLine($"passant de face, Literal, phase 0, 15 Hz : coupée {cut}/{images}, dégagée en {imagesToClear} image(s)");
+            Assert.That((float)cut / images, Is.GreaterThanOrEqualTo(0.95f), "part des images où la ligne est coupée");
+            Assert.That(imagesToClear, Is.LessThanOrEqualTo(3), "images pour dégager la ligne après son départ");
+        }
+
         // Mesuré sur cinq phases, coupée quand il est sur la ligne / coupée à tort le reste du
         // temps (juste après son passage) :
         //   15 Hz : 27 sur 27, 4,3 % (8 images sur 188) ; à la lettre 26 sur 27, 3,2 %
