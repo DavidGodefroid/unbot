@@ -27,7 +27,7 @@ namespace Game.Presentation
         private int _magazine = -1, _reserve = -1, _messageShown = int.MaxValue, _scanShown = int.MaxValue, _recoverySeconds = -1;
         private long _streak = -1, _lastStreak = -1;
         private bool _unlimited, _canResume = true, _lastUnrecorded;
-        private string _weapon, _pauseKey = string.Empty;
+        private string _weapon, _pauseKey = string.Empty, _resumeHint;
 
         public event Action AcceptWarning;
         public event Action ContinueCamera;
@@ -139,10 +139,11 @@ namespace Game.Presentation
                 _scanText.text = _texts.Get(hud.ScanHint ? TextKey.ScanHint : TextKey.ScanTitle) + "\n" + TextTable.Number(percent) + " %";
             }
 
-            if (pause && !ReferenceEquals(hud.PauseReasonKey, _pauseKey))
+            if (pause && (!ReferenceEquals(hud.PauseReasonKey, _pauseKey) || !ReferenceEquals(hud.ResumeHintKey, _resumeHint)))
             {
-                _pauseKey = hud.PauseReasonKey;
-                _pauseText.text = _texts.Get(TextKey.PauseTitle) + (_pauseKey == null ? string.Empty : "\n" + _texts.Get(_pauseKey));
+                (_pauseKey, _resumeHint) = (hud.PauseReasonKey, hud.ResumeHintKey);
+                _pauseText.text = _texts.Get(TextKey.PauseTitle) + (_pauseKey == null ? string.Empty : "\n" + _texts.Get(_pauseKey))
+                    + (_resumeHint == null ? string.Empty : "\n" + _texts.Get(_resumeHint));
             }
 
             if (hud.CanResume != _canResume)

@@ -23,6 +23,7 @@ namespace Game.Presentation
     public sealed class HudModel
     {
         private const float DegreesToRadians = MathF.PI / 180f;
+        private const float MetersPerSecondToKmh = 3.6f;
 
         private readonly BalanceConfig _config;
         private readonly PresentationSettings _settings;
@@ -85,9 +86,14 @@ namespace Game.Presentation
         /// <summary>Clé de la raison de la pause, <c>null</c> hors pause.</summary>
         public string PauseReasonKey { get; private set; }
 
-        /// <summary>Faux tant que la cause d'une pause automatique dure (suivi perdu, lumière) :
-        /// la simulation ignore alors la demande de reprise.</summary>
+        /// <summary>Faux tant que la cause d'une pause automatique dure : suivi perdu, lumière
+        /// (la simulation ignore alors la demande de reprise), ou, après une pause de vitesse, joueur
+        /// encore au-dessus du seuil (sinon la reprise serait suivie d'une nouvelle pause trois
+        /// secondes plus tard, en roulant).</summary>
         public bool CanResume { get; private set; }
+
+        /// <summary>Consigne sous la raison de la pause (« Arrêtez-vous pour reprendre »), ou <c>null</c>.</summary>
+        public string ResumeHintKey { get; private set; }
 
         /// <summary>Aire de sol détectée rapportée à l'aire exigée (4 m²), de 0 à 1.</summary>
         public float ScanAreaFraction { get; private set; }
@@ -179,7 +185,10 @@ namespace Game.Presentation
                 : HudScreen.Combat;
             // Une pause de sécurité prime sur la pause du joueur : c'est sa raison qu'il faut lire.
             PauseReasonKey = paused ? PauseKeyOf(sim.PauseReason) : null;
-            CanResume = paused && _pose.IsTracking && _pose.IsLightSufficient;
+            bool stillFast = sim.PauseReason == PauseReason.Speed
+                && _pose.Velocity.Length() * MetersPerSecondToKmh > _config.Safety.SpeedPauseKmh;
+            CanResume = paused && _pose.IsTracking && _pose.IsLightSufficient && !stillFast;
+            ResumeHintKey = paused && stillFast ? TextKey.PauseSpeedStillFast : null;
 
             Health = sim.Health;
             MaxHealth = sim.MaxHealth;

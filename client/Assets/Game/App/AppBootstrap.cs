@@ -132,6 +132,15 @@ namespace Game.App
             _views.Apply(session.Robots.Robots, session.Pickups, session.Alpha, session.AnimationSeconds, _toScene);
         }
 
+        /// <summary>Arrière-plan (appel, verrouillage) : pause du joueur, jamais levée d'elle-même.</summary>
+        void OnApplicationPause(bool paused)
+        {
+            if (paused)
+            {
+                _runtime?.Session?.Suspend();
+            }
+        }
+
         void OnApplicationFocus(bool focused)
         {
             if (focused && _runtime != null)

@@ -135,5 +135,6 @@ namespace Game.Presentation
         public const string PrivacyServer = "privacy.server";
         public const string PrivacyNoTracking = "privacy.no_tracking";
         public const string PrivacyRights = "privacy.rights";
+        public const string PauseSpeedStillFast = "pause.reason.speed.still";
     }
 }

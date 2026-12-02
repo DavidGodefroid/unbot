@@ -140,6 +140,7 @@ namespace Game.Presentation
             [TextKey.PrivacyLocation] = "Your approximate location is converted on the phone into an area about 150 m wide. Only this area is sent, never your coordinates.",
             [TextKey.PrivacyServer] = "The server keeps the device identifier, your nickname, your progress and your scores. The area of a game is erased after 24 hours.",
             [TextKey.PrivacyNoTracking] = "No ads, no third-party analytics.",
+            [TextKey.PauseSpeedStillFast] = "Stop moving to resume.",
             [TextKey.PrivacyRights] = "You can export your data or delete your account from Settings > Account.",
         };
     }

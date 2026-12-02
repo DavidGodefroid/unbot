@@ -47,7 +47,12 @@ namespace Game.Presentation.Tests
             rig.Pose.Velocity = new Vector3(5f, 0f, 0f);
             Assert.IsTrue(rig.StepUntil(() => rig.Hud.Screen == HudScreen.Pause, 3.1));
             Assert.AreEqual(TextKey.PauseSpeed, rig.Hud.PauseReasonKey);
-            Assert.IsTrue(rig.Hud.CanResume);
+            Assert.IsFalse(rig.Hud.CanResume, "encore au-dessus du seuil : reprendre ferait repartir en roulant");
+            Assert.AreEqual(TextKey.PauseSpeedStillFast, rig.Hud.ResumeHintKey);
+            rig.Pose.Velocity = Vector3.Zero;
+            rig.Step();
+            Assert.IsTrue(rig.Hud.CanResume, "arrêté : reprise manuelle permise");
+            Assert.IsNull(rig.Hud.ResumeHintKey);
         }
 
         [Test]
