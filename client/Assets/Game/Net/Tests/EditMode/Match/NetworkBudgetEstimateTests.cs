@@ -11,8 +11,12 @@ using NUnit.Framework;
 namespace Game.Net.Tests.Match
 {
     /// <summary>
-    /// Budget réseau (section 5 : moins de 20 kbit/s par client) selon le critère de l'ADR 0010,
-    /// point 10 : 60 s de combat, 4 joueurs, 12 robots dont 6 bougent (annexe A : 2,4 m/s au plus,
+    /// ESTIMATION SANS SERVEUR du budget réseau (section 5 : moins de 20 kbit/s par client) selon le
+    /// critère de l'ADR 0010, point 10. Les trames reçues sont FABRIQUÉES par ce test : il ne prouve
+    /// pas que le budget est tenu, seulement que la pile du client, nourrie de trames de la forme
+    /// attendue, n'ajoute rien au-delà. La mesure contre le vrai serveur est dans
+    /// <c>EndToEnd/MatchBudgetTests</c> (charge de base, sans événements) et dans le test du serveur
+    /// (<c>squad_bandwidth_test.go</c>, deux profils). Hypothèses : 60 s de combat, 4 joueurs, 12 robots dont 6 bougent (annexe A : 2,4 m/s au plus,
     /// pas de visée en mouvement, 2 robots immobiles en visée), octets de charge utile WebSocket
     /// envoyés et reçus, deux profils d'événements. Sans serveur : les envois passent par le vrai
     /// <see cref="MatchTransport"/> et la vraie enveloppe <see cref="RealtimeEnvelope.MatchDataSend"/> ;
@@ -23,7 +27,7 @@ namespace Game.Net.Tests.Match
     /// <c>u1</c>), identifiants de joueur de 36 caractères. Les surcoûts WebSocket, TCP, TLS et radio
     /// ne sont pas comptés.
     /// </summary>
-    public sealed class NetworkBudgetTests
+    public sealed class NetworkBudgetEstimateTests
     {
         private const double BudgetBytesPerSecond = 20000 / 8.0;
         private const double Seconds = 60;
@@ -60,21 +64,21 @@ namespace Game.Net.Tests.Match
         [TestCase(Profile.Light, false)]
         [TestCase(Profile.Sustained, true)]
         [TestCase(Profile.Sustained, false)]
-        public void SentStaysUnderTwentyKilobitsPerSecond(Profile profile, bool host)
+        public void ServerlessEstimateOfSentIsUnderTwentyKilobitsPerSecond(Profile profile, bool host)
         {
             double sent = new Combat(profile).Run(host).Sent / Seconds;
-            TestContext.WriteLine($"{profile}, {(host ? "hôte" : "non-hôte")} : {sent * 8 / 1000:F1} kbit/s envoyés");
+            TestContext.WriteLine($"{profile}, {(host ? "hôte" : "non-hôte")} : {sent * 8 / 1000:F1} kbit/s envoyés (estimation sans serveur)");
             Assert.Less(sent, BudgetBytesPerSecond);
         }
 
         [TestCase(Profile.Light)]
         [TestCase(Profile.Sustained)]
-        public void ReceivedStaysUnderTwentyKilobitsPerSecondAndRebuildsExactly(Profile profile)
+        public void ServerlessEstimateOfReceivedIsUnderTwentyKilobitsPerSecondAndRebuildsExactly(Profile profile)
         {
             var combat = new Combat(profile);
             Usage usage = combat.Run(false);
             double received = usage.Received / Seconds;
-            TestContext.WriteLine($"{profile}, non-hôte : {received * 8 / 1000:F1} kbit/s reçus en {usage.Frames} trames ; " +
+            TestContext.WriteLine($"{profile}, non-hôte : {received * 8 / 1000:F1} kbit/s reçus (estimation sans serveur, trames fabriquées) en {usage.Frames} trames ; " +
                 $"images extrapolées à 150 ms : robots {usage.ExtrapolatedRobots:P1}, coéquipiers {usage.ExtrapolatedTeammates:P1}");
             Assert.Less(received, BudgetBytesPerSecond);
             Assert.AreEqual(0, usage.Unresolved, "chaque variation a sa base");
