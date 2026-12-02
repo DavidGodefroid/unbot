@@ -93,6 +93,13 @@ namespace Game.App
         /// <summary>Robots à afficher, comme en solo.</summary>
         public RobotViewModel Robots { get; private set; }
 
+        /// <summary>HUD de combat (armes, groupe, entracte, objets) lu sur la session ; nul hors escouade.</summary>
+        public CombatHud Combat { get; private set; }
+
+        /// <summary>Fil de la série du HUD : celui de la simulation de sécurité, qui n'émet aucun événement
+        /// de combat (messages brefs et meilleurs kills du solo absents en escouade).</summary>
+        public StreakFeed Streak { get; private set; }
+
         /// <summary>Un lien est arrivé : ouvrir l'écran Escouade. Remis à faux par l'appelant.</summary>
         public bool OpenRequested { get; set; }
 
@@ -138,6 +145,7 @@ namespace Game.App
                 }
 
                 Markers.Update(((SquadHudSource)Safety.Hud.Squad).Mates, pose.Position, pose.Rotation, frustum);
+                Combat.Update(pose.Position, pose.Rotation, frustum);
             }
 
             TickColocalization(now, camera, squadScreenShown);
@@ -257,7 +265,10 @@ namespace Game.App
             var remote = new ColocForwardingRemote(new RemoteEntitiesSquadRemote(), _coloc);
             Session = new SquadSession(_config, _match, remote, _frame, _world.Geometry, _playerLevel, (ulong)DateTime.UtcNow.Ticks);
             Safety = new SquadSafety(_config, _world.Geometry, _world.Pose, _settings);
-            Safety.Hud.Squad = new SquadHudSource(_config, Session);
+            var hud = new SquadHudSource(_config, Session);
+            Safety.Hud.Squad = hud;
+            Combat = new CombatHud(_config, _settings, hud);
+            Streak = new StreakFeed(_settings, Safety.Simulation);
             Robots = new RobotViewModel(_config.Robots);
         }
 
@@ -333,7 +344,7 @@ namespace Game.App
         private void TearDown()
         {
             Session?.Detach();
-            (Session, Safety, Robots, _frame) = (null, null, null, null);
+            (Session, Safety, Robots, _frame, Combat, Streak) = (null, null, null, null, null, null);
             _qr?.Dispose();
             _tracker?.Dispose();
             _accelerometer?.Dispose();

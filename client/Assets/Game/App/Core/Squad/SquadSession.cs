@@ -180,6 +180,7 @@ namespace Game.App
 
             TakeHostChange(now);
             CountDown(now, seat);
+            TrackCombat(now, seat);
             StepHost(dt, camera);
             CollectRobots(dt, now);
             CollectTeammates(now, seat);

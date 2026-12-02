@@ -155,14 +155,14 @@ namespace Game.App.Tests
         {
             private double _now;
 
-            public Rig(YawFrame frame, string localUser = "u2")
+            public Rig(YawFrame frame, string localUser = "u2", int level = 1)
             {
                 Frame = frame;
                 Yard = SquadYard.Build();
                 Match.LocalUserId = localUser;
                 Match.Seats[1] = "u1";
                 Match.Seats[2] = "u2";
-                Session = new SquadSession(SessionRig.Balance, Match, Remote, frame, new FrameGeometry(Yard, frame.Inverse()), 1, 7UL);
+                Session = new SquadSession(SessionRig.Balance, Match, Remote, frame, new FrameGeometry(Yard, frame.Inverse()), level, 7UL);
                 Arrive(new WaveStateMessage
                 {
                     Wave = 1, Phase = MatchPhase.Encounter, ThreatLevel = 3,
