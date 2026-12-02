@@ -19,13 +19,13 @@ namespace Game.Core.Tests.GameLoop
     /// </summary>
     public class ConfirmedRecordTests
     {
-        private const long ProfileBest = 4;
+        internal const long ProfileBest = 4;
 
-        private static readonly RobotType[] Scout = { RobotType.Scout };
+        internal static readonly RobotType[] Scout = { RobotType.Scout };
 
-        private static readonly RobotType[] ScoutAndBrute = { RobotType.Scout, RobotType.Brute };
+        internal static readonly RobotType[] ScoutAndBrute = { RobotType.Scout, RobotType.Brute };
 
-        private static BackendResult<EncounterReward> Accepted(int points, long streakScore, float multiplier)
+        internal static BackendResult<EncounterReward> Accepted(int points, long streakScore, float multiplier)
         {
             return BackendResult<EncounterReward>.Success(new EncounterReward
             {
@@ -37,11 +37,11 @@ namespace Game.Core.Tests.GameLoop
             });
         }
 
-        private static BackendResult<EncounterReward> Refused(BackendErrorCode code) => BackendResult<EncounterReward>.Failure(code);
+        internal static BackendResult<EncounterReward> Refused(BackendErrorCode code) => BackendResult<EncounterReward>.Failure(code);
 
         /// <summary>Partie dont le serveur délivre <paramref name="groups"/> dans l'ordre (le dernier se
         /// répète) et répond <paramref name="answers"/> aux résumés, dans l'ordre (le dernier se répète).</summary>
-        private static (SimWorld World, StubBackend Backend) Game(RobotType[][] groups, params BackendResult<EncounterReward>[] answers)
+        internal static (SimWorld World, StubBackend Backend) Game(RobotType[][] groups, params BackendResult<EncounterReward>[] answers)
         {
             var backend = new StubBackend();
             backend.OnRequest = request =>
@@ -56,14 +56,14 @@ namespace Game.Core.Tests.GameLoop
         }
 
         /// <summary>Détruit le premier robot de ce type du groupe en cours, une fois son Arrivée finie.</summary>
-        private static void Destroy(SimWorld world, RobotType type)
+        internal static void Destroy(SimWorld world, RobotType type)
         {
             Assert.True(world.StepUntil(() => world.Sim.Robots.Any(robot => robot.Type == type && robot.State != RobotState.Arriving), 5));
             Assert.True(world.Kill(world.Sim.Robots.First(robot => robot.Type == type && robot.State != RobotState.Destroyed).Id));
         }
 
         /// <summary>Détruit l'Éclaireur seul du groupe en cours, attend la réponse, puis le groupe suivant.</summary>
-        private static void ClearScoutGroup(SimWorld world)
+        internal static void ClearScoutGroup(SimWorld world)
         {
             int groups = world.Count(GameEventKind.GroupStarted);
             int answers = world.Count(GameEventKind.RewardReceived);
@@ -73,7 +73,7 @@ namespace Game.Core.Tests.GameLoop
         }
 
         /// <summary>Détruit l'Éclaireur, puis le joueur immobile meurt sous les tirs de la Brute.</summary>
-        private static void ScoreThenDie(SimWorld world)
+        internal static void ScoreThenDie(SimWorld world)
         {
             int deaths = world.Count(GameEventKind.PlayerDied);
             Destroy(world, RobotType.Scout);
