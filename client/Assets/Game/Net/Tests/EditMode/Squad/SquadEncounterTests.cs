@@ -19,14 +19,14 @@ namespace Game.Net.Tests.Squad
     /// </summary>
     public sealed class SquadEncounterTests
     {
-        private const double EncounterTimeoutSeconds = 240;
+        private const double EncounterTimeoutSeconds = 300;
 
         [Test]
         public void FourClientsFinishAnEncounter()
         {
             using (SquadBench bench = SquadBench.Open())
             {
-                bench.Bots[3].Careless = true; // debout au-dessus du muret : mis à terre, puis relevé
+                bench.Bots[3].Expose(SquadArena.Open); // debout à découvert : mis à terre, puis relevé
                 Play(bench, 3, null);
                 Assert.IsTrue(bench.Hosts[0] != null && bench.FormerHosts.Count == 0, "l'hôte d'origine a tenu tout le groupe");
                 Assert.Greater(bench.Phones[3].Downs, 0, "le joueur imprudent a été mis à terre\n" + bench.Describe());
@@ -122,6 +122,8 @@ namespace Game.Net.Tests.Squad
             double seconds = bench.Now - startedAt;
             TestContext.Progress.WriteLine(Report(bench, robots, watcher.FirstEncounter.Spawns.Count, seconds, start));
             Assert.IsTrue(cut, "la coupure a eu lieu au milieu du groupe");
+            // Pas le critère de 10 cm du test sur appareil : un garde-fou contre une erreur de repère ou d'horloge.
+            Assert.Less(Percentile(bench.ErrorsCm, 0.95), 50, "robots affichés au même endroit que chez l'hôte (p95, cm)");
             foreach (SquadPhone phone in bench.Phones)
             {
                 Assert.AreEqual(0, phone.Transport.RejectedMessages + phone.Transport.UnresolvedDeltas, "téléphone " + phone.Index + " : tout se décode, chaque variation a sa base");
@@ -134,12 +136,11 @@ namespace Game.Net.Tests.Squad
 
         private static string Report(SquadBench bench, int composed, int placed, double seconds, (long In, long Out)[] start)
         {
-            var errors = bench.ErrorsCm.OrderBy(e => e).ToList();
-            string Pct(double q) => errors.Count == 0 ? "-" : errors[Math.Min(errors.Count - 1, (int)(q * errors.Count))].ToString("F1", CultureInfo.InvariantCulture);
+            string Pct(double q) => Percentile(bench.ErrorsCm, q).ToString("F1", CultureInfo.InvariantCulture);
             var lines = new List<string>
             {
                 $"MESURÉ contre Nakama : {placed} robots placés et détruits ({composed} composés) en {seconds:F1} s",
-                $"  écart robot affiché / hôte à t − 150 ms, en cm, sur {errors.Count} mesures : médiane {Pct(0.5)}, p95 {Pct(0.95)}, p99 {Pct(0.99)}, max {Pct(1)}",
+                $"  écart robot affiché / hôte à t − 150 ms, en cm, sur {bench.ErrorsCm.Count} mesures : médiane {Pct(0.5)}, p95 {Pct(0.95)}, p99 {Pct(0.99)}, max {Pct(1)}",
             };
             foreach (SquadPhone phone in bench.Phones)
             {
@@ -154,6 +155,12 @@ namespace Game.Net.Tests.Squad
 
             lines.Add(bench.Describe());
             return string.Join("\n", lines);
+        }
+
+        private static double Percentile(List<double> values, double q)
+        {
+            var sorted = values.OrderBy(v => v).ToList();
+            return sorted.Count == 0 ? 0 : sorted[Math.Min(sorted.Count - 1, (int)(q * sorted.Count))];
         }
     }
 

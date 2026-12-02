@@ -33,6 +33,10 @@ namespace Game.Net.Tests.Squad
             new SquadTransform(2.79f, new Vector3(0.7f, 0, 6.5f)),
         };
 
+        /// <summary>Place à découvert devant le muret, celle du joueur imprudent : un coéquipier resté derrière le
+        /// muret est à moins de 2 m de lui (rayon de relève).</summary>
+        public static readonly Vector3 Open = new Vector3(0.5f, 0, -1.3f);
+
         public static FakeWorldGeometry Build()
         {
             var yard = new FakeWorldGeometry(-7f, -4f, 7f, 6f);

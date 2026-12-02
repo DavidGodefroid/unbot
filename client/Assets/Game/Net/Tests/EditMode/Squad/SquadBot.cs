@@ -50,11 +50,14 @@ namespace Game.Net.Tests.Squad
     {
         private const float WalkSpeed = 1.4f;
         private const float ReviveStop = 1.0f;
+
+        /// <summary>En deçà, il s'accroupit : le rayon de relève (2 m, balance/player.json) est atteint même à travers le muret.</summary>
+        private const float ReviveCrouch = 1.6f;
         private const float AimErrorRadians = 0.08f;
 
         /// <summary>Un joueur humain met un temps à viser une nouvelle cible et ne tire pas à la cadence maximale.</summary>
         private const float ReactionSeconds = 0.8f;
-        private const float TriggerIntervalSeconds = 0.8f;
+        private const float TriggerIntervalSeconds = 1.0f;
 
         /// <summary>Avancement de la visée d'un robot à partir duquel le joueur se met à couvert (comme <c>SimulatedPlayer</c>).</summary>
         private const float TakeCoverAtAim = 0.4f;
@@ -63,7 +66,7 @@ namespace Game.Net.Tests.Squad
         private readonly BalanceConfig _config;
         private readonly PlayerArsenal _arsenal;
         private readonly SeededRandom _random;
-        private readonly Vector3 _home;
+        private Vector3 _home;
         private readonly List<ShotTarget> _targets = new List<ShotTarget>();
         private uint? _target;
         private float _onTarget;
@@ -92,7 +95,7 @@ namespace Game.Net.Tests.Squad
 
         public bool Crouched { get; private set; }
 
-        public bool Careless { get; set; }
+        public bool Careless { get; private set; }
 
         public int Shots { get; private set; }
 
@@ -103,6 +106,14 @@ namespace Game.Net.Tests.Squad
         public int Exposed { get; private set; }
 
         public Vector3 Camera => Feet + new Vector3(0, Crouched ? SquadArena.CrouchedEye : SquadArena.StandingEye, 0);
+
+        /// <summary>Rend ce joueur imprudent : il se tient debout à découvert en <paramref name="spotInSquad"/>
+        /// et ne se met jamais à couvert.</summary>
+        public void Expose(Vector3 spotInSquad)
+        {
+            Careless = true;
+            Feet = _home = ToLocal.Apply(spotInSquad);
+        }
 
         /// <summary>Un pas de 1/30 s. <paramref name="mates"/> : caméras des coéquipiers par siège, repère local.</summary>
         public void Step(float dt, IReadOnlyList<SeenRobot> robots, IReadOnlyDictionary<uint, Vector3> mates)
@@ -121,7 +132,7 @@ namespace Game.Net.Tests.Squad
             }
 
             bool threatened = robots.Any(r => r.State == RobotState.Aiming && r.TargetSeat == _phone.Seat && r.Aim >= TakeCoverAtAim);
-            Crouched = alive && !Careless && (threatened || (reviving && to.Length() <= stop + 0.1f));
+            Crouched = alive && !Careless && (threatened || (reviving && to.Length() <= ReviveCrouch)); // relève à couvert, à portée
             SeenRobot? target = alive && !Crouched ? Nearest(robots) : null;
             _onTarget = target?.Id == _target ? _onTarget + dt : 0;
             _target = target?.Id;
