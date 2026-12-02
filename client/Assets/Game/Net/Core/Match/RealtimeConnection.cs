@@ -18,6 +18,8 @@ namespace Game.Net.Match
     /// serveur, erreur réseau, <see cref="CloseAsync"/>, <see cref="Abort"/>).</item>
     /// </list>
     /// <see cref="MessageReceived"/> : sur la tâche de lecture, tampon valable pendant l'appel seulement.
+    /// Une exception d'un abonné (<see cref="MessageReceived"/> ou <see cref="Closed"/>) est attrapée et
+    /// comptée (<see cref="HandlerErrors"/>) : elle n'arrête ni la lecture ni la fermeture.
     /// </summary>
     public sealed class RealtimeConnection : IDisposable
     {
@@ -31,6 +33,7 @@ namespace Game.Net.Match
         private readonly TaskCompletionSource<bool> _done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _closed;
         private int _dropped;
+        private int _handlerErrors;
 
         public RealtimeConnection(WebSocket socket)
         {
@@ -47,6 +50,9 @@ namespace Game.Net.Match
         /// <summary>Messages texte reçus et jetés : le serveur Protobuf n'écrit que du binaire.</summary>
         public int DroppedTextMessages => Volatile.Read(ref _dropped);
 
+        /// <summary>Exceptions levées par les abonnés, attrapées et jetées.</summary>
+        public int HandlerErrors => Volatile.Read(ref _handlerErrors);
+
         /// <summary>Lance les boucles de lecture et d'écriture.</summary>
         public void Start()
         {
@@ -60,7 +66,15 @@ namespace Game.Net.Match
             if (Volatile.Read(ref _closed) == 0)
             {
                 _outbox.Enqueue(message);
-                _signal.Release();
+                try
+                {
+                    _signal.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Dispose entre la lecture de _closed et Release (fenêtre de quelques instructions, non
+                    // reproductible par un test) : la connexion est fermée, le message perdu comme après.
+                }
             }
         }
 
@@ -98,6 +112,12 @@ namespace Game.Net.Match
             {
                 Closed?.Invoke();
             }
+#pragma warning disable CA1031 // un abonné fautif ne doit pas empêcher la fermeture d'aboutir
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                Interlocked.Increment(ref _handlerErrors);
+            }
             finally
             {
                 _done.TrySetResult(true);
@@ -134,6 +154,20 @@ namespace Game.Net.Match
             }
         }
 
+        private void Deliver(byte[] buffer, int count)
+        {
+            try
+            {
+                MessageReceived?.Invoke(buffer, count);
+            }
+#pragma warning disable CA1031 // un abonné fautif ne doit pas arrêter la lecture sans fermer la connexion
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                Interlocked.Increment(ref _handlerErrors);
+            }
+        }
+
         private async Task ReadLoop()
         {
             var buffer = new byte[4096];
@@ -164,7 +198,7 @@ namespace Game.Net.Match
                     {
                         if (result.MessageType == WebSocketMessageType.Binary)
                         {
-                            MessageReceived?.Invoke(buffer, count);
+                            Deliver(buffer, count);
                         }
                         else
                         {

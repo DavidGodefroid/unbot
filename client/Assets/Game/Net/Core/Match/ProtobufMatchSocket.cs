@@ -42,6 +42,7 @@ namespace Game.Net.Match
         private string _matchId = string.Empty;
         private int _cid;
         private int _malformed;
+        private int _handlerErrors;
 
         /// <param name="connect">Ouvre une WebSocket connectée : <see cref="Connector"/> en production.</param>
         public ProtobufMatchSocket(Func<CancellationToken, Task<WebSocket>> connect)
@@ -58,6 +59,10 @@ namespace Game.Net.Match
         /// <summary>Enveloppes binaires reçues illisibles, jetées.</summary>
         public int MalformedEnvelopes => Volatile.Read(ref _malformed);
 
+        /// <summary>Exceptions levées par les abonnés de <see cref="Received"/>, <see cref="PresenceChanged"/>
+        /// et <see cref="Closed"/> : attrapées et comptées, la lecture continue.</summary>
+        public int HandlerErrors => Volatile.Read(ref _handlerErrors);
+
         public async Task ConnectAsync(CancellationToken cancellationToken)
         {
             if (IsConnected)
@@ -66,8 +71,8 @@ namespace Game.Net.Match
             }
 
             var connection = new RealtimeConnection(await _connect(cancellationToken).ConfigureAwait(false));
-            connection.MessageReceived += (buffer, count) => Dispatch(buffer, count);
-            connection.Closed += () => OnClosed(connection);
+            connection.MessageReceived += (buffer, count) => Guarded(() => Dispatch(buffer, count));
+            connection.Closed += () => Guarded(() => OnClosed(connection));
             Interlocked.Exchange(ref _current, connection)?.Dispose();
             connection.Start();
         }
@@ -117,6 +122,20 @@ namespace Game.Net.Match
             Volatile.Read(ref _current)?.CloseAsync(cancellationToken) ?? Task.CompletedTask;
 
         public void Dispose() => Volatile.Read(ref _current)?.Dispose();
+
+        private void Guarded(Action action)
+        {
+            try
+            {
+                action();
+            }
+#pragma warning disable CA1031 // un abonné fautif ne doit ni arrêter la lecture ni empêcher la fermeture
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                Interlocked.Increment(ref _handlerErrors);
+            }
+        }
 
         private string NextCid() => Interlocked.Increment(ref _cid).ToString(System.Globalization.CultureInfo.InvariantCulture);
 

@@ -11,7 +11,10 @@ using NUnit.Framework;
 
 namespace Game.Net.Tests.Match
 {
-    /// <summary>Socket Protobuf (ADR 0010, point 1) contre un serveur factice en vraies trames WebSocket.</summary>
+    /// <summary>Socket Protobuf (ADR 0010, point 1) contre un serveur factice en vraies trames WebSocket.
+    /// Chaque attente est bornée et chaque test a un délai : un défaut qui ne répond jamais fait échouer
+    /// le test au lieu de bloquer la suite.</summary>
+    [Timeout(20000)]
     public sealed partial class ProtobufMatchSocketTests
     {
         private const string M = RealtimeVectors.MatchId;
@@ -56,7 +59,7 @@ namespace Game.Net.Tests.Match
             string cid = _server.ReceiveCidAsync().Result;
             _server.SendAsync(Envelope(cid, 11, w => { w.Int(1, 4); w.String(2, "Match not found"); })).Wait();
 
-            var error = (RealtimeErrorException)Assert.Throws<AggregateException>(() => join.Wait()).InnerException;
+            var error = (RealtimeErrorException)Assert.Throws<AggregateException>(() => join.Wait(5000)).InnerException;
             Assert.AreEqual(4, error.Code);
             Assert.IsTrue(_socket.IsConnected, "un refus ne ferme pas la connexion");
         }
@@ -124,14 +127,15 @@ namespace Game.Net.Tests.Match
         {
             _socket.ReplyTimeout = TimeSpan.FromMilliseconds(100);
             _socket.ConnectAsync(CancellationToken.None).Wait();
-            Assert.IsInstanceOf<TimeoutException>(Assert.Throws<AggregateException>(() => _socket.JoinMatchAsync(M, CancellationToken.None).Wait()).InnerException);
+            // Wait borné : un délai jamais armé laisse Wait rendre faux sans exception, et le test échoue.
+            Assert.IsInstanceOf<TimeoutException>(Assert.Throws<AggregateException>(() => _socket.JoinMatchAsync(M, CancellationToken.None).Wait(2000)).InnerException);
 
             using (var cancel = new CancellationTokenSource())
             {
                 _socket.ReplyTimeout = TimeSpan.FromSeconds(5);
                 Task<MatchSocketJoin> join = _socket.JoinMatchAsync(M, cancel.Token);
                 cancel.Cancel();
-                Assert.IsInstanceOf<TaskCanceledException>(Assert.Throws<AggregateException>(() => join.Wait()).InnerException);
+                Assert.IsInstanceOf<TaskCanceledException>(Assert.Throws<AggregateException>(() => join.Wait(2000)).InnerException);
             }
         }
 

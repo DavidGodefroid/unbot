@@ -29,6 +29,7 @@ namespace Game.Net.Tests.Match
         public void PoseCarriesCoverButNeverASeat()
         {
             _transport.Send(new PlayerStateMessage { InCover = true, Seat = 3 });
+            _transport.Update();
             PlayerStateMessage state = _socket.SentFrames()[0].State;
             Assert.IsTrue(state.InCover);
             Assert.AreEqual(0u, state.Seat, "siège jamais envoyé : rempli par le serveur");
@@ -39,6 +40,7 @@ namespace Game.Net.Tests.Match
         {
             Quaternion rotation = Quaternion.CreateFromYawPitchRoll(2.5f, -0.4f, 0.3f);
             _transport.Send(new PlayerStateMessage { Rotation = rotation });
+            _transport.Update();
             PlayerStateMessage state = _socket.SentFrames()[0].State;
             Assert.AreEqual(Compact.ToCentidegrees(2.5f), state.YawCdeg, 1);
             Assert.AreEqual(Compact.ToCentidegrees(-0.4f), state.PitchCdeg, 1);

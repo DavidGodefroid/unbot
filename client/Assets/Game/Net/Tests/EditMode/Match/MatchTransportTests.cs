@@ -140,16 +140,18 @@ namespace Game.Net.Tests.Match
             Join();
             _transport.Send(new PlayerStateMessage { Tick = 1 });
             _transport.Send(new PlayerStateMessage { Tick = 2 });
-            _transport.Send(new PlayerStateMessage { Tick = 3 });
+            Assert.IsEmpty(_socket.Sent, "rien ne part avant Update");
+            _transport.Update();
             Assert.AreEqual(1, _socket.Sent.Count);
 
             _clock.Advance(0.05);
+            _transport.Send(new PlayerStateMessage { Tick = 3 });
             _transport.Update();
             Assert.AreEqual(1, _socket.Sent.Count, "pas avant 100 ms");
 
             _clock.Advance(0.05);
             _transport.Update();
-            Assert.AreEqual(new uint[] { 1, 3 }, _socket.SentFrames().Select(f => f.State.Tick).ToArray());
+            Assert.AreEqual(new uint[] { 2, 3 }, _socket.SentFrames().Select(f => f.State.Tick).ToArray());
 
             _clock.Advance(1);
             _transport.Update();
@@ -157,28 +159,29 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
-        public void RobotsSentBeforeThePoseLeaveInTheSameFrame()
+        public void PoseAndRobotsOfAStepLeaveTogetherWhateverTheOrder()
         {
             Join();
             _transport.Send(new RobotSnapshotMessage { Tick = 1 });
-            Assert.IsEmpty(_socket.Sent, "les robots attendent la pose");
             _transport.Send(new PlayerStateMessage { Tick = 1 });
-            ClientFrameMessage first = _socket.SentFrames().Single();
-            Assert.AreEqual(1u, first.State.Tick);
-            Assert.AreEqual(1u, first.Robots.Tick);
-
-            // Pose d'abord : les robots partent avec la trame suivante, ou seuls par Update.
-            _clock.Advance(0.1);
-            _transport.Send(new PlayerStateMessage { Tick = 2 });
-            _transport.Send(new RobotSnapshotMessage { Tick = 2 });
-            Assert.IsNull(_socket.SentFrames()[1].Robots);
+            Assert.IsEmpty(_socket.Sent, "rien ne part avant la fin du pas");
             _transport.Update();
-            Assert.AreEqual(2, _socket.Sent.Count, "pas avant 100 ms");
+            ClientFrameMessage first = _socket.SentFrames().Single();
+            Assert.AreEqual((1u, 1u), (first.State.Tick, first.Robots.Tick));
+
             _clock.Advance(0.1);
+            _transport.Send(new PlayerStateMessage { Tick = 2 }); // pose d'abord : même trame quand même
+            _transport.Send(new RobotSnapshotMessage { Tick = 2 });
+            _transport.Update();
+            ClientFrameMessage second = _socket.SentFrames()[1];
+            Assert.AreEqual((2u, 2u), (second.State.Tick, second.Robots.Tick));
+
+            _clock.Advance(0.1);
+            _transport.Send(new RobotSnapshotMessage { Tick = 3 });
             _transport.Update();
             ClientFrameMessage third = _socket.SentFrames()[2];
-            Assert.IsNull(third.State);
-            Assert.AreEqual(2u, third.Robots.Tick);
+            Assert.IsNull(third.State, "robots seuls");
+            Assert.AreEqual(3u, third.Robots.Tick);
         }
 
         [Test]
@@ -280,6 +283,7 @@ namespace Game.Net.Tests.Match
             Join();
             var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1f);
             _transport.Send(new PlayerStateMessage { Position = new Vector3(1, 2, 3), Rotation = rotation, Weapon = WeaponId.SniperRifle });
+            _transport.Update();
             PlayerStateMessage sent = _socket.SentFrames()[0].State;
             Assert.AreEqual((100, 200, 300), (sent.PositionCm.XCm, sent.PositionCm.YCm, sent.PositionCm.ZCm), "pose compacte (ADR 0010)");
             Assert.AreEqual(5730, sent.YawCdeg);

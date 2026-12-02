@@ -23,9 +23,9 @@ namespace Game.Net.Match
     /// <list type="bullet">
     /// <item>Envoi : la pose du joueur et les robots de l'hôte partent ensemble, au plus à 10 Hz,
     /// dans un <c>ClientFrame</c> (code 20, ADR 0010) ; un état plus récent remplace celui qui
-    /// attend. La pose part dès que son tour vient ; les robots attendent la pose suivante ou
-    /// <see cref="Update"/> (l'hôte envoie donc ses robots avant sa pose). Tous les autres messages
-    /// partent tout de suite. Formes compactes et variations : voir MatchTransport.Outgoing.cs.</item>
+    /// attend. <see cref="Send"/> ne fait que les garder : seul <see cref="Update"/>, à la fin du pas,
+    /// les envoie, quel que soit l'ordre dans lequel la simulation les a donnés. Tous les autres
+    /// messages partent tout de suite. Formes compactes et variations : voir MatchTransport.Outgoing.cs.</item>
     /// <item>Connexion perdue : reprise pendant 30 s, puis retour solo (MatchTransport.Reconnect.cs).</item>
     /// <item>Réception : un message inconnu ou mal formé est compté dans
     /// <see cref="RejectedMessages"/> et jeté, sans exception.</item>
@@ -179,7 +179,6 @@ namespace Game.Net.Match
             {
                 case PlayerStateMessage state:
                     _pendingState = state;
-                    Flush(_clock.ElapsedSeconds);
                     break;
                 case RobotSnapshotMessage _:
                 case CompactRobotSnapshotMessage _:

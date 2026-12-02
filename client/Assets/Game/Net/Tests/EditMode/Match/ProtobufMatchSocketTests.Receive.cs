@@ -48,6 +48,28 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
+        public void ThrowingSubscriberIsCountedAndDataKeepsComing()
+        {
+            int calls = 0;
+            _socket.Received += _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    throw new InvalidOperationException("abonné fautif (test)");
+                }
+            };
+
+            Join(Data(M, 19, new byte[] { 1 }));
+            _server.SendAsync(Data(M, 17, new byte[] { 2 })).Wait();
+
+            Assert.IsTrue(_received.TryTake(out _, 5000));
+            Assert.IsTrue(_received.TryTake(out MatchSocketData next, 5000), "la lecture continue après l'exception");
+            Assert.AreEqual(17L, next.OpCode);
+            Assert.AreEqual(1, _socket.HandlerErrors);
+            Assert.IsTrue(_socket.IsConnected);
+        }
+
+        [Test]
         public void RefusedJoinStopsDeliveringItsMatch()
         {
             _socket.ConnectAsync(CancellationToken.None).Wait();

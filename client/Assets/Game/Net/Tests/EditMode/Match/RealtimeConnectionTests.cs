@@ -10,6 +10,7 @@ using NUnit.Framework;
 namespace Game.Net.Tests.Match
 {
     /// <summary>Connexion du socket temps réel contre un serveur factice en vraies trames WebSocket.</summary>
+    [Timeout(20000)]
     public sealed class RealtimeConnectionTests
     {
         private LoopbackRealtimeServer _server;
@@ -48,6 +49,37 @@ namespace Game.Net.Tests.Match
             Assert.IsTrue(_received.TryTake(out byte[] second, 5000));
             CollectionAssert.AreEqual(new byte[] { 1, 2 }, second);
             Assert.IsTrue(_connection.IsOpen);
+        }
+
+        [Test]
+        public void ThrowingSubscriberIsCountedAndReadingGoesOn()
+        {
+            int calls = 0;
+            _connection.MessageReceived += (buffer, count) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    throw new InvalidOperationException("abonné fautif (test)");
+                }
+            };
+
+            _server.SendAsync(new byte[] { 1 }).Wait();
+            _server.SendAsync(new byte[] { 2 }).Wait();
+
+            Assert.IsTrue(_received.TryTake(out _, 5000));
+            Assert.IsTrue(_received.TryTake(out byte[] second, 5000), "la lecture continue");
+            CollectionAssert.AreEqual(new byte[] { 2 }, second);
+            Assert.That(() => _connection.HandlerErrors, Is.EqualTo(1).After(5000, 20));
+            Assert.IsTrue(_connection.IsOpen);
+        }
+
+        [Test]
+        public void ThrowingClosedSubscriberStillCompletesTheClose()
+        {
+            _connection.Closed += () => throw new InvalidOperationException("abonné fautif (test)");
+            Assert.IsTrue(_connection.CloseAsync(CancellationToken.None).Wait(5000));
+            Assert.AreEqual(1, Volatile.Read(ref _closed));
+            Assert.AreEqual(1, _connection.HandlerErrors);
         }
 
         [Test]
