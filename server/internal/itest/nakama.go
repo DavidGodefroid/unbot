@@ -71,16 +71,38 @@ func StartNakama(pg *Postgres, modulesDir string) (*Nakama, error) {
 		"--runtime.path", "/nakama/data/modules", "--logger.level", "DEBUG"); err != nil {
 		return nil, err
 	}
+	return n, n.awaitHealthy()
+}
+
+// awaitHealthy relit le port publié du conteneur et attend que le serveur réponde.
+func (n *Nakama) awaitHealthy() error {
 	address, err := Docker(nil, "port", n.Container, "7350/tcp")
 	if err != nil {
-		return n, err
+		return err
 	}
 	n.BaseURL = "http://" + strings.Fields(address)[0]
 	healthy := func() error {
 		status, data, err := n.Do(http.MethodGet, "/healthcheck", "", nil)
 		return expectOK("healthcheck", status, data, err)
 	}
-	return n, WaitFor(60*time.Second, healthy)
+	return WaitFor(60*time.Second, healthy)
+}
+
+// Kill arrête le serveur net (SIGKILL), comme une panne : rien de ce qui était en cours
+// n'est terminé proprement. La base n'est pas touchée.
+func (n *Nakama) Kill() error {
+	_, err := Docker(nil, "kill", n.Container)
+	return err
+}
+
+// Restart relance le serveur arrêté par Kill, avec le même greffon et la même base, et
+// attend qu'il réponde. Son port a pu changer : BaseURL est mis à jour. Les sessions
+// ouvertes avant l'arrêt sont à rouvrir.
+func (n *Nakama) Restart() error {
+	if _, err := Docker(nil, "start", n.Container); err != nil {
+		return err
+	}
+	return n.awaitHealthy()
 }
 
 // Stop supprime le conteneur.

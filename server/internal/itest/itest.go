@@ -91,7 +91,10 @@ func StartPostgres(label string) (*Postgres, error) {
 	}
 	if _, err := Docker(nil, "run", "-d", "--name", p.Container, "--network", p.Network,
 		"-e", "POSTGRES_PASSWORD="+dbPassword, "-e", "POSTGRES_DB="+dbName,
-		"-p", "127.0.0.1::5432", PostgresImage); err != nil {
+		// Nakama garde jusqu'à 100 connexions ouvertes (database.max_open_conns par défaut),
+		// autant que le max_connections par défaut de PostgreSQL : il en faut davantage pour
+		// que psql, par où les tests lisent la base, puisse encore se connecter après une rafale.
+		"-p", "127.0.0.1::5432", PostgresImage, "-c", "max_connections=300"); err != nil {
 		p.Stop()
 		return nil, err
 	}
