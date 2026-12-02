@@ -7,7 +7,7 @@ namespace Game.AR.Occupancy
     public sealed partial class OccupancyGrid
     {
         /// <summary>Plancher du cosinus d'incidence : au-delà de 89°, la marge d'arrêt ne
-        /// grandit plus (8,6 m pour 15 cm, plus que la portée d'une mesure).</summary>
+        /// grandit plus (5,7 m pour un voxel de 10 cm, plus que la portée d'une mesure).</summary>
         const float MinCosine = 0.0175f;
 
         /// <summary>Écart minimal entre un échantillon et les voisins qui servent à estimer
@@ -104,11 +104,15 @@ namespace Game.AR.Occupancy
                     if (surfaceAware && TrySurface(in frame, i, j, columns, rows, out Vector3 normal, out float cosine, out bool acrossJump, out mixed))
                     {
                         // À la distance s de la mesure le long du rayon, on est à s × cosinus du
-                        // plan de la surface : la marge d'arrêt est comptée depuis ce plan. Avec
-                        // un voisin pris à travers un saut de profondeur, la normale est
-                        // incertaine : elle n'allonge pas la marge.
+                        // plan de la surface : le rayon s'arrête à un voxel au moins de ce plan,
+                        // et à la marge d'arrêt au moins le long du rayon. Un voxel suffit à
+                        // protéger celui que la surface entame ; une marge plus grande laissait
+                        // plein le voxel suivant (bas d'une caisse retirée, à 10-20 cm du sol,
+                        // vu par les rayons qui touchent le sol). Avec un voisin pris à travers
+                        // un saut de profondeur, la normale est incertaine : elle n'allonge pas
+                        // la marge.
                         oriented = !acrossJump;
-                        stop /= oriented ? cosine : 1f;
+                        stop = oriented ? MathF.Max(stop, _layout.VoxelSize / cosine) : stop;
                         inward = (right * normal.X) + (up * normal.Y) + (forward * normal.Z);
                         hit += inward * _settings.HitInset;
                     }

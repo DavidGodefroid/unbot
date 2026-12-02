@@ -170,6 +170,64 @@ namespace Game.AR.Tests
             Assert.That(slowest, Is.LessThanOrEqualTo(maxImagesToClear), "images pour dégager la ligne après son départ");
         }
 
+        /// <summary>Caisse de 60 cm posée à <paramref name="distance"/> devant un mur à 7 m, vue
+        /// huit images par une caméra immobile à 1 m du sol, puis retirée : nombre d'images
+        /// jusqu'à ce qu'aucun voxel de la caisse ne soit plein.</summary>
+        int ImagesToEmptyARemovedCrate(IntegrationRule rule, float distance)
+        {
+            Restart(rule);
+            _world.AddBox(new Vector3(-3f, 0f, 7f), new Vector3(3f, 2.5f, 7.2f));
+            Pose camera = LookingFrom(new Vector3(0.03f, 1f, 0.07f), 0f);
+            int crate = _world.AddBox(new Vector3(-0.3f, 0f, distance), new Vector3(0.3f, 0.6f, distance + 0.6f));
+            for (int n = 0; n < 8; n++)
+            {
+                See(camera);
+            }
+
+            Assert.IsTrue(CrateHasAFullVoxel(distance), "caisse vue");
+            Assert.IsTrue(_world.RemoveBox(crate));
+            int images = 0;
+            while (CrateHasAFullVoxel(distance) && images < 30)
+            {
+                See(camera);
+                images++;
+            }
+
+            return images;
+        }
+
+        bool CrateHasAFullVoxel(float distance)
+        {
+            for (float y = 0.15f; y < 0.6f; y += Voxel)
+            {
+                for (float z = distance - Voxel; z < distance + 0.6f; z += Voxel)
+                {
+                    for (float x = -0.35f; x < 0.35f; x += Voxel)
+                    {
+                        if (_grid.Snapshot.IsOccupied(new Vector3(x, y, z)))
+                        {
+                            Console.WriteLine($"diag plein {x:F2} {y:F2} {z:F2} compteur {_grid.GetCount(new Vector3(x, y, z))}");
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        // Mesuré, images pour vider la caisse retirée : MEASURED
+        [TestCase(IntegrationRule.SurfaceAware, 3f, 99)]
+        [TestCase(IntegrationRule.Literal, 3f, 99)]
+        [TestCase(IntegrationRule.SurfaceAware, 5f, 99)]
+        [TestCase(IntegrationRule.Literal, 5f, 99)]
+        public void RemovedCrateIsEmptiedWithinAFewImages(IntegrationRule rule, float distance, int maxImages)
+        {
+            int images = ImagesToEmptyARemovedCrate(rule, distance);
+            Console.WriteLine($"caisse retirée, {rule}, {distance} m : vidée en {images} image(s)");
+            Assert.LessOrEqual(images, maxImages);
+        }
+
         // Ancien cas, gardé pour la lecture littérale : sur la seule phase 0 (face du passant
         // posée sur une limite de voxel au départ), 46 images coupées sur 47 à 15 Hz.
         [Test]

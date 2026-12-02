@@ -23,10 +23,11 @@ namespace Game.AR.Occupancy
         HitProtects = 1,
 
         /// <summary><see cref="HitProtects"/>, plus deux corrections tirées de l'orientation
-        /// locale de la surface, estimée sur les mesures voisines : la marge
-        /// <see cref="OccupancySettings.CarveStopBeforeHit"/> est comptée depuis le plan de la
-        /// surface touchée et non depuis le point (un rayon rasant s'arrête donc bien avant sa
-        /// mesure et ne vide pas les voxels du mur qu'il longe), et la mesure est enfoncée de
+        /// locale de la surface, estimée sur les mesures voisines : le rayon s'arrête aussi à un
+        /// voxel au moins du plan de la surface touchée, en plus de la marge
+        /// <see cref="OccupancySettings.CarveStopBeforeHit"/> le long du rayon (un rayon rasant
+        /// s'arrête donc bien avant sa mesure et ne vide pas les voxels du mur qu'il longe), et
+        /// la mesure est enfoncée de
         /// <see cref="OccupancySettings.HitInset"/> dans la surface avant de choisir le voxel
         /// touché. Une mesure isolée entre deux sauts de profondeur (pixel mixte au bord d'un
         /// objet) ne touche aucun voxel ; son rayon vide quand même ce qu'il traverse.</summary>
@@ -78,9 +79,9 @@ namespace Game.AR.Occupancy
         /// sans vider un voxel de plus.</summary>
         public float CarveStep { get; set; } = 0.1f;
 
-        /// <summary>Le parcours s'arrête à cette distance avant la mesure, en mètres. Avec
-        /// <see cref="IntegrationRule.SurfaceAware"/>, la distance est comptée
-        /// perpendiculairement à la surface touchée.</summary>
+        /// <summary>Le parcours s'arrête à cette distance avant la mesure, le long du rayon, en
+        /// mètres. Avec <see cref="IntegrationRule.SurfaceAware"/>, il s'arrête aussi à un voxel
+        /// au moins du plan de la surface touchée (ADR 0004).</summary>
         public float CarveStopBeforeHit { get; set; } = 0.15f;
 
         /// <summary>Règle d'intégration. <see cref="IntegrationRule.SurfaceAware"/> par défaut
