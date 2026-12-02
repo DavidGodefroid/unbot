@@ -147,21 +147,31 @@ sortie  { "api_version": "1.0", "kind": "WEEKLY",
 
 ## rpc_export_data
 
-Ajout au contrat (section 7 : export des données depuis les réglages). Rend tout ce que le serveur détient sur le joueur.
-
 ```
 entrée  {}
 sortie  { "api_version": "1.0", "exported_at": "2026-12-02T10:00:00Z",
-          "account": { "user_id": "uuid", "display_name": "Pseudo", "created_at": "2026-12-01T09:00:00Z",
-                       "linked": [ "device" ] },
+          "account": { "user_id": "uuid", "display_name": "Pseudo", "username": "aBcDeFgHiJ",
+                       "created_at": "2026-12-01T09:00:00Z", "updated_at": "2026-12-01T09:05:00Z",
+                       "linked": [ "device" ], "device_count": 1 },
           "profile": { "level": 3, "xp": 1240, "unlocked_weapons": [ "PISTOL", "ASSAULT_RIFLE" ],
-                       "best_streak": 310, "total_kills": 57, "excluded_from_leaderboards": false },
+                       "best_streak": 310, "total_kills": 57, "excluded_from_leaderboards": false,
+                       "streak": { "kills": 12, "score": 310, "groups": 3, "loaned_weapons": [ "SNIPER_RIFLE" ] },
+                       "created_at": "2026-12-01T09:00:01Z", "updated_at": "2026-12-01T12:01:00Z" },
           "encounters": [ { "encounter_id": "uuid", "issued_at": "2026-12-01T12:00:00Z", "status": "completed",
-                            "cell": "891f1d48a37ffff", "points": 55 } ],
-          "plausibility_flags": [ { "rule": "min_duration", "created_at": "2026-12-01T12:05:00Z" } ] }
+                            "cell": "891f1d48a37ffff", "points": 55, "seed": 1234567890, "wave": 1,
+                            "composition": { "robots": [ { "robot_id": 1, "type": "SOLDIER" } ], "pickups": [] },
+                            "expires_at": "2026-12-01T13:00:00Z", "completed_at": "2026-12-01T12:01:00Z",
+                            "result": { "kills": 1, "duration_ms": 48200, "shots_fired": 61, "damage_taken": 38,
+                                        "died": false, "summary_sha256": "hex", "output": { "points": 55 } } } ],
+          "plausibility_flags": [ { "rule": "min_duration", "created_at": "2026-12-01T12:05:00Z",
+                                    "detail": { "encounter_id": "uuid", "detail": { } } } ],
+          "leaderboard_records": [ { "leaderboard_id": "weekly", "score": 1310, "subscore": 0,
+                                     "created_at": "…", "updated_at": "…", "expires_at": "2026-12-07T00:00:00Z" } ],
+          "storage_objects": [ { "collection": "profile", "key": "profile", "value": { },
+                                 "created_at": "…", "updated_at": "…" } ] }
 ```
 
-`linked` liste les moyens de connexion (`device`, `apple`, `google`), sans identifiant. `cell` est absent quand il a été effacé (après 24 h). L'identifiant d'appareil n'est pas renvoyé. Erreurs : celles communes à tous les RPC.
+Rend tout ce que le serveur détient sur le joueur, et sur lui seul, sauf les secrets de connexion (ADR 0013) : ni identifiant d'appareil, ni identifiant Apple ou Google, ni mot de passe. `linked` nomme les moyens de connexion (`device`, `apple`, `google`) et `device_count` le nombre d'appareils liés. Dans `profile`, `created_at` et `updated_at` sont absents tant que le joueur n'a pas d'état. Pour une rencontre : `cell` et `composition` sont absents quand ils ont été effacés (après 24 h) ou jamais donnés ; `points`, `completed_at` et `result` ne sont présents que pour une rencontre terminée ; `match_id` seulement pour une rencontre d'escouade. `result` est le résultat enregistré par le serveur : résumé de combat, son empreinte et la sortie rendue au client. `detail` d'un signalement est le détail chiffré du contrôle. Erreurs : celles communes à tous les RPC.
 
 ## Suppression du compte
 
@@ -190,6 +200,14 @@ Le serveur de match envoie `MatchError` (code d'opération 16) au seul émetteur
 | `PICKUP_TOO_FAR` | Objet hors de portée de la dernière position plausible |
 | `PICKUP_REFUSED` | Ramassage sans objet (vie pleine, réserve pleine) |
 | `PLACEMENT_REFUSED` | Objet proposé par l'hôte hors des règles de l'annexe A |
+
+## Pseudonyme
+
+Le pseudonyme se change par l'API de compte de Nakama (`PUT /v2/account`, champ `display_name`) ; aucun autre champ du compte n'est modifiable, et un champ envoyé vide est ignoré. Il est enregistré normalisé (NFC, espaces de tête et de fin retirés, espaces intérieurs réduits à un) et compte 3 à 20 caractères : lettres `a-z` et `A-Z`, lettres latines accentuées dont la décomposition donne une lettre ASCII (plus `œ`, `æ`, `ß`), chiffres, espace et `-_.'`, avec au moins une lettre, et aucun terme de la liste du serveur. Un refus est une réponse HTTP 400 dont `message` vaut `PSEUDONYM_LENGTH`, `PSEUDONYM_CHARACTERS`, `PSEUDONYM_FORBIDDEN` ou, pour un autre champ, `ACCOUNT_FIELD_READ_ONLY`. Le nom d'utilisateur est toujours tiré par le serveur. Les données d'un fournisseur (adresse, nom, photo Apple ou Google) ne sont jamais enregistrées.
+
+## API standard de Nakama
+
+Le client n'utilise de l'API de Nakama que : connexion par appareil, Apple ou Google ; rafraîchissement et fin de session ; lecture, mise à jour (pseudonyme seulement) et suppression du compte ; liaison et déliaison Apple, Google et appareil ; RPC ; au socket, entrée dans un match, ses données et sa sortie. Toutes les autres API (utilisateurs, amis, groupes, classements et tournois, stockage, liste des matchs, matchmaker, groupes de jeu, canaux, statuts, notifications, autres moyens de connexion, achats) répondent HTTP 403 avec `message` `API_DISABLED`, ou, au socket, une erreur `API_DISABLED` qui ne ferme pas la connexion (ADR 0013).
 
 ## Correspondance avec Game.Core
 

@@ -268,7 +268,7 @@ Les RPC échangent du JSON, les matchs du Protobuf. Chaque réponse porte un cha
 
 ### Niveau de menace
 
-Un entier de 1 à 5 par cellule et par période de 30 minutes. Il vaut un tirage déterministe sur `hash(cell, period)`, augmenté de 1 quand plus de 50 robots ont été détruits dans la cellule pendant la période précédente. Deux joueurs dans la même cellule voient donc la même menace.
+Un entier de 1 à 5 par cellule et par période de 30 minutes. Il vaut un tirage déterministe sur `hash(sel, cell, period)`, où le sel est un secret du serveur (ADR 0013), augmenté de 1 quand plus de 50 robots ont été détruits dans la cellule pendant la période précédente. Deux joueurs dans la même cellule voient donc la même menace.
 
 ### Comptes
 
@@ -794,7 +794,7 @@ CREATE TABLE plausibility_flags (
 );
 ```
 
-Les lignes de `cell_state` de plus de 7 jours sont supprimées par une tâche quotidienne.
+Les lignes de `cell_state` de plus d'une heure (deux périodes) sont supprimées par une tâche qui tourne toutes les 10 minutes : la menace ne relit que la période précédente (ADR 0013).
 
 ### Fichiers de réglage
 
