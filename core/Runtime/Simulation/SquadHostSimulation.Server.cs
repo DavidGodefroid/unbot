@@ -27,7 +27,8 @@ namespace Game.Core.Simulation
         /// <summary>
         /// Reprend les robots d'un instantané (<c>HostMigration.last_snapshot</c>) par
         /// <see cref="RobotSystem.Resume"/>, après <see cref="ApplyWave"/> et la vie connue. Un robot détruit,
-        /// à vie nulle, absent du groupe ou déjà présent n'est pas repris. La cible vient de
+        /// à vie nulle, absent du groupe ou déjà présent n'est pas repris ; un robot du groupe détruit dans
+        /// l'instantané est tenu pour mort (vie nulle) et n'est jamais placé, même sans son <c>KillConfirmed</c>. La cible vient de
         /// <c>target_seat</c>, à défaut de <c>target_user_id</c> ; le lacet est en radians (ADR 0014).
         /// Le compteur de pas reprend à celui de l'instantané. Rend le nombre de robots repris.
         /// </summary>
@@ -45,8 +46,21 @@ namespace Game.Core.Simulation
             for (int n = 0; n < snapshot.Robots.Count; n++)
             {
                 RobotPoseData pose = snapshot.Robots[n];
+                if (pose.State == RobotState.Destroyed)
+                {
+                    if (Robots.Find(pose.RobotId) != null)
+                    {
+                        continue; // déjà simulé ici : l'état local prime, comme pour un robot vivant
+                    }
+
+                    // Détruit chez l'ancien hôte, même si son KillConfirmed n'est pas (encore) connu ici : tenu
+                    // pour mort comme par ApplyKill, il n'est jamais replacé par Place.
+                    _health[pose.RobotId] = 0;
+                    continue;
+                }
+
                 int health = _health.TryGetValue(pose.RobotId, out int known) ? known : -1;
-                if (pose.State == RobotState.Destroyed || health == 0 || !TypeOf(pose.RobotId, out RobotType type) || Robots.Find(pose.RobotId) != null)
+                if (health == 0 || !TypeOf(pose.RobotId, out RobotType type) || Robots.Find(pose.RobotId) != null)
                 {
                     continue;
                 }
