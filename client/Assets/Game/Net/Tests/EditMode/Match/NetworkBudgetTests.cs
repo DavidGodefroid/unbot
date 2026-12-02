@@ -11,206 +11,388 @@ using NUnit.Framework;
 namespace Game.Net.Tests.Match
 {
     /// <summary>
-    /// Budget réseau (section 5 : moins de 20 kbit/s par client), mesuré sur le critère du point 9
-    /// de l'ADR 0008 : 60 s de combat à 4 joueurs et 12 robots dont la moitié se déplacent, octets
-    /// de charge utile WebSocket envoyés et reçus par chaque client. Ici sans serveur : les envois
-    /// passent par le vrai <see cref="MatchTransport"/>, les réceptions sont les trames que le
-    /// serveur doit produire selon l'ADR, encodées par <see cref="MatchCodec"/>. Le test
-    /// d'intégration contre Nakama du point 9 reste à écrire côté serveur (issue #20).
+    /// Budget réseau (section 5 : moins de 20 kbit/s par client) selon le critère de l'ADR 0010,
+    /// point 10 : 60 s de combat, 4 joueurs, 12 robots dont 6 bougent (annexe A : 2,4 m/s au plus,
+    /// pas de visée en mouvement, 2 robots immobiles en visée), octets de charge utile WebSocket
+    /// envoyés et reçus, deux profils d'événements. Sans serveur : les envois passent par le vrai
+    /// <see cref="MatchTransport"/> et la vraie enveloppe <see cref="RealtimeEnvelope.MatchDataSend"/> ;
+    /// les réceptions sont les <c>ServerFrame</c> qu'un serveur à jour de l'ADR 0010 produit pour un
+    /// non-hôte (à chaque pas de 15 Hz qui a du nouveau, coéquipiers et robots en variations, tous
+    /// les robots toutes les 5 s, événements groupés), dans une enveloppe <c>MatchData</c> réelle
+    /// (sans présence, <c>reliable</c> vrai). Identifiant de match de 36 + 1 + 2 caractères (nœud
+    /// <c>u1</c>), identifiants de joueur de 36 caractères. Les surcoûts WebSocket, TCP, TLS et radio
+    /// ne sont pas comptés.
     /// </summary>
     public sealed class NetworkBudgetTests
     {
-        /// <summary>20 kbit/s, en octets par seconde.</summary>
         private const double BudgetBytesPerSecond = 20000 / 8.0;
-
         private const double Seconds = 60;
+        private const double SimStep = 1.0 / 30;
+        private const double ServerStep = 1.0 / 15;
+        private const string MatchId = "0e8a7c2b-4f1d-4c4e-9d8a-6b2f1e3c5a7d.u1";
 
-        /// <summary>Identifiant de match Nakama : UUID, point, nom du nœud (« nakama1 » en développement).</summary>
-        private const string MatchId = "0e8a7c2b-4f1d-4c4e-9d8a-6b2f1e3c5a7d.nakama1";
-
-        // Combat typique (hypothèses de ce test, pas des réglages) : chaque joueur tire au fusil
-        // d'assaut (9 coups/s, balance/weapons.json) la moitié du temps et touche une fois sur
-        // deux ; chaque robot tire une fois toutes les 3 s.
-        private const double ShotsPerSecond = 9 * 0.5;
-        private const double HitShare = 0.5;
-        private const double RobotShotsPerSecond = 12 / 3.0;
-
-        /// <summary>
-        /// Enveloppe JSON du SDK Nakama 3.23.0 pour un envoi, observée avec le SDK réel (prototype
-        /// jetable, voir client/README.md) : <c>{"match_data_send":{"match_id":"…","op_code":"1","presences":[],"data":"…base64…"}}</c>.
-        /// </summary>
-        internal static int SentEnvelope(long opCode, int payload) =>
-            "{\"match_data_send\":{\"match_id\":\"\",\"op_code\":\"\",\"presences\":[],\"data\":\"\"}}".Length + MatchId.Length + Digits(opCode) + Base64(payload);
-
-        /// <summary>
-        /// ESTIMATION : enveloppe d'une réception écrite par le serveur (protojson de Nakama),
-        /// <c>{"match_data":{"match_id":"…","op_code":"17","data":"…","reliable":true}}</c>. Le SDK
-        /// lit bien cette forme (prototype) ; la forme exacte écrite par Nakama 3.42.0 n'a pas été observée.
-        /// </summary>
-        internal static int ReceivedEnvelope(long opCode, int payload) =>
-            "{\"match_data\":{\"match_id\":\"\",\"op_code\":\"\",\"data\":\"\",\"reliable\":true}}".Length + MatchId.Length + Digits(opCode) + Base64(payload);
-
-        /// <summary>Critère de l'ADR 0008, point 9 : charge utile WebSocket, enveloppe comprise.</summary>
-        [TestCase(true)]
-        [TestCase(false)]
-        public void SentStaysUnderTwentyKilobitsPerSecond(bool host)
+        /// <summary>Sièges 1 (hôte) à 4 ; le non-hôte mesuré a le siège 2.</summary>
+        private static readonly string[] Users =
         {
-            Usage usage = Simulate(host);
-            double sent = usage.Sent / Seconds;
-            TestContext.WriteLine($"{(host ? "hôte" : "client")} : {sent * 8 / 1000:F1} kbit/s envoyés, dont Protobuf {usage.SentProtobuf * 8 / 1000 / Seconds:F1}");
-            Assert.Less(sent, BudgetBytesPerSecond);
+            "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222",
+            "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444",
+        };
+
+        public enum Profile
+        {
+            /// <summary>Test d'intégration du serveur : 1 tir de joueur/s et 1 tir de robot/s pour l'escouade, tirs de robot bloqués.</summary>
+            Light,
+
+            /// <summary>4,5 ShotClaim/s par joueur, une touche sur deux, un kill pour dix touches, 4 tirs de robot/s dont la moitié non bloqués.</summary>
+            Sustained,
         }
 
         [Test]
-        public void ReceivedStaysUnderTwentyKilobitsPerSecond()
+        public void SentEnvelopeIsTheMeasuredOne()
         {
-            Usage usage = Simulate(false);
+            Assert.AreEqual(39, MatchId.Length);
+            Assert.AreEqual(49 - 4, RealtimeEnvelope.MatchDataSend(MatchId, 20, Array.Empty<byte>(), false).Length, "ADR 0010 : + 49 avec 43 caractères");
+            Assert.AreEqual(49 - 4 + 2, ReceivedEnvelope(17, 0), "ADR 0010 : + 49 à vide avec 43 caractères et reliable faux, + 2 avec reliable vrai");
+            Assert.AreEqual(55 - 4, ReceivedEnvelope(17, 128) - 128, "ADR 0010 : + 55 dès 128 octets avec 43 caractères");
+        }
+
+        [TestCase(Profile.Light, true)]
+        [TestCase(Profile.Light, false)]
+        [TestCase(Profile.Sustained, true)]
+        [TestCase(Profile.Sustained, false)]
+        public void SentStaysUnderTwentyKilobitsPerSecond(Profile profile, bool host)
+        {
+            double sent = new Combat(profile).Run(host).Sent / Seconds;
+            TestContext.WriteLine($"{profile}, {(host ? "hôte" : "non-hôte")} : {sent * 8 / 1000:F1} kbit/s envoyés");
+            Assert.Less(sent, BudgetBytesPerSecond);
+        }
+
+        [TestCase(Profile.Light)]
+        [TestCase(Profile.Sustained)]
+        public void ReceivedStaysUnderTwentyKilobitsPerSecondAndRebuildsExactly(Profile profile)
+        {
+            var combat = new Combat(profile);
+            Usage usage = combat.Run(false);
             double received = usage.Received / Seconds;
-            TestContext.WriteLine($"client : {received * 8 / 1000:F1} kbit/s reçus, dont Protobuf {usage.ReceivedProtobuf * 8 / 1000 / Seconds:F1}");
+            TestContext.WriteLine($"{profile}, non-hôte : {received * 8 / 1000:F1} kbit/s reçus en {usage.Frames} trames ; " +
+                $"images extrapolées à 150 ms : robots {usage.ExtrapolatedRobots:P1}, coéquipiers {usage.ExtrapolatedTeammates:P1}");
             Assert.Less(received, BudgetBytesPerSecond);
+            Assert.AreEqual(0, usage.Unresolved, "chaque variation a sa base");
+            Assert.AreEqual(0, usage.Rejected);
+            CollectionAssert.AreEqual(combat.LastSentRobots, usage.RebuiltRobots, "robots reconstruits à l'identique des derniers envois");
+            CollectionAssert.AreEqual(combat.LastSentSeats, usage.RebuiltSeats, "coéquipiers reconstruits à l'identique");
         }
 
-        private static Usage Simulate(bool host)
+        /// <summary>Enveloppe <c>MatchData</c> reçue, écrite comme Nakama (protobuf Go) : sans présence, <c>reliable</c> vrai.</summary>
+        private static int ReceivedEnvelope(long opCode, int payload)
         {
-            var clock = new ManualClock();
-            var socket = new FakeMatchSocket("moi", "b", "c", "d");
-            var transport = new MatchTransport(socket, clock);
-            transport.JoinAsync(MatchId, host, CancellationToken.None).GetAwaiter().GetResult();
-            var random = new Random(9);
-            double shotDebt = 0, robotShotDebt = 0;
-            var usage = new Usage();
-            const double step = 1.0 / 30;
-            for (int tick = 0; tick < Seconds * 30; tick++)
-            {
-                double t = tick * step;
-                transport.Send(new PlayerStateMessage
-                {
-                    Tick = (uint)tick, Position = Walk(0, t), Rotation = Quaternion.Normalize(new Quaternion(0.01f * (float)Math.Sin(t), (float)Math.Sin(t / 3), 0.02f, 1)),
-                    Weapon = WeaponId.AssaultRifle,
-                });
-                if (host)
-                {
-                    transport.Send(new RobotSnapshotMessage { Tick = (uint)tick, Robots = Robots(t).ToArray() });
-                }
-
-                for (shotDebt += ShotsPerSecond * step; shotDebt >= 1; shotDebt--)
-                {
-                    transport.Send(new ShotClaimMessage { Weapon = WeaponId.AssaultRifle, Origin = Walk(0, t), Direction = Vector3.UnitZ, RobotId = 3, Distance = 6.5f });
-                }
-
-                for (robotShotDebt += RobotShotsPerSecond * step; robotShotDebt >= 1; robotShotDebt--)
-                {
-                    string target = "moi b c d".Split(' ')[random.Next(4)];
-                    var intent = new RobotFireIntentMessage { RobotId = (uint)random.Next(1, 13), TargetUserId = target, Muzzle = new Vector3(2.5f, 1.2f, 4.75f), ShotSeq = (uint)tick };
-                    if (host)
-                    {
-                        transport.Send(intent);
-                    }
-                    else
-                    {
-                        usage.Receive(intent);
-                    }
-
-                    if (target == "moi")
-                    {
-                        transport.Send(new DamageReportMessage { RobotId = intent.RobotId, ShotSeq = intent.ShotSeq, Blocked = random.NextDouble() < 0.5 });
-                        usage.Receive(new ScoreUpdateMessage { UserId = "moi", StreakScore = 1200, Multiplier = 1.4f, Health = 60 });
-                    }
-                }
-
-                if (tick % 3 == 0)
-                {
-                    usage.Receive(Frame(tick, t));
-                }
-
-                // Touches des quatre joueurs : RobotDamaged à tous, et de temps en temps un kill avec son score.
-                for (int hit = 0; hit < 4 && random.NextDouble() < ShotsPerSecond * HitShare * step; hit++)
-                {
-                    usage.Receive(new RobotDamagedMessage { RobotId = 3, Health = 40, ByUserId = "b" });
-                    if (random.NextDouble() < 0.1)
-                    {
-                        usage.Receive(new KillConfirmedMessage { RobotId = 3, ByUserId = "b", Points = 15, AssistUserIds = new[] { "c" } });
-                        usage.Receive(new ScoreUpdateMessage { UserId = "b", StreakScore = 400, Multiplier = 1.2f, Health = 100 });
-                    }
-                }
-
-                transport.Update();
-                clock.Advance(step);
-            }
-
-            usage.Sent = socket.Sent.Sum(s => SentEnvelope(s.OpCode, s.Payload.Length));
-            usage.SentProtobuf = socket.Sent.Sum(s => s.Payload.Length);
-            foreach (var g in socket.Sent.GroupBy(s => s.OpCode))
-            {
-                TestContext.WriteLine($"  envoi {g.Key} : {g.Count()} messages, {g.Sum(s => SentEnvelope(s.OpCode, s.Payload.Length)) / Seconds:F0} o/s, charge moyenne {g.Average(s => s.Payload.Length):F0} o");
-            }
-            return usage;
+            var data = new ProtoWriter();
+            data.String(1, MatchId);
+            data.Int(3, opCode);
+            data.Bytes(4, new byte[payload]);
+            data.Bool(5, true);
+            return 1 + Varint(data.Length) + data.Length; // champ 14 de rtapi.Envelope : étiquette, longueur, MatchData
         }
 
-        /// <summary>La trame que le serveur envoie à « moi » : l'état des trois autres et les robots changés.</summary>
-        private static ServerFrameMessage Frame(int tick, double t)
-        {
-            bool full = tick % 30 == 0;
-            var robots = Robots(t).Where(r => full || r.RobotId % 2 == 0).Select(r => new CompactRobotPose
-            {
-                RobotId = r.RobotId, Position = r.Position, Yaw = r.Yaw, State = r.State, TargetSeat = (uint)(r.RobotId % 4) + 1, AimProgress = r.AimProgress,
-            }).ToArray();
-            return new ServerFrameMessage
-            {
-                Tick = (uint)tick,
-                Players = Enumerable.Range(1, 3).Select(seat => new SeatedPlayerState
-                {
-                    Seat = (uint)seat + 1,
-                    State = new PlayerStateMessage
-                    {
-                        Tick = (uint)(tick + (1000 * seat)), Position = Walk(seat, t),
-                        Rotation = Quaternion.Normalize(new Quaternion(0.01f, (float)Math.Sin(t + seat), 0.02f, 1)), Weapon = WeaponId.AssaultRifle,
-                    },
-                }).ToArray(),
-                Robots = new CompactRobotSnapshotMessage { Tick = (uint)tick, Robots = robots, Full = full },
-            };
-        }
-
-        /// <summary>Douze robots : les pairs marchent et visent, les impairs sont à couvert.</summary>
-        private static IEnumerable<RobotPoseData> Robots(double t)
-        {
-            for (uint id = 1; id <= 12; id++)
-            {
-                bool moving = id % 2 == 0;
-                yield return new RobotPoseData
-                {
-                    RobotId = id,
-                    Position = moving ? Walk((int)id, t) : new Vector3(id, 0, -id),
-                    Yaw = moving ? (float)(t + id) % 3 : 0.5f,
-                    State = moving ? RobotState.Advancing : RobotState.InCover,
-                    AimProgress = moving ? (float)(t % 1) : 0,
-                };
-            }
-        }
-
-        private static Vector3 Walk(int who, double t) =>
-            new Vector3((float)(3 * Math.Sin((0.4 * t) + who)), 1.4f + (0.05f * (float)Math.Sin(2 * t)), (float)(3 * Math.Cos((0.3 * t) + who)));
+        private static int Varint(int value) => value < 128 ? 1 : value < 16384 ? 2 : 3;
 
         private sealed class Usage
         {
             public double Sent { get; set; }
 
-            public double SentProtobuf { get; set; }
+            public double Received { get; set; }
 
-            public double Received { get; private set; }
+            public int Frames { get; set; }
 
-            public double ReceivedProtobuf { get; private set; }
+            public int Unresolved { get; set; }
 
-            public void Receive(IMatchMessage message)
-            {
-                int length = MatchCodec.Encode(message).Length;
-                ReceivedProtobuf += length;
-                Received += ReceivedEnvelope((long)message.OpCode, length);
-            }
+            public int Rejected { get; set; }
+
+            public double ExtrapolatedRobots { get; set; }
+
+            public double ExtrapolatedTeammates { get; set; }
+
+            public List<string> RebuiltRobots { get; } = new List<string>();
+
+            public List<string> RebuiltSeats { get; } = new List<string>();
         }
 
-        private static int Digits(long value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture).Length;
+        /// <summary>Un combat de 60 s, déterministe ; <see cref="Run"/> rend ce que mesure un client.</summary>
+        private sealed class Combat
+        {
+            private readonly Profile _profile;
+            private readonly Random _random = new Random(9);
+            private readonly Dictionary<uint, CompactRobotPoseData> _sentRobots = new Dictionary<uint, CompactRobotPoseData>();
+            private readonly Dictionary<uint, PlayerStateMessage> _sentSeats = new Dictionary<uint, PlayerStateMessage>();
 
-        private static int Base64(int bytes) => (bytes + 2) / 3 * 4;
+            public Combat(Profile profile)
+            {
+                _profile = profile;
+            }
+
+            public List<string> LastSentRobots => _sentRobots.Values.OrderBy(r => r.RobotId).Select(Describe).ToList();
+
+            public List<string> LastSentSeats => _sentSeats.Values.OrderBy(p => p.Seat).Select(Describe).ToList();
+
+            private double PlayerShotsPerSecond => _profile == Profile.Light ? 0.25 : 4.5;
+
+            private double RobotShotsPerSecond => _profile == Profile.Light ? 1 : 4;
+
+            public Usage Run(bool host)
+            {
+                var clock = new ManualClock();
+                var socket = new FakeMatchSocket(Users[host ? 0 : 1], Users.Where((_, i) => i != (host ? 0 : 1)).ToArray());
+                var transport = new MatchTransport(socket, clock);
+                transport.JoinAsync(MatchId, host, CancellationToken.None).GetAwaiter().GetResult();
+                socket.Receive(new SquadRosterMessage { Seats = Users.Select((u, i) => new SeatAssignmentData { Seat = (uint)i + 1, UserId = u, Connected = true }).ToArray(), HostSeat = 1 });
+                uint mySeat = host ? 1u : 2u;
+                var usage = new Usage();
+                var events = new ServerFrameMessage();
+                var entities = new RemoteEntities();
+                var views = new List<RobotView>();
+                int robotFrames = 0, robotExtrapolated = 0, mateFrames = 0, mateExtrapolated = 0;
+                double shotDebt = 0, robotShotDebt = 0, nextServerStep = 0, nextRender = 2;
+                for (int tick = 0; tick < Seconds * 30; tick++)
+                {
+                    double t = tick * SimStep;
+                    if (host)
+                    {
+                        transport.Send(new RobotSnapshotMessage { Tick = (uint)tick, Robots = Robots(t).ToArray() });
+                    }
+
+                    transport.Send(new PlayerStateMessage { Tick = (uint)tick, Position = Walk(mySeat, t), Rotation = Look(mySeat, t), Weapon = WeaponId.AssaultRifle });
+                    for (shotDebt += 4 * PlayerShotsPerSecond * SimStep; shotDebt >= 1; shotDebt--)
+                    {
+                        uint shooter = (uint)_random.Next(1, 5);
+                        if (shooter == mySeat)
+                        {
+                            transport.Send(new ShotClaimMessage { Weapon = WeaponId.AssaultRifle, Origin = Walk(mySeat, t), Direction = Vector3.Normalize(new Vector3(0.3f, -0.1f, 1)), RobotId = 4, Distance = 6.5f });
+                        }
+
+                        if (_profile == Profile.Light || _random.NextDouble() < 0.5)
+                        {
+                            events.RobotsDamaged = events.RobotsDamaged.Append(new RobotDamagedMessage { RobotId = (uint)_random.Next(1, 13), Health = _random.Next(1, 100), BySeat = shooter }).ToArray();
+                            if (_profile == Profile.Sustained && _random.NextDouble() < 0.1)
+                            {
+                                events.Kills = events.Kills.Append(new KillConfirmedMessage { RobotId = 4, BySeat = shooter, Points = 150, AssistSeats = new uint[] { shooter % 4 + 1 } }).ToArray();
+                                events.Scores = events.Scores.Append(new ScoreUpdateMessage { StreakScore = 1250, Multiplier = 1.4f, Health = 80, Seat = shooter }).ToArray();
+                            }
+                        }
+                    }
+
+                    for (robotShotDebt += RobotShotsPerSecond * SimStep; robotShotDebt >= 1; robotShotDebt--)
+                    {
+                        uint target = (uint)_random.Next(1, 5);
+                        var intent = new RobotFireIntentMessage { RobotId = (uint)_random.Next(1, 13), Muzzle = new Vector3(2.5f, 1.2f, 4.75f), ShotSeq = (uint)tick, TargetSeat = target };
+                        if (host)
+                        {
+                            transport.Send(intent);
+                        }
+
+                        events.FireIntents = events.FireIntents.Append(intent).ToArray();
+                        bool blocked = _profile == Profile.Light || _random.NextDouble() < 0.5;
+                        if (target == mySeat)
+                        {
+                            transport.Send(new DamageReportMessage { RobotId = intent.RobotId, ShotSeq = intent.ShotSeq, Blocked = blocked });
+                        }
+
+                        if (!blocked)
+                        {
+                            events.Scores = events.Scores.Append(new ScoreUpdateMessage { StreakScore = 900, Multiplier = 1.2f, Health = _random.Next(10, 100), Seat = target }).ToArray();
+                        }
+                    }
+
+                    transport.Update();
+                    for (; nextServerStep <= t + 1e-9; nextServerStep += ServerStep)
+                    {
+                        ServerFrameMessage frame = ServerFrameFor(mySeat, nextServerStep, events);
+                        events = new ServerFrameMessage();
+                        if (frame == null || host)
+                        {
+                            continue; // l'hôte reçoit moins qu'un non-hôte (pas de robots) : seul le non-hôte est mesuré
+                        }
+
+                        byte[] payload = MatchCodec.Encode(frame);
+                        usage.Received += ReceivedEnvelope(17, payload.Length);
+                        usage.Frames++;
+                        socket.Receive(17, payload);
+                        while (transport.TryReceive(out ReceivedMatchMessage m))
+                        {
+                            entities.Receive(m.Message, nextServerStep + 0.05); // 50 ms de latence, sans gigue
+                            if (m.Message is ServerFrameMessage resolved)
+                            {
+                                Keep(resolved);
+                            }
+                        }
+                    }
+
+                    for (; !host && nextRender <= t; nextRender += 1.0 / 60)
+                    {
+                        robotFrames += entities.Robots.Sample(nextRender, views);
+                        robotExtrapolated += views.Count(v => v.Extrapolated);
+                        foreach (uint seat in entities.Teammates.Seats)
+                        {
+                            if (entities.Teammates.TrySample(seat, nextRender, out TeammateView view))
+                            {
+                                mateFrames++;
+                                mateExtrapolated += view.Extrapolated ? 1 : 0;
+                            }
+                        }
+                    }
+
+                    clock.Advance(SimStep);
+                }
+
+                usage.Sent = socket.Sent.Sum(s => RealtimeEnvelope.MatchDataSend(MatchId, s.OpCode, s.Payload, false).Length);
+                foreach (var g in socket.Sent.GroupBy(s => s.OpCode))
+                {
+                    TestContext.WriteLine($"  envoi {g.Key} : {g.Count()} messages, charge moyenne {g.Average(s => s.Payload.Length):F0} o");
+                }
+
+                usage.Unresolved = transport.UnresolvedDeltas;
+                usage.Rejected = transport.RejectedMessages;
+                usage.ExtrapolatedRobots = robotFrames == 0 ? 0 : (double)robotExtrapolated / robotFrames;
+                usage.ExtrapolatedTeammates = mateFrames == 0 ? 0 : (double)mateExtrapolated / mateFrames;
+                usage.RebuiltRobots.AddRange(_rebuiltRobots.Values.OrderBy(r => r.RobotId).Select(Describe));
+                usage.RebuiltSeats.AddRange(_rebuiltSeats.Values.OrderBy(p => p.Seat).Select(Describe));
+                return usage;
+            }
+
+            private readonly Dictionary<uint, CompactRobotPoseData> _rebuiltRobots = new Dictionary<uint, CompactRobotPoseData>();
+            private readonly Dictionary<uint, PlayerStateMessage> _rebuiltSeats = new Dictionary<uint, PlayerStateMessage>();
+
+            /// <summary>Dernières poses absolues que le transport du client a reconstruites.</summary>
+            private void Keep(ServerFrameMessage frame)
+            {
+                foreach (PlayerStateMessage p in frame.Players)
+                {
+                    _rebuiltSeats[p.Seat] = p;
+                }
+
+                foreach (CompactRobotPoseData r in frame.Robots?.Robots ?? Array.Empty<CompactRobotPoseData>())
+                {
+                    _rebuiltRobots[r.RobotId] = r;
+                }
+            }
+
+            /// <summary>
+            /// Ce que le serveur envoie à <paramref name="seat"/> au pas de date <paramref name="now"/> :
+            /// les poses des coéquipiers arrivées depuis le pas précédent (chacun envoie à 10 Hz, en
+            /// phase décalée de 23 ms), les robots de l'hôte arrivés depuis le pas précédent, en
+            /// variations depuis ce qui a été envoyé à ce client (tous toutes les 5 s), et les
+            /// événements du pas. Null quand il n'y a rien de nouveau.
+            /// </summary>
+            private ServerFrameMessage ServerFrameFor(uint seat, double now, ServerFrameMessage events)
+            {
+                var frame = new ServerFrameMessage
+                {
+                    Tick = (uint)Math.Round(now * 15), FireIntents = events.FireIntents, RobotsDamaged = events.RobotsDamaged, Kills = events.Kills,
+                    Scores = events.Scores,
+                };
+                var players = new List<PlayerStateMessage>();
+                var playerDeltas = new List<PlayerDeltaData>();
+                for (uint other = 1; other <= 4; other++)
+                {
+                    double? sentAt = LastSendSince(now, (other - 1) * 0.023);
+                    if (other == seat || sentAt == null)
+                    {
+                        continue;
+                    }
+
+                    var state = new PlayerStateMessage
+                    {
+                        Seat = other, Tick = (uint)Math.Round(sentAt.Value * 30), Weapon = WeaponId.AssaultRifle, PositionCm = Compact.ToCompact(Walk(other, sentAt.Value)),
+                    };
+                    (state.YawCdeg, state.PitchCdeg) = Compact.YawPitch(Look(other, sentAt.Value));
+                    if (_sentSeats.TryGetValue(other, out PlayerStateMessage last))
+                    {
+                        playerDeltas.Add(new PlayerDeltaData
+                        {
+                            Seat = other, Dtick = state.Tick - last.Tick, DxCm = state.PositionCm.XCm - last.PositionCm.XCm, DyCm = state.PositionCm.YCm - last.PositionCm.YCm,
+                            DzCm = state.PositionCm.ZCm - last.PositionCm.ZCm, DyawCdeg = state.YawCdeg - last.YawCdeg, DpitchCdeg = state.PitchCdeg - last.PitchCdeg,
+                        });
+                    }
+                    else
+                    {
+                        players.Add(state);
+                    }
+
+                    _sentSeats[other] = state;
+                }
+
+                double? hostSent = seat == 1 ? null : LastSendSince(now, 0.011);
+                if (hostSent != null)
+                {
+                    bool full = _sentRobots.Count == 0 || Math.Floor(hostSent.Value / 5) != Math.Floor((hostSent.Value - 0.1) / 5);
+                    var absolute = new List<CompactRobotPoseData>();
+                    var deltas = new List<RobotDeltaData>();
+                    foreach (CompactRobotPoseData robot in Robots(hostSent.Value).Select(r => Compact.FromPose(r, r.TargetSeat)))
+                    {
+                        if (full)
+                        {
+                            absolute.Add(robot);
+                        }
+                        else if (Compact.Between(_sentRobots[robot.RobotId], robot) is RobotDeltaData d)
+                        {
+                            deltas.Add(d);
+                        }
+
+                        _sentRobots[robot.RobotId] = robot;
+                    }
+
+                    if (full || deltas.Count > 0)
+                    {
+                        frame.Robots = new CompactRobotSnapshotMessage { Tick = (uint)Math.Round(hostSent.Value * 30), Robots = absolute, Deltas = deltas, Full = full };
+                    }
+                }
+
+                frame.Players = players;
+                frame.PlayerDeltas = playerDeltas;
+                bool empty = players.Count + playerDeltas.Count + frame.FireIntents.Count + frame.RobotsDamaged.Count + frame.Kills.Count + frame.Scores.Count == 0;
+                return empty && frame.Robots == null ? null : frame;
+            }
+
+            /// <summary>Date du dernier envoi à 10 Hz (phase <paramref name="phase"/>) arrivé dans ]now − 1/15, now], null sinon.</summary>
+            private static double? LastSendSince(double now, double phase)
+            {
+                double last = (Math.Floor(((now - phase) * 10) + 1e-9) / 10) + phase;
+                return last > now - ServerStep + 1e-9 && last >= 0 ? last : (double?)null;
+            }
+
+            /// <summary>Douze robots selon l'annexe A : 6 marchent jusqu'à 2,4 m/s sans viser, 2 visent immobiles, 4 à couvert.</summary>
+            private static IEnumerable<RobotPoseData> Robots(double t)
+            {
+                for (uint id = 1; id <= 12; id++)
+                {
+                    bool moving = id % 2 == 0;
+                    bool aiming = id == 1 || id == 3;
+                    double phase = (t + id) % 1.2;
+                    yield return new RobotPoseData
+                    {
+                        RobotId = id,
+                        Position = moving ? Walk(id + 4, t) : new Vector3(id, 0, -id),
+                        Yaw = moving ? (float)((0.8 * t) + id) : 0.5f * id,
+                        State = moving ? RobotState.Advancing : aiming ? (phase < 1 ? RobotState.Aiming : RobotState.Firing) : RobotState.InCover,
+                        AimProgress = aiming && phase < 1 ? (float)phase : 0,
+                        TargetSeat = aiming ? (id % 4) + 1 : 0,
+                    };
+                }
+            }
+
+            /// <summary>Marche en cercle de 3 m de rayon : 2,4 m/s pour un robot, 1,2 m/s pour un joueur.</summary>
+            private static Vector3 Walk(uint who, double t)
+            {
+                double w = who > 4 ? 0.8 : 0.4;
+                return new Vector3((float)(3 * Math.Sin((w * t) + who)), who > 4 ? 0 : 1.4f + (0.05f * (float)Math.Sin(2 * t)), (float)(3 * Math.Cos((w * t) + who)));
+            }
+
+            /// <summary>Regard qui balaie environ 70°/s en lacet, et un peu en tangage.</summary>
+            private static Quaternion Look(uint who, double t) =>
+                Quaternion.CreateFromYawPitchRoll((float)((1.2 * Math.Sin(t + who)) + who), (float)(0.2 * Math.Sin(0.7 * t)), 0.02f);
+
+            private static string Describe(CompactRobotPoseData r) => $"{r.RobotId}:{r.XCm},{r.YCm},{r.ZCm},{r.YawCdeg},{r.State},{r.TargetSeat},{r.AimProgress}";
+
+            private static string Describe(PlayerStateMessage p) => $"{p.Seat}:{p.Tick},{p.PositionCm.XCm},{p.PositionCm.YCm},{p.PositionCm.ZCm},{p.YawCdeg},{p.PitchCdeg}";
+        }
     }
 }
