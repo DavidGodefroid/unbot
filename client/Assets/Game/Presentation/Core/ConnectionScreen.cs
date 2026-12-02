@@ -55,8 +55,15 @@ namespace Game.Presentation
             : State == ConnectionState.UpdateRequired ? TextKey.BootUpdateRequired
             : TextKey.BootConnecting;
 
-        /// <summary>Boutons « Jouer hors connexion » et « Réessayer ».</summary>
+        /// <summary>Bouton « Jouer hors connexion ».</summary>
         public bool ShowsChoices => State == ConnectionState.OfflineOffer || State == ConnectionState.UpdateRequired;
+
+        /// <summary>Bouton « Réessayer » : serveur injoignable seulement ; réessayer n'y change rien
+        /// quand la version est périmée.</summary>
+        public bool ShowsRetry => State == ConnectionState.OfflineOffer;
+
+        /// <summary>Bouton « Mettre à jour », vers la fiche du store (<see cref="StoreLinks"/>).</summary>
+        public bool ShowsUpdate => State == ConnectionState.UpdateRequired;
 
         /// <summary>Lance (ou relance) la connexion.</summary>
         public Task StartAsync(IBackend backend, CancellationToken cancellationToken)
@@ -90,7 +97,7 @@ namespace Game.Presentation
 
         public Task RetryAsync(CancellationToken cancellationToken)
         {
-            return ShowsChoices && _backend != null ? ConnectAsync(cancellationToken) : Task.CompletedTask;
+            return ShowsRetry && _backend != null ? ConnectAsync(cancellationToken) : Task.CompletedTask;
         }
 
         private async Task ConnectAsync(CancellationToken cancellationToken)
@@ -122,5 +129,19 @@ namespace Game.Presentation
                 State = result.Error == BackendErrorCode.VersionMismatch ? ConnectionState.UpdateRequired : ConnectionState.OfflineOffer;
             }
         }
+    }
+
+    /// <summary>
+    /// Fiches des stores, ouvertes par « Mettre à jour ». À COMPLÉTER PAR L'HUMAIN : vides tant que
+    /// l'application n'est pas publiée (identifiants de fiche inconnus) ; vide, le bouton est inactif.
+    /// </summary>
+    public static class StoreLinks
+    {
+        public const string AppStore = "";
+
+        public const string GooglePlay = "";
+
+        /// <summary>Fiche de la plateforme ; vide si elle n'est pas encore connue.</summary>
+        public static string For(bool iOS) => iOS ? AppStore : GooglePlay;
     }
 }

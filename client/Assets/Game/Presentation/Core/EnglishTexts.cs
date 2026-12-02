@@ -105,6 +105,7 @@ namespace Game.Presentation
             [TextKey.RecoveryRecordPending] = "Record awaiting server confirmation",
             [TextKey.BootPlayOffline] = "Play offline",
             [TextKey.BootRetry] = "Retry",
+            [TextKey.BootUpdate] = "Update",
             [TextKey.MenuBack] = "Back",
             [TextKey.SquadComingSoon] = "Coming soon: play together in the same place by joining a squad with the host's QR code.",
             [TextKey.SettingsVolume] = "Volume: {0}%",

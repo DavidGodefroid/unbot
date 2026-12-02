@@ -170,6 +170,14 @@ namespace Game.App
             _hud.MenuRequested += screen => _screens.Open(screen);
             _hud.PlayOffline += () => _runtime.Connection?.ChooseOffline();
             _hud.RetryConnection += () => _ = _runtime.Connection?.RetryAsync(default);
+            _hud.UpdateRequested += () =>
+            {
+                string store = StoreLinks.For(Application.platform == RuntimePlatform.IPhonePlayer);
+                if (store.Length > 0)
+                {
+                    Application.OpenURL(store);
+                }
+            };
             _menu = new MenuView(_hud.Root, texts, _models);
             _menu.BackRequested += _screens.Back;
             _menu.OpenRequested += screen => _screens.Open(screen);

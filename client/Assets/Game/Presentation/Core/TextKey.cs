@@ -99,6 +99,7 @@ namespace Game.Presentation
         public const string RecoveryRecordPending = "recovery.record.pending";
         public const string BootPlayOffline = "boot.play_offline";
         public const string BootRetry = "boot.retry";
+        public const string BootUpdate = "boot.update.store";
         public const string MenuBack = "menu.back";
         public const string SquadComingSoon = "squad.coming_soon";
         public const string SettingsVolume = "settings.volume";

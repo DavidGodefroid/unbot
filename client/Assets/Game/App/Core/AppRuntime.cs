@@ -106,6 +106,8 @@ namespace Game.App
             {
                 if (Connection?.State == ConnectionState.OfflineChosen)
                 {
+                    // Le backend du serveur (transport, session) ne servira plus : libéré tout de suite.
+                    (Backend as IDisposable)?.Dispose();
                     Backend = _offlineBackend() ?? throw new InvalidOperationException("La fabrique du backend hors connexion a rendu null.");
                 }
 

@@ -62,7 +62,8 @@ namespace Game.Presentation.Tests
             screen.Tick(2.5f);
             Assert.AreEqual(ConnectionState.OfflineOffer, screen.State);
             Assert.AreEqual(TextKey.BootServerUnreachable, screen.MessageKey);
-            Assert.IsTrue(screen.ShowsChoices);
+            Assert.IsTrue(screen.ShowsChoices && screen.ShowsRetry);
+            Assert.IsFalse(screen.ShowsUpdate);
             Assert.IsFalse(screen.IsResolved, "le joueur choisit");
 
             screen.ChooseOffline();
@@ -108,8 +109,14 @@ namespace Game.Presentation.Tests
             connect.Wait();
             Assert.AreEqual(ConnectionState.UpdateRequired, screen.State);
             Assert.AreEqual(TextKey.BootUpdateRequired, screen.MessageKey);
+            Assert.IsTrue(screen.ShowsUpdate, "lien vers le store");
+            Assert.IsFalse(screen.ShowsRetry, "réessayer ne change pas la version");
+            Assert.IsTrue(screen.RetryAsync(default).IsCompleted);
+            Assert.AreEqual(1, backend.Calls.Count, "aucun nouvel appel");
             screen.Tick(10f);
             Assert.AreEqual(ConnectionState.UpdateRequired, screen.State);
+            Assert.AreEqual(StoreLinks.AppStore, StoreLinks.For(iOS: true));
+            Assert.AreEqual(StoreLinks.GooglePlay, StoreLinks.For(iOS: false));
             screen.ChooseOffline();
             Assert.IsTrue(screen.IsResolved);
         }

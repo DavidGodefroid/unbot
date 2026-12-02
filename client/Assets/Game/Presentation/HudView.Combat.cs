@@ -22,7 +22,7 @@ namespace Game.Presentation
         private readonly bool[] _weaponFilled = new bool[3];
         private readonly List<Label> _markers = new List<Label>();
         private readonly int[] _markerShown = new int[64];
-        private VisualElement _thumb, _connection, _connectionChoices;
+        private VisualElement _thumb, _connection, _connectionChoices, _retry, _update;
         private Label _wave, _toast, _recoveryKills, _connectionText;
         private VisualElement _zoom;
         private bool _zoomedShown;
@@ -39,6 +39,9 @@ namespace Game.Presentation
         public VisualElement Root => _root;
 
         public event Action RetryConnection;
+
+        /// <summary>Bouton « Mettre à jour » : fiche du store (<see cref="StoreLinks"/>).</summary>
+        public event Action UpdateRequested;
 
         /// <summary>Commandes du pouce à gauche (gaucher) ou à droite (annexe C).</summary>
         public void SetControlsOnLeft(bool left)
@@ -62,6 +65,8 @@ namespace Game.Presentation
             if (shown)
             {
                 Show(_connectionChoices, connection.ShowsChoices);
+                Show(_retry, connection.ShowsRetry);
+                Show(_update, connection.ShowsUpdate);
             }
         }
 
@@ -211,7 +216,11 @@ namespace Game.Presentation
             _connection = Modal(root, out _connectionText);
             _connectionChoices = new VisualElement();
             _connectionChoices.Add(new Button(() => PlayOffline?.Invoke()) { text = _texts.Get(TextKey.BootPlayOffline) });
-            _connectionChoices.Add(new Button(() => RetryConnection?.Invoke()) { text = _texts.Get(TextKey.BootRetry) });
+            _retry = new Button(() => RetryConnection?.Invoke()) { text = _texts.Get(TextKey.BootRetry) };
+            _connectionChoices.Add(_retry);
+            _update = new Button(() => UpdateRequested?.Invoke()) { text = _texts.Get(TextKey.BootUpdate) };
+            _update.SetEnabled(StoreLinks.For(Application.platform == RuntimePlatform.IPhonePlayer).Length > 0);
+            _connectionChoices.Add(_update);
             _connection.Add(_connectionChoices);
         }
     }

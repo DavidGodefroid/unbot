@@ -107,6 +107,7 @@ namespace Game.Presentation
             [TextKey.RecoveryRecordPending] = "Record à confirmer par le serveur",
             [TextKey.BootPlayOffline] = "Jouer hors connexion",
             [TextKey.BootRetry] = "Réessayer",
+            [TextKey.BootUpdate] = "Mettre à jour",
             [TextKey.MenuBack] = "Retour",
             [TextKey.SquadComingSoon] = "Bientôt : jouez à plusieurs au même endroit, en rejoignant une escouade par le QR code de l'hôte.",
             [TextKey.SettingsVolume] = "Volume : {0} %",
