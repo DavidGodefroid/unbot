@@ -90,6 +90,11 @@ namespace Game.Presentation
                 }
             }
 
+            if (_animator.Landed)
+            {
+                feedback?.RobotLanded(display.Id, display.Type, position);
+            }
+
             if (_animator.StepsLanded > 0)
             {
                 feedback?.RobotStep(display.Id, display.Type, position);

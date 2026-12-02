@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -61,22 +62,44 @@ namespace Game.Presentation.Tests
             var rig = new AnimatorRig(type);
             Vector3[] rest = rig.Model.Segments.Select(s => s.Pivot).ToArray();
             float ground = -(rig.Home.Y + RobotBody(rig));
+            float lowest = float.PositiveInfinity, lowestShard = float.PositiveInfinity;
             float spread = 0f;
             for (float t = 0f; t <= Explosion; t += AnimatorRig.Frame)
             {
                 rig.Step(RobotState.Destroyed, t);
                 Assert.AreEqual(0f, rig.Animator.EyeGlow);
+                // Chaque SOMMET de chaque pièce tournée, à l'échelle de la vue, et chaque coin d'éclat.
                 for (int i = 0; i < rest.Length; i++)
                 {
-                    Assert.GreaterOrEqual(rig.Animator.Segments[i].Position.Y, ground - Tolerance, "jamais sous le sol");
+                    MeshBuilder mesh = rig.Model.Segments[i].Mesh;
+                    for (int v = 0; v < mesh.VertexCount; v++)
+                    {
+                        float y = rig.Animator.Scale * rig.Posed(i, mesh.Positions[v] + rest[i]).Y;
+                        lowest = MathF.Min(lowest, y - (rig.Animator.Scale * ground));
+                        Assert.GreaterOrEqual(y, (rig.Animator.Scale * ground) - Tolerance, $"{type} : sommet {v} de la pièce {i} sous le sol à {t:0.00} s");
+                    }
                 }
 
-                float now = rest.Select((p, i) => Vector3.Distance(p, rig.Animator.Segments[i].Position)).Sum();
+                for (int s = 0; s < rig.Effects.ShardsVisible; s++)
+                {
+                    ShardEffect shard = rig.Effects.Shards[s];
+                    for (int c = 0; c < 8; c++)
+                    {
+                        var corner = new Vector3((c & 1) - 0.5f, ((c >> 1) & 1) - 0.5f, ((c >> 2) & 1) - 0.5f) * shard.Size;
+                        float y = shard.Position.Y + Vector3.Transform(corner, shard.Rotation).Y;
+                        lowestShard = MathF.Min(lowestShard, y);
+                        Assert.GreaterOrEqual(y, -Tolerance, $"{type} : coin {c} de l'éclat {s} sous le sol à {t:0.00} s");
+                    }
+                }
+
+                // Écart horizontal : la hauteur suit la chute et le sol, pas la dispersion.
+                float now = rest.Select((p, i) => Vector2.Distance(new Vector2(p.X, p.Z), new Vector2(rig.Animator.Segments[i].Position.X, rig.Animator.Segments[i].Position.Z))).Sum();
                 Assert.GreaterOrEqual(now, spread - Tolerance, "les éclats s'éloignent");
                 spread = now;
                 Assert.AreEqual(t < 0.75f * Explosion - Tolerance ? 1f : rig.Animator.Scale, rig.Animator.Scale);
             }
 
+            TestContext.WriteLine($"{type} : sommet le plus bas {lowest:0.000} m au-dessus du sol, coin d'éclat le plus bas {lowestShard:0.000} m");
             rig.Step(RobotState.Destroyed, Explosion);
             Assert.AreEqual(0f, rig.Animator.Scale, Tolerance);
             Assert.Greater(spread, rig.Config.BodyRadiusMeters);

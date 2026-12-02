@@ -82,6 +82,9 @@ namespace Game.Presentation
         public const float ImpactSeconds = 0.12f;
         public const float WeakImpactSeconds = 0.25f;
 
+        /// <summary>Demi-diagonale d'un cube de côté 1 : √3/2.</summary>
+        private const float HalfDiagonal = 0.8660254f;
+
         private readonly RobotsConfig _robots;
         private readonly float _flashSize;
         private int _hitSerial;
@@ -169,8 +172,9 @@ namespace Game.Presentation
             return Model.MuzzleTip;
         }
 
-        /// <summary>Éclats tirés de l'identifiant du robot : partent du centre du corps, retombent, jamais
-        /// sous le sol (y = 0 dans le repère du jeu, ADR 0001).</summary>
+        /// <summary>Éclats tirés de l'identifiant du robot : partent du centre du corps, retombent ; aucun
+        /// coin du pavé ne passe sous le sol (y = 0 dans le repère du jeu, ADR 0001) : son centre reste
+        /// au moins à la demi-diagonale <c>Size·√3/2</c>, quelle que soit sa rotation.</summary>
         private void Scatter(RobotDisplay display, Vector3 center, float progress)
         {
             float t = progress * _robots.DestroyedDurationSeconds;
@@ -180,8 +184,8 @@ namespace Game.Presentation
                 float speed = r * (3f + (4f * Debris.Unit(display.Id, i + 100, 5u))) / MathF.Max(0.1f, _robots.DestroyedDurationSeconds);
                 Vector3 velocity = (Debris.Direction(display.Id, i + 100) * speed) + new Vector3(0f, speed, 0f);
                 Vector3 at = center + (velocity * t) - new Vector3(0f, 4.9f * t * t, 0f);
-                at.Y = MathF.Max(at.Y, 0f);
                 float size = r * (0.1f + (0.15f * Debris.Unit(display.Id, i + 100, 6u))) * (1f - (0.5f * progress));
+                at.Y = MathF.Max(at.Y, size * HalfDiagonal);
                 Shards[i] = new ShardEffect(at, Quaternion.CreateFromAxisAngle(Debris.Axis(display.Id, i + 100), 9f * t), size, i % 4 == 0);
             }
         }

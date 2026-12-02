@@ -35,7 +35,8 @@ namespace Game.Presentation
         /// <summary>Relève d'un coéquipier : escouade seulement, aucun événement solo ne l'émet.</summary>
         Revive,
 
-        /// <summary>Fin du largage d'un robot : il touche le sol.</summary>
+        /// <summary>Atterrissage d'un robot largué, émis par l'animation au contact du sol
+        /// (<see cref="FeedbackRouter.RobotLanded"/>), pas par l'événement de fin d'Arrivée.</summary>
         RobotArrived,
 
         /// <summary>Pas mécanique d'un robot, émis par l'animation (<see cref="FeedbackRouter.RobotStep"/>).</summary>
@@ -199,6 +200,13 @@ namespace Game.Presentation
             Emit(SoundCue.RobotStep, HapticPattern.None, true, position, robotId, 0f, type);
         }
 
+        /// <summary>Un robot largué touche le sol (<see cref="RobotAnimator.Landed"/>), à l'instant où
+        /// <c>Game.Core</c> le rend touchable.</summary>
+        public void RobotLanded(uint robotId, RobotType type, Vector3 position)
+        {
+            Emit(SoundCue.RobotArrived, HapticPattern.None, true, position, robotId, 0f, type);
+        }
+
         public static SoundCue ShotOf(WeaponId weapon)
         {
             return weapon == WeaponId.AssaultRifle ? SoundCue.AssaultRifleShot
@@ -224,7 +232,8 @@ namespace Game.Presentation
                     Emit(e.Flag ? SoundCue.ImpactWeakPoint : SoundCue.ImpactRobot, HapticPattern.None, true, e.Position, e.Id, 0f, e.Robot);
                     break;
                 case GameEventKind.RobotArrived:
-                    Emit(SoundCue.RobotArrived, HapticPattern.None, true, e.Position, e.Id, 0f, e.Robot);
+                    // Fin de l'état Arrivée, une seconde après le contact : l'atterrissage a déjà
+                    // sonné, à l'image du contact (RobotLanded).
                     break;
                 case GameEventKind.RobotDestroyed:
                     Emit(SoundCue.RobotDestroyed, HapticPattern.None, true, e.Position, e.Id, 0f, e.Robot);

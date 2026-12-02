@@ -10,17 +10,22 @@ namespace Game.Presentation.Tests
     {
         public const float Frame = 1f / 30f;
 
-        private readonly RobotViewModel _view = new RobotViewModel(SimRig.Balance.Robots);
+        private readonly RobotViewModel _view;
         private readonly uint _id;
 
-        public AnimatorRig(RobotType type, uint id = 7)
+        public AnimatorRig(RobotType type, uint id = 7, BalanceConfig balance = null)
         {
             _id = id;
-            Config = SimRig.Balance.Robots[type];
+            Robots = (balance ?? SimRig.Balance).Robots;
+            _view = new RobotViewModel(Robots);
+            Config = Robots[type];
             Model = RobotModels.Build(Config);
-            Animator = new RobotAnimator(Model, SimRig.Balance.Robots);
-            Effects = new RobotEffects(Model, SimRig.Balance.Robots);
+            Animator = new RobotAnimator(Model, Robots);
+            Effects = new RobotEffects(Model, Robots);
         }
+
+        /// <summary>Réglages communs des robots utilisés par ce banc.</summary>
+        public RobotsConfig Robots { get; }
 
         public RobotEffects Effects { get; }
 

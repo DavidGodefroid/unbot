@@ -70,7 +70,7 @@ namespace Game.Presentation.Tests
             }
 
             var (router, output) = Router(false);
-            router.Route(new FeedbackEvent(GameEventKind.RobotArrived, 3, robot: RobotType.Brute));
+            router.RobotLanded(3, RobotType.Brute, Vector3.UnitY);
             router.Route(new FeedbackEvent(GameEventKind.RobotAimStarted, 3, robot: RobotType.Brute));
             router.Route(new FeedbackEvent(GameEventKind.RobotHit, 3, robot: RobotType.Brute, flag: true));
             router.RobotStep(3, RobotType.Brute, Vector3.UnitX);
@@ -85,7 +85,7 @@ namespace Game.Presentation.Tests
             router.Route(new FeedbackEvent(GameEventKind.RobotShot, 5, robot: RobotType.Marksman));
             router.Route(new FeedbackEvent(GameEventKind.RobotHit, 5, robot: RobotType.Marksman, flag: true));
             router.Route(new FeedbackEvent(GameEventKind.RobotHit, 5, robot: RobotType.Marksman));
-            router.Route(new FeedbackEvent(GameEventKind.RobotArrived, 5, position: Vector3.UnitZ, robot: RobotType.Marksman));
+            router.RobotLanded(5, RobotType.Marksman, Vector3.UnitZ);
             router.Route(new FeedbackEvent(GameEventKind.RobotDestroyed, 5, detail: (int)RobotType.Marksman, robot: RobotType.Marksman));
             router.RobotStep(5, RobotType.Marksman, Vector3.UnitX);
             CollectionAssert.AreEqual(
@@ -94,6 +94,14 @@ namespace Game.Presentation.Tests
             Assert.IsTrue(output.Cues.All(c => c.Robot == RobotType.Marksman && c.RobotId == 5u));
             Assert.AreEqual(Vector3.UnitZ, output.Cues[3].Position);
             Assert.AreEqual(Vector3.UnitX, output.Cues[5].Position);
+        }
+
+        [Test]
+        public void The_end_of_the_arrival_state_is_silent_because_the_landing_sounded_at_ground_contact()
+        {
+            var (router, output) = Router(true);
+            router.Route(new FeedbackEvent(GameEventKind.RobotArrived, 5, position: Vector3.UnitZ, robot: RobotType.Marksman));
+            Assert.IsEmpty(output.Cues);
         }
 
         [Test]

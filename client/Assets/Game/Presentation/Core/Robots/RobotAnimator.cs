@@ -30,9 +30,6 @@ namespace Game.Presentation
         /// <summary>Hauteur de chute du largage, en hauteurs de corps (au moins 1,5 m).</summary>
         public const float DropBodies = 1.5f;
 
-        /// <summary>Part du largage passée à tomber ; le reste, à amortir l'atterrissage.</summary>
-        public const float FallShare = 0.7f;
-
         /// <summary>Recul du canon au tir, en rayons de corps, et sa constante de retour (s).</summary>
         public const float RecoilRadii = 0.25f;
         public const float RecoilSeconds = 0.06f;
@@ -52,11 +49,13 @@ namespace Game.Presentation
         private float _maxDamage;
         private float _rotorSpeed = 1f;
         private float _landing;
+        private float _arrival = -1f;
 
         public RobotAnimator(RobotModel model, RobotsConfig robots)
         {
             Model = model ?? throw new ArgumentNullException(nameof(model));
             _robots = robots ?? throw new ArgumentNullException(nameof(robots));
+            FallShare = robots.ArrivalDurationSeconds > 0f ? Math.Clamp(robots.ArrivalInvulnerableSeconds / robots.ArrivalDurationSeconds, 0f, 1f) : 0f;
             Segments = new SegmentPose[model.Segments.Count];
             _offset = new Vector3[model.Segments.Count];
             _turn = new Quaternion[model.Segments.Count];
@@ -70,6 +69,15 @@ namespace Game.Presentation
         }
 
         public RobotModel Model { get; }
+
+        /// <summary>Part du largage passée à tomber : <c>arrival.invulnerable_s / arrival.duration_s</c>.
+        /// Le robot touche le sol à l'instant où <c>Game.Core</c> le rend touchable ; le reste du
+        /// largage amortit l'atterrissage, pattes pliées, corps en place.</summary>
+        public float FallShare { get; }
+
+        /// <summary>Vrai à l'image où le largage touche le sol : le son d'atterrissage part de là
+        /// (<see cref="FeedbackRouter.RobotLanded"/>), pas de la fin de l'état Arrivée.</summary>
+        public bool Landed { get; private set; }
 
         /// <summary>Pose de chaque segment, même ordre que <see cref="RobotModel.Segments"/>.</summary>
         public SegmentPose[] Segments { get; }
@@ -113,6 +121,9 @@ namespace Game.Presentation
             WeakGlow = 1f + (1.5f * HitFlash);
             Vector3 position = display.DisplayPosition(alpha);
             _landing = 0f;
+            float arrival = display.Animation == RobotAnimation.Arriving ? display.Progress : -1f;
+            Landed = arrival >= FallShare && _arrival < FallShare;
+            _arrival = arrival;
             Move(display, position, dt);
             switch (display.Animation)
             {
@@ -155,9 +166,9 @@ namespace Game.Presentation
         /// genou sans que le corps descende ; les yeux s'allument.</summary>
         private void Arrive(float progress)
         {
-            float fall = Math.Clamp(progress / FallShare, 0f, 1f);
+            float fall = FallShare > 0f ? Math.Clamp(progress / FallShare, 0f, 1f) : 1f;
             float drop = MathF.Max(1.5f, DropBodies * Model.Config.BodyHeightMeters) * (1f - (fall * fall));
-            float squash = progress > FallShare ? MathF.Sin(MathF.PI * (progress - FallShare) / (1f - FallShare)) : 0f;
+            float squash = progress > FallShare && FallShare < 1f ? MathF.Sin(MathF.PI * Math.Clamp((progress - FallShare) / (1f - FallShare), 0f, 1f)) : 0f;
             _offset[0].Y += drop;
             _landing = LandingFold * squash;
             EyeGlow = Math.Clamp(progress, 0f, 1f);

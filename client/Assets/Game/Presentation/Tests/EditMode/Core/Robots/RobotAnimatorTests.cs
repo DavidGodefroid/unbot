@@ -20,7 +20,9 @@ namespace Game.Presentation.Tests
             float rest = rig.Model.Segments[0].Pivot.Y;
             var heights = new List<float>();
             var eyes = new List<float>();
-            for (float t = 0f; t <= Arrival * RobotAnimator.FallShare; t += AnimatorRig.Frame)
+            float fallShare = rig.Animator.FallShare;
+            Assert.AreEqual(SimRig.Balance.Robots.ArrivalInvulnerableSeconds / Arrival, fallShare, Tolerance, "le sol au moment où le robot devient touchable");
+            for (float t = 0f; t <= Arrival * fallShare; t += AnimatorRig.Frame)
             {
                 rig.Step(RobotState.Arriving, t);
                 heights.Add(rig.Root.Position.Y - rest);
@@ -32,7 +34,7 @@ namespace Game.Presentation.Tests
             Assert.That(eyes, Is.Ordered.Ascending);
             Assert.AreEqual(0f, eyes[0], Tolerance);
 
-            rig.Step(RobotState.Arriving, Arrival * (1f + RobotAnimator.FallShare) / 2f);
+            rig.Step(RobotState.Arriving, Arrival * (1f + fallShare) / 2f);
             Assert.AreEqual(0f, rig.Root.Position.Y - rest, 0.05f * rig.Config.BodyHeightMeters, "posé : le corps et sa gemme ne bougent plus");
             int shin = rig.SegmentOf(SegmentKind.Shin);
             if (shin >= 0)
@@ -43,6 +45,43 @@ namespace Game.Presentation.Tests
 
             rig.Step(RobotState.Arriving, Arrival);
             Assert.AreEqual(1f, rig.Animator.EyeGlow, Tolerance);
+        }
+
+        [TestCase(null)]
+        [TestCase(0.9f)]
+        public void The_robot_lands_and_sounds_its_landing_exactly_when_it_becomes_hittable(float? invulnerable)
+        {
+            Game.Core.Balance.BalanceConfig balance = invulnerable == null ? SimRig.Balance : SimRig.LoadBalance((file, text) => file != "robots.json" ? text
+                : text.Replace("\"invulnerable_s\": 0.5", $"\"invulnerable_s\": {invulnerable.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}", StringComparison.Ordinal));
+            float hittable = balance.Robots.ArrivalInvulnerableSeconds;
+            Assert.AreEqual(invulnerable ?? 0.5f, hittable, Tolerance, "le remplacement a bien eu lieu");
+            foreach (RobotType type in RobotModelsTests.Types)
+            {
+                var rig = new AnimatorRig(type, balance: balance);
+                float rest = rig.Model.Segments[0].Pivot.Y;
+                var landings = new List<float>();
+                for (float t = 0f; t < balance.Robots.ArrivalDurationSeconds; t += AnimatorRig.Frame)
+                {
+                    rig.Step(RobotState.Arriving, t);
+                    if (rig.Animator.Landed)
+                    {
+                        landings.Add(t);
+                    }
+
+                    float height = rig.Root.Position.Y - rest;
+                    if (t >= hittable)
+                    {
+                        Assert.AreEqual(0f, height, 0.01f, $"{type} : touchable, donc posé, à {t:0.00} s");
+                    }
+                    else if (t <= hittable - 0.2f)
+                    {
+                        Assert.Greater(height, 0.25f, $"{type} : encore en l'air à {t:0.00} s");
+                    }
+                }
+
+                Assert.AreEqual(1, landings.Count, $"{type} : un seul atterrissage");
+                Assert.AreEqual(hittable, landings[0], AnimatorRig.Frame, $"{type} : le son part au contact du sol");
+            }
         }
 
         [Test]

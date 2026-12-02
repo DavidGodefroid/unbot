@@ -23,7 +23,7 @@ namespace Game.Presentation.Tests
         {
             foreach (RobotType type in RobotModelsTests.Types)
             {
-                foreach (string animation in new[] { "marche", "mise à couvert", "visée", "tir" })
+                foreach (string animation in new[] { "largage", "marche", "mise à couvert", "visée", "tir" })
                 {
                     yield return new TestCaseData(type, animation);
                 }
@@ -42,8 +42,14 @@ namespace Game.Presentation.Tests
                 for (float t = 0f; t < 2f; t += AnimatorRig.Frame)
                 {
                     RobotState state = RobotState.Advancing;
+                    bool touchable = true;
                     switch (animation)
                     {
+                        case "largage":
+                            // Touchable dès arrival.invulnerable_s (Game.Core, RobotSystem).
+                            state = t < rig.Robots.ArrivalDurationSeconds ? RobotState.Arriving : RobotState.Advancing;
+                            touchable = t >= rig.Robots.ArrivalInvulnerableSeconds - 1e-4f;
+                            break;
                         case "marche":
                             at += heading;
                             break;
@@ -61,7 +67,7 @@ namespace Game.Presentation.Tests
                     }
 
                     rig.Step(state, t, at, aim: Math.Clamp(t / rig.Config.AimTimeSeconds, 0f, 1f), yaw: yaw);
-                    float drift = rig.GemDrift();
+                    float drift = touchable ? rig.GemDrift() : 0f;
                     Assert.Less(drift, MaxDrift, $"{type}, {animation}, lacet {yaw}, {t:0.00} s");
                     worst = MathF.Max(worst, drift);
                 }
