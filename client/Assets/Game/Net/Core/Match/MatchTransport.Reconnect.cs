@@ -1,0 +1,164 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Game.Core.Contracts;
+
+namespace Game.Net.Match
+{
+    /// <summary>Pourquoi le transport a quitté le match de lui-même.</summary>
+    public enum MatchEndReason
+    {
+        /// <summary>Pas de reprise dans les 30 s : la place est perdue, retour au jeu solo.</summary>
+        ReconnectionTimedOut = 0,
+    }
+
+    /// <summary>
+    /// Reprise après une perte de connexion (section 5 : la place est gardée 30 s). Tant que
+    /// <see cref="MatchProtocol.SeatHoldSeconds"/> ne sont pas écoulées, <see cref="Update"/>
+    /// rouvre le socket et rejoint le même match par son identifiant : c'est la place gardée par
+    /// le serveur qui autorise l'entrée, pas le jeton d'escouade, qui ne vaut que 2 minutes. Au
+    /// delà, le transport revient à Disconnected et lève <see cref="MatchEnded"/> : l'application
+    /// repasse en solo proprement.
+    /// <list type="bullet">
+    /// <item>Essais espacés de 1, 2 puis 4 s au plus ; un seul à la fois.</item>
+    /// <item>À la reprise : <c>shot_seq</c> repart de 1 et les robots partent complets (ADR 0008).
+    /// Si le joueur local était l'hôte, le serveur a pu en désigner un autre pendant la coupure
+    /// sans que ce client reçoive <c>HostMigration</c> : l'hôte devient inconnu (<see cref="HostChanged"/>
+    /// avec un identifiant vide) jusqu'au prochain <c>HostMigration</c> (voir client/README.md).</item>
+    /// <item>Les messages envoyés pendant la coupure sont perdus : ce sont des états que le suivant remplace,
+    /// ou des tirs que le serveur n'aurait pas acceptés d'un joueur absent.</item>
+    /// </list>
+    /// </summary>
+    public sealed partial class MatchTransport
+    {
+        private const double FirstRetrySeconds = 1;
+        private const double MaxRetrySeconds = 4;
+
+        private double _lostAt;
+        private double _nextAttempt;
+        private double _retryDelay;
+        private int _attempt; // génération : un essai d'une génération passée est ignoré
+        private bool _attemptRunning;
+
+        /// <summary>La connexion est revenue dans le délai : même match, même place.</summary>
+        public event Action Reconnected;
+
+        /// <summary>Le transport a quitté le match de lui-même (Disconnected).</summary>
+        public event Action<MatchEndReason> MatchEnded;
+
+        /// <summary>Date (horloge injectée) de la perte de connexion en cours ; NaN sans coupure.</summary>
+        public double DisconnectedSince => State == MatchConnectionState.Reconnecting ? _lostAt : double.NaN;
+
+        private void ConnectionLost(double now)
+        {
+            lock (_gate)
+            {
+                _lostAt = now;
+                _nextAttempt = now;
+                _retryDelay = FirstRetrySeconds;
+                _attempt++;
+                _attemptRunning = false;
+            }
+        }
+
+        private void StopReconnecting()
+        {
+            lock (_gate)
+            {
+                _attempt++;
+                _attemptRunning = false;
+            }
+        }
+
+        private void UpdateReconnection(double now)
+        {
+            int attempt;
+            string matchId;
+            lock (_gate)
+            {
+                if (State != MatchConnectionState.Reconnecting)
+                {
+                    return;
+                }
+
+                if (now - _lostAt >= MatchProtocol.SeatHoldSeconds)
+                {
+                    attempt = -1;
+                    matchId = null;
+                }
+                else if (_attemptRunning || now < _nextAttempt)
+                {
+                    return;
+                }
+                else
+                {
+                    _attemptRunning = true;
+                    _nextAttempt = now + _retryDelay;
+                    _retryDelay = Math.Min(MaxRetrySeconds, _retryDelay * 2);
+                    attempt = _attempt;
+                    matchId = _matchId;
+                }
+            }
+
+            if (attempt < 0)
+            {
+                Reset();
+                MatchEnded?.Invoke(MatchEndReason.ReconnectionTimedOut);
+                return;
+            }
+
+            _ = RejoinAsync(attempt, matchId);
+        }
+
+        private async Task RejoinAsync(int attempt, string matchId)
+        {
+            MatchSocketJoin join = null;
+            try
+            {
+                await _socket.ConnectAsync(CancellationToken.None).ConfigureAwait(false);
+                join = await _socket.JoinMatchAsync(matchId, CancellationToken.None).ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // toute erreur d'un essai vaut échec : l'essai suivant est déjà prévu
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                join = null;
+            }
+
+            bool lostHost;
+            lock (_gate)
+            {
+                if (attempt != _attempt || State != MatchConnectionState.Reconnecting)
+                {
+                    return; // quitté, ou délai dépassé, pendant l'essai
+                }
+
+                _attemptRunning = false;
+                if (join == null)
+                {
+                    return;
+                }
+
+                lostHost = HostUserId.Length > 0 && HostUserId == LocalUserId;
+                if (lostHost)
+                {
+                    HostUserId = string.Empty;
+                }
+
+                _members.Clear();
+                _members.Add(LocalUserId);
+                _members.UnionWith(join.PresentUserIds);
+                Array.Clear(_pending, 0, _pending.Length);
+                State = MatchConnectionState.Connected;
+            }
+
+            NewConnection();
+            if (lostHost)
+            {
+                HostChanged?.Invoke(string.Empty, false);
+            }
+
+            Reconnected?.Invoke();
+        }
+    }
+}

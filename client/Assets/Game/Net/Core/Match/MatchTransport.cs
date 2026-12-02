@@ -25,6 +25,7 @@ namespace Game.Net.Match
     /// plus récent remplace celui qui attend, et <see cref="Update"/> envoie le dernier quand
     /// son tour vient. Tous les autres messages partent tout de suite. Formes de l'ADR 0008 :
     /// voir MatchTransport.Outgoing.cs.</item>
+    /// <item>Connexion perdue : reprise pendant 30 s, puis retour solo (MatchTransport.Reconnect.cs).</item>
     /// <item>Réception : un message inconnu ou mal formé est compté dans
     /// <see cref="RejectedMessages"/> et jeté, sans exception.</item>
     /// <item>Thread : <see cref="Send"/>, <see cref="Update"/> et <see cref="TryReceive"/> sur
@@ -174,6 +175,8 @@ namespace Game.Net.Match
                     Flush(slot, now);
                 }
             }
+
+            UpdateReconnection(now);
         }
 
         public bool TryReceive(out ReceivedMatchMessage received) => _inbox.TryDequeue(out received);
@@ -268,14 +271,23 @@ namespace Game.Net.Match
                 _members.Clear();
                 Array.Clear(_pending, 0, _pending.Length);
             }
+
+            StopReconnecting();
         }
 
         private void OnClosed()
         {
-            if (State == MatchConnectionState.Connected)
+            lock (_gate)
             {
-                Reset();
+                if (State != MatchConnectionState.Connected)
+                {
+                    return;
+                }
+
+                State = MatchConnectionState.Reconnecting;
             }
+
+            ConnectionLost(_clock.ElapsedSeconds);
         }
     }
 }

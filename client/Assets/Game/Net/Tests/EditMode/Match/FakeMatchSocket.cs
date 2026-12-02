@@ -89,8 +89,12 @@ namespace Game.Net.Tests.Match
                 return Task.FromException<MatchSocketJoin>(new InvalidOperationException("entrée refusée"));
             }
 
-            return Task.FromResult(new MatchSocketJoin(LocalUserId, Present.ToArray()));
+            var join = new MatchSocketJoin(LocalUserId, Present.ToArray());
+            return HeldJoin == null ? Task.FromResult(join) : HeldJoin.Task.ContinueWith(_ => join, TaskScheduler.Default);
         }
+
+        /// <summary>Non null : l'entrée dans le match attend que le test complète cette source.</summary>
+        public TaskCompletionSource<bool> HeldJoin { get; set; }
 
         public Task LeaveMatchAsync(string matchId, CancellationToken cancellationToken)
         {
