@@ -27,7 +27,7 @@ Ce sont les valeurs par défaut de la spec (annexe F), à confirmer par le maint
 | Licence | Identifiant SPDX quand il existe (`CC0-1.0`, `CC-BY-4.0`, `OFL-1.1`…) |
 | Date de vérification | Date à laquelle la licence a été lue à la source, au format AAAA-MM-JJ |
 
-Si la licence impose une mention (CC BY, OFL), elle doit aussi apparaître dans l'écran « licences » des réglages de l'appli.
+Si la licence impose une mention (CC BY, OFL), elle devra aussi apparaître dans l'appli. Aucun écran de licences ou de crédits n'existe encore (à prévoir avec l'écran Réglages, #14).
 
 ## Registre
 

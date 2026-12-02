@@ -15,7 +15,7 @@ Les réponses aux questionnaires décrivent ce que fait le **build soumis**, pas
 ## État du code au moment de la rédaction
 
 - Le client n'a jamais été compilé (pas de licence Unity en CI) : aucun build n'existe à soumettre.
-- La permission de localisation n'est pas encore demandée : sans elle, la cellule H3 n'est pas calculée et le serveur applique la menace par défaut. Un build sans localisation ne déclare ni `NSLocationWhenInUseUsageDescription` utilisée, ni donnée de localisation collectée.
+- La permission de localisation n'est pas encore demandée : sans elle, la cellule H3 n'est pas calculée et le serveur applique la menace par défaut. Un build sans localisation ne déclare aucune donnée de localisation collectée. Attention : `client/Assets/Game/App/Editor/ProjectSetup.cs` écrit toujours le texte d'usage de la localisation (`PlayerSettings.iOS.locationUsageDescription`), même si la position n'est pas lue ; sa présence dans l'`Info.plist` du build n'est pas vérifiée (aucun build). Décider avant la soumission s'il faut le retirer tant que la localisation n'est pas lue.
 - L'écran Réglages (export, suppression du compte, liaison Apple ou Google) et le mode escouade ne sont pas encore dans l'appli.
 - Aucun rapport de plantage n'est envoyé.
 

@@ -67,7 +67,7 @@ Unity est un moteur propriétaire. Il n'est requis que pour ouvrir et construire
 
 ## Vie privée et sécurité
 
-Les images caméra et la profondeur sont traitées sur l'appareil, sans enregistrement ni transmission. Seule une cellule H3 de résolution 9 peut quitter le téléphone, jamais des coordonnées. Aucun SDK publicitaire ni d'analyse. Politique de confidentialité (brouillon) : [`docs/privacy.md`](docs/privacy.md), [`docs/privacy.en.md`](docs/privacy.en.md). Pour signaler une faille, voir [`SECURITY.md`](SECURITY.md).
+Les images caméra et la profondeur sont traitées sur l'appareil, sans enregistrement ni transmission. Seule une cellule H3 de résolution 9 peut quitter le téléphone, jamais des coordonnées. Aucun SDK publicitaire ; le code n'appelle aucun outil d'analyse, mais le projet embarque le client Satori (paquet Nakama) et le module Unity Analytics, en attente d'une décision humaine ([`docs/release-checklist.md`](docs/release-checklist.md)). Politique de confidentialité (brouillon) : [`docs/privacy.md`](docs/privacy.md), [`docs/privacy.en.md`](docs/privacy.en.md). Pour signaler une faille, voir [`SECURITY.md`](SECURITY.md).
 
 ## Licence
 

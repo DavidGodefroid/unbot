@@ -12,7 +12,7 @@
 | Catégorie secondaire | Jeux, sous-catégorie Arcade |
 | Prix | Gratuit, sans achat intégré (la monétisation est hors v1) |
 | iOS minimal | 16.0 (`docs/versions.md`) |
-| Appareils | iPhone seulement (tablettes hors v1). ARKit requis |
+| Appareils | iPhone seulement (tablettes hors v1). ARKit requis. **[À RECALER]** ni la restriction à l'iPhone ni l'exigence d'ARKit (`UIRequiredDevices`) ne sont fixées dans le projet (`ProjectSetup.cs` ne règle que la version minimale) ; aucune issue ouverte |
 | URL de la politique de confidentialité | [À COMPLÉTER : publication de `docs/privacy.md`] |
 | URL d'assistance | [À COMPLÉTER] |
 | Copyright | [À COMPLÉTER] |
@@ -48,7 +48,7 @@
 > Regardez où vous marchez, ne jouez ni en conduisant ni à vélo, ne visez pas des inconnus avec insistance et n'entrez pas sur une propriété privée. Le jeu se met en pause si vous allez trop vite et vous rappelle de faire une pause après 30 minutes.
 >
 > VOTRE VIE PRIVÉE
-> Les images de la caméra restent sur votre téléphone : rien n'est enregistré ni envoyé. Votre position précise ne quitte jamais l'appareil. Aucune publicité, aucun outil d'analyse.
+> Les images de la caméra restent sur votre téléphone : rien n'est enregistré ni envoyé. Votre position précise ne quitte jamais l'appareil. Aucune publicité, aucun outil d'analyse. **[À VÉRIFIER, voir plus bas]**
 >
 > Les robots ne ressemblent jamais à des humains.
 
@@ -83,11 +83,13 @@
 > Watch where you walk, do not play while driving or cycling, do not keep pointing your phone at strangers and do not enter private property. The game pauses if you move too fast and reminds you to take a break after 30 minutes.
 >
 > YOUR PRIVACY
-> Camera images stay on your phone: nothing is recorded or sent. Your precise location never leaves the device. No ads, no analytics.
+> Camera images stay on your phone: nothing is recorded or sent. Your precise location never leaves the device. No ads, no analytics. **[À VÉRIFIER, voir plus bas]**
 >
 > Robots never look like humans.
 
 **[À RECALER]** La description annonce la v1 complète. À la date de rédaction, l'escouade, les quatre types de robots, les caisses, la progression visible et les classements ne sont pas tous dans le client : retirer de la fiche ce que le build soumis ne fait pas (règle 2.3 des App Review Guidelines, fiche exacte).
+
+**[À VÉRIFIER]** « aucun outil d'analyse » : le code n'en appelle aucun, mais l'appli embarque le client Satori (paquet Nakama) et le module `com.unity.modules.unityanalytics` ; la décision humaine de les neutraliser ou de les retirer est en attente ([`../release-checklist.md`](../release-checklist.md), « Vie privée »). Retirer ces mots de la fiche tant qu'elle n'est pas prise et constatée sur le build.
 
 ## Classification d'âge (proposition)
 
@@ -102,23 +104,24 @@ La spec vise environ 12 ans (section 7), « à confirmer par les questionnaires 
 | Grossièretés, thèmes adultes, horreur, drogue, alcool, tabac, nudité, contenu sexuel | Aucun | — |
 | Jeux d'argent, simulation de jeux d'argent, concours | Aucun | Pas de monétisation en v1 |
 | Accès web non restreint | Non | — |
-| Contenu généré par les utilisateurs, messagerie | Pseudonymes visibles dans les classements ; aucune messagerie | La spec prévoit un filtre de termes interdits sur les pseudonymes ; **[À RECALER]** le choix du pseudonyme n'existe pas encore dans le client |
+| Contenu généré par les utilisateurs, messagerie | Pseudonymes visibles dans les classements ; aucune messagerie | La spec prévoit un filtre de termes interdits sur les pseudonymes. **[À RECALER : #277]** le serveur n'en applique aucun, alors que l'API de compte standard de Nakama laisse tout client changer son pseudonyme ; le choix du pseudonyme n'existe pas encore dans l'appli |
 
 Résultat attendu : celui que calcule App Store Connect à partir de ces réponses. **Décision humaine.**
 
 ## App Privacy (proposition)
 
-Suivi (« tracking ») : **Non**. Aucune donnée n'est partagée avec des tiers à des fins publicitaires, aucun SDK publicitaire ni d'analyse.
+Suivi (« tracking ») : **Non**. Aucune donnée n'est partagée avec des tiers à des fins publicitaires, aucun SDK publicitaire. **[À VÉRIFIER]** aucun SDK d'analyse : voir la décision en attente sur Satori et `com.unity.modules.unityanalytics` ci-dessus.
 
 | Type de donnée Apple | Collectée ? | Liée à l'utilisateur | Finalité | Ce que c'est dans Unbot |
 |---|---|---|---|---|
-| Localisation approximative | Oui, si le joueur l'autorise **[À RECALER : pas encore demandée par le client]** | Oui, 24 h au plus | Fonctionnalité de l'appli | Cellule H3 de résolution 9 (environ 0,1 km²), calculée sur l'appareil ; jamais de coordonnées |
+| Localisation approximative | Oui, si le joueur l'autorise **[À RECALER : pas encore demandée par le client]** | Oui : retirée de la rencontre après 24 h, mais retrouvable 7 à 8 jours en recoupant avec les compteurs par cellule **[À RECALER : #275]** | Fonctionnalité de l'appli | Cellule H3 de résolution 9 (environ 0,1 km²), calculée sur l'appareil ; jamais de coordonnées. En escouade, l'hôte l'envoie aussi à la création |
 | Localisation précise | Non | — | — | La position précise ne quitte pas l'appareil |
-| Identifiants : identifiant d'utilisateur | Oui | Oui | Fonctionnalité de l'appli | Identifiant de joueur attribué par le serveur, nom d'utilisateur généré |
+| Identifiants : identifiant d'utilisateur | Oui | Oui | Fonctionnalité de l'appli | Identifiant de joueur attribué par le serveur, nom d'utilisateur généré. Lisibles par les autres joueurs par les API standard de Nakama **[À RECALER : #276]** |
 | Identifiants : identifiant d'appareil | Oui | Oui | Fonctionnalité de l'appli | UUID aléatoire créé par l'appli au premier lancement pour la connexion anonyme ; ni IDFA, ni IDFV, ni identifiant matériel. À déclarer par prudence : à trancher avec le juriste |
 | Contenu utilisateur : contenu de jeu | Oui | Oui | Fonctionnalité de l'appli | Progression, résumés de combat, scores, pseudonyme |
+| Coordonnées : adresse électronique | Non **[À RECALER : #272]** | — | — | La liaison Apple ou Google, telle qu'écrite, la ferait enregistrer : à corriger avant de proposer la liaison |
 | Diagnostics (plantages, performances) | Non | — | — | Aucun rapport de plantage dans cette version |
-| Photos ou vidéos, audio, contacts, coordonnées, santé, finances, historique de navigation, données sensibles | Non | — | — | Les images de la caméra sont traitées sur l'appareil et ne sont pas collectées |
+| Photos ou vidéos, audio, contacts, santé, finances, historique de navigation, données sensibles | Non | — | — | Les images de la caméra sont traitées sur l'appareil et ne sont pas collectées |
 
 ## Textes d'usage (Info.plist)
 

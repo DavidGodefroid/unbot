@@ -16,7 +16,7 @@ tools/cloud-setup.sh
 
 - **Go**, n'importe quelle version récente : la ligne `go 1.27.3` de `server/go.mod` fait télécharger la bonne version automatiquement.
 - **Python 3**, pour `tools/check.sh balance`.
-- **Docker**, pour les tests d'intégration du serveur et pour lancer Nakama en local (`cd server && docker compose up -d --wait`).
+- **Docker**, pour les tests d'intégration du serveur et pour lancer Nakama en local avec le module du jeu (`cd server && docker compose --profile module up -d --wait` ; sans `--profile module`, Nakama démarre sans aucun RPC du jeu, voir l'en-tête de `server/docker-compose.yml`).
 - **Unity 6000.3.29f1**, seulement pour ouvrir `client/` (voir plus bas).
 
 ## Vérifier un changement : `tools/check.sh`
@@ -35,7 +35,7 @@ tools/check.sh all         # toutes les zones présentes
 | `proto` | `buf lint`, `buf breaking` contre `origin/main` (faire `git fetch origin main` avant) | Non |
 | `balance` | Chaque fichier de `balance/` contre son schéma JSON | Non |
 | `ar`, `net`, `presentation`, `app` | Le cœur pur de chaque assembly Unity (sans `UnityEngine`) compilé et testé avec NUnit hors Unity | Non |
-| `client` | Vérifications statiques : `UnityEditor` hors dossier `Editor/`, aucune référence au client d'analyse Satori | Non, mais la compilation et les tests Unity n'y sont pas |
+| `client` | Vérifications statiques : `UnityEditor` hors dossier `Editor/` ; aucun fichier `.cs`, `.asmdef` ou `.asmref` de `client/Assets/` ne contient le mot « satori » (le client d'analyse du paquet Nakama reste dans les paquets) | Non, mais la compilation et les tests Unity n'y sont pas |
 | `repo` | `gitleaks` sur l'historique et l'arbre de travail, licence consignée pour chaque asset | Non |
 
 Ce qui ne se vérifie qu'avec Unity : la compilation des adaptateurs AR Foundation, des vues et du transport Nakama, les tests EditMode et PlayMode (XR Simulation), les builds Android et iOS. La CI (`.github/workflows/client.yml`) les lancera quand une licence Unity sera fournie en secret GitHub ; sans elle, ces jobs sont ignorés, pas en échec. Dites-le dans votre PR si vous n'avez pas pu les lancer.
@@ -91,7 +91,7 @@ Certains fichiers fixent les interfaces entre les zones et ne changent pas dans 
 
 - Aucun asset payant ou non redistribuable. Licences acceptées : CC0, CC BY, OFL, MIT, Apache-2.0 ou équivalent, vérifiées à la source, asset par asset.
 - Ajoutez dans la même PR une ligne au registre de [`docs/assets-licenses.md`](docs/assets-licenses.md) : nom, chemin (fichier, ou dossier terminé par `/`), auteur, source, identifiant SPDX, date de vérification. `tools/check.sh repo` échoue sinon.
-- Si la licence impose une mention (CC BY, OFL), elle doit aussi apparaître dans l'écran « licences » de l'appli.
+- Si la licence impose une mention (CC BY, OFL), elle devra aussi apparaître dans l'appli. Aucun écran de licences ou de crédits n'existe encore : signalez-le dans la PR.
 - Les robots ne ressemblent jamais à des humains. Direction artistique : [`docs/art-direction.md`](docs/art-direction.md).
 
 ## Secrets
