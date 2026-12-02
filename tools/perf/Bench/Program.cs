@@ -7,14 +7,13 @@ using System.Reflection;
 using System.Runtime;
 using System.Runtime.InteropServices;
 using Game.AR.Occupancy;
-using Game.AR.World;
 using Game.Core.Balance;
 
 namespace Game.Perf
 {
     /// <summary>
     /// Banc de mesure hors Unity (issue #16). Usage :
-    /// <c>dotnet run -c Release --project tools/perf/Bench -- [--quick] [--only texte] [--out fichier.md]</c>.
+    /// <c>dotnet run -c Release --project tools/perf/Bench -- [--quick] [--out fichier.md]</c>.
     /// Les résultats sortent en Markdown sur la sortie standard (et dans le fichier de <c>--out</c>),
     /// la progression sur la sortie d'erreur.
     /// </summary>
@@ -23,7 +22,6 @@ namespace Game.Perf
         static int Main(string[] args)
         {
             double scale = 1.0;
-            string only = null;
             string output = null;
             for (int i = 0; i < args.Length; i++)
             {
@@ -32,14 +30,11 @@ namespace Game.Perf
                     case "--quick":
                         scale = 0.2;
                         break;
-                    case "--only" when i + 1 < args.Length:
-                        only = args[++i];
-                        break;
                     case "--out" when i + 1 < args.Length:
                         output = args[++i];
                         break;
                     default:
-                        Console.Error.WriteLine("Usage : dotnet run -c Release --project tools/perf/Bench -- [--quick] [--only texte] [--out fichier.md]");
+                        Console.Error.WriteLine("Usage : dotnet run -c Release --project tools/perf/Bench -- [--quick] [--out fichier.md]");
                         return 64;
                 }
             }
@@ -52,39 +47,7 @@ namespace Game.Perf
             }
 
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-            BalanceConfig config = BalanceLoader.LoadFromDirectory(Path.Combine(Root(), "balance"));
             var bench = new Bench(scale);
-            Scene[] scenes = { Scene.Room(), Scene.Hall(), Scene.Outdoor() };
-            bool Wanted(string part) => only == null || part.Contains(only, StringComparison.OrdinalIgnoreCase);
-
-            foreach (Scene scene in scenes)
-            {
-                Console.Error.WriteLine($"== {scene.Name}");
-                OccupancyGrid gridA = null;
-                if (Wanted("A") || Wanted("requêtes") || Wanted("simulation"))
-                {
-                    gridA = GridBench.Depth(bench, scene, "A", 8f, 0.005f, 240);
-                }
-
-                if (Wanted("B"))
-                {
-                    GridBench.Depth(bench, scene, "B", 5f, 0.015f, 240);
-                }
-
-                if (Wanted("C"))
-                {
-                    GridBench.Planes(bench, scene, 40);
-                }
-
-                if (gridA != null && (Wanted("requêtes") || Wanted("simulation")))
-                {
-                    ArWorldGeometry world = WorldBench.Run(bench, scene, gridA, config, 100);
-                    if (Wanted("simulation"))
-                    {
-                        GameBench.Run(bench, scene, world, "géométrie AR scannée au niveau A", config, 900, world.PlayableArea > 100f ? 10 : 1);
-                    }
-                }
-            }
 
             string report = Header(scale) + bench.Markdown();
             Console.WriteLine(report);
@@ -116,22 +79,6 @@ namespace Game.Perf
             }
 
             return null;
-        }
-
-        static string Root()
-        {
-            foreach (string start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
-            {
-                for (string dir = start; dir != null; dir = Path.GetDirectoryName(dir))
-                {
-                    if (Directory.Exists(Path.Combine(dir, "balance")) && Directory.Exists(Path.Combine(dir, "client")))
-                    {
-                        return dir;
-                    }
-                }
-            }
-
-            throw new DirectoryNotFoundException("balance/ introuvable : lancer depuis le dépôt.");
         }
 
         static string Header(double scale)
