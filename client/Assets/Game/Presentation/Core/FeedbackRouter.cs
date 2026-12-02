@@ -32,7 +32,7 @@ namespace Game.Presentation
         Pickup,
         LevelUp,
 
-        /// <summary>Relève d'un coéquipier : escouade seulement, aucun événement solo ne l'émet.</summary>
+        /// <summary>Relève d'un coéquipier : escouade seulement (<see cref="FeedbackRouter.Revived"/>).</summary>
         Revive,
 
         /// <summary>Atterrissage d'un robot largué, émis par l'animation au contact du sol
@@ -207,6 +207,12 @@ namespace Game.Presentation
         public void RobotLanded(uint robotId, RobotType type, Vector3 position)
         {
             Emit(SoundCue.RobotArrived, HapticPattern.None, true, position, robotId, 0f, type);
+        }
+
+        /// <summary>Escouade : le joueur vient d'être relevé par un coéquipier (annexe C, son de relève).</summary>
+        public void Revived()
+        {
+            Emit(SoundCue.Revive, HapticPattern.None, false, Vector3.Zero, 0, 0f, null);
         }
 
         public static SoundCue ShotOf(WeaponId weapon)

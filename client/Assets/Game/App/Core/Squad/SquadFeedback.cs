@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Game.Core.Balance;
+using Game.Core.Combat;
 using Game.Core.Contracts;
 using Game.Core.Robots;
 using Game.Core.Simulation;
@@ -16,7 +17,8 @@ namespace Game.App
     /// seuls les robots qui visent le joueur local (<c>target_seat</c>) ont leur son et leur flèche ; le dégât
     /// vient du serveur (la vie baisse dans <c>ScoreUpdate</c>), sa flèche blanche part du canon du dernier
     /// tir reçu non bloqué ; la « mort » est la mise à terre ; un joueur qui ne joue pas (pause, repère non
-    /// aligné) n'a aucune visée en cours et ses flèches ne s'effacent pas. Après chaque pas de la session ;
+    /// aligné) n'a aucune visée en cours et ses flèches ne s'effacent pas. Le reste suit le solo : tirs du
+    /// joueur et impacts, rechargement, destruction, ramassage et soin, relève. Après chaque pas de la session ;
     /// aucune allocation une fois les robots du groupe vus.
     /// </summary>
     public sealed class SquadFeedback
@@ -27,6 +29,7 @@ namespace Game.App
         private readonly FeedbackRouter _router;
         private readonly List<AimingThreat> _aiming = new List<AimingThreat>();
         private readonly Dictionary<uint, bool> _aimingAtMe = new Dictionary<uint, bool>();
+        private readonly Dictionary<uint, bool> _alive = new Dictionary<uint, bool>();
         private int _health = -1;
         private PlayerStatus _status = PlayerStatus.Alive;
         private bool _hit;
@@ -61,6 +64,7 @@ namespace Game.App
             }
 
             Observe();
+            Own(camera);
             bool live = playing && _status == PlayerStatus.Alive; // sinon ObservePause ou la mise à terre ont tout coupé
             _aiming.Clear();
             IReadOnlyList<SquadRobotView> robots = _session.Robots;
@@ -72,6 +76,14 @@ namespace Game.App
                 bool aiming = live && robot.Health != 0 && pose.State == RobotState.Aiming
                     && pose.TargetSeat != 0 && pose.TargetSeat == _session.LocalSeat;
                 bool was = _aimingAtMe.TryGetValue(pose.RobotId, out bool known) && known;
+                bool alive = robot.Health != 0 && pose.State != RobotState.Destroyed;
+                if (!alive && _alive.TryGetValue(pose.RobotId, out bool wasAlive) && wasAlive)
+                {
+                    // Coupe aussi sa visée en cours (FeedbackRouter).
+                    _router.Route(new FeedbackEvent(GameEventKind.RobotDestroyed, pose.RobotId, position: RobotBody.CenterOf(config, pose.Position), robot: robot.Type));
+                }
+
+                _alive[pose.RobotId] = alive;
                 if (aiming)
                 {
                     _aiming.Add(new AimingThreat(pose.RobotId, RobotBody.CenterOf(config, pose.Position), pose.AimProgress));
@@ -81,7 +93,7 @@ namespace Game.App
                 {
                     _router.Route(new FeedbackEvent(GameEventKind.RobotAimStarted, pose.RobotId, position: RobotBody.MuzzleOf(config, pose.Position), robot: robot.Type));
                 }
-                else if (!aiming && was && live && pose.State != RobotState.Firing)
+                else if (!aiming && was && live && alive && pose.State != RobotState.Firing)
                 {
                     // Le tir clôt la visée (RobotShot) ; sinon elle est interrompue.
                     _router.Route(new FeedbackEvent(GameEventKind.RobotAimInterrupted, pose.RobotId, position: RobotBody.MuzzleOf(config, pose.Position), robot: robot.Type));
@@ -117,9 +129,37 @@ namespace Game.App
             else if (status == PlayerStatus.Alive && _status != PlayerStatus.Alive)
             {
                 _threats.ClearDamage();
+                if (_status == PlayerStatus.Downed)
+                {
+                    _router.Revived(); // relevé par un coéquipier
+                }
             }
 
             (_health, _status) = (health, status);
+        }
+
+        /// <summary>Tir du joueur et impact, rechargement, objets donnés à ce joueur.</summary>
+        private void Own(Pose camera)
+        {
+            if (_session.LastShot is ShotResult shot)
+            {
+                _router.Route(new FeedbackEvent(GameEventKind.PlayerShot, shot.RobotId, (int)shot.Kind, _session.Arsenal.Equipped, camera.Position, camera.Forward, shot.Distance));
+                if (shot.Kind == ShotHitKind.Robot)
+                {
+                    _router.Route(new FeedbackEvent(GameEventKind.RobotHit, shot.RobotId, position: shot.Point, robot: TypeOf(shot.RobotId), flag: shot.WeakPoint));
+                }
+            }
+
+            _router.ObserveReload(_session.Arsenal.IsReloading);
+            IReadOnlyList<Game.Core.Spawning.PickupEvent> collected = _session.Collected;
+            for (int i = 0; i < collected.Count; i++)
+            {
+                _router.Route(new FeedbackEvent(GameEventKind.PickupCollected, collected[i].PickupId, position: collected[i].Position));
+                if (collected[i].Type == PickupType.Medkit)
+                {
+                    _router.Route(new FeedbackEvent(GameEventKind.PlayerHealed, collected[i].PickupId));
+                }
+            }
         }
 
         private RobotType? TypeOf(uint robotId)
