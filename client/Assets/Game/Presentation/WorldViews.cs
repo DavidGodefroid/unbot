@@ -17,10 +17,15 @@ namespace Game.Presentation
         private readonly HashSet<uint> _seen = new HashSet<uint>();
         private readonly List<uint> _gone = new List<uint>();
 
+        /// <summary>Routage des sons, pour les pas mécaniques et l'atterrissage des robots ; muets tant
+        /// qu'il est nul. Renseigné par <c>Game.App</c> avec le même routeur que la session.</summary>
+        public FeedbackRouter Feedback { get; set; }
+
         public void Apply(
             IReadOnlyList<RobotDisplay> robots,
             IReadOnlyList<PickupEvent> pickups,
             float alpha,
+            float deltaSeconds,
             Func<System.Numerics.Vector3, System.Numerics.Vector3> toScene)
         {
             _seen.Clear();
@@ -34,11 +39,15 @@ namespace Game.Presentation
                     _robots.Add(display.Id, view);
                 }
 
-                view.Apply(display, alpha, toScene);
+                view.Apply(display, alpha, deltaSeconds, toScene, Feedback);
                 _seen.Add(display.Id);
             }
 
             Sweep(_robots, view => Destroy(view.gameObject));
+            if (_robots.Count == 0)
+            {
+                RobotMeshes.ReleaseStale();
+            }
 
             _seen.Clear();
             for (int i = 0; i < pickups.Count; i++)
@@ -51,7 +60,7 @@ namespace Game.Presentation
                 }
 
                 shape.position = SceneShapes.ToUnity(toScene(pickup.Position)) + (Vector3.up * 0.15f);
-                shape.Rotate(0f, 90f * Time.deltaTime, 0f);
+                shape.Rotate(0f, 90f * deltaSeconds, 0f);
                 _seen.Add(pickup.PickupId);
             }
 

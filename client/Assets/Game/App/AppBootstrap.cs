@@ -41,6 +41,7 @@ namespace Game.App
         private HudView _hud;
         private MenuView _menu;
         private WorldViews _views;
+        private SynthFeedbackOutput _sounds;
         private BalanceConfig _balance;
         private AppRuntime _runtime;
         private AppScreens _screens;
@@ -73,6 +74,9 @@ namespace Game.App
                 enabled = false;
                 return;
             }
+
+            // Sons des robots synthétisés par code ; les clips se préparent pendant le scan.
+            _sounds = SynthFeedbackOutput.Create(_balance.Robots, v => _toScene != null ? _toScene(v) : v);
 
             // Charger l'asset ne contacte rien : le réseau attend le consentement.
             _nakama = Resources.Load<NakamaConfig>("NakamaConfig");
@@ -113,6 +117,9 @@ namespace Game.App
                     _hud.ShowWaitingForWorld();
                 }
 
+                // Hors partie (scan, menus) : un clip synthétisé par image, aucun pendant le combat.
+                _sounds.PrepareNext();
+
                 return;
             }
 
@@ -121,7 +128,8 @@ namespace Game.App
             session.Tick(Time.unscaledDeltaTime, _hud.Input.Read(), frustum);
             _hud.Apply(session.Hud, session.Threats);
             _hud.ApplyCombat(session.Combat, session.Streak);
-            _views.Apply(session.Robots.Robots, session.Pickups, session.Alpha, _toScene);
+            // Animation au temps du jeu : figée en pause (du joueur ou de sécurité).
+            _views.Apply(session.Robots.Robots, session.Pickups, session.Alpha, session.AnimationSeconds, _toScene);
         }
 
         void OnApplicationFocus(bool focused)
@@ -266,7 +274,8 @@ namespace Game.App
             var options = new GameSimulationOptions { TotalXp = profile?.Xp ?? 0, BestStreakScore = profile?.BestStreak ?? 0 };
             var session = new GameSession(consent, _balance, world, backend, (ulong)DateTime.UtcNow.Ticks, _presentation, options);
             session.AddListener(new SilentFeedback());
-            session.Feedback = new FeedbackRouter(_balance.Robots, _presentation, _player, new SilentFeedbackOutput());
+            session.Feedback = new FeedbackRouter(_balance.Robots, _balance.Safety, _player, _sounds);
+            _views.Feedback = session.Feedback;
             _models.Leaderboards = new LeaderboardScreen(backend);
 
             _models.Zone = () => ZoneInfo.From(session.Simulation, consent.LocationGranted, _balance.Spawn.ThreatDefaultWithoutLocation);
