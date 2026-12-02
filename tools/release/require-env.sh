@@ -22,7 +22,7 @@ for name in "$@"; do
 done
 
 if [ "${#missing[@]}" -gt 0 ]; then
-  echo "::error title=secrets manquants ($stage)::${missing[*]} : secret(s) absent(s) de l'environnement GitHub « release ». Étape « $stage » arrêtée. Créer ces secrets en suivant docs/release.md, section « Secrets GitHub »."
+  echo "::error title=secrets manquants ($stage)::${missing[*]} : secret(s) absent(s) de l'environnement GitHub de ce job (« release » ou « store-upload » ; jamais au niveau du dépôt). Étape « $stage » arrêtée. Créer ces secrets en suivant docs/release.md, section « Secrets GitHub »."
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     # shellcheck disable=SC2016 # accents graves Markdown, pas de substitution voulue
     printf '### ARRÊT (%s) : secrets manquants\n\n%s\n\nProcédure : `docs/release.md`, section « Secrets GitHub ».\n' \
