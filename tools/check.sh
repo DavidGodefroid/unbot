@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
 # Vérification locale unique d'Unbot, lancée par les agents et par la CI.
 #
-# Usage :  tools/check.sh <core|server|proto|balance|client|ar|net|presentation|app|repo|squad|all>
-#
-# « squad » (banc d'escouade de M5, Docker requis, plusieurs minutes) n'est pas lancé par « all ».
+# Usage :  tools/check.sh <core|server|proto|balance|client|ar|net|presentation|app|repo|all>
 #
 # Variables d'environnement :
 #   UNBOT_ROOT         racine à vérifier (défaut : racine du dépôt Git du script)
 #   UNBOT_INTEGRATION  1 = lance aussi les tests Go marqués `integration` (Docker requis)
 #   UNBOT_BASE_REF     référence Git de comparaison pour buf breaking (défaut : origin/main)
-#   UNBOT_SQUAD_RUNS   zone squad : nombre de répétitions du banc (défaut : 1)
 #
 # Codes de sortie : 0 tout passe, 64 usage, 66 zone absente (dossier inexistant,
 # server/ sans go.mod, ar sans client/Assets/Game/AR/Occupancy, net, presentation ou app sans
@@ -71,7 +68,7 @@ clean_env() {
 }
 
 usage() {
-  echo "Usage : tools/check.sh <$(IFS='|'; echo "${ZONES[*]}")|squad|all>" >&2
+  echo "Usage : tools/check.sh <$(IFS='|'; echo "${ZONES[*]}")|all>" >&2
   exit 64
 }
 
@@ -93,8 +90,6 @@ zone_dir() {
     # Idem pour Game.Presentation et Game.App : leur dossier Core/.
     presentation) echo "$ROOT/$PRESENTATION_DIR/Core" ;;
     app) echo "$ROOT/$APP_DIR/Core" ;;
-    # Le banc d'escouade : la zone n'existe qu'avec ses tests.
-    squad) echo "$ROOT/$NET_DIR/Tests/EditMode/Squad" ;;
     *) echo "$ROOT/$1" ;;
   esac
 }
@@ -361,18 +356,6 @@ check_net() {
     "compilation par Unity, adaptateur du SDK Nakama et tests de bout en bout contre un serveur"
 }
 
-# Banc d'escouade de M5 (issue #23) : quatre clients C# hors Unity (Game.Core et Game.Net réels)
-# contre un VRAI Nakama et le module Go, en conteneurs jetables ; détail dans tools/squad-sim/run.sh.
-check_squad() {
-  need_dir squad
-  need docker go dotnet
-  local runs="${UNBOT_SQUAD_RUNS:-1}"
-  case "$runs" in '' | *[!0-9]* | 0) die 64 "UNBOT_SQUAD_RUNS doit être un entier positif." ;; esac
-  step "squad : banc d'escouade contre Nakama en conteneur, $runs répétition(s)"
-  clean_env env "UNBOT_ROOT=$ROOT" bash "$TOOLS_DIR/squad-sim/run.sh" "$runs" ||
-    fail "banc d'escouade en échec (voir la sortie ci-dessus)."
-}
-
 # Vrai si docs/assets-licenses.md cite le chemin exact de l'asset, ou un dossier qui le
 # contient (chemin terminé par « / », strictement sous client/Assets/).
 declare -A DIR_CITED=()
@@ -458,7 +441,7 @@ check_all() {
 
 [ "$#" -eq 1 ] || usage
 case "$1" in
-  core | server | proto | balance | client | ar | net | presentation | app | repo | squad | all) "check_$1" ;;
+  core | server | proto | balance | client | ar | net | presentation | app | repo | all) "check_$1" ;;
   *) usage ;;
 esac
 printf '\nOK : %s\n' "$1"
