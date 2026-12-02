@@ -16,7 +16,10 @@ namespace Game.Core.Tests.Robots
     /// dimensions du salon et du couloir) :
     /// aucun robot au sol hors d'une case marchable ni dans un obstacle, aucun Éclaireur dans un
     /// obstacle ni hors de sa tranche de vol, aucune Visée ni aucun tir au-delà de 12 m, jamais
-    /// plus de jetons que la limite, jamais plus de A* par pas que le budget.
+    /// plus de jetons que la limite, jamais plus de A* par pas que le budget, et aucun robot
+    /// immobile et sans ligne dégagée plus de 12 s tant que le joueur est atteignable
+    /// (<see cref="LivenessMonitor"/> ; le joueur mobile traverse les murs du salon et du couloir,
+    /// d'où il n'est visible de nulle part).
     /// </summary>
     public class RobotInvariantTests
     {
@@ -47,13 +50,14 @@ namespace Game.Core.Tests.Robots
             int hits = 0;
             int aims = 0;
             float farthestAim = 0f;
+            float worstIdle = 0f;
             foreach (RobotType type in Types)
             {
                 foreach (int count in Counts)
                 {
                     foreach (ulong seed in Seeds)
                     {
-                        Run(room, mobile, type, count, seed, ref shots, ref hits, ref aims, ref farthestAim);
+                        Run(room, mobile, type, count, seed, ref shots, ref hits, ref aims, ref farthestAim, ref worstIdle);
                         runs++;
                     }
                 }
@@ -61,7 +65,8 @@ namespace Game.Core.Tests.Robots
 
             _output.WriteLine(
                 $"{room}, joueur {(mobile ? "mobile" : "immobile")} : {runs} exécutions de {Seconds} s, {aims} visées "
-                + $"(la plus lointaine à {farthestAim:F2} m), {shots} tirs dont {hits} touchent, aucune violation.");
+                + $"(la plus lointaine à {farthestAim:F2} m), {shots} tirs dont {hits} touchent, "
+                + $"au plus {worstIdle:F1} s sans ligne ni déplacement, aucune violation.");
             Assert.True(farthestAim <= 12f);
         }
 
@@ -85,7 +90,7 @@ namespace Game.Core.Tests.Robots
         }
 
         private static void Run(
-            string room, bool mobile, RobotType type, int count, ulong seed, ref int shots, ref int hits, ref int aims, ref float farthestAim)
+            string room, bool mobile, RobotType type, int count, ulong seed, ref int shots, ref int hits, ref int aims, ref float farthestAim, ref float worstIdle)
         {
             FakeWorldGeometry geometry = Build(room, out float amplitudeX, out float amplitudeZ);
             Vector3 start = geometry.PlayerPosition;
@@ -107,9 +112,12 @@ namespace Game.Core.Tests.Robots
             int runHits = 0;
             int runAims = 0;
             float runFarthest = 0f;
+            var liveness = new LivenessMonitor(geometry, RobotWorld.Config, RobotWorld.Dt);
             world.AfterTick = () =>
             {
                 Vector3 camera = world.Players[0].CameraPosition;
+                string? frozen = liveness.Observe(world.System.Robots, camera, playerStanding: true);
+                Assert.True(frozen == null, $"{context} pas {world.Ticks} : {frozen}");
                 int tokens = 0;
                 IReadOnlyList<Robot> robots = world.System.Robots;
                 for (int n = 0; n < robots.Count; n++)
@@ -169,6 +177,7 @@ namespace Game.Core.Tests.Robots
             hits += runHits;
             aims += runAims;
             farthestAim = MathF.Max(farthestAim, runFarthest);
+            worstIdle = MathF.Max(worstIdle, liveness.WorstSeconds);
         }
     }
 }
