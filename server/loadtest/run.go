@@ -140,6 +140,8 @@ func Run(ctx context.Context, c Config) (*Report, error) {
 	sampler := &Sampler{Containers: c.Containers, Every: c.SampleEvery}
 	var wg sync.WaitGroup
 	wg.Go(func() { sampler.Run(runCtx) })
+	var load float64
+	wg.Go(func() { load = hostLoad(runCtx, c.SampleEvery) })
 	// Chaque test a ses propres comptes : le préfixe change avec l'heure de lancement.
 	prefix := fmt.Sprintf("loadtest-%d-%d", c.Seed, start.Unix())
 	for i := range c.Players {
@@ -157,7 +159,7 @@ func Run(ctx context.Context, c Config) (*Report, error) {
 		StartedAt: start.UTC().Format(time.RFC3339), URL: c.URL, Players: c.Players,
 		RampS: c.Ramp.Seconds(), DurationS: c.Duration.Seconds(), ElapsedS: elapsed.Seconds(),
 		Ops:       recorder.Snapshot(elapsed),
-		Generator: Generator{HostCPUs: runtime.NumCPU(), CPUCores: (processCPU() - cpuBefore).Seconds() / elapsed.Seconds()},
+		Generator: Generator{HostCPUs: runtime.NumCPU(), CPUCores: (processCPU() - cpuBefore).Seconds() / elapsed.Seconds(), HostLoad1Max: load},
 	}
 	r.PlayersOnline, r.Encounters = recorder.players, recorder.encounter
 	r.Resources, r.ResourceErrors = sampler.Result()

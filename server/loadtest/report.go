@@ -31,8 +31,9 @@ type Report struct {
 // Generator dit ce que le générateur a consommé : s'il approche du nombre de cœurs de
 // la machine, c'est elle qui limite la mesure, pas le serveur.
 type Generator struct {
-	HostCPUs int     `json:"host_cpus"`
-	CPUCores float64 `json:"cpu_cores_used"`
+	HostCPUs     int     `json:"host_cpus"`
+	CPUCores     float64 `json:"cpu_cores_used"`
+	HostLoad1Max float64 `json:"host_load1_max"` // charge moyenne sur 1 min la plus haute
 }
 
 // Verdict dit si la charge est tenue, et sinon pourquoi.
@@ -93,7 +94,11 @@ func (r *Report) Markdown() string {
 	e := r.Encounters
 	fmt.Fprintf(&b, "- Rencontres : %d délivrées, %d créditées (dont %d morts), %d rejetées IMPLAUSIBLE\n", e.Issued, e.Completed, e.Died, e.Implausible)
 	fmt.Fprintf(&b, "- Appels : %d, soit %.1f par seconde en moyenne ; %d en échec\n", r.Calls, r.CallsPerSec, r.Failures)
-	fmt.Fprintf(&b, "- Générateur : %.2f cœur(s) utilisé(s) sur %d\n", r.Generator.CPUCores, r.Generator.HostCPUs)
+	g := r.Generator
+	fmt.Fprintf(&b, "- Machine de test : %d cœurs, charge sur 1 min jusqu'à %.2f ; générateur : %.3f cœur\n", g.HostCPUs, g.HostLoad1Max, g.CPUCores)
+	if g.HostCPUs > 0 && g.HostLoad1Max > float64(g.HostCPUs) {
+		b.WriteString("- **Machine de test saturée** : les latences mesurent aussi la machine, pas seulement le serveur\n")
+	}
 	for _, reason := range r.Verdict.Reasons {
 		fmt.Fprintf(&b, "- **Non tenu** : %s\n", reason)
 	}
