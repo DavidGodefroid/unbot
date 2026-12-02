@@ -1,30 +1,29 @@
 name: release
 
-# Sur un tag vX.Y.Z : build signé, puis envoi vers TestFlight et vers la piste INTERNE de
-# Play Console par fastlane (tools/fastlane/Fastfile). Rien n'est publié au-delà : la
-# publication sur les stores reste une décision humaine (CLAUDE.md, « S'arrêter »).
+# Chaîne de release. Procédure humaine complète (comptes, secrets, environnement) :
+# docs/release.md. ÉTAT : NON TESTÉ avec des secrets (ni licence Unity, ni comptes Apple et
+# Google, ni certificats) ; seul l'essai à blanc sans licence peut tourner aujourd'hui.
 #
-# ÉTAT : NON TESTÉ. Ce workflow n'a jamais tourné avec des secrets : ni licence Unity, ni
-# comptes Apple et Google, ni certificats n'existent encore. À valider par un humain lors
-# du premier tag, étape par étape. Sans les secrets, tout est ignoré avec un message.
+# Deux façons de lancer :
+# - tag vX.Y.Z poussé sur un commit de main : SEULE release réelle. Contrôles, builds
+#   SIGNÉS dans l'environnement « release » (approbation humaine), SHA256SUMS.txt dans une
+#   release GitHub en BROUILLON, puis, dans la MÊME exécution et après une seconde
+#   approbation (environnement « store-upload »), envoi de CES binaires vérifiés contre
+#   SHA256SUMS.txt : piste interne Play en brouillon, TestFlight sans testeurs externes.
+# - workflow_dispatch (toute branche ou tout tag) : TOUJOURS un essai à blanc. Contrôles,
+#   changelog, builds non signés si une licence Unity existe (sautés sinon, en le disant).
+#   Ni signature, ni envoi, ni release. Aucune entrée : rien ne le transforme en release.
 #
-# Secrets attendus :
-#   Unity   : UNITY_LICENSE (ou UNITY_SERIAL), UNITY_EMAIL, UNITY_PASSWORD
-#   Android : ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASS, ANDROID_KEYALIAS_NAME,
-#             ANDROID_KEYALIAS_PASS, PLAY_SERVICE_ACCOUNT_JSON
-#   iOS     : IOS_DISTRIBUTION_P12_BASE64, IOS_DISTRIBUTION_P12_PASSWORD,
-#             IOS_PROVISIONING_PROFILE_BASE64, APPLE_TEAM_ID,
-#             APPSTORE_KEY_ID, APPSTORE_ISSUER_ID, APPSTORE_KEY_P8
-#
-# AVANT LE PREMIER TAG, PAR UN HUMAIN : les jobs d'envoi passent par l'environnement GitHub
-# « release ». Il DOIT exiger une approbation (Settings > Environments > release > Required
-# reviewers). Sans cette règle, tout tag vX.Y.Z poussé envoie un build sans validation.
-#
-# Garde-fous, dans l'ordre : le tag doit pointer sur un commit de main ; tools/check.sh all
-# doit passer ; alors seulement les builds signés démarrent.
+# Garde-fous : tag vX.Y.Z sur un commit de main, plus grand que tous les tags vX.Y.Z du
+# dépôt, égal à bundleVersion du projet ; check.sh all vert ; tout job qui lit un secret de
+# signature ou d'envoi commence par tools/release/require-approval.sh (relecteurs requis,
+# auto-approbation et contournement par les administrateurs interdits, tags v* seulement) ;
+# chaque secret est vérifié avant usage (tools/release/require-env.sh). Les binaires
+# signés sont des artefacts d'UN jour (dépôt public : voir docs/release.md).
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -46,54 +45,75 @@ env:
 
 jobs:
   gate:
-    name: Secrets disponibles ?
+    name: Mode, version et licence
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
     outputs:
-      android: ${{ steps.check.outputs.android }}
-      ios: ${{ steps.check.outputs.ios }}
-      version: ${{ steps.check.outputs.version }}
+      dry_run: ${{ steps.mode.outputs.dry_run }}
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      tag: ${{ steps.version.outputs.tag }}
+      unity: ${{ steps.unity.outputs.unity }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # toutes les branches : origin/main sert de référence
-      - name: Le commit du tag est-il dans main ?
-        run: |
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::le commit $GITHUB_SHA du tag n'est pas un ancêtre de origin/main : release refusée."
-            exit 1
-          fi
-          echo "Commit $GITHUB_SHA présent dans origin/main." >>"$GITHUB_STEP_SUMMARY"
-      - id: check
+          fetch-depth: 0 # tags et origin/main
+      - id: mode
         env:
-          TAG: ${{ github.ref_name }}
-          UNITY: ${{ (secrets.UNITY_LICENSE != '' || secrets.UNITY_SERIAL != '') && secrets.UNITY_EMAIL != '' && secrets.UNITY_PASSWORD != '' }}
-          ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASS != '' && secrets.ANDROID_KEYALIAS_NAME != '' && secrets.ANDROID_KEYALIAS_PASS != '' && secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
-          IOS: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 != '' && secrets.IOS_DISTRIBUTION_P12_PASSWORD != '' && secrets.IOS_PROVISIONING_PROFILE_BASE64 != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPSTORE_KEY_ID != '' && secrets.APPSTORE_ISSUER_ID != '' && secrets.APPSTORE_KEY_P8 != '' }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          FORK: ${{ github.event.repository.fork }}
         run: |
-          if ! printf '%s' "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::tag « $TAG » refusé : attendu vX.Y.Z."
+          # Release réelle : seulement un tag poussé. Tout lancement à la main est un essai.
+          DRY_RUN=true
+          if [ "$EVENT" = push ]; then DRY_RUN=false; fi
+          if [ "$DRY_RUN" = false ] && [ "$REF_TYPE" != tag ]; then
+            echo "::error::une release réelle part d'un tag vX.Y.Z poussé (docs/release.md)."; exit 1
+          fi
+          if [ "$DRY_RUN" = false ] && [ "$FORK" = true ]; then
+            echo "::error::release réelle refusée dans un fork : seul l'essai à blanc y a un sens."; exit 1
+          fi
+          if [ "$REF_TYPE" = tag ] && ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::le commit $GITHUB_SHA du tag n'est pas un ancêtre de origin/main : release refusée."; exit 1
+          fi
+          echo "dry_run=$DRY_RUN" >>"$GITHUB_OUTPUT"
+          {
+            echo "## Release : $EVENT sur $REF_TYPE $GITHUB_REF_NAME"
+            echo "- essai à blanc : **$DRY_RUN**"
+            if [ "$DRY_RUN" = true ]; then echo "- ESSAI À BLANC : aucune signature, aucun envoi, aucune release GitHub."; fi
+            if [ "$REF_TYPE" = tag ]; then echo "- commit $GITHUB_SHA présent dans origin/main."; fi
+          } >>"$GITHUB_STEP_SUMMARY"
+      - id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          out="$(tools/release/version.sh "$REF_TYPE" "$GITHUB_REF_NAME" "$RUN_NUMBER")"
+          echo "$out" >>"$GITHUB_OUTPUT"
+          while IFS= read -r line; do echo "- $line"; done <<<"$out" >>"$GITHUB_STEP_SUMMARY"
+      # Les secrets ne sont pas lisibles dans un « if: » de job : on les résume ici. La
+      # licence Unity est un secret du dépôt (client.yml s'en sert aussi), pas de « release ».
+      - id: unity
+        env:
+          DRY_RUN: ${{ steps.mode.outputs.dry_run }}
+          UNITY: ${{ (secrets.UNITY_LICENSE != '' || secrets.UNITY_SERIAL != '') && secrets.UNITY_EMAIL != '' && secrets.UNITY_PASSWORD != '' }}
+        run: |
+          echo "unity=$UNITY" >>"$GITHUB_OUTPUT"
+          if [ "$UNITY" = true ]; then
+            echo "- licence Unity présente : builds lancés." >>"$GITHUB_STEP_SUMMARY"
+          elif [ "$DRY_RUN" = true ]; then
+            msg="pas de licence Unity : builds Android et iOS SAUTÉS. Rien de Unity n'est vérifié par cet essai."
+            echo "::notice title=builds sautés::$msg"
+            echo "- **$msg**" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::pas de licence Unity (UNITY_LICENSE ou UNITY_SERIAL, UNITY_EMAIL, UNITY_PASSWORD) : release impossible. Voir docs/release.md, « Secrets GitHub »."
             exit 1
           fi
-          echo "version=${TAG#v}" >>"$GITHUB_OUTPUT"
-          for platform in android ios; do
-            if [ "$platform" = android ]; then signing="$ANDROID"; else signing="$IOS"; fi
-            if [ "$UNITY" = true ] && [ "$signing" = true ]; then
-              echo "$platform=true" >>"$GITHUB_OUTPUT"
-              echo "$platform : secrets présents, envoi lancé." >>"$GITHUB_STEP_SUMMARY"
-            else
-              echo "$platform=false" >>"$GITHUB_OUTPUT"
-              msg="$platform IGNORÉ : licence Unity présente = $UNITY, secrets de signature présents = $signing. Aucun build envoyé."
-              echo "::notice title=release ignorée::$msg"
-              echo "### $msg" >>"$GITHUB_STEP_SUMMARY"
-            fi
-          done
 
   checks:
-    name: check.sh all avant tout build signé
+    name: Contrôles de pré-release
     needs: gate
-    if: needs.gate.outputs.android == 'true' || needs.gate.outputs.ios == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -109,21 +129,56 @@ jobs:
       - if: steps.module.outputs.file != ''
         working-directory: server
         run: go mod download
-      - env:
+      - name: tools/check.sh all (gitleaks et licences d'assets compris, zone repo)
+        env:
           UNBOT_INTEGRATION: "1"
         run: tools/check.sh all
+      - name: Journal des changements (Conventional Commits)
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/notes"
+          tools/release/changelog.sh HEAD "v$VERSION" >"$RUNNER_TEMP/notes/CHANGELOG.md"
+          cat "$RUNNER_TEMP/notes/CHANGELOG.md" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes/CHANGELOG.md
+          if-no-files-found: error
+          retention-days: 90
 
   android:
-    name: Android vers la piste interne Play
+    name: Android, AAB ${{ needs.gate.outputs.dry_run == 'true' && 'non signé (essai)' || 'signé' }}
     needs: [gate, checks]
-    if: needs.gate.outputs.android == 'true'
+    if: needs.gate.outputs.unity == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    environment: release
+    # Signature : environnement « release » (approbation, secrets d'environnement). Essai
+    # à blanc : aucun environnement, donc aucun secret de signature lisible.
+    # Attention : « a && '' || b » vaut toujours b (chaîne vide fausse), d'où cet ordre.
+    environment: ${{ needs.gate.outputs.dry_run != 'true' && 'release' || '' }}
+    permissions:
+      contents: read
+      actions: read # lecture des règles de l'environnement par require-approval.sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Approbation de « release » garantie (avant tout secret)
+        if: needs.gate.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/require-approval.sh release
+      - name: Secrets de signature Android
+        if: needs.gate.outputs.dry_run != 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEYALIAS_NAME: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          ANDROID_KEYALIAS_PASS: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+        run: >-
+          tools/release/require-env.sh "signature Android"
+          ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASS ANDROID_KEYALIAS_NAME ANDROID_KEYALIAS_PASS
       - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
       - uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2
         env:
@@ -140,30 +195,34 @@ jobs:
           buildsPath: build
           versioning: Custom
           version: ${{ needs.gate.outputs.version }}
-          androidVersionCode: ${{ github.run_number }}
+          androidVersionCode: ${{ needs.gate.outputs.build }}
           androidExportType: androidAppBundle
-          androidKeystoreName: release.keystore
-          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
-          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+          # Vides en essai à blanc, même si ces secrets existaient au niveau du dépôt.
+          androidKeystoreName: ${{ needs.gate.outputs.dry_run != 'true' && 'release.keystore' || '' }}
+          androidKeystoreBase64: ${{ needs.gate.outputs.dry_run != 'true' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          androidKeystorePass: ${{ needs.gate.outputs.dry_run != 'true' && secrets.ANDROID_KEYSTORE_PASS || '' }}
+          androidKeyaliasName: ${{ needs.gate.outputs.dry_run != 'true' && secrets.ANDROID_KEYALIAS_NAME || '' }}
+          androidKeyaliasPass: ${{ needs.gate.outputs.dry_run != 'true' && secrets.ANDROID_KEYALIAS_PASS || '' }}
           allowDirtyBuild: true
-      - name: fastlane android internal
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          AAB_PATH: ${{ github.workspace }}/build/Android/Unbot.aab
+      - name: Empreinte SHA-256
         run: |
-          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" >"$RUNNER_TEMP/play.json"
-          export PLAY_JSON_KEY_PATH="$RUNNER_TEMP/play.json"
-          bundle install --quiet
-          cd tools && bundle exec fastlane android internal
-      - if: always()
-        run: rm -f "$RUNNER_TEMP/play.json"
+          aab=build/Android/Unbot.aab
+          [ -f "$aab" ] || { echo "::error::$aab introuvable après le build."; exit 1; }
+          (cd build/Android && sha256sum Unbot.aab | tee Unbot.aab.sha256) >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Dépôt public : un binaire signé ne reste qu'un jour, sous un nom neutre.
+          name: ${{ needs.gate.outputs.dry_run == 'true' && 'essai-android' || 'out-android' }}
+          path: |
+            build/Android/Unbot.aab
+            build/Android/Unbot.aab.sha256
+          if-no-files-found: error
+          retention-days: ${{ needs.gate.outputs.dry_run == 'true' && 7 || 1 }}
 
-  ios-build:
+  ios-xcode:
     name: iOS, projet Xcode
     needs: [gate, checks]
-    if: needs.gate.outputs.ios == 'true'
+    if: needs.gate.outputs.unity == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -195,18 +254,40 @@ jobs:
           name: xcode-project
           path: ${{ runner.temp }}/xcode-project.tar
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ needs.gate.outputs.dry_run == 'true' && 7 || 1 }}
+      - if: needs.gate.outputs.dry_run == 'true'
+        run: |
+          msg="essai à blanc : projet Xcode produit, ni compilé ni signé (la signature exige macOS et les certificats)."
+          echo "::notice title=iOS non signé::$msg"
+          echo "### $msg" >>"$GITHUB_STEP_SUMMARY"
 
   ios:
-    name: iOS vers TestFlight
-    needs: [gate, ios-build]
+    name: iOS, IPA signée
+    needs: [gate, ios-xcode]
+    if: needs.gate.outputs.dry_run == 'false'
     runs-on: macos-26 # Xcode 26, exigé par client/README.md
     timeout-minutes: 90
     environment: release
+    permissions:
+      contents: read
+      actions: read # lecture des règles de l'environnement par require-approval.sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Approbation de « release » garantie (avant tout secret)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/require-approval.sh release
+      - name: Secrets de signature iOS
+        env:
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: >-
+          tools/release/require-env.sh "signature iOS"
+          IOS_DISTRIBUTION_P12_BASE64 IOS_DISTRIBUTION_P12_PASSWORD IOS_PROVISIONING_PROFILE_BASE64 APPLE_TEAM_ID
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: xcode-project
@@ -217,24 +298,192 @@ jobs:
           tar -C build -xf "$RUNNER_TEMP/xcode-project/xcode-project.tar"
           # Ceinture et bretelles : les scripts du projet doivent être exécutables.
           find build/iOS -type f \( -name '*.sh' -o -name '*.command' \) -exec chmod +x {} +
-      - name: fastlane ios beta
+      - name: fastlane ios build (signature, sans envoi)
         env:
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
           IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
-          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
-          APPSTORE_KEY_P8: ${{ secrets.APPSTORE_KEY_P8 }}
-          IOS_BUILD_NUMBER: ${{ github.run_number }}
+          IOS_BUILD_NUMBER: ${{ needs.gate.outputs.build }}
         run: |
           xcode_dir="$(dirname "$(find "$GITHUB_WORKSPACE/build/iOS" -maxdepth 3 -name 'Unity-iPhone.xcodeproj' | head -n 1)")"
           [ -d "$xcode_dir" ] || { echo "::error::projet Xcode introuvable dans build/iOS"; exit 1; }
-          export XCODE_PROJECT_DIR="$xcode_dir"
+          export XCODE_PROJECT_DIR="$xcode_dir" IPA_PATH="$GITHUB_WORKSPACE/build/ipa/Unbot.ipa"
           printf '%s' "$IOS_DISTRIBUTION_P12_BASE64" | base64 --decode >"$RUNNER_TEMP/dist.p12"
           printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode >"$RUNNER_TEMP/dist.mobileprovision"
           export IOS_P12_PATH="$RUNNER_TEMP/dist.p12" IOS_PROFILE_PATH="$RUNNER_TEMP/dist.mobileprovision"
           bundle install --quiet
-          cd tools && bundle exec fastlane ios beta
+          (cd tools && bundle exec fastlane ios build)
+          [ -f "$IPA_PATH" ] || { echo "::error::$IPA_PATH introuvable après fastlane ios build."; exit 1; }
+          (cd build/ipa && shasum -a 256 Unbot.ipa | tee Unbot.ipa.sha256) >>"$GITHUB_STEP_SUMMARY"
       - if: always()
         run: rm -f "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/dist.mobileprovision"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: out-ios # nom neutre, un jour : voir l'artefact Android
+          path: |
+            build/ipa/Unbot.ipa
+            build/ipa/Unbot.ipa.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  # Empreintes de CETTE exécution et release GitHub en brouillon. La publication reste un
+  # geste humain ; une release déjà publiée, ou plusieurs du même tag, arrêtent tout.
+  draft-release:
+    name: Release GitHub en brouillon, SHA256SUMS.txt
+    needs: [gate, checks, android, ios]
+    if: needs.gate.outputs.dry_run == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # création du brouillon et de ses fichiers
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: out-android
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: out-ios
+          path: dist
+      - name: Empreintes des binaires signés de cette exécution
+        run: |
+          cd dist
+          sha256sum -c Unbot.aab.sha256 Unbot.ipa.sha256
+          sha256sum Unbot.aab Unbot.ipa >SHA256SUMS.txt
+          { echo '```'; cat SHA256SUMS.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      # Référence des jobs d'envoi : ils n'envoient que ce qui correspond à cette liste.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sha256sums
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Brouillon de la release ${{ needs.gate.outputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          BUILD: ${{ needs.gate.outputs.build }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          state="$(tools/release/release-state.sh "$TAG")"
+          cd dist
+          {
+            cat CHANGELOG.md
+            printf '\n### Builds\n\nNuméro de build %s (versionCode et CFBundleVersion), exécution %s.\n' "$BUILD" "$RUN_URL"
+            printf 'AAB et IPA signés : artefacts de cette exécution, conservés un jour, jamais joints à la release. Empreintes :\n\n```\n'
+            cat SHA256SUMS.txt
+            printf '```\n'
+          } >notes.md
+          if [ "$state" = none ]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Unbot $VERSION" --notes-file notes.md SHA256SUMS.txt
+          else
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS.txt
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          fi
+          echo "Release $TAG en BROUILLON, non publiée. SHA256SUMS.txt joint." >>"$GITHUB_STEP_SUMMARY"
+
+  # Envois : dans la MÊME exécution que le tag, derrière l'environnement « store-upload »
+  # (approbation humaine distincte de « release »). Ils envoient exactement les binaires
+  # signés de cette exécution, vérifiés contre SHA256SUMS.txt ; rien n'est reconstruit.
+  # Rien n'est publié : piste interne Play en brouillon, TestFlight sans testeurs externes.
+  # Approuver avant l'expiration des artefacts (un jour), sinon l'envoi échoue.
+  upload-android:
+    name: Envoi vers la piste interne Play (brouillon)
+    needs: [gate, android, draft-release]
+    if: needs.gate.outputs.dry_run == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: store-upload
+    permissions:
+      contents: read
+      actions: read # lecture des règles de l'environnement par require-approval.sh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Approbation de « store-upload » garantie, release non publiée
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          tools/release/require-approval.sh store-upload
+          tools/release/release-state.sh "$TAG"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: out-android
+          path: build/Android
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sha256sums
+          path: build/sums
+      - run: tools/release/verify-sums.sh build/sums/SHA256SUMS.txt build/Android/Unbot.aab
+      - name: Secrets d'envoi Play
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: tools/release/require-env.sh "envoi Play" PLAY_SERVICE_ACCOUNT_JSON
+      - name: fastlane android internal
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" >"$RUNNER_TEMP/play.json"
+          export PLAY_JSON_KEY_PATH="$RUNNER_TEMP/play.json" AAB_PATH="$GITHUB_WORKSPACE/build/Android/Unbot.aab"
+          bundle install --quiet
+          cd tools && bundle exec fastlane android internal
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/play.json"
+
+  upload-ios:
+    name: Envoi vers TestFlight (sans testeurs externes)
+    needs: [gate, ios, draft-release]
+    if: needs.gate.outputs.dry_run == 'false'
+    runs-on: macos-26
+    timeout-minutes: 30
+    environment: store-upload
+    permissions:
+      contents: read
+      actions: read # lecture des règles de l'environnement par require-approval.sh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Approbation de « store-upload » garantie, release non publiée
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          tools/release/require-approval.sh store-upload
+          tools/release/release-state.sh "$TAG"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: out-ios
+          path: build/ipa
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sha256sums
+          path: build/sums
+      - run: tools/release/verify-sums.sh build/sums/SHA256SUMS.txt build/ipa/Unbot.ipa
+      - name: Secrets d'envoi App Store Connect
+        env:
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_KEY_P8: ${{ secrets.APPSTORE_KEY_P8 }}
+        run: tools/release/require-env.sh "envoi TestFlight" APPSTORE_KEY_ID APPSTORE_ISSUER_ID APPSTORE_KEY_P8
+      - name: fastlane ios upload
+        env:
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_KEY_P8: ${{ secrets.APPSTORE_KEY_P8 }}
+        run: |
+          export IPA_PATH="$GITHUB_WORKSPACE/build/ipa/Unbot.ipa"
+          bundle install --quiet
+          cd tools && bundle exec fastlane ios upload

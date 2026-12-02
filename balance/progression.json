@@ -11,6 +11,7 @@
     "failures_before_exclusion": 3,
     "failure_window_hours": 24,
     "cell_retention_hours": 24,
-    "cell_state_retention_days": 7
+    "cell_state_retention_days": 7,
+    "cell_state_retention_minutes": 60
   }
 }
