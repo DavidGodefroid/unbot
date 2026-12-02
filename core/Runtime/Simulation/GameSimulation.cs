@@ -55,10 +55,9 @@ namespace Game.Core.Simulation
         private readonly IRandom _random;
         private readonly IBackend _backend;
         private readonly GameSimulationOptions _options;
-        private readonly SafetyMonitor _safety;
+        private readonly SafetySession _safety;
         private readonly GameEventLog _events = new GameEventLog();
         private readonly PlayerCombatState _player;
-        private readonly long _breakReminderSteps;
         private GameState _phase = GameState.Scanning;
         private uint _step;
         private long _playSteps;
@@ -105,11 +104,10 @@ namespace Game.Core.Simulation
                 throw new ArgumentOutOfRangeException(nameof(options), "Le délai entre deux placements doit être positif et fini.");
             }
 
-            _safety = new SafetyMonitor(config.Safety);
+            _safety = new SafetySession(config.Safety, settleSeconds: 0f);
             _player = new PlayerCombatState(config, inSquad: false, _options.TotalXp, _options.BestStreakScore);
             _player.Health.Changed += OnLifeChanged;
             _player.StreakEnded += OnStreakEnded;
-            _breakReminderSteps = (long)config.Safety.BreakReminderMinutes * 60 * StepsPerSecond;
             InitProgression();
             InitEncounters();
             InitCombat();
@@ -283,7 +281,8 @@ namespace Game.Core.Simulation
         {
             _step++;
             bool wasPaused = _safety.IsPaused;
-            bool changed = _safety.Update(_pose, Dt, input.Resume);
+            SafetyEvents safety = _safety.Update(_pose, Dt, input.Resume);
+            bool changed = (safety & (SafetyEvents.Paused | SafetyEvents.Resumed)) != 0;
             if (changed)
             {
                 _player.Health.SetPaused(!wasPaused);
@@ -327,10 +326,10 @@ namespace Game.Core.Simulation
                     break;
             }
 
-            if (_breakReminderSteps > 0 && _playSteps % _breakReminderSteps == 0)
+            if ((safety & SafetyEvents.BreakReminder) != 0)
             {
                 // Rappel après chaque tranche de jeu hors pause ; une pause ne remet pas le compte à zéro.
-                Emit(new GameEvent(GameEventKind.BreakReminder, _step, amount: (int)(_playSteps / (60 * StepsPerSecond))));
+                Emit(new GameEvent(GameEventKind.BreakReminder, _step, amount: _safety.BreakReminderMinutes));
             }
         }
 
