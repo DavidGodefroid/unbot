@@ -143,6 +143,7 @@ namespace Game.Presentation
         public const string SquadEntryInProgress = "squad.entry_in_progress";
         public const string SquadLeaveFirst = "squad.leave_first";
         public const string SquadHostResyncLink = "squad.host_resync_link";
+        public const string SquadHostUnaligned = "squad.host_unaligned";
         public const string SquadResyncReconnecting = "squad.resync_reconnecting";
         public const string SquadOffline = "squad.offline";
         public const string SettingsVolume = "settings.volume";

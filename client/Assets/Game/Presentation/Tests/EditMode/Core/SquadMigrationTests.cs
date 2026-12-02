@@ -71,6 +71,26 @@ namespace Game.Presentation.Tests
             screen.SetAlignStep(SquadAlignStep.Aligned);
             screen.SetSeats(new[] { SquadScreenTests.Seat(2, true, true) });
             Assert.AreEqual(SquadPhase.Hosting, screen.Phase);
+            Assert.AreEqual(string.Empty, screen.MessageKey, "aligné à temps : la consigne de quitter s'en va");
+        }
+
+        [Test]
+        public void A_member_promoted_before_its_alignment_shows_no_code_and_is_told_to_leave()
+        {
+            var (screen, _, _) = SquadJoinTests.Joined();
+            bool? hostRole = null;
+            screen.HostRoleChanged += local => hostRole = local;
+            screen.SetSeats(new[] { SquadScreenTests.Seat(1, false, false), SquadScreenTests.Seat(2, true, false) });
+            Assert.AreEqual(string.Empty, screen.MessageKey, "membre qui s'aligne : pas de consigne");
+
+            screen.SetSeats(new[] { new SquadSeatRow(1, false, false, false), SquadScreenTests.Seat(2, true, true) });
+            Assert.AreEqual(TextKey.SquadHostUnaligned, screen.MessageKey);
+            Assert.AreEqual(SquadPhase.Aligning, screen.Phase);
+            Assert.AreEqual(string.Empty, screen.QrMatchId, "aucun code sans repère d'escouade");
+            Assert.IsNull(hostRole, "ni code ni colocalisation d'hôte démarrés");
+
+            screen.SetSeats(new[] { SquadScreenTests.Seat(1, false, true), SquadScreenTests.Seat(2, true, false) });
+            Assert.AreEqual(string.Empty, screen.MessageKey, "plus hôte : la consigne s'en va");
         }
 
         [Test]

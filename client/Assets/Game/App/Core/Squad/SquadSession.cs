@@ -192,8 +192,8 @@ namespace Game.App
                     || !_geometry.IsLineClear(RobotBody.MuzzleOf(_config.Robots[robot.Type], robot.Pose.Position), eye);
             }
 
-            AnswerFire(eye);
             bool playing = Playing;
+            AnswerFire(eye, playing);
             if (playing)
             {
                 Shoot(dt, camera, input);
@@ -249,13 +249,21 @@ namespace Game.App
 
         public static Quaternion FromYaw(float yaw) => Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
 
-        /// <summary>Section 5 : le téléphone visé teste sa ligne de vue locale et déclare touché ou bloqué.</summary>
-        private void AnswerFire(Vector3 eye)
+        /// <summary>Section 5 : le téléphone visé teste sa ligne de vue locale et déclare touché ou bloqué.
+        /// Un joueur qui ne joue pas (pause, repère non aligné) ne répond pas : le serveur n'inflige aucun
+        /// dégât à un joueur <c>PAUSED</c>, et une ligne de vue tirée d'un repère non aligné ne vaudrait
+        /// rien. Ses tirs reçus sont oubliés, sans retour (son, flèche).</summary>
+        private void AnswerFire(Vector3 eye, bool playing)
         {
             _incoming.Clear();
             while (State.IncomingFire.Count > 0)
             {
                 RobotFireIntentMessage intent = State.IncomingFire.Dequeue();
+                if (!playing)
+                {
+                    continue;
+                }
+
                 Vector3 muzzle = _frame.SquadToLocal(intent.Muzzle);
                 bool blocked = !_geometry.IsLineClear(muzzle, eye);
                 _incoming.Add(new SquadIncomingShot(intent.RobotId, muzzle, blocked));

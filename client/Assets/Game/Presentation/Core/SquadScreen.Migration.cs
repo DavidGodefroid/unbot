@@ -8,7 +8,8 @@ namespace Game.Presentation
     /// celui de l'escouade, et son jeton vient de <c>rpc_create_squad</c> (ADR 0008, point 8), demandé au
     /// prochain <see cref="Update"/>. L'hôte d'origine revenu sans être l'hôte n'affiche plus de code ;
     /// son repère reste celui de l'escouade, il est donc aligné. Tant que l'hôte est inconnu (reprise
-    /// après une coupure), rien ne change.
+    /// après une coupure), rien ne change. Un membre promu avant d'être aligné n'affiche aucun code et
+    /// reçoit la consigne de quitter l'escouade (<see cref="TextKey.SquadHostUnaligned"/>).
     /// </content>
     public sealed partial class SquadScreen
     {
@@ -49,6 +50,18 @@ namespace Game.Presentation
             {
                 (Phase, AlignStep, QrToken, ShowsResyncCode, AskToHoldStill) = (SquadPhase.Aligned, SquadAlignStep.Aligned, string.Empty, false, false);
                 HostRoleChanged?.Invoke(false);
+            }
+
+            // Promu avant d'être aligné : aucun code ne vaut sans repère d'escouade, et personne ne peut
+            // plus lui en montrer (seul l'hôte en affiche). Il ne simule rien (SquadSession) ; quitter
+            // l'escouade fait désigner un autre hôte par le serveur, puis il revient avec son code.
+            if (localHost && Phase == SquadPhase.Aligning)
+            {
+                MessageKey = TextKey.SquadHostUnaligned;
+            }
+            else if (MessageKey == TextKey.SquadHostUnaligned)
+            {
+                MessageKey = string.Empty;
             }
         }
     }

@@ -17,6 +17,7 @@ namespace Game.App
         private SquadHostSimulation _host;
         private bool _hostChanged;
         private bool _becameHost;
+        private bool _hostPending;
 
         /// <summary>Simulation des robots, si ce téléphone est l'hôte ; sinon <c>null</c>.</summary>
         public SquadHostSimulation HostSimulation => _host;
@@ -25,6 +26,11 @@ namespace Game.App
 
         /// <summary>Sièges donnés à la simulation des robots au dernier pas de l'hôte, repère de l'escouade.</summary>
         public IReadOnlyList<SquadSeatState> HostSeats => _seats;
+
+        /// <summary>Désigné hôte avant que son repère soit aligné : il ne simule rien (des robots placés dans
+        /// un repère faux seraient vus ailleurs par tous) et attend l'alignement, que personne ne peut plus
+        /// lui donner tant qu'il est l'hôte. L'écran Escouade lui dit de quitter l'escouade.</summary>
+        public bool HostAwaitingFrame => _hostPending;
 
         /// <summary>Robots repris du dernier instantané à la prise d'hôte.</summary>
         public int Resumed { get; private set; }
@@ -45,17 +51,17 @@ namespace Game.App
 
             _hostChanged = false;
             _remote.HostChanged(now);
+            _hostPending = _becameHost && _host == null;
             if (!_becameHost)
             {
                 _host = null;
-                return;
             }
+        }
 
-            if (_host != null)
-            {
-                return;
-            }
-
+        /// <summary>Prise d'hôte, une fois le repère aligné : simulation reprise de la dernière migration.</summary>
+        private void StartHost()
+        {
+            _hostPending = false;
             _host = new SquadHostSimulation(_config, new FrameGeometry(_geometry, _frame), _match.LocalSeat, _seed);
             if (State.Wave == null)
             {
@@ -100,6 +106,11 @@ namespace Game.App
 
         partial void StepHost(float dt, Pose camera)
         {
+            if (_hostPending && _frame.State == ColocalizationState.Aligned)
+            {
+                StartHost();
+            }
+
             UpdateSeats(camera);
             if (_host == null)
             {

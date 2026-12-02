@@ -149,6 +149,7 @@ namespace Game.Presentation
             [TextKey.SquadEntryInProgress] = "Already joining: wait for it to finish, then try again.",
             [TextKey.SquadLeaveFirst] = "You are already in a squad: leave it before joining another one.",
             [TextKey.SquadHostResyncLink] = "You are the host: tap “Resync” to show the code to the others.",
+            [TextKey.SquadHostUnaligned] = "You became the host before being aligned: no one can show you a code any more. Leave the squad, then join again with the new host’s code.",
             [TextKey.SquadResyncReconnecting] = "Connection lost, reconnecting: resync once you are back.",
             [TextKey.SquadOffline] = "Squads are unavailable offline: restart Unbot with a network connection.",
             [TextKey.SettingsVolume] = "Volume: {0}%",
