@@ -117,6 +117,16 @@ namespace Game.Presentation
         public const string SquadLinkInvalid = "squad.link_invalid";
         public const string SquadServerUnreachable = "squad.server_unreachable";
         public const string SquadEntryFailed = "squad.entry_failed";
+        public const string SquadJoining = "squad.joining";
+        public const string SquadAlignAim = "squad.align.aim";
+        public const string SquadAlignHostMoving = "squad.align.host_moving";
+        public const string SquadAlignObserving = "squad.align.observing";
+        public const string SquadAlignDone = "squad.align.done";
+        public const string SquadAlignFailed = "squad.align.failed";
+        public const string SquadFull = "squad.full";
+        public const string SquadTokenSpent = "squad.token_spent";
+        public const string SquadLinkOutdated = "squad.link_outdated";
+        public const string SquadResyncRefused = "squad.resync_refused";
         public const string SettingsVolume = "settings.volume";
         public const string SettingsHaptics = "settings.haptics";
         public const string SettingsOn = "settings.on";

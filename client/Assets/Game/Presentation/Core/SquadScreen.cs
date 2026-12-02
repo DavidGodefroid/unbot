@@ -117,6 +117,8 @@ namespace Game.Presentation
                 : ShowsResyncCode ? TextKey.SquadShowResyncCode
                 : QrToken.Length == 0 ? TextKey.SquadNewCode
                 : TextKey.SquadShowCode,
+            SquadPhase.Joining => TextKey.SquadJoining,
+            SquadPhase.Aligning or SquadPhase.Aligned => AlignKey,
             _ => TextKey.SquadJoinHint,
         };
 
@@ -137,6 +139,10 @@ namespace Game.Presentation
             if (Phase == SquadPhase.Hosting)
             {
                 ShowsResyncCode = !ShowsResyncCode;
+            }
+            else
+            {
+                RestartAlignment();
             }
         }
 
@@ -190,7 +196,7 @@ namespace Game.Presentation
 
         private async Task CreateCoreAsync(string cell, int attempt, CancellationToken cancellationToken)
         {
-            (Phase, MessageKey) = (SquadPhase.Creating, string.Empty);
+            (Phase, MessageKey, EnteringLink) = (SquadPhase.Creating, string.Empty, false);
             BackendResult<SquadTicket> ticket = await Call(() => _backend.CreateSquadAsync(cell, cancellationToken)).ConfigureAwait(true);
             if (attempt != _attempt)
             {
@@ -274,6 +280,7 @@ namespace Game.Presentation
             (Phase, MatchId, QrToken, ShowsResyncCode, AskToHoldStill) = (SquadPhase.Idle, string.Empty, string.Empty, false, false);
             (Connected, MessageKey) = (false, messageKey);
             OnSeatsChanged(0);
+            (AlignStep, EnteringLink) = (SquadAlignStep.Idle, false);
             _seats.Clear();
         }
     }
