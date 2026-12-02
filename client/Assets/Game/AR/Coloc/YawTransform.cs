@@ -65,10 +65,10 @@ namespace Game.AR.Coloc
         /// </summary>
         /// <param name="codeInH">Pose du code dans le repère de l'hôte.</param>
         /// <param name="codeInJ">Pose du même code dans le repère du joueur.</param>
-        /// <param name="tilt">Inclinaison retirée, en radians : l'angle de la rotation de T
-        /// qui n'est pas autour de Y. Proche de zéro si les deux repères sont alignés sur la
-        /// gravité et la mesure saine.</param>
-        public static YawTransform FromCodePoses(Pose codeInH, Pose codeInJ, out float tilt)
+        /// <param name="tilt">Inclinaison retirée, en vecteur de rotation (axe horizontal fois
+        /// angle, en radians) : la part de la rotation de T qui n'est pas autour de Y. Proche
+        /// de zéro si les deux repères sont alignés sur la gravité et la mesure saine.</param>
+        public static YawTransform FromCodePoses(Pose codeInH, Pose codeInJ, out Vector3 tilt)
         {
             Quaternion full = FullRotation(codeInH, codeInJ);
             float yaw = YawOf(full, out tilt);
@@ -76,27 +76,39 @@ namespace Game.AR.Coloc
             return new YawTransform(yaw, codeInH.Position - Vector3.Transform(codeInJ.Position, rotation));
         }
 
+        /// <summary>Lacet d'une rotation ; <paramref name="tilt"/> est l'angle du reste, dans [0, π].</summary>
+        public static float YawOf(Quaternion rotation, out float tilt)
+        {
+            float yaw = YawOf(rotation, out Vector3 tiltVector);
+            tilt = tiltVector.Length();
+            return yaw;
+        }
+
         /// <summary>
-        /// Lacet d'une rotation par décomposition « torsion autour de Y, puis reste » : la
-        /// torsion est la projection du quaternion sur (0, y, 0, w).
+        /// Lacet d'une rotation par décomposition « torsion autour de Y, puis reste » :
+        /// rotation = reste × torsion, la torsion étant la projection du quaternion sur
+        /// (0, y, 0, w). Le reste n'a pas de composante en Y.
         /// </summary>
         /// <param name="rotation">Rotation quelconque.</param>
-        /// <param name="tilt">Angle du reste (inclinaison), en radians, dans [0, π].</param>
+        /// <param name="tiltVector">Reste (inclinaison) en vecteur de rotation : axe horizontal
+        /// fois angle, en radians, angle dans [0, π]. Se moyenne sur plusieurs images.</param>
         /// <returns>Lacet en radians, dans ]-π, π].</returns>
-        public static float YawOf(Quaternion rotation, out float tilt)
+        public static float YawOf(Quaternion rotation, out Vector3 tiltVector)
         {
             Quaternion q = Quaternion.Normalize(rotation);
             float norm = MathF.Sqrt((q.Y * q.Y) + (q.W * q.W));
             if (norm < 1e-6f)
             {
                 // Retournement de 180° autour d'un axe horizontal : aucun lacet défini.
-                tilt = MathF.PI;
+                tiltVector = MathF.PI * Vector3.Normalize(new Vector3(q.X, 0f, q.Z));
                 return 0f;
             }
 
             var twist = new Quaternion(0f, q.Y / norm, 0f, q.W / norm);
             Quaternion swing = q * Quaternion.Conjugate(twist);
-            tilt = 2f * MathF.Acos(Math.Min(1f, MathF.Abs(swing.W)));
+            var axis = new Vector3(swing.X, 0f, swing.Z);
+            float sin = axis.Length();
+            tiltVector = sin < 1e-9f ? Vector3.Zero : axis * (2f * MathF.Atan2(sin, MathF.Abs(swing.W)) / sin);
             return WrapAngle(2f * MathF.Atan2(twist.Y, twist.W));
         }
 

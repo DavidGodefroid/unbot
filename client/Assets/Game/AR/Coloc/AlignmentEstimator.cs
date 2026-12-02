@@ -10,19 +10,37 @@ namespace Game.AR.Coloc
     {
         Accepted = 0,
 
-        /// <summary>Inclinaison relative trop forte : mesure aberrante, ou repères non
-        /// alignés sur la gravité. L'observation est ignorée.</summary>
-        RejectedTilt = 1,
+        /// <summary>Pose non finie ou quaternion nul : l'observation est ignorée.</summary>
+        RejectedInvalid = 1,
+    }
+
+    /// <summary>Verdict du dernier <see cref="AlignmentEstimator.TryCompute"/>.</summary>
+    public enum WindowVerdict
+    {
+        Empty = 0,
+        Accepted = 1,
+
+        /// <summary>Une image s'écarte de la moyenne de plus de 3 cm ou 2° (annexe E).</summary>
+        Spread = 2,
+
+        /// <summary>Inclinaison relative moyenne de plus de 1° (ADR 0011, point 5).</summary>
+        Tilt = 3,
     }
 
     /// <summary>
     /// Moyenne de la transformation J vers H sur plusieurs images (annexe E) : chaque image
     /// donne une paire « pose du code dans H, pose du code dans J », réduite à un lacet et une
     /// translation. Le lacet moyen est la moyenne circulaire ; la translation moyenne est
-    /// recalculée avec lui. Si une image s'écarte de la moyenne de plus de
+    /// recalculée avec lui. La fenêtre est rejetée, à l'appelant de recommencer :
+    /// <list type="bullet">
+    /// <item>si une image s'écarte de la moyenne de plus de
     /// <see cref="ColocalizationSettings.MaxPositionSpread"/> ou
-    /// <see cref="ColocalizationSettings.MaxAngleSpread"/>, la fenêtre est rejetée : à
-    /// l'appelant de recommencer.
+    /// <see cref="ColocalizationSettings.MaxAngleSpread"/> ;</item>
+    /// <item>si l'inclinaison relative moyenne, prise comme vecteur de rotation, dépasse
+    /// <see cref="ColocalizationSettings.MaxTilt"/> (ADR 0011, point 5) : un bruit de suivi
+    /// se moyenne vers zéro, une inclinaison constante (repères non alignés sur la gravité,
+    /// axes de l'image mal supposés) reste.</item>
+    /// </list>
     /// </summary>
     public sealed class AlignmentEstimator
     {
@@ -30,6 +48,7 @@ namespace Game.AR.Coloc
         readonly List<Pose> _inH = new List<Pose>();
         readonly List<Pose> _inJ = new List<Pose>();
         readonly List<float> _yaws = new List<float>();
+        Vector3 _tiltSum;
 
         /// <param name="settings">Réglages ; <c>null</c> pour les valeurs par défaut.</param>
         public AlignmentEstimator(ColocalizationSettings settings = null)
@@ -49,11 +68,17 @@ namespace Game.AR.Coloc
         /// <summary>Plus grand écart de lacet à la moyenne lors du dernier calcul, en radians.</summary>
         public float LastAngleSpread { get; private set; }
 
+        /// <summary>Norme de l'inclinaison relative moyenne lors du dernier calcul, en radians.</summary>
+        public float LastTilt { get; private set; }
+
+        public WindowVerdict LastVerdict { get; private set; }
+
         public void Clear()
         {
             _inH.Clear();
             _inJ.Clear();
             _yaws.Clear();
+            _tiltSum = Vector3.Zero;
         }
 
         /// <summary>Ajoute une observation prise au même instant des deux côtés.</summary>
@@ -61,27 +86,39 @@ namespace Game.AR.Coloc
         /// <param name="codeInJ">Pose du code dans le repère local.</param>
         public ObservationResult Add(Pose codeInH, Pose codeInJ)
         {
-            YawTransform single = YawTransform.FromCodePoses(codeInH, codeInJ, out float tilt);
-            if (!(tilt <= _settings.MaxTilt))
+            if (!IsUsable(codeInH) || !IsUsable(codeInJ))
             {
-                return ObservationResult.RejectedTilt;
+                return ObservationResult.RejectedInvalid;
             }
 
+            YawTransform single = YawTransform.FromCodePoses(codeInH, codeInJ, out Vector3 tilt);
             _inH.Add(codeInH);
             _inJ.Add(codeInJ);
             _yaws.Add(single.Yaw);
+            _tiltSum += tilt;
             return ObservationResult.Accepted;
         }
 
+        /// <summary>Vrai si la pose est finie et son quaternion d'une norme utilisable.</summary>
+        public static bool IsUsable(Pose pose)
+        {
+            Vector3 p = pose.Position;
+            Quaternion q = pose.Rotation;
+            float sum = p.X + p.Y + p.Z + q.X + q.Y + q.Z + q.W;
+            return !float.IsNaN(sum) && !float.IsInfinity(sum) && q.LengthSquared() > 1e-6f;
+        }
+
         /// <summary>
-        /// Moyenne des observations de la fenêtre. Faux si la fenêtre est vide ou si une
-        /// observation s'écarte trop de la moyenne : la fenêtre doit alors être vidée.
+        /// Moyenne des observations de la fenêtre. Faux si la fenêtre est vide ou rejetée
+        /// (<see cref="LastVerdict"/>) : elle doit alors être vidée.
         /// </summary>
         public bool TryCompute(out YawTransform result)
         {
             result = YawTransform.Identity;
             LastPositionSpread = 0f;
             LastAngleSpread = 0f;
+            LastTilt = 0f;
+            LastVerdict = WindowVerdict.Empty;
             if (Count == 0)
             {
                 return false;
@@ -109,7 +146,11 @@ namespace Game.AR.Coloc
                 LastPositionSpread = MathF.Max(LastPositionSpread, Vector3.Distance(result.Apply(_inJ[i].Position), _inH[i].Position));
             }
 
-            return LastAngleSpread <= _settings.MaxAngleSpread && LastPositionSpread <= _settings.MaxPositionSpread;
+            LastTilt = (_tiltSum / Count).Length();
+            LastVerdict = !(LastAngleSpread <= _settings.MaxAngleSpread && LastPositionSpread <= _settings.MaxPositionSpread) ? WindowVerdict.Spread
+                : !(LastTilt <= _settings.MaxTilt) ? WindowVerdict.Tilt
+                : WindowVerdict.Accepted;
+            return LastVerdict == WindowVerdict.Accepted;
         }
     }
 }

@@ -21,11 +21,11 @@ namespace Game.AR.Tests
             Pose inH = ColocTestKit.CodeInH();
             Pose inJ = ColocTestKit.CodeInJ();
 
-            YawTransform found = YawTransform.FromCodePoses(inH, inJ, out float tilt);
+            YawTransform found = YawTransform.FromCodePoses(inH, inJ, out Vector3 tilt);
 
             Assert.AreEqual(ColocTestKit.TrueJToH.Yaw, found.Yaw, TenthOfDegree);
             Assert.Less(Vector3.Distance(ColocTestKit.TrueJToH.Translation, found.Translation), Millimetre);
-            Assert.Less(tilt, TenthOfDegree);
+            Assert.Less(tilt.Length(), TenthOfDegree);
 
             // Tout point et toute pose du repère J tombent à leur place dans H, et retour.
             foreach (Vector3 p in ColocTestKit.RingAround(inJ.Position, 5f))
@@ -76,9 +76,10 @@ namespace Game.AR.Tests
             Quaternion tilt3 = Quaternion.CreateFromAxisAngle(Vector3.Normalize(new Vector3(1f, 0f, 0.5f)), 3f * ColocTestKit.Degree);
             var tilted = new Pose(inJ.Position, Quaternion.Normalize(tilt3 * inJ.Rotation));
 
-            YawTransform found = YawTransform.FromCodePoses(inH, tilted, out float tilt);
+            YawTransform found = YawTransform.FromCodePoses(inH, tilted, out Vector3 tilt);
 
-            Assert.AreEqual(3f * ColocTestKit.Degree, tilt, TenthOfDegree);
+            Assert.AreEqual(3f * ColocTestKit.Degree, tilt.Length(), TenthOfDegree);
+            Assert.AreEqual(0f, tilt.Y);
             Assert.AreEqual(ColocTestKit.TrueJToH.Yaw, found.Yaw, 0.2f * ColocTestKit.Degree);
             Assert.Less(Vector3.Distance(inH.Position, found.Apply(inJ.Position)), Millimetre);
         }

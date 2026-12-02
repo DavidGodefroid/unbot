@@ -23,10 +23,10 @@ namespace Game.AR.Coloc
         /// la fenêtre, en radians (annexe E : 2°).</summary>
         public float MaxAngleSpread { get; set; } = 2f * Degree;
 
-        /// <summary>Inclinaison relative au-delà de laquelle une image est ignorée, en radians.
-        /// Deux repères alignés sur la gravité n'en ont aucune : 5° laissent passer un bruit
-        /// de suivi d'image de quelques degrés. NON CHIFFRÉ PAR LA SPEC.</summary>
-        public float MaxTilt { get; set; } = 5f * Degree;
+        /// <summary>Inclinaison relative moyenne de la fenêtre, prise comme vecteur, au-delà de
+        /// laquelle la fenêtre est rejetée, en radians (ADR 0011, point 5 : 1°). Deux repères
+        /// alignés sur la gravité n'en ont aucune ; le bruit de suivi se moyenne.</summary>
+        public float MaxTilt { get; set; } = 1f * Degree;
 
         /// <summary>Durée maximale d'une colocalisation, en secondes : au-delà, échec et bouton
         /// « resynchroniser ». Le jeton d'entrée vaut 2 minutes. NON CHIFFRÉE PAR LA SPEC.</summary>
