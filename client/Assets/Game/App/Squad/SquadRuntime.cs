@@ -9,39 +9,13 @@ using Game.Core.Balance;
 using Game.Core.Combat;
 using Game.Core.Contracts;
 using Game.Core.Simulation;
+using Game.Net;
 using Game.Net.Match;
 using Game.Presentation;
-using UnityEngine.XR.ARFoundation;
 using Pose = Game.Core.Contracts.Pose;
 
 namespace Game.App
 {
-    /// <summary>
-    /// Jeton de session pour le socket temps réel, demandé à chaque connexion et reprise.
-    /// <c>Game.Net</c> ajoute <c>SessionTokenSource</c> (jeton renouvelé avant expiration, PR #519 et #520,
-    /// pas encore fusionnées) : une fois fusionnée, une implémentation de cette interface lui délègue
-    /// (<c>nakamaRpcTransport.SessionTokens.GetAsync</c>) et <see cref="VaultSessionTokens"/> disparaît.
-    /// </summary>
-    public interface ISquadSessionTokens
-    {
-        Task<string> GetAsync(CancellationToken cancellationToken);
-    }
-
-    /// <summary>Repli actuel : le dernier jeton gardé par <c>SessionVault</c>, relu sur le fil du jeu
-    /// (<c>PlayerPrefs</c>) par <see cref="Refresh"/> ; périmé si aucun RPC ne l'a renouvelé.</summary>
-    public sealed class VaultSessionTokens : ISquadSessionTokens
-    {
-        private readonly Func<string> _read;
-        private volatile string _token = string.Empty;
-
-        public VaultSessionTokens(Func<string> read) => _read = read ?? throw new ArgumentNullException(nameof(read));
-
-        /// <summary>Sur le fil du jeu, à chaque image.</summary>
-        public void Refresh() => _token = _read() ?? string.Empty;
-
-        public Task<string> GetAsync(CancellationToken cancellationToken) => Task.FromResult(_token);
-    }
-
     /// <summary>
     /// L'escouade branchée dans l'application (issue #22, ADR 0011, 0014 et 0015) : écran Escouade,
     /// transport de match, colocalisation (QR affiché par l'hôte courant, suivi d'image chez l'invité),
@@ -57,13 +31,13 @@ namespace Game.App
         private readonly ArRig _rig;
         private readonly IArWorldSource _world;
         private readonly Uri _server;
-        private readonly ISquadSessionTokens _tokens;
+        private readonly SessionTokenSource _tokens;
         private readonly PresentationSettings _settings;
         private readonly int _playerLevel;
         private readonly StopwatchClock _clock = new StopwatchClock();
         private readonly FixedStepClock _steps = new FixedStepClock(GameSimulation.StepSeconds, 4);
         private readonly InputMapper _input = new InputMapper();
-        private readonly DeviceOffsetTable _offsets = new DeviceOffsetTable();
+        private readonly DeviceOffsetTable _offsets = DeviceOffsetsLoader.Load();
         private readonly List<SquadSeatRow> _rows = new List<SquadSeatRow>();
         private MatchTransport _transport;
         private MatchTransportSquadMatch _match;
@@ -79,7 +53,7 @@ namespace Game.App
         private float _registeredSide;
         private int _ended;
 
-        public SquadRuntime(BalanceConfig config, IBackend backend, ArRig rig, IArWorldSource world, Uri server, ISquadSessionTokens tokens, PresentationSettings settings, int playerLevel)
+        public SquadRuntime(BalanceConfig config, IBackend backend, ArRig rig, IArWorldSource world, Uri server, SessionTokenSource tokens, PresentationSettings settings, int playerLevel)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _rig = rig ?? throw new ArgumentNullException(nameof(rig));
@@ -130,7 +104,6 @@ namespace Game.App
         /// <summary>Une image, sur le fil du jeu.</summary>
         public void Update(double deltaSeconds, in RawInput raw, ViewFrustum frustum, bool squadScreenShown)
         {
-            (_tokens as VaultSessionTokens)?.Refresh();
             if (Interlocked.Exchange(ref _ended, 0) == 1)
             {
                 Screen.OnMatchEnded();
@@ -183,7 +156,7 @@ namespace Game.App
         public async Task<bool> EnterAsync(string matchId, bool creator, CancellationToken cancellationToken)
         {
             TearDown();
-            _socket = new ProtobufMatchSocket(ProtobufMatchSocket.Connector(_server, _tokens.GetAsync));
+            _socket = new ProtobufMatchSocket(ProtobufMatchSocket.Connector(_server, _tokens));
             _transport = new MatchTransport(_socket, _clock);
             _transport.MatchEnded += reason => Interlocked.Exchange(ref _ended, 1);
             try
@@ -262,14 +235,8 @@ namespace Game.App
             if (_guest == null)
             {
                 _guest = new ColocalizationSession(_coloc, _coloc, _coloc);
-                // Pas de « ?? » sur un objet Unity : un composant absent n'est pas toujours un vrai null.
-                ARTrackedImageManager manager = _rig.Origin.GetComponent<ARTrackedImageManager>();
-                if (!manager)
-                {
-                    manager = _rig.Origin.gameObject.AddComponent<ARTrackedImageManager>();
-                }
-
-                _tracker = new QrImageTracker(manager);
+                // Créé désactivé et sans bibliothèque par ArRig ; QrImageTracker lui donne la sienne.
+                _tracker = new QrImageTracker(_rig.TrackedImages);
                 if (Session == null)
                 {
                     StartSession(_guest);

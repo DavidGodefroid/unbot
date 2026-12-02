@@ -411,13 +411,11 @@ namespace Game.App
             _models.Cell = () => session.Cell;
             if (UsesServer() && backend is RpcBackend)
             {
-                // Jeton du socket : celui que SessionVault garde, faute du jeton renouvelé de Game.Net
-                // (SessionTokenSource, PR #519 et #520 non fusionnées) : voir ISquadSessionTokens.
+                // Jeton du socket : celui de la session des RPC, renouvelé à chaque ouverture s'il expire
+                // (SessionTokenSource de Game.Net).
                 NakamaEndpoint endpoint = _nakama.ToEndpoint();
-                var vault = new SessionVault(new PlayerPrefsStore());
-                var tokens = new VaultSessionTokens(() => vault.TryLoad(out string auth, out _) ? auth : string.Empty);
                 _squad = new SquadRuntime(_balance, backend, Rig, world, new UriBuilder(endpoint.Scheme, endpoint.Host, endpoint.Port).Uri,
-                    tokens, _presentation, profile?.Level ?? 1);
+                    Transport().SessionTokens, _presentation, profile?.Level ?? 1);
                 _squad.Screen.Cell = () => session.Cell;
                 _models.Squad = _squad.Screen;
             }
