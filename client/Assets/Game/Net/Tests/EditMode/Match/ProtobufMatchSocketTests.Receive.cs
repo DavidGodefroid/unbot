@@ -22,20 +22,41 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
-        public void OnlyMatchDataOfTheJoinedMatchIsReceived()
+        public void MatchDataSentBeforeTheJoinReplyIsReceivedInOrder()
         {
-            Join();
+            // Ordre observé contre Nakama 3.42.0 : MatchData:19 MatchData:9 Match(cid) MatchPresenceEvent MatchData:17.
+            Join(Data("autre.u1", 19, new byte[] { 7 }), Data(M, 19, new byte[] { 1 }), Data(M, 9, new byte[] { 2 }));
             _server.SendAsync(Data("autre.u1", 17, new byte[] { 9 })).Wait();
             _server.SendAsync(Data(M, 17, Enumerable.Range(0, 300).Select(i => (byte)i).ToArray()), fragments: 3).Wait();
             _server.SendAsync(Data(M, 1, new byte[] { 1 }, sender: B)).Wait();
 
-            Assert.IsTrue(_received.TryTake(out MatchSocketData first, 5000));
-            Assert.AreEqual(17L, first.OpCode, "message d'un autre match ignoré");
-            Assert.AreEqual(300, first.Payload.Length);
-            Assert.AreEqual(255, first.Payload[255]);
-            Assert.AreEqual(string.Empty, first.SenderUserId);
-            Assert.IsTrue(_received.TryTake(out MatchSocketData second, 5000));
-            Assert.AreEqual(B, second.SenderUserId);
+            var codes = new List<long>();
+            for (int i = 0; i < 3 && _received.TryTake(out MatchSocketData data, 5000); i++)
+            {
+                codes.Add(data.OpCode);
+                if (data.OpCode == 17)
+                {
+                    Assert.AreEqual(300, data.Payload.Length);
+                    Assert.AreEqual(255, data.Payload[255]);
+                    Assert.AreEqual(string.Empty, data.SenderUserId);
+                }
+            }
+
+            CollectionAssert.AreEqual(new long[] { 19, 9, 17 }, codes, "messages d'un autre match ignorés, ceux d'avant la réponse gardés");
+            Assert.IsTrue(_received.TryTake(out MatchSocketData last, 5000));
+            Assert.AreEqual(B, last.SenderUserId);
+        }
+
+        [Test]
+        public void RefusedJoinStopsDeliveringItsMatch()
+        {
+            _socket.ConnectAsync(CancellationToken.None).Wait();
+            System.Threading.Tasks.Task<MatchSocketJoin> join = _socket.JoinMatchAsync(M, CancellationToken.None);
+            _server.SendAsync(Envelope(_server.ReceiveCidAsync().Result, 11, w => { w.Int(1, 5); w.String(2, "refusé"); })).Wait();
+            Assert.Throws<AggregateException>(() => join.Wait(5000));
+
+            _server.SendAsync(Data(M, 17, new byte[] { 1 })).Wait();
+            Assert.IsFalse(_received.TryTake(out _, 200), "entrée refusée : rien de ce match");
         }
 
         [Test]

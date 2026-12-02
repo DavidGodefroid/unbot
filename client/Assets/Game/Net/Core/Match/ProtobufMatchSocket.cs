@@ -29,7 +29,8 @@ namespace Game.Net.Match
     /// <c>match_join</c> et <c>match_leave</c> sont corrélés par <c>cid</c> ; un refus lève
     /// <see cref="RealtimeErrorException"/>, une connexion perdue <see cref="IOException"/>, l'absence
     /// de réponse <see cref="TimeoutException"/> au bout de <see cref="ReplyTimeout"/>. Seules les
-    /// données et présences du match rejoint sont transmises (ProtobufMatchSocket.Receive.cs).
+    /// données et présences du match demandé sont transmises (ProtobufMatchSocket.Receive.cs), dès
+    /// l'envoi de <c>match_join</c> : celles qui précèdent sa réponse en font partie.
     /// </summary>
     public sealed partial class ProtobufMatchSocket : IDisposable
     {
@@ -73,11 +74,23 @@ namespace Game.Net.Match
 
         public async Task<MatchSocketJoin> JoinMatchAsync(string matchId, CancellationToken cancellationToken)
         {
+            // Avant la requête : Nakama 3.42.0 envoie les premiers messages du match (SquadRoster,
+            // WaveState) AVANT la réponse à match_join (ordre observé contre le module de l'ADR 0010).
+            Volatile.Write(ref _matchId, matchId ?? string.Empty);
             string cid = NextCid();
-            RealtimeMessage reply = await Request(cid, RealtimeEnvelope.MatchJoin(cid, matchId), cancellationToken).ConfigureAwait(false);
-            if (reply.Kind != RealtimeKind.Match)
+            RealtimeMessage reply;
+            try
             {
-                throw new IOException("réponse inattendue à match_join : " + reply.Kind);
+                reply = await Request(cid, RealtimeEnvelope.MatchJoin(cid, matchId), cancellationToken).ConfigureAwait(false);
+                if (reply.Kind != RealtimeKind.Match)
+                {
+                    throw new IOException("réponse inattendue à match_join : " + reply.Kind);
+                }
+            }
+            catch
+            {
+                Interlocked.CompareExchange(ref _matchId, string.Empty, matchId);
+                throw;
             }
 
             string self = reply.SelfUserId;
@@ -147,12 +160,6 @@ namespace Game.Net.Match
             {
                 Interlocked.Increment(ref _malformed);
                 return;
-            }
-
-            if (m.Kind == RealtimeKind.Match)
-            {
-                // Avant de rendre la réponse : les données qui la suivent sur le fil sont de ce match.
-                Volatile.Write(ref _matchId, m.MatchId);
             }
 
             if (m.Cid.Length > 0 && _pending.TryRemove(m.Cid, out TaskCompletionSource<RealtimeMessage> reply))

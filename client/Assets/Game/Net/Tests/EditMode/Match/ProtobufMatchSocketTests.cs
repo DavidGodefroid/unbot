@@ -159,11 +159,18 @@ namespace Game.Net.Tests.Match
 
         partial void OnSetUp();
 
-        private MatchSocketJoin Join()
+        /// <param name="beforeReply">Enveloppes que le serveur envoie entre <c>match_join</c> et sa réponse,
+        /// comme Nakama 3.42.0 (<c>SquadRoster</c>, <c>WaveState</c>).</param>
+        private MatchSocketJoin Join(params byte[][] beforeReply)
         {
             _socket.ConnectAsync(CancellationToken.None).Wait();
             Task<MatchSocketJoin> join = _socket.JoinMatchAsync(M, CancellationToken.None);
             string cid = _server.ReceiveCidAsync().Result;
+            foreach (byte[] early in beforeReply)
+            {
+                _server.SendAsync(early).Wait();
+            }
+
             _server.SendAsync(Envelope(cid, 12, w =>
             {
                 w.String(1, M);
