@@ -112,7 +112,7 @@ sortie  { "api_version": "1.0", "match_id": "id.nakama", "join_token": "opaque",
           "join_token_expires_at": "2026-12-01T12:02:00Z" }
 ```
 
-Le jeton vaut 2 minutes. `cell` suit la même règle que pour `rpc_request_encounter`. L'hôte peut rappeler ce RPC pour obtenir un nouveau jeton du même match tant qu'il en est membre.
+Le jeton vaut 2 minutes. `cell` suit la même règle que pour `rpc_request_encounter`. Tout membre d'un match ouvert, l'hôte courant compris, qui rappelle ce RPC obtient un nouveau jeton de ce même match au lieu d'un nouveau match (ADR 0008).
 
 ## rpc_join_squad
 
@@ -166,6 +166,30 @@ sortie  { "api_version": "1.0", "exported_at": "2026-12-02T10:00:00Z",
 ## Suppression du compte
 
 Le client supprime le compte par l'API de compte de Nakama. Le serveur efface alors, pour ce joueur, toutes les données du jeu : état du joueur, rencontres, signalements de vraisemblance, lignes de classement, objet de profil. Rien ne survit à la suppression.
+
+## Erreurs de match
+
+Le serveur de match envoie `MatchError` (code d'opération 16) au seul émetteur d'un message refusé ; le message refusé n'a aucun effet (ADR 0008). `code` prend une de ces valeurs :
+
+| Code | Sens |
+|---|---|
+| `INVALID_MESSAGE` | Code d'opération inconnu ou octets illisibles |
+| `RATE_LIMITED` | L'émetteur dépasse la limite de messages par seconde |
+| `WRONG_PHASE` | Message sans objet dans la phase en cours |
+| `NOT_HOST` | Message réservé à l'hôte envoyé par un autre membre |
+| `NOT_ALIVE` | Le joueur concerné n'est pas en vie (à terre, en récupération, en pause) |
+| `UNKNOWN_ROBOT` | Robot inconnu ou non placé |
+| `ROBOT_DESTROYED` | Robot déjà détruit |
+| `UNKNOWN_SHOT` | `DamageReport` qui ne correspond à aucun tir de robot en attente vers l'émetteur |
+| `DUPLICATE_SHOT` | `shot_seq` déjà vu ou décroissant pour cette connexion |
+| `FIRE_RATE` | Tir plus rapide que la cadence de l'arme, ou trop tôt après un changement d'arme |
+| `NO_AMMO` | Chargeur et réserve vides selon le compte du serveur |
+| `WEAPON_LOCKED` | Arme non débloquée au niveau du joueur, ou hors énumération |
+| `IMPLAUSIBLE_DISTANCE` | Origine, distance ou direction du tir incompatibles avec les positions connues |
+| `UNKNOWN_PICKUP` | Objet inconnu ou déjà ramassé |
+| `PICKUP_TOO_FAR` | Objet hors de portée de la dernière position plausible |
+| `PICKUP_REFUSED` | Ramassage sans objet (vie pleine, réserve pleine) |
+| `PLACEMENT_REFUSED` | Objet proposé par l'hôte hors des règles de l'annexe A |
 
 ## Correspondance avec Game.Core
 
