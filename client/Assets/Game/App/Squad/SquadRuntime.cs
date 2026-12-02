@@ -66,6 +66,7 @@ namespace Game.App
         private readonly DeviceOffsetTable _offsets = new DeviceOffsetTable();
         private readonly List<SquadSeatRow> _rows = new List<SquadSeatRow>();
         private MatchTransport _transport;
+        private MatchTransportSquadMatch _match;
         private ProtobufMatchSocket _socket;
         private ColocalizationLink _coloc;
         private SquadFrameSwitch _frame;
@@ -173,7 +174,7 @@ namespace Game.App
                 Screen.SetAlignStep(SquadAlignSteps.Of(_guest.Step));
             }
 
-            Screen.SetSeats(Rows());
+            Screen.SetSeats(SquadSeatRows.Build(_match, Session?.State, _rows));
         }
 
         /// <summary>Part du pas suivant déjà écoulée, pour interpoler l'affichage.</summary>
@@ -196,6 +197,7 @@ namespace Game.App
             }
 
             _coloc = new ColocalizationLink(_transport, _clock);
+            _match = new MatchTransportSquadMatch(_transport);
             return true;
         }
 
@@ -286,7 +288,7 @@ namespace Game.App
         {
             _frame = new SquadFrameSwitch(frame);
             var remote = new ColocForwardingRemote(new RemoteEntitiesSquadRemote(), _coloc);
-            Session = new SquadSession(_config, new MatchTransportSquadMatch(_transport), remote, _frame, _world.Geometry, _playerLevel, (ulong)DateTime.UtcNow.Ticks);
+            Session = new SquadSession(_config, _match, remote, _frame, _world.Geometry, _playerLevel, (ulong)DateTime.UtcNow.Ticks);
             Safety = new SquadSafety(_config, _world.Geometry, _world.Pose, _settings);
             Safety.Hud.Squad = new SquadHudSource(_config, Session);
             Robots = new RobotViewModel(_config.Robots);
@@ -348,22 +350,6 @@ namespace Game.App
             }
         }
 
-        private List<SquadSeatRow> Rows()
-        {
-            _rows.Clear();
-            for (uint seat = 1; _transport != null && seat <= SquadSession.MaxSeats; seat++)
-            {
-                string user = _transport.UserOfSeat(seat);
-                if (user.Length > 0)
-                {
-                    string name = Session?.State.NameOf(seat) ?? string.Empty;
-                    _rows.Add(new SquadSeatRow(seat, user == _transport.LocalUserId, user == _transport.HostUserId, _transport.IsSeatConnected(seat), name));
-                }
-            }
-
-            return _rows;
-        }
-
         private Vector3 TargetOf(uint seat, Vector3 fallback)
         {
             foreach (SquadTeammateView mate in Session.Teammates)
@@ -385,7 +371,7 @@ namespace Game.App
             _tracker?.Dispose();
             _accelerometer?.Dispose();
             _socket?.Dispose();
-            (_qr, _tracker, _accelerometer, _socket, _transport, _coloc, _host, _guest) = (null, null, null, null, null, null, null, null);
+            (_qr, _tracker, _accelerometer, _socket, _transport, _match, _coloc, _host, _guest) = (null, null, null, null, null, null, null, null, null);
             _shownCode = string.Empty;
         }
 
