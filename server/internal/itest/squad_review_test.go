@@ -29,7 +29,9 @@ func length(v *matchpb.Vec3) float64 {
 	return math.Sqrt(float64(v.X)*float64(v.X) + float64(v.Y)*float64(v.Y) + float64(v.Z)*float64(v.Z))
 }
 
-func sub(a, b *matchpb.Vec3) *matchpb.Vec3 { return &matchpb.Vec3{X: a.X - b.X, Y: a.Y - b.Y, Z: a.Z - b.Z} }
+func sub(a, b *matchpb.Vec3) *matchpb.Vec3 {
+	return &matchpb.Vec3{X: a.X - b.X, Y: a.Y - b.Y, Z: a.Z - b.Z}
+}
 
 // toward rend la direction unitaire de from vers to.
 func toward(from, to *matchpb.Vec3) *matchpb.Vec3 {
