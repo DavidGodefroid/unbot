@@ -18,16 +18,7 @@ namespace Game.AR
     /// (<c>averageBrightness</c>, nulle si la plateforme n'en donne pas), reçue par
     /// <c>ARCameraManager.frameReceived</c> ; il faut l'avoir demandée
     /// (<c>requestedLightEstimation</c>, fait par <see cref="ArRig"/>). L'image de la caméra
-    /// n'est ni lue ni gardée : seules cette valeur et l'horodatage de l'image sont utilisés.</para>
-    /// <para>Vitesse (ADR 0004, risques ajoutés) : chaque pose est datée par l'horodatage de la
-    /// dernière image caméra reçue (<c>ARCameraFrameEventArgs.timestampNs</c>, <c>long?</c> en
-    /// 6.3.5, rempli si <c>XRCameraFrame.TryGetTimestamp</c> réussit), et une pose dont
-    /// l'horodatage n'a pas changé est ignorée (<see cref="VelocityEstimator.AddFrame"/>) : un
-    /// rendu à 60 Hz sur une caméra à 30 Hz ne fait plus chuter la vitesse. L'ordre est sûr :
-    /// <c>ARCameraManager</c> (ordre <c>ARUpdateOrder.k_CameraManager</c>, avant tout script
-    /// d'ordre 0) lève <c>frameReceived</c> avant <c>ArWorld.Update</c>. NON VÉRIFIÉ : que la
-    /// transformation de la caméra, posée par le pilote de pose, change à la même image que
-    /// l'horodatage. Sans horodatage, la pose est datée par le rendu, comme avant.</para>
+    /// n'est ni lue ni gardée : seule cette valeur est utilisée.</para>
     /// </summary>
     public sealed class ArPlayerPose : IPlayerPose, IDisposable
     {
@@ -39,7 +30,6 @@ namespace Game.AR
         readonly Action<ARCameraFrameEventArgs> _onFrame;
         System.Numerics.Vector3 _sessionPosition;
         System.Numerics.Quaternion _rotation = System.Numerics.Quaternion.Identity;
-        long? _frameTimestampNs;
 
         /// <param name="cameraManager">Gestionnaire de la caméra AR ; sa transformation est la pose.</param>
         /// <param name="frame">Passage du repère de la session à celui du jeu.</param>
@@ -75,8 +65,7 @@ namespace Game.AR
         public System.Numerics.Vector3 Velocity => _velocity.Velocity;
 
         /// <summary>À appeler une fois par image, avant la simulation.</summary>
-        /// <param name="time">Temps de l'image de rendu, en secondes, insensible à la mise en
-        /// pause du jeu. Ne date la pose que si la caméra ne donne pas d'horodatage.</param>
+        /// <param name="time">Temps de l'image, en secondes, insensible à la mise en pause du jeu.</param>
         public void Tick(double time)
         {
             IsTracking = ARSession.state == ARSessionState.SessionTracking;
@@ -84,11 +73,7 @@ namespace Game.AR
             Quaternion q = _camera.rotation;
             _sessionPosition = new System.Numerics.Vector3(p.x, p.y, p.z);
             _rotation = new System.Numerics.Quaternion(q.x, q.y, q.z, q.w);
-            if (IsTracking && _frameTimestampNs.HasValue)
-            {
-                _velocity.AddFrame(_sessionPosition, _frameTimestampNs.Value);
-            }
-            else if (IsTracking)
+            if (IsTracking)
             {
                 _velocity.Add(_sessionPosition, time);
             }
@@ -110,7 +95,6 @@ namespace Game.AR
         void OnFrame(ARCameraFrameEventArgs frame)
         {
             _light.Update(frame.lightEstimation.averageBrightness);
-            _frameTimestampNs = frame.timestampNs;
         }
     }
 }

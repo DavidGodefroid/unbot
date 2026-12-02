@@ -91,9 +91,6 @@ namespace Game.AR.Occupancy
             return added;
         }
 
-        /// <summary>Blocs publiés, par clé : lus par <c>OccupancyGrid.ResetToSnapshot</c>.</summary>
-        internal Dictionary<long, byte[]> Blocks => _blocks;
-
         /// <summary>Remplace le contenu d'un bloc, ou le retire si <paramref name="counts"/> est nul.</summary>
         internal void SetBlock(long key, byte[] counts)
         {

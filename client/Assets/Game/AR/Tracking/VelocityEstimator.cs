@@ -30,8 +30,6 @@ namespace Game.AR.Tracking
         bool _hasPending;
         Vector3 _pendingPosition;
         double _pendingTime;
-        bool _hasStamp;
-        long _lastStamp;
 
         /// <param name="settings">Réglages ; <c>null</c> pour les valeurs par défaut.</param>
         public VelocityEstimator(PoseSettings settings = null)
@@ -49,31 +47,7 @@ namespace Game.AR.Tracking
             _count = 0;
             _hasVelocity = false;
             _hasPending = false;
-            _hasStamp = false;
             Velocity = Vector3.Zero;
-        }
-
-        /// <summary>
-        /// Ajoute la pose d'une image de rendu, datée par l'horodatage de l'image caméra AR dont
-        /// elle vient. Une pose dont l'horodatage n'a pas changé depuis la précédente est
-        /// ignorée : le rendu (60 Hz) peut aller plus vite que la caméra (30 Hz), et une pose
-        /// répétée datée par le rendu ferait chuter la vitesse rendue. Le temps est celui de la
-        /// pose, jamais celui du rendu. Pour le reste, comme <see cref="Add"/>.
-        /// </summary>
-        /// <param name="position">Position de la caméra, dans n'importe quel repère fixe.</param>
-        /// <param name="timestampNs">Horodatage de l'image caméra, en nanosecondes.</param>
-        /// <returns>Vrai si la pose est nouvelle et a été prise en compte.</returns>
-        public bool AddFrame(Vector3 position, long timestampNs)
-        {
-            if (_hasStamp && timestampNs == _lastStamp)
-            {
-                return false;
-            }
-
-            _hasStamp = true;
-            _lastStamp = timestampNs;
-            Add(position, timestampNs * 1e-9);
-            return true;
         }
 
         /// <summary>
