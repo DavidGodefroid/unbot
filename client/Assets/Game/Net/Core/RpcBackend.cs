@@ -50,7 +50,9 @@ namespace Game.Net
     /// après <see cref="RpcBackendOptions.MaxRetries"/> nouvelles tentatives pour les RPC
     /// idempotents (tous sauf <c>rpc_create_squad</c> et <c>rpc_join_squad</c>).</item>
     /// <item>HTTP 401 ou code <c>UNAUTHENTICATED</c> : une ré-authentification, puis l'appel est
-    /// refait une fois (il n'avait pas été exécuté).</item>
+    /// refait une fois (il n'avait pas été exécuté). Si la session reste refusée, l'appel rend
+    /// <see cref="BackendErrorCode.Unauthenticated"/> et <see cref="IsOnline"/> passe à faux.</item>
+    /// <item>Un jeton d'annulation déjà annulé n'atteint pas le transport.</item>
     /// <item><see cref="IsOnline"/> est faux au départ, devient vrai à la première réponse du
     /// module (succès ou erreur du contrat) et faux après un échec réseau. <c>GameSimulation</c>
     /// n'appelle rien tant qu'il est faux : <c>Game.App</c> appelle <see cref="GetProfileAsync"/>
@@ -64,8 +66,11 @@ namespace Game.Net
     /// session refusée, refus d'un intermédiaire, corps illisible : il est gardé et rejoué, dans
     /// l'ordre, avant l'appel suivant ; son sort est annoncé par <see cref="CompletionSettled"/>,
     /// ou par <see cref="CompletionAbandoned"/> si la file déborde.</item>
+    /// <item>ADR 0005 : une demande de rencontre qui rend une rencontre dont le résumé est encore en
+    /// file n'est pas rendue à l'appelant ; le résumé est d'abord réglé, puis la demande refaite.</item>
     /// </list>
-    /// Les événements sont levés depuis un thread quelconque, jamais sous verrou.
+    /// Les appels s'exécutent sur le pool de threads et les événements sont levés depuis un thread
+    /// quelconque, jamais sous verrou : un gestionnaire peut rappeler ce backend.
     /// </summary>
     public sealed partial class RpcBackend : IBackend
     {
@@ -130,11 +135,45 @@ namespace Game.Net
             return Send(RpcIds.EnterCell, () => RpcCodec.EncodeEnterCell(cell), RpcCodec.DecodeCell, true, cancellationToken);
         }
 
-        /// <summary>Idempotent côté serveur : tant que la rencontre délivrée n'est ni complétée ni échue,
-        /// une nouvelle demande la redélivre telle quelle. Elle se rejoue donc après une coupure.</summary>
+        /// <summary>
+        /// Idempotent côté serveur : tant que la rencontre délivrée n'est ni complétée ni échue, une
+        /// nouvelle demande la redélivre telle quelle. Elle se rejoue donc après une coupure. Si le
+        /// serveur redélivre une rencontre dont le résumé est encore en file (ADR 0005), elle n'est
+        /// pas rendue : le résumé est rejoué tout de suite, puis la demande refaite. Si le résumé ne
+        /// peut pas être réglé, l'appel rend l'erreur du rejeu, sans rencontre.
+        /// </summary>
         public Task<BackendResult<Encounter>> RequestEncounterAsync(EncounterRequest request, CancellationToken cancellationToken)
         {
-            return Send(RpcIds.RequestEncounter, () => RpcCodec.Encode(Required(request, nameof(request))), RpcCodec.DecodeEncounter, true, cancellationToken);
+            return Serialize(async () =>
+            {
+                if (!TryEncode(() => RpcCodec.Encode(Required(request, nameof(request))), out string payload, out BackendResult<Encounter> invalid))
+                {
+                    return invalid;
+                }
+
+                // Chaque tour règle un résumé de la file : la boucle est bornée par sa capacité.
+                for (int round = 0; round <= _options.MaxPendingCompletions; round++)
+                {
+                    BackendResult<Encounter> result = await FlushPending<Encounter>(cancellationToken).ConfigureAwait(false);
+                    if (result.Error == BackendErrorCode.None)
+                    {
+                        result = (await Call(RpcIds.RequestEncounter, payload, RpcCodec.DecodeEncounter, true, cancellationToken).ConfigureAwait(false)).Result;
+                    }
+
+                    if (!result.IsSuccess || !_pending.TryGet(result.Value.EncounterId, out string summary))
+                    {
+                        return result;
+                    }
+
+                    BackendResult<EncounterReward> settled = await Replay(result.Value.EncounterId, summary, cancellationToken).ConfigureAwait(false);
+                    if (!Settles(settled.Error))
+                    {
+                        return BackendResult<Encounter>.Failure(settled.Error, "le serveur redélivre une rencontre terminée dont le résumé n'est pas réglé : " + settled.Message);
+                    }
+                }
+
+                return BackendResult<Encounter>.Failure(BackendErrorCode.Unknown, "le serveur redélivre sans fin des rencontres déjà terminées");
+            });
         }
 
         /// <summary>
@@ -241,13 +280,16 @@ namespace Game.Net
             return error == BackendErrorCode.Offline || error == BackendErrorCode.Unauthenticated || error == BackendErrorCode.VersionMismatch;
         }
 
-        /// <summary>Met l'appel derrière ceux qui sont en cours : un seul RPC à la fois, dans l'ordre.</summary>
+        /// <summary>Met l'appel derrière ceux qui sont en cours : un seul RPC à la fois, dans l'ordre.
+        /// Le travail part sur le pool de threads : rien, donc aucun événement, ne s'exécute sous
+        /// <c>_gate</c>, même si le transport répond de façon synchrone.</summary>
         private Task<BackendResult<T>> Serialize<T>(Func<Task<BackendResult<T>>> work)
             where T : class
         {
             lock (_gate)
             {
-                Task<BackendResult<T>> next = After(_tail, work);
+                Task previous = _tail;
+                Task<BackendResult<T>> next = Task.Run(() => After(previous, work));
                 _tail = next;
                 return next;
             }

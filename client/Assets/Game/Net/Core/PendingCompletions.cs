@@ -90,6 +90,17 @@ namespace Game.Net
             }
         }
 
+        /// <summary>Le résumé de cette rencontre, où qu'il soit dans la file.</summary>
+        public bool TryGet(string encounterId, out string payload)
+        {
+            lock (_gate)
+            {
+                int index = _entries.FindIndex(entry => entry.EncounterId == encounterId);
+                payload = index >= 0 ? _entries[index].Payload : null;
+                return index >= 0;
+            }
+        }
+
         /// <summary>Essais de ce résumé qui ont reçu une réponse hors contrat ; 0 s'il n'est pas en file.</summary>
         public int AttemptsOf(string encounterId)
         {

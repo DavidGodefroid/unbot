@@ -43,6 +43,9 @@ namespace Game.Net.Tests
             Assert.AreEqual(2, queue.AttemptsOf("a"));
             Assert.AreEqual(0, queue.AttemptsOf("b"));
             Assert.AreEqual(0, queue.Postpone("absent", second, second, second));
+            Assert.IsTrue(queue.TryGet("b", out string payload));
+            Assert.AreEqual("2", payload);
+            Assert.IsFalse(queue.TryGet("absent", out _));
 
             queue.Add("a", "3");
             Assert.AreEqual(0, queue.AttemptsOf("a"), "un résumé remplacé repart de zéro");

@@ -57,6 +57,11 @@ namespace Game.Net
                 {
                     RefuseOnlinePlay();
                 }
+                else if (result.Error == BackendErrorCode.Unauthenticated)
+                {
+                    // Session refusée malgré la ré-authentification : pas de jeu en ligne tant que cela dure.
+                    SetOnline(false);
+                }
                 else if (answered)
                 {
                     SetOnline(true);
@@ -189,6 +194,11 @@ namespace Game.Net
         /// qui ne lève jamais : une exception du transport vaut une indisponibilité.</summary>
         private async Task<RpcReply> Bounded(Func<CancellationToken, Task<RpcReply>> send, CancellationToken cancellationToken)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return RpcReply.Failed(RpcStatus.Unavailable, "appel annulé");
+            }
+
             using (var guard = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
                 try
