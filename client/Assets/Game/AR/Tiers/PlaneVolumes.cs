@@ -56,6 +56,7 @@ namespace Game.AR.Tiers
         int _incomplete;
         long _removedOperations;
         bool _rebuilding;
+        bool _fit;
 
         /// <param name="voxelizer">Règles de voxélisation.</param>
         /// <param name="settings">Réglages de la grille alimentée ; <c>null</c> pour l'annexe E.</param>
@@ -186,8 +187,10 @@ namespace Game.AR.Tiers
                 _unseen += _entries[n].Seen ? 0 : 1;
             }
 
-            // Sans budget (complète) : anciens volumes rendus d'abord, leurs listes resservent.
-            if (!limited)
+            // Sans budget (complète), réserve trop courte : anciens volumes rendus d'abord, pour
+            // que leurs listes resservent.
+            _fit = !limited && _pool.Count < _todo.Count;
+            if (_fit)
             {
                 Release(long.MaxValue);
             }
@@ -218,10 +221,7 @@ namespace Game.AR.Tiers
             }
 
             // Avec budget : ceux qui tiennent dans le reste ; sans plan calculé, tous ensemble.
-            if (limited)
-            {
-                Release(Recomputed > 0 ? OperationBudget : long.MaxValue);
-            }
+            Release(limited && Recomputed > 0 ? OperationBudget : long.MaxValue);
 
             // Vidage des voxels restés sans plan : seulement une fois tout calculé et tout rendu.
             // S'il ne tient pas dans ce qui reste du budget, il ouvre la mise à jour suivante.
@@ -285,12 +285,12 @@ namespace Game.AR.Tiers
         }
 
         /// <summary>Volume du plan qui vient d'être voxélisé dans <c>_scratch</c>, recopié dans la
-        /// plus petite liste rendue qui le contient (sinon la plus grande) : les listes gardent
-        /// leur taille d'un calcul à l'autre au lieu de grandir au hasard des prêts.</summary>
+        /// dernière liste rendue ; après un rendu en tête de mise à jour, dans la plus petite qui le
+        /// contient (sinon la plus grande), pour que les listes gardent leur taille.</summary>
         Entry Rent(object boundary, in HorizontalPlane values, int layer)
         {
-            int need = _scratch.Count, best = -1;
-            for (int n = 0; n < _pool.Count; n++)
+            int need = _scratch.Count, best = _fit ? -1 : _pool.Count - 1;
+            for (int n = 0; _fit && n < _pool.Count; n++)
             {
                 int capacity = _pool[n].Voxels.Capacity, current = best < 0 ? 0 : _pool[best].Voxels.Capacity;
                 best = best < 0 || (capacity >= need ? current < need || capacity < current : current < need && capacity > current) ? n : best;
