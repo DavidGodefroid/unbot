@@ -85,10 +85,14 @@ namespace Game.App
         /// <summary>Marqueurs des coéquipiers.</summary>
         public SquadMarkers Markers { get; }
 
-        /// <summary>Flèches de menace : aucune en escouade pour l'instant (robots interpolés, pas de visée lue).</summary>
+        /// <summary>Flèches de menace : robots qui visent ce joueur, dégâts reçus (<see cref="SquadFeedback"/>).</summary>
         public ThreatIndicators Threats => _threats ??= new ThreatIndicators(_settings);
 
+        /// <summary>Routeur des sons et de l'haptique, le même que la session solo ; muet tant qu'il est nul.</summary>
+        public FeedbackRouter Feedback { get; set; }
+
         private ThreatIndicators _threats;
+        private SquadFeedback _feedback;
 
         /// <summary>Robots à afficher, comme en solo.</summary>
         public RobotViewModel Robots { get; private set; }
@@ -141,6 +145,7 @@ namespace Game.App
                 {
                     PlayerInput step = _input.TakeStep();
                     Session.Step((float)GameSimulation.StepSeconds, now, camera, new WeaponInput(step.TriggerHeld, step.TriggerPressed, step.Reload, step.SwitchTo, step.Zoom));
+                    _feedback?.Step((float)GameSimulation.StepSeconds, camera, frustum);
                     CaptureRobots(pose.Position);
                 }
 
@@ -269,6 +274,8 @@ namespace Game.App
             Safety.Hud.Squad = hud;
             Combat = new CombatHud(_config, _settings, hud);
             Streak = new StreakFeed(_settings, Safety.Simulation);
+            _threats = new ThreatIndicators(_settings);
+            _feedback = Feedback == null ? null : new SquadFeedback(_config, Session, _threats, Feedback);
             Robots = new RobotViewModel(_config.Robots);
         }
 
@@ -344,7 +351,7 @@ namespace Game.App
         private void TearDown()
         {
             Session?.Detach();
-            (Session, Safety, Robots, _frame, Combat, Streak) = (null, null, null, null, null, null);
+            (Session, Safety, Robots, _frame, Combat, Streak, _feedback) = (null, null, null, null, null, null, null);
             _qr?.Dispose();
             _tracker?.Dispose();
             _accelerometer?.Dispose();
