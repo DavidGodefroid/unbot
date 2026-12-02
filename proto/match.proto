@@ -90,9 +90,14 @@ enum OpCode {
   // ADR 0008
   OP_CODE_SERVER_FRAME = 17;
   OP_CODE_COMPACT_ROBOT_SNAPSHOT = 18;
+  // ADR 0010
+  OP_CODE_SQUAD_ROSTER = 19;
+  OP_CODE_CLIENT_FRAME = 20;
 }
 
 // 1  client -> serveur -> tous, 10 Hz
+// ADR 0010 : tick compte les pas de simulation de l'emetteur (30 par seconde), ne
+// recule jamais pendant une connexion au socket ; le serveur ne l'interprete pas.
 message PlayerState {
   uint32 tick = 1;
   Vec3 position = 2;
@@ -103,6 +108,12 @@ message PlayerState {
   bool in_cover = 6;
   // ADR 0008 : siege 1 a 4, rempli par le serveur dans ServerFrame ; 0 en entree.
   uint32 seat = 7;
+  // ADR 0010 : pose compacte. Un client a jour remplit ces trois champs et laisse
+  // position et rotation vides. Position en centimetres, lacet (autour de Y) et
+  // tangage en centiemes de degre ; le roulis n'est pas transmis.
+  CompactVec3 position_cm = 8;
+  sint32 yaw_cdeg = 9;
+  sint32 pitch_cdeg = 10;
 }
 
 // 2  hote -> serveur -> tous, 10 Hz
@@ -128,6 +139,8 @@ message RobotFireIntent {
   string target_user_id = 2;
   Vec3 muzzle = 3;
   uint32 shot_seq = 4;
+  // ADR 0010 : siege de la cible, a la place de target_user_id.
+  uint32 target_seat = 5;
 }
 
 // 4  client vise -> serveur
@@ -153,6 +166,8 @@ message RobotDamaged {
   uint32 robot_id = 1;
   int32 health = 2;
   string by_user_id = 3;
+  // ADR 0010 : siege du tireur, a la place de by_user_id.
+  uint32 by_seat = 4;
 }
 
 // 7  serveur -> tous
@@ -161,6 +176,9 @@ message KillConfirmed {
   string by_user_id = 2;
   int32 points = 3;
   repeated string assist_user_ids = 4;
+  // ADR 0010 : sieges, a la place de by_user_id et assist_user_ids.
+  uint32 by_seat = 5;
+  repeated uint32 assist_seats = 6;
 }
 
 // 8  serveur -> tous
@@ -169,6 +187,8 @@ message ScoreUpdate {
   int64 streak_score = 2;
   float multiplier = 3;
   int32 health = 4;
+  // ADR 0010 : siege du joueur, a la place de user_id.
+  uint32 seat = 5;
 }
 
 // 9  serveur -> tous
@@ -214,6 +234,8 @@ message PickupClaim {
 message PickupGranted {
   uint32 pickup_id = 1;
   string user_id = 2;
+  // ADR 0010 : siege du joueur, a la place de user_id.
+  uint32 seat = 3;
 }
 
 // 13 serveur -> tous, 5 Hz pendant une releve
@@ -222,12 +244,17 @@ message DownedState {
   uint32 remaining_ms = 2;
   string reviver_user_id = 3;
   float revive_progress = 4;
+  // ADR 0010 : sieges, a la place de user_id et reviver_user_id.
+  uint32 seat = 5;
+  uint32 reviver_seat = 6;
 }
 
 // 14 serveur -> tous
 message HostMigration {
   string new_host_user_id = 1;
   RobotSnapshot last_snapshot = 2;
+  // ADR 0010 : siege du nouvel hote.
+  uint32 new_host_seat = 3;
 }
 
 // 15 hote <-> nouveau joueur, via le serveur
@@ -237,6 +264,8 @@ message ColocSample {
   Vec3 qr_position = 3;
   Quat qr_rotation = 4;
   bool still = 5;
+  // ADR 0011 : cote du QR affiche par l'hote, en metres.
+  float qr_side_m = 6;
 }
 
 // 16 serveur -> un client. Codes : docs/rpc.md, section « Erreurs de match ».
@@ -265,16 +294,85 @@ message CompactRobotPose {
 
 // 18 hote -> serveur, 10 Hz : robots changes depuis le pas precedent,
 // tous les robots une fois par seconde (full = true).
+// ADR 0010 : tick compte les pas de simulation de l'hote (30 par seconde) ; tous
+// les robots toutes les 5 s au lieu de chaque seconde, plus apres une entree, une
+// reprise et une migration d'hote.
 message CompactRobotSnapshot {
   uint32 tick = 1;
   repeated CompactRobotPose robots = 2;
   bool full = 3;
+  // ADR 0010 : robots changes, en variation depuis la derniere pose de ce robot
+  // envoyee au meme destinataire sur la meme connexion. Jamais dans une trame full.
+  repeated RobotDelta deltas = 4;
+}
+
+// ADR 0010. Variation d'un robot : position en centimetres et lacet en centiemes
+// de degre, ajoutes a la pose precedente ; un champ optionnel absent est inchange.
+message RobotDelta {
+  uint32 robot_id = 1;
+  sint32 dx_cm = 2;
+  sint32 dy_cm = 3;
+  sint32 dz_cm = 4;
+  sint32 dyaw_cdeg = 5;
+  optional RobotState state = 6;
+  optional uint32 target_seat = 7;
+  optional uint32 aim_progress = 8;
 }
 
 // 17 serveur -> chaque client, 10 Hz : dernier PlayerState de chaque autre
 // membre (seat rempli) et robots compacts, selon la meme regle que 18.
+// ADR 0010 : tick est le numero de pas du match autoritaire (15 par seconde).
+// Une trame n'est envoyee que si elle porte du nouveau pour son destinataire :
+// seuls les PlayerState recus depuis la trame precedente y figurent.
 message ServerFrame {
   uint32 tick = 1;
   repeated PlayerState players = 2;
   CompactRobotSnapshot robots = 3;
+  // ADR 0010 : evenements du meme pas destines a ce client, dans l'ordre ou le
+  // serveur les a produits, au lieu de messages 3, 6, 7, 8 et 13 separes.
+  repeated RobotFireIntent fire_intents = 4;
+  repeated RobotDamaged robots_damaged = 5;
+  repeated KillConfirmed kills = 6;
+  repeated ScoreUpdate scores = 7;
+  repeated DownedState downed = 8;
+  // ADR 0010 : poses de coequipiers en variation depuis la derniere pose de ce
+  // siege envoyee a ce client sur la meme connexion (sinon dans players).
+  repeated PlayerDelta player_deltas = 9;
+}
+
+// ADR 0010. Siege d'un membre de l'escouade (1 a 4, stable jusqu'a la fin du match).
+message SeatAssignment {
+  uint32 seat = 1;
+  string user_id = 2;
+  bool connected = 3;
+}
+
+// 19 serveur -> tous, fiable : tous les sieges et l'hote courant. Envoye a chaque
+// entree dans le match (reprise comprise), depart et migration d'hote.
+message SquadRoster {
+  repeated SeatAssignment seats = 1;
+  uint32 host_seat = 2;
+}
+
+// 20 client -> serveur, 10 Hz (ADR 0010) : la pose du joueur et, pour l'hote, ses
+// robots selon la regle de 18, dans une seule enveloppe. Equivaut a un message 1
+// suivi d'un message 18.
+message ClientFrame {
+  PlayerState state = 1;
+  CompactRobotSnapshot robots = 2;
+}
+
+// ADR 0010. Variation de la pose compacte d'un coequipier ; un champ optionnel
+// absent est inchange.
+message PlayerDelta {
+  uint32 seat = 1;
+  uint32 dtick = 2;
+  sint32 dx_cm = 3;
+  sint32 dy_cm = 4;
+  sint32 dz_cm = 5;
+  sint32 dyaw_cdeg = 6;
+  sint32 dpitch_cdeg = 7;
+  optional WeaponId weapon = 8;
+  optional PlayerStatus status = 9;
+  optional bool in_cover = 10;
 }

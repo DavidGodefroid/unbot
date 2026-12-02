@@ -30,6 +30,18 @@ namespace Game.Core.Contracts
         HostMigration = 14,
         ColocSample = 15,
         MatchError = 16,
+
+        /// <summary>ADR 0008.</summary>
+        ServerFrame = 17,
+
+        /// <summary>ADR 0008.</summary>
+        CompactRobotSnapshot = 18,
+
+        /// <summary>ADR 0010.</summary>
+        SquadRoster = 19,
+
+        /// <summary>ADR 0010.</summary>
+        ClientFrame = 20,
     }
 
     /// <summary>Message de match.</summary>
@@ -51,6 +63,21 @@ namespace Game.Core.Contracts
         public WeaponId Weapon { get; set; }
 
         public PlayerStatus Status { get; set; }
+
+        /// <summary>Vrai si la règle de couverture protège le joueur (ADR 0008).</summary>
+        public bool InCover { get; set; }
+
+        /// <summary>Siège 1 à 4, rempli par le serveur dans <see cref="ServerFrameMessage"/> ; 0 en entrée (ADR 0008).</summary>
+        public uint Seat { get; set; }
+
+        /// <summary>Position en centimètres ; un client à jour la remplit et laisse <see cref="Position"/> à zéro (ADR 0010).</summary>
+        public CompactVec3Data? PositionCm { get; set; }
+
+        /// <summary>Lacet en centièmes de degré (ADR 0010).</summary>
+        public int YawCdeg { get; set; }
+
+        /// <summary>Tangage en centièmes de degré (ADR 0010).</summary>
+        public int PitchCdeg { get; set; }
     }
 
     public sealed class RobotPoseData
@@ -68,6 +95,9 @@ namespace Game.Core.Contracts
 
         /// <summary>De 0 à 1 pendant la visée.</summary>
         public float AimProgress { get; set; }
+
+        /// <summary>Siège du joueur visé, 0 pour aucun (ADR 0008).</summary>
+        public uint TargetSeat { get; set; }
     }
 
     public sealed class RobotSnapshotMessage : IMatchMessage
@@ -90,6 +120,9 @@ namespace Game.Core.Contracts
         public Vector3 Muzzle { get; set; }
 
         public uint ShotSeq { get; set; }
+
+        /// <summary>Siège de la cible (ADR 0010).</summary>
+        public uint TargetSeat { get; set; }
     }
 
     public sealed class DamageReportMessage : IMatchMessage
@@ -131,6 +164,9 @@ namespace Game.Core.Contracts
         public int Health { get; set; }
 
         public string ByUserId { get; set; } = string.Empty;
+
+        /// <summary>Siège du tireur (ADR 0010).</summary>
+        public uint BySeat { get; set; }
     }
 
     public sealed class KillConfirmedMessage : IMatchMessage
@@ -144,6 +180,12 @@ namespace Game.Core.Contracts
         public int Points { get; set; }
 
         public IReadOnlyList<string> AssistUserIds { get; set; } = Array.Empty<string>();
+
+        /// <summary>Siège du tireur (ADR 0010).</summary>
+        public uint BySeat { get; set; }
+
+        /// <summary>Sièges des joueurs aidants (ADR 0010).</summary>
+        public IReadOnlyList<uint> AssistSeats { get; set; } = Array.Empty<uint>();
     }
 
     public sealed class ScoreUpdateMessage : IMatchMessage
@@ -157,6 +199,9 @@ namespace Game.Core.Contracts
         public float Multiplier { get; set; }
 
         public int Health { get; set; }
+
+        /// <summary>Siège du joueur (ADR 0010).</summary>
+        public uint Seat { get; set; }
     }
 
     public sealed class RobotSpawnData
@@ -227,6 +272,9 @@ namespace Game.Core.Contracts
         public uint PickupId { get; set; }
 
         public string UserId { get; set; } = string.Empty;
+
+        /// <summary>Siège du joueur (ADR 0010).</summary>
+        public uint Seat { get; set; }
     }
 
     public sealed class DownedStateMessage : IMatchMessage
@@ -240,6 +288,12 @@ namespace Game.Core.Contracts
         public string ReviverUserId { get; set; } = string.Empty;
 
         public float ReviveProgress { get; set; }
+
+        /// <summary>Siège du joueur à terre (ADR 0010).</summary>
+        public uint Seat { get; set; }
+
+        /// <summary>Siège du releveur (ADR 0010).</summary>
+        public uint ReviverSeat { get; set; }
     }
 
     public sealed class HostMigrationMessage : IMatchMessage
@@ -249,6 +303,9 @@ namespace Game.Core.Contracts
         public string NewHostUserId { get; set; } = string.Empty;
 
         public RobotSnapshotMessage? LastSnapshot { get; set; }
+
+        /// <summary>Siège du nouvel hôte (ADR 0010).</summary>
+        public uint NewHostSeat { get; set; }
     }
 
     public sealed class ColocSampleMessage : IMatchMessage
@@ -264,6 +321,9 @@ namespace Game.Core.Contracts
         public Quaternion QrRotation { get; set; } = Quaternion.Identity;
 
         public bool Still { get; set; }
+
+        /// <summary>Côté du QR affiché par l'hôte, en mètres (ADR 0011).</summary>
+        public float QrSideM { get; set; }
     }
 
     public sealed class MatchErrorMessage : IMatchMessage
@@ -273,6 +333,152 @@ namespace Game.Core.Contracts
         public string Code { get; set; } = string.Empty;
 
         public string Detail { get; set; } = string.Empty;
+    }
+
+    /// <summary>Pose compacte d'un robot (ADR 0008) : centimètres, centièmes de degré, visée de 0 à 255.</summary>
+    public sealed class CompactRobotPoseData
+    {
+        public uint RobotId { get; set; }
+
+        public int XCm { get; set; }
+
+        public int YCm { get; set; }
+
+        public int ZCm { get; set; }
+
+        public int YawCdeg { get; set; }
+
+        public RobotState State { get; set; }
+
+        /// <summary>Siège du joueur visé, 0 pour aucun.</summary>
+        public uint TargetSeat { get; set; }
+
+        /// <summary>De 0 à 255.</summary>
+        public uint AimProgress { get; set; }
+    }
+
+    /// <summary>Robots changés depuis le pas précédent, ou tous si <see cref="Full"/> (ADR 0008).</summary>
+    public sealed class CompactRobotSnapshotMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.CompactRobotSnapshot;
+
+        public uint Tick { get; set; }
+
+        public IReadOnlyList<CompactRobotPoseData> Robots { get; set; } = Array.Empty<CompactRobotPoseData>();
+
+        public bool Full { get; set; }
+
+        /// <summary>Robots changés, en variation depuis la dernière pose envoyée au même destinataire (ADR 0010).</summary>
+        public IReadOnlyList<RobotDeltaData> Deltas { get; set; } = Array.Empty<RobotDeltaData>();
+    }
+
+    /// <summary>Trame du serveur à 10 Hz : coéquipiers et robots (ADR 0008).</summary>
+    public sealed class ServerFrameMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.ServerFrame;
+
+        public uint Tick { get; set; }
+
+        public IReadOnlyList<PlayerStateMessage> Players { get; set; } = Array.Empty<PlayerStateMessage>();
+
+        public CompactRobotSnapshotMessage? Robots { get; set; }
+
+        /// <summary>Événements du pas destinés à ce client (ADR 0010).</summary>
+        public IReadOnlyList<RobotFireIntentMessage> FireIntents { get; set; } = Array.Empty<RobotFireIntentMessage>();
+
+        public IReadOnlyList<RobotDamagedMessage> RobotsDamaged { get; set; } = Array.Empty<RobotDamagedMessage>();
+
+        public IReadOnlyList<KillConfirmedMessage> Kills { get; set; } = Array.Empty<KillConfirmedMessage>();
+
+        public IReadOnlyList<ScoreUpdateMessage> Scores { get; set; } = Array.Empty<ScoreUpdateMessage>();
+
+        public IReadOnlyList<DownedStateMessage> Downed { get; set; } = Array.Empty<DownedStateMessage>();
+
+        /// <summary>Poses des coéquipiers en variation (ADR 0010).</summary>
+        public IReadOnlyList<PlayerDeltaData> PlayerDeltas { get; set; } = Array.Empty<PlayerDeltaData>();
+    }
+
+    /// <summary>Position en centimètres entiers (ADR 0008, 0010).</summary>
+    public sealed class CompactVec3Data
+    {
+        public int XCm { get; set; }
+
+        public int YCm { get; set; }
+
+        public int ZCm { get; set; }
+    }
+
+    /// <summary>Variation d'un robot ; un champ facultatif nul est inchangé (ADR 0010).</summary>
+    public sealed class RobotDeltaData
+    {
+        public uint RobotId { get; set; }
+
+        public int DxCm { get; set; }
+
+        public int DyCm { get; set; }
+
+        public int DzCm { get; set; }
+
+        public int DyawCdeg { get; set; }
+
+        public RobotState? State { get; set; }
+
+        public uint? TargetSeat { get; set; }
+
+        public uint? AimProgress { get; set; }
+    }
+
+    /// <summary>Variation de la pose d'un coéquipier ; un champ facultatif nul est inchangé (ADR 0010).</summary>
+    public sealed class PlayerDeltaData
+    {
+        public uint Seat { get; set; }
+
+        public uint Dtick { get; set; }
+
+        public int DxCm { get; set; }
+
+        public int DyCm { get; set; }
+
+        public int DzCm { get; set; }
+
+        public int DyawCdeg { get; set; }
+
+        public int DpitchCdeg { get; set; }
+
+        public WeaponId? Weapon { get; set; }
+
+        public PlayerStatus? Status { get; set; }
+
+        public bool? InCover { get; set; }
+    }
+
+    public sealed class SeatAssignmentData
+    {
+        public uint Seat { get; set; }
+
+        public string UserId { get; set; } = string.Empty;
+
+        public bool Connected { get; set; }
+    }
+
+    /// <summary>Sièges et hôte, envoyés à chaque entrée, départ et migration (ADR 0010).</summary>
+    public sealed class SquadRosterMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.SquadRoster;
+
+        public IReadOnlyList<SeatAssignmentData> Seats { get; set; } = Array.Empty<SeatAssignmentData>();
+
+        public uint HostSeat { get; set; }
+    }
+
+    /// <summary>Pose du client et, pour l'hôte, ses robots, en une enveloppe à 10 Hz (ADR 0010).</summary>
+    public sealed class ClientFrameMessage : IMatchMessage
+    {
+        public MatchOpCode OpCode => MatchOpCode.ClientFrame;
+
+        public PlayerStateMessage? State { get; set; }
+
+        public CompactRobotSnapshotMessage? Robots { get; set; }
     }
 
     /// <summary>Message reçu, avec son émetteur.</summary>

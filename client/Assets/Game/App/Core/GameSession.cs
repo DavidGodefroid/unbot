@@ -56,6 +56,8 @@ namespace Game.App
             _clock = new FixedStepClock(GameSimulation.StepSeconds, options.MaxStepsPerAdvance);
             Hud = new HudModel(config, Settings, Simulation, world.Geometry, world.Pose);
             Threats = new ThreatIndicators(Settings);
+            Combat = new CombatHud(config, Settings, Simulation);
+            Streak = new StreakFeed(Settings, Simulation);
             Robots = new RobotViewModel(config.Robots);
             Robots.Capture(Simulation.Robots, world.Pose.Position);
         }
@@ -69,6 +71,15 @@ namespace Game.App
         public ThreatIndicators Threats { get; }
 
         public RobotViewModel Robots { get; }
+
+        /// <summary>Armes, zoom, marqueurs d'objets, vague (HUD complet de l'annexe C).</summary>
+        public CombatHud Combat { get; }
+
+        /// <summary>Messages brefs et meilleurs kills de la série.</summary>
+        public StreakFeed Streak { get; }
+
+        /// <summary>Routage des sons et de l'haptique ; aucun si nul.</summary>
+        public FeedbackRouter Feedback { get; set; }
 
         /// <summary>Objets au sol à afficher (trousses, caisses).</summary>
         public IReadOnlyList<PickupEvent> Pickups => Simulation.Pickups;
@@ -141,10 +152,11 @@ namespace Game.App
                 // Rien n'avance ; seule la reprise demandée par le bouton pause compte.
                 _input.ClearEdges();
                 Hud.Update(null, 0f, true, frustum.VerticalFovDegrees);
+                Feedback?.ObservePause(true);
                 return 0;
             }
 
-            _input.Frame(raw);
+            _input.Frame(raw, Combat.ZoomAvailable);
             int steps = _clock.Accumulate(deltaSeconds);
             for (int i = 0; i < steps; i++)
             {
@@ -153,9 +165,11 @@ namespace Game.App
                 Hud.Update(events, (float)GameSimulation.StepSeconds, false, frustum.VerticalFovDegrees);
                 Threats.Update(Simulation.Robots, events, pose.Position, pose.Rotation, frustum, (float)GameSimulation.StepSeconds);
                 Robots.Capture(Simulation.Robots, pose.Position);
+                Streak.Update(events, (float)GameSimulation.StepSeconds);
                 for (int e = 0; e < events.Count; e++)
                 {
                     GameEvent gameEvent = events[e];
+                    Feedback?.Route(gameEvent, Simulation.Robots);
                     for (int l = 0; l < _listeners.Count; l++)
                     {
                         _listeners[l].OnGameEvent(gameEvent);
@@ -172,6 +186,9 @@ namespace Game.App
                 Threats.Update(Simulation.Robots, null, pose.Position, pose.Rotation, frustum, 0f);
             }
 
+            Combat.Update(pose.Position, pose.Rotation, frustum);
+            Feedback?.ObserveReload(Simulation.IsReloading);
+            Feedback?.ObservePause(Simulation.State == GameState.Paused);
             return steps;
         }
     }

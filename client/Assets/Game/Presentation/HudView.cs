@@ -6,12 +6,12 @@ using UnityEngine.UIElements;
 namespace Game.Presentation
 {
     /// <summary>
-    /// HUD brut de M2 et panneaux Avertissement, Permissions, Scan, Pause, Récupération, construits
+    /// HUD de M2 (complété en M3 par <c>HudView.Combat.cs</c>) et panneaux Avertissement, Permissions, Scan, Pause, Récupération, construits
     /// par code en UI Toolkit (annexe C). Recopie <see cref="HudModel"/> et
     /// <see cref="ThreatIndicators"/> ; tout texte vient de <see cref="TextTable"/>.
     /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ, JAMAIS EXÉCUTÉ.
     /// </summary>
-    public sealed class HudView : MonoBehaviour
+    public sealed partial class HudView : MonoBehaviour
     {
         private static readonly Color Panel = new Color(0f, 0f, 0f, 0.55f);
         private static readonly Color Red = new Color(1f, 0.2f, 0.15f);
@@ -32,6 +32,10 @@ namespace Game.Presentation
         public event Action AcceptWarning;
         public event Action ContinueCamera;
         public event Action OpenSettings;
+
+        /// <summary>Bouton « Réglages » des écrans sans session (avertissement, permissions, caméra
+        /// refusée, connexion) : Réglages, Compte, Confidentialité (ADR 0009 point 2).</summary>
+        public event Action SettingsRequested;
         /// <summary>Bouton pause du HUD de combat.</summary>
         public event Action PauseToggled;
 
@@ -138,7 +142,7 @@ namespace Game.Presentation
             if (pause && !ReferenceEquals(hud.PauseReasonKey, _pauseKey))
             {
                 _pauseKey = hud.PauseReasonKey;
-                _pauseText.text = _pauseKey == null ? string.Empty : _texts.Get(_pauseKey);
+                _pauseText.text = _texts.Get(TextKey.PauseTitle) + (_pauseKey == null ? string.Empty : "\n" + _texts.Get(_pauseKey));
             }
 
             if (hud.CanResume != _canResume)
@@ -150,7 +154,7 @@ namespace Game.Presentation
             if (recovery && (hud.RecoverySeconds != _recoverySeconds || hud.LastStreakScore != _lastStreak || hud.LastStreakUnrecorded != _lastUnrecorded))
             {
                 (_recoverySeconds, _lastStreak, _lastUnrecorded) = (hud.RecoverySeconds, hud.LastStreakScore, hud.LastStreakUnrecorded);
-                _recoveryText.text = _texts.Format(TextKey.RecoveryCountdown, TextTable.Number(_recoverySeconds)) + "\n"
+                _recoveryText.text = _texts.Get(TextKey.RecoveryTitle) + "\n" + _texts.Format(TextKey.RecoveryCountdown, TextTable.Number(_recoverySeconds)) + "\n"
                     + _texts.Format(TextKey.RecoveryScore, TextTable.Number(_lastStreak))
                     + (_lastUnrecorded ? "\n" + _texts.Get(TextKey.HudUnrecorded) : string.Empty);
             }
@@ -214,17 +218,17 @@ namespace Game.Presentation
             pause.style.left = Length.Percent(45f);
             _combat.Add(pause);
 
-            var thumb = Corner(_combat, top: false, left: false);
+            VisualElement thumb = _thumb = Corner(_combat, top: false, left: false);
             _reloading = Text(thumb, TextKey.HudReloading);
             _ammo = Text(thumb, string.Empty);
-            var reload = new Button { text = _texts.Get(TextKey.HudReload) };
-            thumb.Add(reload);
+            // Rechargement : bouton à action ; tir : élément simple, pas un Button (voir InputView).
+            thumb.Add(new Button(() => Input.PressReload()) { text = _texts.Get(TextKey.HudReload) });
             var fire = Box(thumb, new Color(1f, 0.55f, 0.1f, 0.85f));
             fire.style.width = 120f;
             fire.style.height = 120f;
             Border(fire, Color.white, 3f, 60f);
             Text(fire, TextKey.HudFire).pickingMode = PickingMode.Ignore;
-            Input = new InputView(fire, reload);
+            Input = new InputView(fire);
 
             _message = Text(_combat, string.Empty);
             _message.style.position = Position.Absolute;
@@ -240,7 +244,8 @@ namespace Game.Presentation
             _recovery = Modal(root, out _recoveryText);
             _warning = Modal(root, out Label warning);
             warning.text = _texts.Get(TextKey.WarningTitle) + "\n\n" + _texts.Get(TextKey.WarningWatchYourStep) + "\n" + _texts.Get(TextKey.WarningNoDriving)
-                + "\n" + _texts.Get(TextKey.WarningNoAimingAtPeople) + "\n" + _texts.Get(TextKey.WarningNoTrespassing);
+                + "\n" + _texts.Get(TextKey.WarningNoAimingAtPeople) + "\n" + _texts.Get(TextKey.WarningNoTrespassing)
+                + "\n\n" + _texts.Get(TextKey.LegalDraft);
             _warning.Add(new Button(() => AcceptWarning?.Invoke()) { text = _texts.Get(TextKey.WarningAccept) });
             _permission = Modal(root, out Label permission);
             permission.text = _texts.Get(TextKey.PermissionTitle) + "\n\n" + _texts.Get(TextKey.PermissionCameraExplain);
@@ -248,8 +253,17 @@ namespace Game.Presentation
             _denied = Modal(root, out Label denied);
             denied.text = _texts.Get(TextKey.PermissionCameraDenied);
             _denied.Add(new Button(() => OpenSettings?.Invoke()) { text = _texts.Get(TextKey.PermissionOpenSettings) });
+            foreach (VisualElement modal in new[] { _warning, _permission, _denied })
+            {
+                modal.Add(SettingsButton());
+            }
+
+            BuildCombat(root, _score);
             ShowStage(false, false, false);
         }
+
+        /// <summary>Réglages du jeu, pas ceux du système (<see cref="OpenSettings"/>).</summary>
+        private Button SettingsButton() => new Button(() => SettingsRequested?.Invoke()) { text = _texts.Get(TextKey.SettingsTitle) };
 
         private static void Show(VisualElement element, bool visible) => element.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
 
@@ -291,9 +305,11 @@ namespace Game.Presentation
             return corner;
         }
 
+        /// <param name="key">Clé de <see cref="TextKey"/>, ou vide pour un texte rempli plus tard.</param>
         private Label Text(VisualElement parent, string key)
         {
-            var label = new Label(key.Length == 0 ? string.Empty : _texts.Get(key)) { pickingMode = PickingMode.Ignore };
+            // Clé vérifiée : une clé inconnue lève une exception au lieu de s'afficher.
+            var label = new Label(key.Length == 0 ? string.Empty : _texts.Require(key)) { pickingMode = PickingMode.Ignore };
             label.style.color = Color.white;
             label.style.fontSize = 18f;
             label.style.whiteSpace = WhiteSpace.Normal;
