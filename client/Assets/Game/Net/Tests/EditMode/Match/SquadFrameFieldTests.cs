@@ -66,8 +66,9 @@ namespace Game.Net.Tests.Match
             var local = new PlayerStateMessage { PositionCm = new CompactVec3Data(), YawCdeg = 17000 };
             Assert.AreEqual(-10000, SquadFrames.ToSquad(local, QuarterTurn).YawCdeg, "dans ]−18000, 18000]");
 
-            PlayerStateMessage floatOnly = SquadFrames.ToSquad(new PlayerStateMessage { Position = Vector3.UnitZ, Rotation = Quaternion.Identity }, QuarterTurn);
+            PlayerStateMessage floatOnly = SquadFrames.ToSquad(new PlayerStateMessage { Position = Vector3.UnitZ, Rotation = Quaternion.Identity, YawCdeg = 500 }, QuarterTurn);
             Assert.IsNull(floatOnly.PositionCm, "le transport compacte lui-même la pose flottante");
+            Assert.AreEqual(500, floatOnly.YawCdeg, "sans pose compacte, recopié tel quel (ignoré à l'envoi)");
             Assert.Less(Vector3.Distance(new Vector3(2, 0, 2), floatOnly.Position), 1e-5f);
         }
 

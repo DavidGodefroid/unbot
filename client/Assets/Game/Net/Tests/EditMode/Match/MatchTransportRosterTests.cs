@@ -44,10 +44,10 @@ namespace Game.Net.Tests.Match
         [Test]
         public void ChangesAreRaisedByUpdateOnlyWhenAFlagChanges()
         {
-            _socket.Receive(Roster((1, Me, true), (2, Other, true)));
+            _socket.Receive(Roster((2, Other, true), (1, Me, true)));
             Assert.IsEmpty(_changes, "levé par Update, pas sur le thread du socket");
             _transport.Update();
-            CollectionAssert.AreEqual(new[] { (1u, true), (2u, true) }, _changes);
+            CollectionAssert.AreEqual(new[] { (1u, true), (2u, true) }, _changes, "par siège croissant");
 
             _changes.Clear();
             _socket.Receive(Roster((1, Me, true), (2, Other, true)));
