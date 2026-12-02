@@ -110,3 +110,42 @@ func TestStreakEndedEndToEnd(t *testing.T) {
 		}
 	}
 }
+
+// ADR 0007, résumé perdu puis mort hors connexion. Le client a terminé X mais son résumé
+// s'est perdu : X reste « issued ». Il meurt ensuite hors connexion. Game.Net rejoue les
+// résumés en attente AVANT tout autre appel (RpcBackend.RequestEncounterAsync, FlushPending) :
+// le résumé de X arrive avant la demande qui porte streak_ended, et X est créditée dans
+// l'ancienne série. La demande clôt ensuite cette série, record compris, et rend une
+// nouvelle rencontre en vague 1. Rien ne change côté serveur : ce test montre cet ordre.
+func TestReplayedSummaryBeforeStreakEndedEndToEnd(t *testing.T) {
+	session := crowd(t, "resume-perdu", 1)[0].session
+	const ended = `{"playable_area_m2":12,"device_tier":"A","streak_ended":true}`
+	first := ask(t, session, smallRoom)
+	s1, p1 := honest(first, 0)
+	if out := complete(t, session, s1); out["points"] != float64(p1) {
+		t.Fatalf("première rencontre : %v", out)
+	}
+	x := ask(t, session, smallRoom)
+	// Le résumé de X, perdu à son premier envoi, est rejoué en tête : ancienne série.
+	sx, px := honest(x, len(first.robots))
+	if out := complete(t, session, sx); out["points"] != float64(px) || out["streak_score"] != float64(p1+px) {
+		t.Fatalf("résumé rejoué : %v, attendu %d points dans une série à %d", out, px, p1+px)
+	}
+	kills := len(first.robots) + len(x.robots)
+	if state := streakRow(t, session); state != fmt.Sprintf("%d %d 2 [] %d %d", kills, p1+px, p1+px, p1+px) {
+		t.Fatalf("état après le résumé rejoué : %q", state)
+	}
+	// Puis la demande avec streak_ended : série close après le crédit, nouvelle rencontre.
+	fresh := ask(t, session, ended)
+	if fresh.id == x.id || fresh.out["wave"] != float64(1) {
+		t.Fatalf("demande avec streak_ended : %v, attendu une nouvelle rencontre en vague 1", fresh.out)
+	}
+	closed := fmt.Sprintf("0 0 0 [] %d %d", p1+px, p1+px)
+	if state := streakRow(t, session); state != closed {
+		t.Errorf("état après la demande : %q, attendu %q (série à zéro, record %d)", state, closed, p1+px)
+	}
+	// Rejouer encore le résumé de X rend la sortie d'origine sans rien créditer.
+	if out := complete(t, session, sx); out["points"] != float64(px) || streakRow(t, session) != closed {
+		t.Errorf("second rejeu : %v, état %q", out, streakRow(t, session))
+	}
+}
