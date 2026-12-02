@@ -44,6 +44,17 @@ namespace Game.Core.Simulation
 
         public void Add(double value) => Add(unchecked((ulong)BitConverter.DoubleToInt64Bits(value)));
 
+        /// <summary>Longueur puis chaque caractère ; <c>null</c> compte comme une chaîne vide.</summary>
+        public void Add(string? value)
+        {
+            int length = value?.Length ?? 0;
+            Add(length);
+            for (int i = 0; i < length; i++)
+            {
+                Add((uint)value![i]);
+            }
+        }
+
         public void Add(Vector3 value)
         {
             Add(value.X);

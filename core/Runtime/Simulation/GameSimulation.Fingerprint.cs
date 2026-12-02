@@ -11,8 +11,11 @@ namespace Game.Core.Simulation
     {
         /// <summary>
         /// Empreinte de 64 bits de tout l'état observable : état du jeu et pause, pose lue, vie, série,
-        /// progression, armes et munitions, cycle des groupes, chaque robot (position, orientation, vie,
-        /// état, visée), objets présents, et tous les événements émis depuis le début. Les réels y
+        /// progression, armes et munitions, cycle des groupes, réconciliation avec le serveur (récompenses
+        /// attendues et leur attente, rencontres non confirmées, prédiction en cours, drapeau de l'ADR
+        /// 0006, rencontres reçues, dernière rencontre réglée, numéros de série et de résumé), chaque
+        /// robot (position, orientation, vie, état, visée), objets présents, et tous les événements
+        /// émis depuis le début. Les réels y
         /// entrent au bit près. Elle ne change pas pendant une pause en combat ou en scan, et ne
         /// dépend ni de <see cref="StepCount"/> ni du fait que la file d'événements ait été vidée.
         /// </summary>
@@ -55,7 +58,7 @@ namespace Game.Core.Simulation
             hash.Add(_nextGroupSeconds);
             hash.Add(_waitedSteps);
             hash.Add(_retryIn);
-            hash.Add(_rewardCalls.Count);
+            AddReconciliation(ref hash);
             hash.Add(PickupsCollected);
             AddRobots(ref hash);
             IReadOnlyList<PickupEvent> pickups = _pickups.Active;
@@ -69,6 +72,53 @@ namespace Game.Core.Simulation
             hash.Add(_events.Emitted);
             hash.Add(_events.Hash);
             return hash.Value;
+        }
+
+        private static void AddStake(ref StateHash hash, in EncounterStake stake)
+        {
+            hash.Add(stake.Sequence);
+            hash.Add(stake.PredictedXp);
+            hash.Add(stake.Streak);
+            hash.Add(stake.Points);
+            hash.Add(stake.RecordedScore);
+            hash.Add(stake.Kills);
+            hash.Add(stake.Died);
+        }
+
+        /// <summary>Ce qui attend le serveur ou en dépend (ADR 0005 et 0006).</summary>
+        private void AddReconciliation(ref StateHash hash)
+        {
+            hash.Add(_rewardCalls.Count);
+            for (int i = 0; i < _rewardCalls.Count; i++)
+            {
+                hash.Add(_rewardCalls[i].WaitedSteps);
+                AddStake(ref hash, _rewardCalls[i].Stake);
+            }
+
+            hash.Add(_unconfirmed.Count);
+            for (int i = 0; i < _unconfirmed.Count; i++)
+            {
+                AddStake(ref hash, _unconfirmed[i]);
+            }
+
+            hash.Add(_pendingXp);
+            hash.Add(_predictedXp);
+            hash.Add(_recordedPoints);
+            hash.Add(_confirmedSequence);
+            hash.Add(_summarySequence);
+            hash.Add(_streakGeneration);
+            hash.Add(_player.Streak.Generation);
+            hash.Add(_streakEndUndeclared);
+            hash.Add(_requestDeclaresStreakEnd);
+            hash.Add(_lowerOnlyFromStreak);
+            hash.Add(_lastCompletedId);
+            hash.Add(_redeliveryRetries);
+            hash.Add(_knownCount);
+            hash.Add(_knownNext);
+            for (int i = 0; i < _knownCount; i++)
+            {
+                hash.Add(_knownEncounters[i]);
+            }
         }
 
         private void AddArsenal(ref StateHash hash)
