@@ -123,6 +123,11 @@ namespace Game.Net.Tests.Match
                 Seats = new[] { new SeatAssignmentData { Seat = 1, UserId = "u-1", Connected = true }, new SeatAssignmentData { Seat = 2, UserId = "u-2" } },
                 HostSeat = 1,
             },
+            [nameof(MatchVectors.SquadRosterNames)] = new SquadRosterMessage
+            {
+                Seats = new[] { new SeatAssignmentData { Seat = 1, UserId = "u-1", Connected = true, DisplayName = "Zoé_42" }, new SeatAssignmentData { Seat = 2, UserId = "u-2" } },
+                HostSeat = 1,
+            },
             [nameof(MatchVectors.CompactRobotSnapshotDeltas)] = new CompactRobotSnapshotMessage
             {
                 Tick = 93,
