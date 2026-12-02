@@ -159,6 +159,7 @@ namespace Game.Core.Simulation
 
         partial void PollBackend()
         {
+            PollProfile();
             for (int i = 0; i < _rewardCalls.Count; i++)
             {
                 PendingReward pending = _rewardCalls[i].AfterOneMoreStep();
@@ -386,6 +387,28 @@ namespace Game.Core.Simulation
         private bool IsLowerOnly(in EncounterStake stake)
         {
             return stake.Streak >= _lowerOnlyFromStreak && (stake.Sequence <= _lowerOnlyThroughSequence || !_declarationConfirmed);
+        }
+
+        /// <summary>Vrai si une récompense attendue ou non confirmée vient d'une rencontre de la série <paramref name="streak"/>.</summary>
+        private bool AwaitsStakeOfStreak(int streak)
+        {
+            for (int i = 0; i < _rewardCalls.Count; i++)
+            {
+                if (_rewardCalls[i].Stake.Streak == streak)
+                {
+                    return true;
+                }
+            }
+
+            for (int i = 0; i < _unconfirmed.Count; i++)
+            {
+                if (_unconfirmed[i].Streak == streak)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Vrai si une récompense attendue ou non confirmée vient d'un résumé de rang au plus <paramref name="sequence"/>.</summary>

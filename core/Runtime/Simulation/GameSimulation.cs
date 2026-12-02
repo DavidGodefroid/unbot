@@ -197,6 +197,35 @@ namespace Game.Core.Simulation
         /// <see cref="GameEventKind.PlayerDied"/>.</summary>
         public long PredictedLastStreakRecordedScore => _predictedLastStreakRecorded;
 
+        /// <summary>Meilleur score de série CONFIRMÉ avant la dernière série terminée par une mort : relevé
+        /// à la fin de cette série, puis par les récompenses acceptées qui arrivent ensuite pour des
+        /// séries plus anciennes, ou qui montrent que le serveur avait recommencé sa série en cours de
+        /// route (la part d'avant compte alors comme une série antérieure).</summary>
+        public long BestStreakScoreBeforeLastStreak { get; private set; }
+
+        /// <summary>
+        /// Record de la dernière série terminée par une mort. <see cref="StreakRecordState.Confirmed"/> :
+        /// sa part confirmée (<see cref="LastStreakRecordedScore"/>) dépasse
+        /// <see cref="BestStreakScoreBeforeLastStreak"/>. <see cref="StreakRecordState.Pending"/> : seule sa
+        /// part prédite le dépasse, et une réponse à un résumé de cette série est encore attendue ou s'est
+        /// perdue sans qu'aucune récompense plus récente ne l'ait remplacée. Sinon
+        /// <see cref="StreakRecordState.None"/>. Calculé à la lecture, sans allocation.
+        /// </summary>
+        public StreakRecordState LastStreakRecord
+        {
+            get
+            {
+                if (LastStreakRecordedScore > BestStreakScoreBeforeLastStreak)
+                {
+                    return StreakRecordState.Confirmed;
+                }
+
+                return _predictedLastStreakRecorded > BestStreakScoreBeforeLastStreak && AwaitsStakeOfStreak(_player.Streak.Generation - 1)
+                    ? StreakRecordState.Pending
+                    : StreakRecordState.None;
+            }
+        }
+
         /// <summary>Événements de jeu en attente, du plus ancien au plus récent. L'appelant les lit
         /// puis appelle <see cref="ClearEvents"/>.</summary>
         public IReadOnlyList<GameEvent> Events => _events.Pending;
@@ -344,6 +373,8 @@ namespace Game.Core.Simulation
             _predictedLastStreakRecorded = _player.Streak.LastEndedRecordedScore;
             LastStreakRecordedScore = _confirmedStreakScore;
             _confirmedStreakScore = 0;
+            BestStreakScoreBeforeLastStreak = _bestBeforeCurrentStreak;
+            _bestBeforeCurrentStreak = _confirmedBestStreak;
         }
 
         private void Emit(in GameEvent gameEvent) => _events.Add(gameEvent);
