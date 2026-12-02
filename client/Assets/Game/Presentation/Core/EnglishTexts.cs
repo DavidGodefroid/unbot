@@ -47,6 +47,15 @@ namespace Game.Presentation
             [TextKey.RecoveryTitle] = "Out of action",
             [TextKey.RecoveryCountdown] = "Back in {0} s",
             [TextKey.RecoveryScore] = "Streak score: {0}",
+            [TextKey.ToastLevelUp] = "Level {0}!",
+            [TextKey.ToastWeaponUnlocked] = "Weapon unlocked: {0}",
+            [TextKey.ToastMedkit] = "Medkit: health restored",
+            [TextKey.ToastAmmo] = "Ammo",
+            [TextKey.ToastWeaponLoaned] = "{0} on loan, {1} rounds",
+            [TextKey.RobotScout] = "Scout",
+            [TextKey.RobotSoldier] = "Soldier",
+            [TextKey.RobotBrute] = "Brute",
+            [TextKey.RobotMarksman] = "Marksman",
         };
     }
 }

@@ -41,5 +41,14 @@ namespace Game.Presentation
         public const string RecoveryTitle = "recovery.title";
         public const string RecoveryCountdown = "recovery.countdown";
         public const string RecoveryScore = "recovery.score";
+        public const string ToastLevelUp = "toast.level_up";
+        public const string ToastWeaponUnlocked = "toast.weapon_unlocked";
+        public const string ToastMedkit = "toast.medkit";
+        public const string ToastAmmo = "toast.ammo";
+        public const string ToastWeaponLoaned = "toast.weapon_loaned";
+        public const string RobotScout = "robot.scout";
+        public const string RobotSoldier = "robot.soldier";
+        public const string RobotBrute = "robot.brute";
+        public const string RobotMarksman = "robot.marksman";
     }
 }

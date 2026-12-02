@@ -21,5 +21,8 @@ namespace Game.Presentation
         /// <summary>Volume des tirs sur haut-parleur, en fraction du volume réglé (section 7 : réduit
         /// par défaut, plein avec des écouteurs). Valeur d'interface proposée, à régler à l'écoute.</summary>
         public float SpeakerShotVolume { get; set; } = 0.5f;
+
+        /// <summary>Durée d'affichage d'un message bref (niveau, déblocage, objet ramassé), en secondes.</summary>
+        public float ToastSeconds { get; set; } = 2.5f;
     }
 }

@@ -49,6 +49,15 @@ namespace Game.Presentation
             [TextKey.RecoveryTitle] = "Hors de combat",
             [TextKey.RecoveryCountdown] = "Reprise dans {0} s",
             [TextKey.RecoveryScore] = "Score de la série : {0}",
+            [TextKey.ToastLevelUp] = "Niveau {0} !",
+            [TextKey.ToastWeaponUnlocked] = "Arme débloquée : {0}",
+            [TextKey.ToastMedkit] = "Trousse de soin : vie rendue",
+            [TextKey.ToastAmmo] = "Munitions",
+            [TextKey.ToastWeaponLoaned] = "{0} prêté, {1} munitions",
+            [TextKey.RobotScout] = "Éclaireur",
+            [TextKey.RobotSoldier] = "Soldat",
+            [TextKey.RobotBrute] = "Brute",
+            [TextKey.RobotMarksman] = "Tireur d'élite",
         };
     }
 }
