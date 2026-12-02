@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/heroiclabs/nakama-common/api"
 	"github.com/heroiclabs/nakama-common/runtime"
@@ -183,5 +185,27 @@ func TestProviderGuardsRegistrationFailures(t *testing.T) {
 	}
 	if _, err := initModule(t, "../../../balance", func(r *fakeRegistrar) { r.failHook = names[0] }); err == nil {
 		t.Error("Init chargé sans les hooks Apple et Google")
+	}
+}
+
+// ADR 0013, point 6 : la passe sur les comptes existants tourne dès le chargement (puis
+// avec la rétention) ; une base en panne est journalisée sans arrêter le module. La
+// requête elle-même est vérifiée contre le schéma de Nakama (test d'intégration).
+func TestScrubAccountsRunsAtStartup(t *testing.T) {
+	db := &fakeExecer{fail: errors.New("panne")}
+	if _, err := scrubAccounts(context.Background(), db); err == nil || len(db.writes) != 1 ||
+		!strings.Contains(db.writes[0], "avatar_url = NULL") || !strings.Contains(db.writes[0], "email = NULL") {
+		t.Errorf("passe : %v, %q", err, db.writes)
+	}
+	f, err := initModule(t, "../../../balance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !f.logger.contains("ERROR comptes existants") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !f.logger.contains("ERROR comptes existants : adresse, photo et pseudonyme non nettoyés") {
+		t.Errorf("passe sur les comptes non lancée au chargement : %q", f.logger.lines)
 	}
 }

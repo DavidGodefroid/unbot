@@ -37,10 +37,29 @@ const (
 	fillDisplayName = `UPDATE users SET display_name = username WHERE id = $1::uuid AND COALESCE(display_name, '') = ''`
 	// dropProviderProfile efface la photo et, pour un compte qui vient d'être créé par
 	// Google, le nom recopié du compte Google.
-	dropProviderProfile = `UPDATE users SET avatar_url = NULL,
+	dropProviderProfile = `UPDATE users SET avatar_url = NULL, email = NULL,
 		display_name = CASE WHEN $2 OR COALESCE(display_name, '') = '' THEN username ELSE display_name END
 		WHERE id = $1::uuid AND (avatar_url IS NOT NULL OR $2 OR COALESCE(display_name, '') = '')`
 )
+
+// scrubAccountsQuery est la passe sur les comptes existants (ADR 0013, point 6), écrits
+// avant ces hooks ou à côté d'eux : adresse et photo effacées, pseudonyme vide remplacé
+// par le nom d'utilisateur. L'utilisateur système de Nakama n'est pas touché. Idempotente :
+// une seconde passe ne trouve rien.
+const scrubAccountsQuery = `UPDATE users SET avatar_url = NULL, email = NULL,
+		display_name = CASE WHEN COALESCE(display_name, '') = '' THEN username ELSE display_name END
+	WHERE id <> '00000000-0000-0000-0000-000000000000'
+		AND (avatar_url IS NOT NULL OR email IS NOT NULL OR COALESCE(display_name, '') = '')`
+
+// scrubAccounts lance la passe sur les comptes existants et rend le nombre de comptes
+// nettoyés.
+func scrubAccounts(ctx context.Context, db Execer) (int64, error) {
+	result, err := db.ExecContext(ctx, scrubAccountsQuery)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
 
 // registerProviderGuards applique la section 7 (« Données stockées côté serveur :
 // identifiant d'appareil, pseudonyme, progression, scores. Rien d'autre ») aux comptes

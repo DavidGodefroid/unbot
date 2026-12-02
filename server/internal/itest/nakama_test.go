@@ -76,6 +76,12 @@ func run(m *testing.M) int {
 		FROM (VALUES (1, interval '25 hours'), (2, interval '2 hours'), (3, interval '30 minutes')) AS v(n, age)`); err != nil {
 		return fail(err)
 	}
+	// ADR 0013, point 6 : comptes écrits avant les hooks, nettoyés au chargement du module.
+	if _, err := pg.SQL(`INSERT INTO users (id, username, display_name, avatar_url, email) VALUES
+		('00000000-0000-4000-8000-0000000000c1', 'ancien-1', 'Jean Dupont', 'https://exemple.fr/photo', 'jean@exemple.fr'),
+		('00000000-0000-4000-8000-0000000000c2', 'ancien-2', '', NULL, NULL)`); err != nil {
+		return fail(err)
+	}
 	nakama, err = StartNakama(pg, modules)
 	if nakama != nil {
 		defer nakama.Stop()
@@ -276,5 +282,21 @@ func TestProfileCannotBeForged(t *testing.T) {
 	replaced, err := pg.SQL(`SELECT read, write, value->>'xp' FROM storage WHERE collection = 'profile' AND user_id = '` + victim.UserID + `'`)
 	if err != nil || replaced != "0|0|0" || !strings.Contains(nakama.Logs(), "rejeté et recréé") {
 		t.Errorf("objet après l'appel : %q (%v), attendu 0|0|0 et un avertissement au journal", replaced, err)
+	}
+}
+
+// ADR 0013, point 6 : au chargement du module, les comptes existants perdent adresse et
+// photo, et un pseudonyme vide prend le nom d'utilisateur.
+func TestExistingAccountsScrubbedAtStartup(t *testing.T) {
+	scrubbed := func() error {
+		rows, err := pg.SQL(`SELECT concat_ws('|', username, display_name, COALESCE(avatar_url, '∅'), COALESCE(email, '∅')) FROM users
+			WHERE id::text LIKE '00000000-0000-4000-8000-0000000000c_' ORDER BY id`)
+		if want := "ancien-1|Jean Dupont|∅|∅\nancien-2|ancien-2|∅|∅"; err == nil && rows != want {
+			err = fmt.Errorf("comptes anciens : %q, attendu %q", rows, want)
+		}
+		return err
+	}
+	if err := WaitFor(15*time.Second, scrubbed); err != nil {
+		t.Error(err)
 	}
 }

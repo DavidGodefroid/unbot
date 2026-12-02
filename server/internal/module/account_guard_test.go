@@ -43,27 +43,36 @@ func TestAccountUpdateGuard(t *testing.T) {
 		t.Fatal("hook de mise à jour du compte non enregistré par Init")
 	}
 	s := wrapperspb.String
-	// Admis : pseudonyme normalisé ; retiré, il reprend le nom d'utilisateur ; champ
-	// absent ; champs étrangers vidés.
-	ctx := context.WithValue(context.Background(), runtime.RUNTIME_CTX_USERNAME, "généré") //nolint:revive,staticcheck // clé imposée par Nakama
+	// Admis : pseudonyme normalisé. Un champ envoyé vide est ignoré (docs/rpc.md) : Nakama
+	// écrirait lang_tag = NULL, refusé par la base (HTTP 500). Sans aucun champ à écrire,
+	// le pseudonyme actuel est réécrit à l'identique : Nakama refuserait une mise à jour vide.
+	ctx := context.WithValue(context.Background(), runtime.RUNTIME_CTX_USER_ID, userID) //nolint:revive,staticcheck // clé imposée par Nakama
 	for _, c := range []struct {
 		in   *api.UpdateAccountRequest
-		want string // pseudonyme rendu, "-" : absent
+		want string
 	}{
 		{&api.UpdateAccountRequest{DisplayName: s("  Zoé  la Rouge ")}, "Zoé la Rouge"},
-		{&api.UpdateAccountRequest{DisplayName: s("  ")}, "généré"},
-		{&api.UpdateAccountRequest{AvatarUrl: s(""), LangTag: s(""), Location: s(""), Timezone: s("")}, "-"},
-		{&api.UpdateAccountRequest{}, "-"},
+		{&api.UpdateAccountRequest{DisplayName: s("Zoé"), LangTag: s(""), Username: s("")}, "Zoé"},
+		{&api.UpdateAccountRequest{DisplayName: s("  ")}, "Pseudo"},
+		{&api.UpdateAccountRequest{LangTag: s("")}, "Pseudo"},
+		{&api.UpdateAccountRequest{Username: s(""), AvatarUrl: s(""), LangTag: s(""), Location: s(""), Timezone: s("")}, "Pseudo"},
+		{&api.UpdateAccountRequest{}, "Pseudo"},
 	} {
 		out, err := update(ctx, f.logger, nil, nil, c.in)
-		got := "-"
-		if out.GetDisplayName() != nil {
-			got = out.GetDisplayName().GetValue()
-		}
-		if err != nil || got != c.want {
-			t.Errorf("%v : %q, %v ; attendu %q", c.in, got, err, c.want)
+		if err != nil || out.GetDisplayName().GetValue() != c.want || out.GetUsername() != nil || out.GetAvatarUrl() != nil ||
+			out.GetLangTag() != nil || out.GetLocation() != nil || out.GetTimezone() != nil {
+			t.Errorf("%v : %v, %v ; attendu le seul pseudonyme %q", c.in, out, err, c.want)
 		}
 	}
+	// Relecture du pseudonyme actuel en panne : erreur interne, rien n'est écrit.
+	f.nk.failWith = errors.New("panne")
+	if out, err := update(ctx, f.logger, nil, nil, &api.UpdateAccountRequest{LangTag: s("")}); out != nil || err == nil {
+		t.Errorf("relecture en panne : %v, %v", out, err)
+	}
+	if out, err := update(ctx, f.logger, nil, nil, &api.UpdateAccountRequest{DisplayName: s("Zoé")}); err != nil || out.GetDisplayName().GetValue() != "Zoé" {
+		t.Errorf("pseudonyme sans relecture : %v, %v", out, err)
+	}
+	f.nk.failWith = nil
 	// Refusés en entier, avec le code de la raison.
 	for _, c := range []struct {
 		in   *api.UpdateAccountRequest
@@ -73,7 +82,6 @@ func TestAccountUpdateGuard(t *testing.T) {
 		{&api.UpdateAccountRequest{DisplayName: s("ab")}, "PSEUDONYM_LENGTH"},
 		{&api.UpdateAccountRequest{DisplayName: s("Robot🤖")}, "PSEUDONYM_CHARACTERS"},
 		{&api.UpdateAccountRequest{Username: s("Connard")}, "ACCOUNT_FIELD_READ_ONLY"},
-		{&api.UpdateAccountRequest{Username: s(""), DisplayName: s("Pseudo")}, "ACCOUNT_FIELD_READ_ONLY"},
 		{&api.UpdateAccountRequest{DisplayName: s("Pseudo"), AvatarUrl: s("https://exemple.fr/a.png")}, "ACCOUNT_FIELD_READ_ONLY"},
 		{&api.UpdateAccountRequest{LangTag: s("fr")}, "ACCOUNT_FIELD_READ_ONLY"},
 		{&api.UpdateAccountRequest{Location: s("Paris")}, "ACCOUNT_FIELD_READ_ONLY"},
@@ -105,7 +113,7 @@ func TestDeviceAuthenticationDropsTheUsername(t *testing.T) {
 
 func TestAccountGuardsRegistrationFailures(t *testing.T) {
 	for _, name := range []string{"RegisterBeforeUpdateAccount", "RegisterBeforeAuthenticateDevice"} {
-		if err := registerAccountGuards(&fakeRegistrar{failHook: name}); err == nil {
+		if err := registerAccountGuards(&fakeRegistrar{failHook: name}, accounts{&fakeNakama{}}); err == nil {
 			t.Errorf("%s refusé sans erreur", name)
 		}
 		if _, err := initModule(t, "../../../balance", func(r *fakeRegistrar) { r.failHook = name }); err == nil {

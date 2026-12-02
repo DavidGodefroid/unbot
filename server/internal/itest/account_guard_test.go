@@ -85,16 +85,18 @@ func TestPseudonymFilterEndToEnd(t *testing.T) {
 	if row != "" {
 		t.Errorf("champs refusés écrits quand même : %q", row)
 	}
-	// Vide : le pseudonyme est retiré, il reprend le nom d'utilisateur généré (issue #423 :
-	// jamais vide, Nakama n'y recopie pas le nom d'un compte Google).
-	if status, body := update(map[string]any{"display_name": ""}); status != http.StatusOK {
-		t.Fatalf("retrait du pseudonyme : statut %d, %s", status, body)
+	// Un champ envoyé vide est ignoré (docs/rpc.md) : lang_tag vide rendait 500 (Nakama
+	// écrivait NULL dans une colonne NOT NULL), et le pseudonyme reste celui choisi.
+	for _, body := range []map[string]any{{"lang_tag": ""}, {"display_name": ""}, {"username": "", "avatar_url": "", "location": "", "timezone": ""}, {}} {
+		if status, data := update(body); status != http.StatusOK {
+			t.Errorf("%v : statut %d, %s ; attendu 200, champs vides ignorés", body, status, data)
+		}
 	}
-	if _, name := accountNames(t, session); name != username {
-		t.Errorf("pseudonyme après retrait : %q, attendu %q", name, username)
+	if again, name := accountNames(t, session); name != "Zoé la Rouge" || again != username {
+		t.Errorf("compte après les champs vides : %q, %q", again, name)
 	}
-	if out := call(t, session, "rpc_get_profile", ""); out["display_name"] != username {
-		t.Errorf("rpc_get_profile après retrait : %v, attendu %s", out["display_name"], username)
+	if lang := sqlExec(t, `SELECT lang_tag FROM users WHERE id = '`+session.UserID+`'`); lang != "en" {
+		t.Errorf("lang_tag : %q, attendu en", lang)
 	}
 }
 

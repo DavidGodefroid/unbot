@@ -29,11 +29,12 @@ type AccountGuardHooks interface {
 // section 6, « Comptes » ; section 7, « Vie privée ») :
 //
 //   - PUT /v2/account ne change que le pseudonyme (display_name), filtré par
-//     pseudonym.Check et enregistré normalisé ; vide, il est retiré : il reprend la valeur
-//     du nom d'utilisateur généré, jamais vide (registerProviderGuards). Le nom
-//     d'utilisateur, la photo, la langue, le lieu et
-//     le fuseau horaire ne sont pas des données du jeu : une valeur non vide est refusée en
-//     entier (ACCOUNT_FIELD_READ_ONLY), une valeur vide les efface ;
+//     pseudonym.Check et enregistré normalisé. Le nom d'utilisateur, la photo, la langue,
+//     le lieu et le fuseau horaire ne sont pas des données du jeu : une valeur non vide
+//     est refusée en entier (ACCOUNT_FIELD_READ_ONLY). Un champ envoyé vide est ignoré
+//     (docs/rpc.md) : Nakama écrirait lang_tag = NULL, refusé par la base (HTTP 500).
+//     Sans aucun champ à écrire, le pseudonyme actuel est réécrit à l'identique : Nakama
+//     refuse une mise à jour vide ;
 //   - à la création d'un compte par identifiant d'appareil, le nom d'utilisateur demandé
 //     est ignoré : Nakama en tire un au hasard. Ce nom s'affiche aux classements tant
 //     qu'il n'y a pas de pseudonyme, il ne doit donc pas échapper au filtre.
@@ -41,10 +42,15 @@ type AccountGuardHooks interface {
 // Un refus est une erreur InvalidArgument (HTTP 400) dont le message est le code de la
 // raison : PSEUDONYM_LENGTH, PSEUDONYM_CHARACTERS, PSEUDONYM_FORBIDDEN ou
 // ACCOUNT_FIELD_READ_ONLY.
-func registerAccountGuards(hooks AccountGuardHooks) error {
-	err := hooks.RegisterBeforeUpdateAccount(func(ctx context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, in *api.UpdateAccountRequest) (*api.UpdateAccountRequest, error) {
-		username, _ := ctx.Value(runtime.RUNTIME_CTX_USERNAME).(string)
-		return guardAccountUpdate(in, username)
+func registerAccountGuards(hooks AccountGuardHooks, names displayNames) error {
+	err := hooks.RegisterBeforeUpdateAccount(func(ctx context.Context, logger runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, in *api.UpdateAccountRequest) (*api.UpdateAccountRequest, error) {
+		return guardAccountUpdate(in, func() (string, error) {
+			name, err := names.DisplayName(ctx, userOf(ctx))
+			if err != nil {
+				logger.Error("mise à jour du compte : pseudonyme actuel illisible : %v", err)
+			}
+			return name, err
+		})
 	})
 	if err != nil {
 		return err
@@ -55,24 +61,31 @@ func registerAccountGuards(hooks AccountGuardHooks) error {
 	})
 }
 
-func guardAccountUpdate(in *api.UpdateAccountRequest, username string) (*api.UpdateAccountRequest, error) {
+// displayNames lit le pseudonyme actuel d'un joueur (accounts).
+type displayNames interface {
+	DisplayName(ctx context.Context, userID string) (string, error)
+}
+
+func guardAccountUpdate(in *api.UpdateAccountRequest, current func() (string, error)) (*api.UpdateAccountRequest, error) {
 	for _, field := range []*wrapperspb.StringValue{in.GetUsername(), in.GetAvatarUrl(), in.GetLangTag(), in.GetLocation(), in.GetTimezone()} {
 		if field.GetValue() != "" {
 			return nil, runtime.NewError(errReadOnlyField, codeInvalidArgument)
 		}
 	}
-	if in.GetUsername() != nil { // vide : Nakama le refuserait de toute façon
-		return nil, runtime.NewError(errReadOnlyField, codeInvalidArgument)
+	in.Username, in.AvatarUrl, in.LangTag, in.Location, in.Timezone = nil, nil, nil, nil, nil
+	if in.GetDisplayName() != nil {
+		name, err := pseudonym.Check(in.GetDisplayName().GetValue())
+		if err != nil {
+			return nil, runtime.NewError(err.Error(), codeInvalidArgument)
+		}
+		if name != "" {
+			in.DisplayName = wrapperspb.String(name)
+			return in, nil
+		}
 	}
-	if in.GetDisplayName() == nil {
-		return in, nil
-	}
-	name, err := pseudonym.Check(in.GetDisplayName().GetValue())
+	name, err := current()
 	if err != nil {
-		return nil, runtime.NewError(err.Error(), codeInvalidArgument)
-	}
-	if name == "" {
-		name = username
+		return nil, runtime.NewError("internal error", codeInternal)
 	}
 	in.DisplayName = wrapperspb.String(name)
 	return in, nil

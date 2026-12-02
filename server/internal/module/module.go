@@ -98,7 +98,7 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	warn := func(format string, args ...any) { logger.Warn(format, args...) }
 	profiles := &profile.Service{Store: profileStore{nk}, Accounts: accounts{nk}, Table: table, Warn: warn}
 	// Avant tout RPC : le pseudonyme affiché aux classements est filtré.
-	if err := registerAccountGuards(reg); err != nil {
+	if err := registerAccountGuards(reg, accounts{nk}); err != nil {
 		return fmt.Errorf("module: filtre du compte : %w", err)
 	}
 	// Ni adresse, ni nom, ni photo des comptes Apple et Google (section 7).
@@ -163,6 +163,12 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		expired, cleared, err := encounters.Sweep(ctx)
 		if err != nil {
 			logger.Error("rétention des rencontres : %v", err)
+		}
+		// ADR 0013, point 6 : au démarrage puis avec la rétention.
+		if scrubbed, err := scrubAccounts(ctx, db); err != nil {
+			logger.Error("comptes existants : adresse, photo et pseudonyme non nettoyés : %v", err)
+		} else if scrubbed > 0 {
+			logger.Info("comptes existants : %d compte(s) nettoyé(s)", scrubbed)
 		}
 		if expired > 0 || cleared > 0 {
 			logger.Info("rétention des rencontres : %d expirée(s), %d cellule(s) effacée(s)", expired, cleared)
