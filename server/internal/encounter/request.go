@@ -2,6 +2,7 @@ package encounter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -94,6 +95,8 @@ type requestInput struct {
 	Cell           string   `json:"cell"`
 	PlayableAreaM2 *float64 `json:"playable_area_m2"`
 	DeviceTier     string   `json:"device_tier"`
+	// StreakEnded est lu brut : seul un booléen JSON est admis (ADR 0006).
+	StreakEnded json.RawMessage `json:"streak_ended"`
 }
 
 // Issued est la sortie de rpc_request_encounter, sans « api_version ».
@@ -119,6 +122,11 @@ var errRetry = errors.New("encounter: demande à reprendre")
 // réponse s'est perdue redemande donc sans conséquence : ni sa série ni ses armes prêtées
 // ne bougent. Une nouvelle rencontre n'est créée que s'il n'en a aucune en cours ; une
 // rencontre en cours mais échue est un abandon, qui termine la série avant d'en créer une.
+//
+// « streak_ended » (ADR 0006) : le client déclare une mort que le serveur n'a pas vue, dans
+// un groupe joué hors connexion. Si aucune rencontre en cours n'est redélivrée, la série
+// se termine dans la transaction, avant la composition ; si une rencontre est redélivrée,
+// le champ est sans effet et le client le renverra à la demande suivante.
 //
 // Tout se fait dans une transaction, dans l'ordre des verrous du paquet :
 //
@@ -147,6 +155,14 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 	}
 	if input.DeviceTier != "A" && input.DeviceTier != "B" && input.DeviceTier != "C" {
 		return nil, rpc.Errorf(rpc.InvalidArgument, "device_tier doit valoir A, B ou C")
+	}
+	streakEnded := false
+	switch string(input.StreakEnded) {
+	case "", "false":
+	case "true":
+		streakEnded = true
+	default:
+		return nil, rpc.Errorf(rpc.InvalidArgument, "streak_ended doit être un booléen")
 	}
 	// L'entrée est valide : la suite ne dépend plus de la connexion du client.
 	ctx, cancel := detach(ctx)
@@ -201,6 +217,15 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 			if err := tx.Close(current.ID, StatusExpired, nil, now, 0); err != nil {
 				return fmt.Errorf("expiration de %s : %w", current.ID, err)
 			}
+			if err := tx.SavePlayer(state); err != nil {
+				return fmt.Errorf("état du joueur : %w", err)
+			}
+			changed = true
+		case streakEnded && (state.Streak != (score.Streak{}) || len(state.LoanedWeapons) > 0):
+			// Mort hors connexion déclarée par le client (ADR 0006) et aucune rencontre en
+			// cours : la série se termine comme pour une mort, avant de composer la
+			// rencontre, qui repart en vague 1. Le record et l'expérience restent.
+			state.EndStreak()
 			if err := tx.SavePlayer(state); err != nil {
 				return fmt.Errorf("état du joueur : %w", err)
 			}

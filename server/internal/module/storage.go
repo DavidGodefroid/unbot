@@ -101,7 +101,7 @@ func (s profileStore) Read(ctx context.Context, userID string) (profile.Object, 
 }
 
 // Write remplace l'objet, sans condition de version : c'est une copie de player_state,
-// et les écritures d'un même joueur sont mises en file par encounter.Store.Derive.
+// et une écriture dépassée est corrigée par la relecture qui la suit (encounter.Service.Project).
 func (s profileStore) Write(ctx context.Context, userID, value string) error {
 	_, err := s.nk.StorageWrite(ctx, []*runtime.StorageWrite{{
 		Collection: profileCollection, Key: profileKey, UserID: userID, Value: value,

@@ -11,10 +11,11 @@
 // transaction échoue, rien n'a changé et le rejeu de l'appel refait tout.
 //
 // Série. « wave » vaut groupes détruits + 1 et le budget d'apparition reçoit ce même
-// compteur, comme EncounterGenerator côté client. La série se termine dans trois cas
+// compteur, comme EncounterGenerator côté client. La série se termine dans quatre cas
 // seulement : un résumé accepté déclare la mort du joueur ; une rencontre « issued »
 // arrive à échéance sans avoir été complétée (constaté par la tâche de rétention, par la
-// demande suivante ou par une complétion tardive) ; un résumé est rejeté IMPLAUSIBLE.
+// demande suivante ou par une complétion tardive) ; un résumé est rejeté IMPLAUSIBLE ; une
+// demande qui crée une rencontre porte « streak_ended » (mort hors connexion, ADR 0006).
 // Ni une réponse perdue, ni une redemande, ni un résumé partiel ne la terminent.
 //
 // Limite assumée de la v1 (docs/spec.md, section 11). En solo, le serveur ne voit pas le
@@ -27,7 +28,12 @@
 //
 // Effets dérivés. Les classements Nakama et l'objet de profil du stockage Nakama sont des
 // projections de ces tables (derive.go) : notées dans derived_pending par la transaction,
-// appliquées après elle en recalculant la valeur courante, donc rejouables sans dommage.
+// appliquées après elle, hors de toute transaction, en recalculant la valeur courante,
+// donc rejouables sans dommage. La réponse d'un RPC ne les attend qu'un court instant.
+//
+// Suppression du compte (purge.go). Quand Nakama supprime un compte, tout ce que ces
+// tables gardent du joueur est effacé ; une projection qui trouve le compte disparu est
+// abandonnée, et une tâche périodique reprend les joueurs sans compte.
 package encounter
 
 import (

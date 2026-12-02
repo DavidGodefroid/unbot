@@ -176,6 +176,40 @@ func TestAccountDeletedWhileProjectingLeavesNothing(t *testing.T) {
 	}
 }
 
+// Même course, vue comme dans Nakama : sans compte, la copie du profil est refusée (clé
+// étrangère du stockage), mais les lignes de classement, que rien ne retient, viennent
+// d'être réinscrites. L'échec de l'écriture fait relire le compte : tout est retiré.
+func TestAccountDeletedWhileProjectingRemovesRelistedBoardLines(t *testing.T) {
+	f := newFixture(t)
+	id := f.issue(player)
+	f.Mirror = deletingMirror{f}
+	if out := f.complete(t, player, summaryJSON(id, "")); code(out) != "" {
+		t.Fatalf("complétion : %v", out)
+	}
+	if f.rowsOf(player) != nothingLeft || len(f.boards.weekly) != 0 || len(f.boards.best) != 0 || f.boards.writes != 4 || len(f.warnings) != 0 {
+		t.Errorf("après la suppression en pleine écriture : %s, classements %v / %v, %d écriture(s), avertissements %q",
+			f.rowsOf(player), f.boards.weekly, f.boards.best, f.boards.writes, f.warnings)
+	}
+	// Une écriture qui échoue pour un compte toujours là reste un échec à rattraper.
+	g := newFixture(t)
+	g.mirror.fail = errBoom
+	g.complete(t, player, summaryJSON(g.issue(player), ""))
+	if len(g.warnings) != 1 || len(g.store.pending) != 3 || g.boards.weekly[player] != 38 {
+		t.Errorf("échec d'écriture, compte présent : avertissements %q, file %v, classement %v", g.warnings, g.store.pending, g.boards.weekly)
+	}
+}
+
+// deletingMirror supprime le compte au moment d'écrire sa copie de profil, et refuse
+// l'écriture comme le stockage de Nakama le fait pour un compte qui n'existe plus.
+type deletingMirror struct{ f *fixture }
+
+func (m deletingMirror) WriteProfile(_ context.Context, state *profile.State) error {
+	m.f.store.mu.Lock()
+	defer m.f.store.mu.Unlock()
+	m.f.store.gone[state.UserID] = true
+	return errors.New("storage_user_id_fkey (SQLSTATE 23503)")
+}
+
 // Équité : 520 joueurs dont la projection échoue à chaque passe sont en tête de la file ;
 // les 5 joueurs légitimes derrière eux sont servis dès la première passe, et ceux qui
 // échouent ne reviennent qu'à leur échéance, de plus en plus tard.

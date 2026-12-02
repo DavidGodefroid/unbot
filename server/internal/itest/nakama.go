@@ -196,6 +196,13 @@ func (n *Nakama) Authenticate(deviceID string) (*Session, error) {
 	return s, nil
 }
 
+// DeleteAccount supprime le compte du joueur par l'API client de Nakama, comme le fait le
+// client depuis ses réglages (docs/rpc.md, « Suppression du compte »).
+func (n *Nakama) DeleteAccount(session *Session) error {
+	status, data, err := n.Do(http.MethodDelete, "/v2/account", session.bearer, nil)
+	return expectOK("suppression du compte", status, data, err)
+}
+
 // RPC appelle un RPC comme le font les SDK Nakama : l'entrée JSON est envoyée sous forme
 // de chaîne JSON, la sortie revient dans le champ « payload ». session nil : appel par
 // clé HTTP, sans joueur. Rend le statut HTTP et le corps produit par le module.

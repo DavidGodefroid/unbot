@@ -152,9 +152,15 @@ func (p *Postgres) SQL(script string) (string, error) {
 // du service « migrations » de docker-compose.yml, lancé de la même façon : dans l'image
 // PostgreSQL, connexion par les variables de libpq. Rend la sortie du script.
 func (p *Postgres) ApplyMigrations() (string, error) {
+	return p.ApplyMigrationsFrom(filepath.Join(ServerDir(), "migrations"))
+}
+
+// ApplyMigrationsFrom applique de la même façon les migrations d'un autre dossier : une
+// partie de celles du dépôt, pour rejouer une montée de version.
+func (p *Postgres) ApplyMigrationsFrom(dir string) (string, error) {
 	return Docker(nil, "run", "--rm", "--network", p.Network,
 		"-e", "PGHOST="+p.Container, "-e", "PGUSER="+dbUser, "-e", "PGPASSWORD="+dbPassword, "-e", "PGDATABASE="+dbName,
-		"-v", filepath.Join(ServerDir(), "migrations")+":/migrations:ro",
+		"-v", dir+":/migrations:ro",
 		"-v", filepath.Join(ServerDir(), "docker", "migrate.sh")+":/usr/local/bin/unbot-migrate:ro",
 		"--entrypoint", "/bin/sh", PostgresImage, "/usr/local/bin/unbot-migrate")
 }

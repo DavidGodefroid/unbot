@@ -145,6 +145,13 @@ func (s *Service) apply(ctx context.Context, userID string) error {
 			errs = append(errs, s.Boards.Write(ctx, leaderboard.BestStreak, userID, bestStreak))
 		}
 		if err := errors.Join(errs...); err != nil {
+			// Le compte a pu être supprimé pendant l'écriture : la copie du profil est alors
+			// refusée (clé étrangère du stockage) alors qu'une ligne de classement, que
+			// rien ne retient, vient d'être réinscrite. Elle part avec le reste.
+			if after, readErr := s.Store.Snapshot(ctx, userID, week); readErr == nil && !after.AccountExists {
+				_, err := s.Purge(ctx, userID)
+				return err
+			}
 			return err
 		}
 		last = &written{week: week, snapshot: snapshot}
