@@ -2490,10 +2490,13 @@ func (x *ServerFrame) GetPlayerDeltas() []*PlayerDelta {
 
 // ADR 0010. Siege d'un membre de l'escouade (1 a 4, stable jusqu'a la fin du match).
 type SeatAssignment struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Seat          uint32                 `protobuf:"varint,1,opt,name=seat,proto3" json:"seat,omitempty"`
-	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Connected     bool                   `protobuf:"varint,3,opt,name=connected,proto3" json:"connected,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Seat      uint32                 `protobuf:"varint,1,opt,name=seat,proto3" json:"seat,omitempty"`
+	UserId    string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Connected bool                   `protobuf:"varint,3,opt,name=connected,proto3" json:"connected,omitempty"`
+	// ADR 0015 : pseudonyme du joueur (display_name du compte), tel que filtre
+	// par le serveur ; vide s'il n'en a pas.
+	DisplayName   string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2547,6 +2550,13 @@ func (x *SeatAssignment) GetConnected() bool {
 		return x.Connected
 	}
 	return false
+}
+
+func (x *SeatAssignment) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
 }
 
 // 19 serveur -> tous, fiable : tous les sieges et l'hote courant. Envoye a chaque
@@ -2955,11 +2965,12 @@ const file_match_proto_rawDesc = "" +
 	"\x05kills\x18\x06 \x03(\v2\x1d.unbot.match.v1.KillConfirmedR\x05kills\x123\n" +
 	"\x06scores\x18\a \x03(\v2\x1b.unbot.match.v1.ScoreUpdateR\x06scores\x123\n" +
 	"\x06downed\x18\b \x03(\v2\x1b.unbot.match.v1.DownedStateR\x06downed\x12@\n" +
-	"\rplayer_deltas\x18\t \x03(\v2\x1b.unbot.match.v1.PlayerDeltaR\fplayerDeltas\"[\n" +
+	"\rplayer_deltas\x18\t \x03(\v2\x1b.unbot.match.v1.PlayerDeltaR\fplayerDeltas\"~\n" +
 	"\x0eSeatAssignment\x12\x12\n" +
 	"\x04seat\x18\x01 \x01(\rR\x04seat\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1c\n" +
-	"\tconnected\x18\x03 \x01(\bR\tconnected\"`\n" +
+	"\tconnected\x18\x03 \x01(\bR\tconnected\x12!\n" +
+	"\fdisplay_name\x18\x04 \x01(\tR\vdisplayName\"`\n" +
 	"\vSquadRoster\x124\n" +
 	"\x05seats\x18\x01 \x03(\v2\x1e.unbot.match.v1.SeatAssignmentR\x05seats\x12\x1b\n" +
 	"\thost_seat\x18\x02 \x01(\rR\bhostSeat\"~\n" +

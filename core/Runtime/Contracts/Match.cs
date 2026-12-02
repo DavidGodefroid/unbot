@@ -465,6 +465,9 @@ namespace Game.Core.Contracts
         public string UserId { get; set; } = string.Empty;
 
         public bool Connected { get; set; }
+
+        /// <summary>Pseudonyme du joueur, vide s'il n'en a pas (ADR 0015).</summary>
+        public string DisplayName { get; set; } = string.Empty;
     }
 
     /// <summary>Sièges et hôte, envoyés à chaque entrée, départ et migration (ADR 0010).</summary>

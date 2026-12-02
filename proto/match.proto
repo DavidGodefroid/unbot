@@ -352,6 +352,9 @@ message SeatAssignment {
   uint32 seat = 1;
   string user_id = 2;
   bool connected = 3;
+  // ADR 0015 : pseudonyme du joueur (display_name du compte), tel que filtre
+  // par le serveur ; vide s'il n'en a pas.
+  string display_name = 4;
 }
 
 // 19 serveur -> tous, fiable : tous les sieges et l'hote courant. Envoye a chaque
