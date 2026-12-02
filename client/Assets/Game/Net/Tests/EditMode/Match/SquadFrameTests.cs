@@ -57,14 +57,16 @@ namespace Game.Net.Tests.Match
         public void RobotsSeenByTheJoinerCoincideWithTheHostsWithinOneMillimetre()
         {
             var random = new Random(22);
-            var robots = new List<CompactRobotPose>();
+            var robots = new List<CompactRobotPoseData>();
             for (uint id = 1; id <= 12; id++)
             {
-                robots.Add(new CompactRobotPose
+                robots.Add(new CompactRobotPoseData
                 {
                     RobotId = id,
-                    Position = new Vector3(random.Next(-800, 800) / 100f, random.Next(0, 250) / 100f, random.Next(-800, 800) / 100f),
-                    Yaw = Compact.FromCentidegrees(random.Next(-17999, 18000)),
+                    XCm = random.Next(-800, 800),
+                    YCm = random.Next(0, 250),
+                    ZCm = random.Next(-800, 800),
+                    YawCdeg = random.Next(-17999, 18000),
                 });
             }
 
@@ -86,10 +88,11 @@ namespace Game.Net.Tests.Match
             for (int i = 0; i < views.Count; i++)
             {
                 RobotView local = SquadFrames.ToLocal(views[i], squadToLocal);
-                Assert.AreNotEqual(robots[i].Position, local.Position, "le joueur ne voit pas les coordonnées de l'hôte");
+                Vector3 atHost = Compact.Position(robots[i]);
+                Assert.AreNotEqual(atHost, local.Position, "le joueur ne voit pas les coordonnées de l'hôte");
                 Vector3 backInHost = JoinerToHost.Apply(local.Position);
-                Assert.Less(Vector3.Distance(robots[i].Position, backInHost), 0.001f, "robot " + robots[i].RobotId);
-                float yawError = (float)Math.IEEERemainder(JoinerToHost.ApplyYaw(local.Yaw) - robots[i].Yaw, 2 * Math.PI);
+                Assert.Less(Vector3.Distance(atHost, backInHost), 0.001f, "robot " + robots[i].RobotId);
+                float yawError = (float)Math.IEEERemainder(JoinerToHost.ApplyYaw(local.Yaw) - Compact.FromCentidegrees(robots[i].YawCdeg), 2 * Math.PI);
                 Assert.AreEqual(0f, yawError, 1e-4f);
             }
         }
@@ -116,7 +119,7 @@ namespace Game.Net.Tests.Match
         {
             // Vue rendue dans le repère de l'escouade (celui de l'hôte), affichée dans celui du joueur.
             SquadTransform hostToJoiner = JoinerToHost.Inverse();
-            var squad = new TeammateView(new SeatedPlayerState { Seat = 2 }, new Vector3(3, 1.5f, -2), Interpolation.FromYaw(0.9f), true);
+            var squad = new TeammateView(new PlayerStateMessage { Seat = 2 }, new Vector3(3, 1.5f, -2), Interpolation.FromYaw(0.9f), true);
             TeammateView local = SquadFrames.ToLocal(squad, hostToJoiner);
 
             Assert.Less(Vector3.Distance(hostToJoiner.Apply(squad.Position), local.Position), 1e-6f, "position convertie");

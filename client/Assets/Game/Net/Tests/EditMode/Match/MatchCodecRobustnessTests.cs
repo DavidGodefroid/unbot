@@ -12,7 +12,7 @@ namespace Game.Net.Tests.Match
     public sealed class MatchCodecRobustnessTests
     {
         [TestCase(0)]
-        [TestCase(19)]
+        [TestCase(21)]
         [TestCase(-1)]
         [TestCase(long.MaxValue)]
         public void UnknownOpCodeIsRejected(long opCode)
@@ -113,7 +113,7 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(new Vector3(1, 2, 0), ((PlayerStateMessage)m).Position);
             Assert.AreEqual(new Quaternion(0, 0.6f, 0, 0.8f), ((PlayerStateMessage)m).Rotation);
 
-            CompactRobotPose Robot(uint id) => new CompactRobotPose { RobotId = id };
+            CompactRobotPoseData Robot(uint id) => new CompactRobotPoseData { RobotId = id };
             byte[] frame = Concat(
                 MatchCodec.Encode(new ServerFrameMessage { Robots = new CompactRobotSnapshotMessage { Tick = 3, Robots = new[] { Robot(1) } } }),
                 MatchCodec.Encode(new ServerFrameMessage { Robots = new CompactRobotSnapshotMessage { Robots = new[] { Robot(2) }, Full = true } }));
@@ -123,19 +123,19 @@ namespace Game.Net.Tests.Match
             Assert.IsTrue(robots.Full);
             CollectionAssert.AreEqual(new uint[] { 1, 2 }, robots.Robots.Select(r => r.RobotId));
 
-            SeatedRobotSnapshot Last(uint id, uint seat) => new SeatedRobotSnapshot
+            RobotSnapshotMessage Last(uint id, uint seat) => new RobotSnapshotMessage
             {
-                Snapshot = new RobotSnapshotMessage { Tick = id, Robots = new[] { new RobotPoseData { RobotId = id } } }, TargetSeats = new[] { seat },
+                Tick = id, Robots = new[] { new RobotPoseData { RobotId = id, TargetSeat = seat } },
             };
             byte[] migration = Concat(
-                MatchCodec.Encode(new SeatedHostMigration { NewHostUserId = "a", LastSnapshot = Last(1, 2) }),
-                MatchCodec.Encode(new SeatedHostMigration { LastSnapshot = Last(5, 0) }));
+                MatchCodec.Encode(new HostMigrationMessage { NewHostUserId = "a", LastSnapshot = Last(1, 2) }),
+                MatchCodec.Encode(new HostMigrationMessage { LastSnapshot = Last(5, 0) }));
             Assert.IsTrue(MatchCodec.TryDecode(14, migration, out m));
-            var merged = (SeatedHostMigration)m;
+            var merged = (HostMigrationMessage)m;
             Assert.AreEqual("a", merged.NewHostUserId);
-            Assert.AreEqual(5u, merged.LastSnapshot.Snapshot.Tick);
-            CollectionAssert.AreEqual(new uint[] { 1, 5 }, merged.LastSnapshot.Snapshot.Robots.Select(r => r.RobotId));
-            CollectionAssert.AreEqual(new uint[] { 2, 0 }, merged.LastSnapshot.TargetSeats);
+            Assert.AreEqual(5u, merged.LastSnapshot.Tick);
+            CollectionAssert.AreEqual(new uint[] { 1, 5 }, merged.LastSnapshot.Robots.Select(r => r.RobotId));
+            CollectionAssert.AreEqual(new uint[] { 2, 0 }, merged.LastSnapshot.Robots.Select(r => r.TargetSeat));
         }
 
         private static byte[] Concat(byte[] a, byte[] b) => a.Concat(b).ToArray();

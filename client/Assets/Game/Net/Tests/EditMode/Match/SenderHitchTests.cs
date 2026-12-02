@@ -180,12 +180,12 @@ namespace Game.Net.Tests.Match
             }
         }
 
-        private static SeatedPlayerState Seated(uint tick, float x) =>
-            new SeatedPlayerState { Seat = 2, State = new PlayerStateMessage { Tick = tick, Position = new Vector3(x, 0, 0) } };
+        private static PlayerStateMessage Seated(uint tick, float x) =>
+            new PlayerStateMessage { Seat = 2, Tick = tick, Position = new Vector3(x, 0, 0) };
 
         private static CompactRobotSnapshotMessage Snapshot(uint tick, float x) => new CompactRobotSnapshotMessage
         {
-            Tick = tick, Full = true, Robots = new[] { new CompactRobotPose { RobotId = 1, Position = new Vector3(x, 0, 0), State = RobotState.Advancing } },
+            Tick = tick, Full = true, Robots = new[] { new CompactRobotPoseData { RobotId = 1, XCm = Compact.ToCentimeters(x), State = RobotState.Advancing } },
         };
     }
 }

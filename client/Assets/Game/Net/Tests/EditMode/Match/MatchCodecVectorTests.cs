@@ -13,13 +13,10 @@ namespace Game.Net.Tests.Match
     /// </summary>
     public sealed class MatchCodecVectorTests
     {
-        private static readonly SeatedRobotSnapshot MigrationSnapshot = new SeatedRobotSnapshot
+        private static readonly RobotSnapshotMessage MigrationSnapshot = new RobotSnapshotMessage
         {
-            Snapshot = new RobotSnapshotMessage
-            {
-                Tick = 42,
-                Robots = new[] { new RobotPoseData { RobotId = 1, Position = new Vector3(1, 0, 1), Yaw = 1.5f, State = RobotState.Firing } },
-            },
+            Tick = 42,
+            Robots = new[] { new RobotPoseData { RobotId = 1, Position = new Vector3(1, 0, 1), Yaw = 1.5f, State = RobotState.Firing } },
         };
 
         /// <summary>Les mêmes valeurs que le JSON de gen.sh.</summary>
@@ -31,25 +28,21 @@ namespace Game.Net.Tests.Match
                 Weapon = WeaponId.AssaultRifle, Status = PlayerStatus.Downed,
             },
             [nameof(MatchVectors.PlayerStateDefaults)] = new PlayerStateMessage { Rotation = default },
-            [nameof(MatchVectors.RobotSnapshot)] = new SeatedRobotSnapshot
+            [nameof(MatchVectors.RobotSnapshot)] = new RobotSnapshotMessage
             {
-                Snapshot = new RobotSnapshotMessage
+                Tick = 300,
+                Robots = new[]
                 {
-                    Tick = 300,
-                    Robots = new[]
+                    new RobotPoseData
                     {
-                        new RobotPoseData
-                        {
-                            RobotId = 1, Position = new Vector3(2, 0, -3), Yaw = -3.1415927f, State = RobotState.Aiming, TargetUserId = "u-1", AimProgress = 0.5f,
-                        },
-                        new RobotPoseData { RobotId = 2 },
+                        RobotId = 1, Position = new Vector3(2, 0, -3), Yaw = -3.1415927f, State = RobotState.Aiming, TargetUserId = "u-1", AimProgress = 0.5f,
                     },
+                    new RobotPoseData { RobotId = 2 },
                 },
             },
-            [nameof(MatchVectors.RobotSnapshotSeats)] = new SeatedRobotSnapshot
+            [nameof(MatchVectors.RobotSnapshotSeats)] = new RobotSnapshotMessage
             {
-                Snapshot = new RobotSnapshotMessage { Tick = 7, Robots = new[] { new RobotPoseData { RobotId = 1 }, new RobotPoseData { RobotId = 2 } } },
-                TargetSeats = new uint[] { 2 },
+                Tick = 7, Robots = new[] { new RobotPoseData { RobotId = 1, TargetSeat = 2 }, new RobotPoseData { RobotId = 2 } },
             },
             [nameof(MatchVectors.RobotFireIntent)] = new RobotFireIntentMessage
             {
@@ -78,44 +71,85 @@ namespace Game.Net.Tests.Match
             [nameof(MatchVectors.PickupClaim)] = new PickupClaimMessage { PickupId = 2 },
             [nameof(MatchVectors.PickupGranted)] = new PickupGrantedMessage { PickupId = 2, UserId = "u-1" },
             [nameof(MatchVectors.DownedState)] = new DownedStateMessage { UserId = "u-1", RemainingMs = 9000, ReviverUserId = "u-3", ReviveProgress = 0.25f },
-            [nameof(MatchVectors.HostMigration)] = new SeatedHostMigration { NewHostUserId = "u-3", LastSnapshot = MigrationSnapshot },
-            [nameof(MatchVectors.HostMigrationEmpty)] = new SeatedHostMigration { NewHostUserId = "u-3" },
-            [nameof(MatchVectors.HostMigrationSeats)] = new SeatedHostMigration
+            [nameof(MatchVectors.HostMigration)] = new HostMigrationMessage { NewHostUserId = "u-3", LastSnapshot = MigrationSnapshot },
+            [nameof(MatchVectors.HostMigrationEmpty)] = new HostMigrationMessage { NewHostUserId = "u-3" },
+            [nameof(MatchVectors.HostMigrationSeats)] = new HostMigrationMessage
             {
                 NewHostUserId = "u-3",
-                LastSnapshot = new SeatedRobotSnapshot
-                {
-                    Snapshot = new RobotSnapshotMessage { Tick = 42, Robots = new[] { new RobotPoseData { RobotId = 1 }, new RobotPoseData { RobotId = 2 } } },
-                    TargetSeats = new uint[] { 3, 0 },
-                },
+                LastSnapshot = new RobotSnapshotMessage { Tick = 42, Robots = new[] { new RobotPoseData { RobotId = 1, TargetSeat = 3 }, new RobotPoseData { RobotId = 2 } } },
             },
             [nameof(MatchVectors.ColocSample)] = new ColocSampleMessage
             {
                 FromUserId = "u-1", ServerTimeMs = 1764590400123UL, QrPosition = new Vector3(0.5f, 1.25f, -2f), QrRotation = Quaternion.Identity, Still = true,
             },
-            [nameof(MatchVectors.SeatedPlayerState)] = new SeatedPlayerState
-            {
-                State = new PlayerStateMessage { Tick = 5, Position = Vector3.UnitX }, InCover = true, Seat = 3,
-            },
+            [nameof(MatchVectors.SeatedPlayerState)] = new PlayerStateMessage { Tick = 5, Position = Vector3.UnitX, InCover = true, Seat = 3 },
             [nameof(MatchVectors.CompactRobotSnapshot)] = new CompactRobotSnapshotMessage
             {
                 Tick = 31,
                 Full = true,
                 Robots = new[]
                 {
-                    new CompactRobotPose
+                    new CompactRobotPoseData
                     {
-                        RobotId = 2, Position = new Vector3(-1.5f, 0, 3.25f), Yaw = Compact.FromCentidegrees(-9000), State = RobotState.Aiming, TargetSeat = 2, AimProgress = 1,
+                        RobotId = 2, XCm = -150, ZCm = 325, YawCdeg = -9000, State = RobotState.Aiming, TargetSeat = 2, AimProgress = 255,
                     },
-                    new CompactRobotPose { RobotId = 3 },
+                    new CompactRobotPoseData { RobotId = 3 },
                 },
             },
             [nameof(MatchVectors.ServerFrame)] = new ServerFrameMessage
             {
                 Tick = 90,
-                Players = new[] { new SeatedPlayerState { State = new PlayerStateMessage { Tick = 4, Position = new Vector3(0, 1.5f, 0) }, InCover = true, Seat = 2 } },
-                Robots = new CompactRobotSnapshotMessage { Tick = 31, Robots = new[] { new CompactRobotPose { RobotId = 1, Position = new Vector3(0.01f, 0, 0) } } },
+                Players = new[] { new PlayerStateMessage { Tick = 4, Position = new Vector3(0, 1.5f, 0), InCover = true, Seat = 2 } },
+                Robots = new CompactRobotSnapshotMessage { Tick = 31, Robots = new[] { new CompactRobotPoseData { RobotId = 1, XCm = 1 } } },
             },
+            [nameof(MatchVectors.PlayerStateCompact)] = new PlayerStateMessage
+            {
+                Tick = 5400, Weapon = WeaponId.AssaultRifle, InCover = true, PositionCm = new CompactVec3Data { XCm = -150, YCm = 160, ZCm = 325 },
+                YawCdeg = -9000, PitchCdeg = 1250,
+            },
+            [nameof(MatchVectors.RobotFireIntentSeat)] = new RobotFireIntentMessage { RobotId = 7, Muzzle = Vector3.UnitY, ShotSeq = 3, TargetSeat = 2 },
+            [nameof(MatchVectors.RobotDamagedSeat)] = new RobotDamagedMessage { RobotId = 5, Health = 30, BySeat = 4 },
+            [nameof(MatchVectors.KillConfirmedSeats)] = new KillConfirmedMessage { RobotId = 5, Points = 150, BySeat = 1, AssistSeats = new uint[] { 2, 4 } },
+            [nameof(MatchVectors.ScoreUpdateSeat)] = new ScoreUpdateMessage { StreakScore = 310, Multiplier = 1.4f, Health = 60, Seat = 3 },
+            [nameof(MatchVectors.PickupGrantedSeat)] = new PickupGrantedMessage { PickupId = 2, Seat = 2 },
+            [nameof(MatchVectors.DownedStateSeats)] = new DownedStateMessage { RemainingMs = 9000, ReviveProgress = 0.5f, Seat = 2, ReviverSeat = 1 },
+            [nameof(MatchVectors.HostMigrationSeat)] = new HostMigrationMessage { NewHostUserId = "u-3", NewHostSeat = 3 },
+            [nameof(MatchVectors.SquadRoster)] = new SquadRosterMessage
+            {
+                Seats = new[] { new SeatAssignmentData { Seat = 1, UserId = "u-1", Connected = true }, new SeatAssignmentData { Seat = 2, UserId = "u-2" } },
+                HostSeat = 1,
+            },
+            [nameof(MatchVectors.CompactRobotSnapshotDeltas)] = new CompactRobotSnapshotMessage
+            {
+                Tick = 93,
+                Deltas = new[]
+                {
+                    new RobotDeltaData { RobotId = 2, DxCm = -7, DzCm = 3, DyawCdeg = 150 },
+                    new RobotDeltaData { RobotId = 3, State = RobotState.Arriving, TargetSeat = 0, AimProgress = 0 },
+                    new RobotDeltaData { RobotId = 4, State = RobotState.Firing, TargetSeat = 3, AimProgress = 255 },
+                },
+            },
+            [nameof(MatchVectors.ServerFrameEvents)] = new ServerFrameMessage
+            {
+                Tick = 91,
+                Robots = new CompactRobotSnapshotMessage { Tick = 93, Deltas = new[] { new RobotDeltaData { RobotId = 2, DxCm = 1 } } },
+                FireIntents = new[] { new RobotFireIntentMessage { RobotId = 2, Muzzle = Vector3.UnitY, ShotSeq = 4, TargetSeat = 1 } },
+                RobotsDamaged = new[] { new RobotDamagedMessage { RobotId = 5, Health = 10, BySeat = 2 } },
+                Kills = new[] { new KillConfirmedMessage { RobotId = 5, Points = 100, BySeat = 2, AssistSeats = new uint[] { 1 } } },
+                Scores = new[] { new ScoreUpdateMessage { StreakScore = 100, Multiplier = 1.1f, Health = 80, Seat = 2 } },
+                Downed = new[] { new DownedStateMessage { RemainingMs = 5000, Seat = 3 } },
+                PlayerDeltas = new[]
+                {
+                    new PlayerDeltaData { Seat = 2, Dtick = 3, DxCm = 4, DyCm = -1, DzCm = 2, DyawCdeg = -350, DpitchCdeg = 20 },
+                    new PlayerDeltaData { Seat = 3, Dtick = 3, Weapon = WeaponId.Pistol, Status = PlayerStatus.Downed, InCover = false },
+                },
+            },
+            [nameof(MatchVectors.ClientFrame)] = new ClientFrameMessage
+            {
+                State = new PlayerStateMessage { Tick = 12, PositionCm = new CompactVec3Data { XCm = 10 }, YawCdeg = 100 },
+                Robots = new CompactRobotSnapshotMessage { Tick = 12, Robots = new[] { new CompactRobotPoseData { RobotId = 1, XCm = 5 } }, Full = true },
+            },
+            [nameof(MatchVectors.ClientFramePoseOnly)] = new ClientFrameMessage { State = new PlayerStateMessage { Tick = 13, PositionCm = new CompactVec3Data() } },
             [nameof(MatchVectors.MatchError)] = new MatchErrorMessage { Code = "NOT_HOST", Detail = "seul l'hôte déplace les robots" },
         };
 
@@ -132,8 +166,8 @@ namespace Game.Net.Tests.Match
                 covered.Add(message.OpCode);
             }
 
-            // Les 16 codes de MatchOpCode sauf Unspecified, plus les codes 17 et 18 de l'ADR 0008.
-            Assert.AreEqual(Enum.GetValues(typeof(MatchOpCode)).Length - 1 + 2, covered.Count, "un vecteur par code d'opération");
+            // Tous les codes de MatchOpCode sauf Unspecified.
+            Assert.AreEqual(Enum.GetValues(typeof(MatchOpCode)).Length - 1, covered.Count, "un vecteur par code d'opération");
         }
 
         [TestCaseSource(nameof(Names))]
@@ -142,13 +176,5 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(HexBytes.Hex(Bytes(name)), HexBytes.Hex(MatchCodec.Encode(Expected[name])));
         }
 
-        [Test]
-        public void CoreFormsWriteTheSameBytesWithoutSeats()
-        {
-            var snapshot = (SeatedRobotSnapshot)Expected[nameof(MatchVectors.RobotSnapshot)];
-            Assert.AreEqual(HexBytes.Hex(Bytes(nameof(MatchVectors.RobotSnapshot))), HexBytes.Hex(MatchCodec.Encode(snapshot.Snapshot)));
-            var migration = (SeatedHostMigration)Expected[nameof(MatchVectors.HostMigration)];
-            Assert.AreEqual(HexBytes.Hex(Bytes(nameof(MatchVectors.HostMigration))), HexBytes.Hex(MatchCodec.Encode(migration.ToCore())));
-        }
     }
 }

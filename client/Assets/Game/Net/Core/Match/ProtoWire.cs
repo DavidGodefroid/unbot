@@ -34,6 +34,13 @@ namespace Game.Net.Match
             return bytes;
         }
 
+        /// <summary>Champ <c>optional</c> présent : écrit même à zéro (ADR 0010).</summary>
+        public void Present(int field, ulong value)
+        {
+            Tag(field, WireType.Varint);
+            Varint(value);
+        }
+
         public void UInt(int field, ulong value)
         {
             if (value != 0)
@@ -70,12 +77,37 @@ namespace Game.Net.Match
         {
             if (!string.IsNullOrEmpty(value))
             {
-                byte[] bytes = Utf8.GetBytes(value);
+                Bytes(field, Utf8.GetBytes(value));
+            }
+        }
+
+        /// <summary>Entiers répétés, en forme compacte (« packed ») comme Go en proto3 ; rien si la liste est vide.</summary>
+        public void PackedUInts(int field, System.Collections.Generic.IReadOnlyList<uint> values)
+        {
+            if (values == null || values.Count == 0)
+            {
+                return;
+            }
+
+            var inner = new ProtoWriter();
+            foreach (uint v in values)
+            {
+                inner.Varint(v);
+            }
+
+            Bytes(field, inner.ToArray());
+        }
+
+        /// <summary>Champ <c>bytes</c> : non écrit s'il est vide, comme en proto3.</summary>
+        public void Bytes(int field, byte[] value)
+        {
+            if (value != null && value.Length > 0)
+            {
                 Tag(field, WireType.LengthDelimited);
-                Varint((ulong)bytes.Length);
-                Ensure(bytes.Length);
-                Buffer.BlockCopy(bytes, 0, _buffer, Length, bytes.Length);
-                Length += bytes.Length;
+                Varint((ulong)value.Length);
+                Ensure(value.Length);
+                Buffer.BlockCopy(value, 0, _buffer, Length, value.Length);
+                Length += value.Length;
             }
         }
 
@@ -205,6 +237,20 @@ namespace Game.Net.Match
 
             inner = new ProtoReader(_bytes, _position, (int)length);
             _position += (int)length;
+            return true;
+        }
+
+        /// <summary>Champ <c>bytes</c>, copié.</summary>
+        public bool Bytes(out byte[] value)
+        {
+            value = Array.Empty<byte>();
+            if (!Delimited(out ProtoReader inner))
+            {
+                return false;
+            }
+
+            value = new byte[inner._end - inner._position];
+            Buffer.BlockCopy(_bytes, inner._position, value, 0, value.Length);
             return true;
         }
 

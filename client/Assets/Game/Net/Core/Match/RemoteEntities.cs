@@ -20,7 +20,7 @@ namespace Game.Net.Match
             switch (message)
             {
                 case ServerFrameMessage frame:
-                    foreach (SeatedPlayerState player in frame.Players)
+                    foreach (PlayerStateMessage player in frame.Players)
                     {
                         Teammates.Add(player, localSeconds);
                     }
@@ -31,7 +31,6 @@ namespace Game.Net.Match
                     }
 
                     break;
-                case SeatedHostMigration _:
                 case HostMigrationMessage _:
                     Robots.HostChanged(localSeconds);
                     break;

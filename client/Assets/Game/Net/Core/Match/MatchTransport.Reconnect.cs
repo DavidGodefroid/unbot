@@ -156,7 +156,7 @@ namespace Game.Net.Match
                 _members.Clear();
                 _members.Add(LocalUserId);
                 _members.UnionWith(join.PresentUserIds);
-                Array.Clear(_pending, 0, _pending.Length);
+                ClearPending();
                 NewConnection(); // avant Connected : aucun tir ne part avec l'ancien numéro
                 State = MatchConnectionState.Connected;
             }

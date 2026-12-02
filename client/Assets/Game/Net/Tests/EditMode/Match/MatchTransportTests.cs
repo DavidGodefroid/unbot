@@ -95,8 +95,9 @@ namespace Game.Net.Tests.Match
                 _clock.Advance(SimStep);
             }
 
-            var sent = _socket.SentMessages().Cast<PlayerStateMessage>().ToList();
+            var sent = _socket.SentFrames().Select(f => f.State).ToList();
             Assert.AreEqual(100, sent.Count);
+            CollectionAssert.AreEqual(Enumerable.Repeat(20L, 100), _socket.Sent.Select(s => s.OpCode), "une ClientFrame par envoi (ADR 0010)");
             // Chaque envoi porte l'état le plus récent du moment : un tous les trois pas.
             CollectionAssert.AreEqual(Enumerable.Range(0, 100).Select(i => (uint)(3 * i)), sent.Select(s => s.Tick));
         }
@@ -148,7 +149,7 @@ namespace Game.Net.Tests.Match
 
             _clock.Advance(0.05);
             _transport.Update();
-            Assert.AreEqual(new uint[] { 1, 3 }, _socket.SentMessages().Cast<PlayerStateMessage>().Select(s => s.Tick).ToArray());
+            Assert.AreEqual(new uint[] { 1, 3 }, _socket.SentFrames().Select(f => f.State.Tick).ToArray());
 
             _clock.Advance(1);
             _transport.Update();
@@ -156,14 +157,28 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
-        public void SnapshotAndPlayerStateHaveTheirOwnCadence()
+        public void RobotsSentBeforeThePoseLeaveInTheSameFrame()
         {
             Join();
-            _transport.Send(new PlayerStateMessage());
-            _transport.Send(new RobotSnapshotMessage());
-            _transport.Send(new PlayerStateMessage());
-            _transport.Send(new RobotSnapshotMessage());
-            CollectionAssert.AreEqual(new long[] { 1, 18 }, _socket.Sent.Select(s => s.OpCode), "robots en forme compacte (ADR 0008)");
+            _transport.Send(new RobotSnapshotMessage { Tick = 1 });
+            Assert.IsEmpty(_socket.Sent, "les robots attendent la pose");
+            _transport.Send(new PlayerStateMessage { Tick = 1 });
+            ClientFrameMessage first = _socket.SentFrames().Single();
+            Assert.AreEqual(1u, first.State.Tick);
+            Assert.AreEqual(1u, first.Robots.Tick);
+
+            // Pose d'abord : les robots partent avec la trame suivante, ou seuls par Update.
+            _clock.Advance(0.1);
+            _transport.Send(new PlayerStateMessage { Tick = 2 });
+            _transport.Send(new RobotSnapshotMessage { Tick = 2 });
+            Assert.IsNull(_socket.SentFrames()[1].Robots);
+            _transport.Update();
+            Assert.AreEqual(2, _socket.Sent.Count, "pas avant 100 ms");
+            _clock.Advance(0.1);
+            _transport.Update();
+            ClientFrameMessage third = _socket.SentFrames()[2];
+            Assert.IsNull(third.State);
+            Assert.AreEqual(2u, third.Robots.Tick);
         }
 
         [Test]
@@ -210,7 +225,7 @@ namespace Game.Net.Tests.Match
             CollectionAssert.AreEqual(new[] { ("moi", true), ("autre", false) }, changes);
             Assert.AreEqual("autre", _transport.HostUserId);
             Assert.IsTrue(_transport.TryReceive(out ReceivedMatchMessage m));
-            Assert.IsInstanceOf<SeatedHostMigration>(m.Message, "lu avec les sièges visés de last_snapshot");
+            Assert.IsInstanceOf<HostMigrationMessage>(m.Message);
         }
 
         [Test]
@@ -264,9 +279,11 @@ namespace Game.Net.Tests.Match
             Join();
             var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1f);
             _transport.Send(new PlayerStateMessage { Position = new Vector3(1, 2, 3), Rotation = rotation, Weapon = WeaponId.SniperRifle });
-            var sent = (PlayerStateMessage)_socket.SentMessages()[0];
-            Assert.AreEqual(new Vector3(1, 2, 3), sent.Position);
-            Assert.AreEqual(rotation, sent.Rotation);
+            PlayerStateMessage sent = _socket.SentFrames()[0].State;
+            Assert.AreEqual((100, 200, 300), (sent.PositionCm.XCm, sent.PositionCm.YCm, sent.PositionCm.ZCm), "pose compacte (ADR 0010)");
+            Assert.AreEqual(5730, sent.YawCdeg);
+            Assert.AreEqual(0, sent.PitchCdeg);
+            Assert.AreEqual(Vector3.Zero, sent.Position, "position flottante laissée vide");
             Assert.AreEqual(WeaponId.SniperRifle, sent.Weapon);
         }
 
