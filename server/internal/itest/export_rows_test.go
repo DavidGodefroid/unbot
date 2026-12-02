@@ -19,14 +19,22 @@ import (
 // colonne son chemin dans l'objet (points entre les champs), « = » pour le joueur, « ∈ »
 // pour une valeur rendue dans une liste (chemin après le signe), « 0 » suivi de la raison
 // pour une colonne non rendue qui doit rester vide ou à sa valeur par défaut, « - » suivi
-// de la raison pour une colonne non rendue. Une colonne absente d'ici fait échouer le
-// test : toute colonne ajoutée doit être exportée ou justifiée.
+// de la raison pour une colonne non rendue ; secret (ADR 0013) pour un secret de
+// connexion, dont la valeur ne doit figurer nulle part dans l'export. Une colonne absente
+// d'ici fait échouer le test : toute colonne ajoutée doit être exportée ou justifiée.
 type exportedTable struct {
 	owner, order, list string
 	columns            map[string]string
 }
 
 const notUsed = "0 le jeu ne l'enregistre pas (API fermée ou hook)"
+
+// secret justifie une colonne qui ouvrirait une session sur le compte (ADR 0013).
+const secret = "- secret de connexion, non rendu"
+
+// displayName est le chemin du pseudonyme, qui vaut le nom d'utilisateur quand la colonne
+// est vide (docs/rpc.md).
+const displayName = "account.display_name"
 
 var exportedTables = map[string]exportedTable{
 	"player_state": {"user_id", "user_id", "", map[string]string{
@@ -44,17 +52,15 @@ var exportedTables = map[string]exportedTable{
 		"id": "- numéro de ligne interne, sans donnée", "user_id": "=", "rule": "rule", "detail": "detail", "created_at": "created_at",
 	}},
 	"users": {"id", "id", "", map[string]string{
-		"id": "=", "username": "account.username", "create_time": "account.created_at",
-		"display_name": "- rendu dans account.display_name, qui vaut le nom d'utilisateur quand il est vide (docs/rpc.md)",
-		"wallet":       notUsed,
-		"update_time":  "account.updated_at", "apple_id": "account.apple_id", "google_id": "account.google_id",
+		"id": "=", "username": "account.username", "create_time": "account.created_at", "display_name": displayName,
+		"wallet": notUsed, "update_time": "account.updated_at", "apple_id": secret, "google_id": secret,
 		"avatar_url": notUsed, "lang_tag": "0 « en », valeur par défaut de Nakama : le joueur ne la change pas", "location": notUsed,
-		"timezone": notUsed, "metadata": notUsed, "email": notUsed, "password": notUsed, "facebook_id": notUsed,
+		"timezone": notUsed, "metadata": notUsed, "email": notUsed, "password": secret, "facebook_id": notUsed,
 		"facebook_instant_game_id": notUsed, "gamecenter_id": notUsed, "steam_id": notUsed, "custom_id": notUsed,
 		"edge_count": notUsed, "verify_time": "0 date de Nakama sans objet (epoch)", "disable_time": "0 date de bannissement (epoch : jamais)",
 	}},
 	"user_device": {"user_id", "id", "", map[string]string{
-		"id": "∈ account.device_ids", "user_id": "=", "preferences": notUsed, "provider": notUsed, "push_token_android": notUsed,
+		"id": secret, "user_id": "=", "preferences": notUsed, "provider": notUsed, "push_token_android": notUsed,
 		"push_token_ios": notUsed, "push_token_amazon": notUsed, "push_token_huawei": notUsed, "push_token_web": notUsed,
 	}},
 	"leaderboard_record": {"owner_id", "leaderboard_id, expiry_time", "leaderboard_records", map[string]string{
@@ -136,7 +142,9 @@ func sameValue(column any, exported any, found bool) bool {
 
 // Issue #273 : l'export rend chaque colonne de chaque ligne du joueur, relue en base par
 // row_to_json, dans les tables du jeu et dans celles de Nakama, sauf celles que
-// exportedTables justifie. Toute autre table qui porte le joueur doit être vide pour lui.
+// exportedTables justifie ; aucun secret de connexion n'y figure (ADR 0013), seul leur
+// nombre (device_count). Toute autre table dont une ligne nomme le joueur, dans
+// n'importe quelle colonne, doit être vide pour lui.
 func TestExportMatchesEveryRowEndToEnd(t *testing.T) {
 	awayFromBoundary()
 	members := crowd(t, "export-lignes", 1)
@@ -174,6 +182,18 @@ func TestExportMatchesEveryRowEndToEnd(t *testing.T) {
 					if value != me.session.UserID {
 						t.Errorf("%s.%s = %v : ligne d'un autre joueur", table, column, value)
 					}
+				case path == displayName:
+					name, _ := row.(map[string]any)["username"].(string)
+					if value != nil && value != "" {
+						name, _ = value.(string)
+					}
+					if exported != name {
+						t.Errorf("%s.%s = %v : %v dans l'export, attendu %q", table, column, value, exported, name)
+					}
+				case path == secret:
+					if text, _ := value.(string); text != "" && strings.Contains(body, text) {
+						t.Errorf("%s.%s : secret de connexion dans l'export", table, column)
+					}
 				case strings.HasPrefix(path, "- "):
 				case strings.HasPrefix(path, "0 "):
 					if !empty(value) {
@@ -189,16 +209,24 @@ func TestExportMatchesEveryRowEndToEnd(t *testing.T) {
 			}
 		}
 	}
-	// Toute autre table qui désigne un joueur n'a aucune ligne pour lui.
-	tables := sqlExec(t, `SELECT string_agg(table_name || '.' || column_name, ' ') FROM information_schema.columns
-		WHERE table_schema = 'public' AND data_type = 'uuid' AND column_name IN ('user_id', 'owner_id', 'source_id', 'destination_id', 'sender_id', 'creator_id')`)
-	for _, ref := range strings.Fields(tables) {
-		table, column, _ := strings.Cut(ref, ".")
+	devices := sqlExec(t, `SELECT count(*) FROM user_device WHERE user_id = '`+me.session.UserID+`'`)
+	if count, _ := at(export, "account.device_count"); count != json.Number(devices) || devices != "1" {
+		t.Errorf("account.device_count : %v, attendu %s (un appareil)", count, devices)
+	}
+	// Toute autre table n'a aucune ligne qui nomme le joueur, dans quelque colonne que ce
+	// soit : chaque ligne est relue en texte par row_to_json.
+	tables := sqlExec(t, `SELECT string_agg(table_name, ' ') FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`)
+	swept := 0
+	for _, table := range strings.Fields(tables) {
 		if _, exported := exportedTables[table]; exported || unexportedTables[table] != "" {
 			continue
 		}
-		if n := sqlExec(t, fmt.Sprintf(`SELECT count(*) FROM %s WHERE %s = '%s'`, table, column, me.session.UserID)); n != "0" {
-			t.Errorf("%s : %s ligne(s) du joueur, ni exportées ni justifiées", table, n)
+		swept++
+		if n := sqlExec(t, fmt.Sprintf(`SELECT count(*) FROM %s t WHERE strpos(row_to_json(t)::text, '%s') > 0`, table, me.session.UserID)); n != "0" {
+			t.Errorf("%s : %s ligne(s) qui nomment le joueur, ni exportées ni justifiées", table, n)
 		}
+	}
+	if swept < 10 {
+		t.Errorf("%d table(s) balayée(s) seulement : %s", swept, tables)
 	}
 }

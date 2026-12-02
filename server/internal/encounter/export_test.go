@@ -26,7 +26,7 @@ func exporting(t *testing.T) *fixture {
 	f := newFixture(t)
 	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.FixedZone("CET", 3600))
 	f.Accounts = fakeAccounts{accounts: map[string]Account{
-		player:    {Username: "genere", DisplayName: "Pseudo", CreatedAt: created, UpdatedAt: created.Add(time.Hour), Linked: []string{"device", "apple"}, DeviceIDs: []string{"appareil"}, AppleID: "apple-id"},
+		player:    {Username: "genere", DisplayName: "Pseudo", CreatedAt: created, UpdatedAt: created.Add(time.Hour), Linked: []string{"device", "apple"}, DeviceCount: 1},
 		otherUser: {DisplayName: "Autre", CreatedAt: created.Add(time.Hour)},
 	}}
 	return f
@@ -49,8 +49,8 @@ func TestExportDataNominal(t *testing.T) {
 	commits := f.store.commits
 	body, err := rpc.Call(context.Background(), f.HandleExportData, player, `{"champ_inconnu":1}`)
 	want := `{"api_version":"1.0","exported_at":"2026-12-02T12:01:04Z",` +
-		`"account":{"user_id":"` + player + `","display_name":"Pseudo","created_at":"2026-11-30T08:00:00Z","linked":["device","apple"],` +
-		`"username":"genere","updated_at":"2026-11-30T09:00:00Z","device_ids":["appareil"],"apple_id":"apple-id"},` +
+		`"account":{"user_id":"` + player + `","display_name":"Pseudo","username":"genere","created_at":"2026-11-30T08:00:00Z",` +
+		`"updated_at":"2026-11-30T09:00:00Z","linked":["device","apple"],"device_count":1},` +
 		`"profile":{"level":1,"xp":38,"unlocked_weapons":["PISTOL"],"best_streak":38,"total_kills":2,"excluded_from_leaderboards":false,` +
 		`"streak":{"kills":0,"score":0,"groups":0,"loaned_weapons":[]}},` +
 		`"encounters":[{"encounter_id":"` + first + `","issued_at":"2026-12-01T11:00:00Z","status":"completed","points":38,"seed":1,"wave":1,` +

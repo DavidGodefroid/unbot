@@ -16,9 +16,9 @@ type Account struct {
 	CreatedAt, UpdatedAt  time.Time
 	// Linked nomme les moyens de connexion (« device », « apple », « google »).
 	Linked []string
-	// Identifiants de connexion : appareils, comptes Apple et Google (vides sans liaison).
-	DeviceIDs         []string
-	AppleID, GoogleID string
+	// DeviceCount est le nombre d'appareils liés. Leurs identifiants, comme ceux d'Apple
+	// et de Google, sont des secrets de connexion, jamais rendus (ADR 0013).
+	DeviceCount int
 }
 
 // Accounts lit un compte Nakama.
@@ -82,16 +82,16 @@ type exportOutput struct {
 	Objects    []exportObject  `json:"storage_objects"`
 }
 
+// exportAccount est le compte dans l'export, sans secret de connexion (ADR 0013) : ni
+// identifiant d'appareil, ni identifiant Apple ou Google, ni mot de passe.
 type exportAccount struct {
 	UserID      string   `json:"user_id"`
 	DisplayName string   `json:"display_name"`
-	CreatedAt   string   `json:"created_at"`
-	Linked      []string `json:"linked"`
 	Username    string   `json:"username"`
+	CreatedAt   string   `json:"created_at"`
 	UpdatedAt   string   `json:"updated_at"`
-	DeviceIDs   []string `json:"device_ids"`
-	AppleID     string   `json:"apple_id,omitempty"`
-	GoogleID    string   `json:"google_id,omitempty"`
+	Linked      []string `json:"linked"`
+	DeviceCount int      `json:"device_count"`
 }
 
 type exportProfile struct {
@@ -181,16 +181,12 @@ func (s *Service) HandleExportData(ctx context.Context, userID string, _ []byte)
 	if loaned == nil {
 		loaned = []string{}
 	}
-	devices := account.DeviceIDs
-	if devices == nil {
-		devices = []string{}
-	}
 	out := exportOutput{
 		ExportedAt: s.Now().UTC().Format(time.RFC3339),
 		Account: exportAccount{
-			UserID: userID, DisplayName: account.DisplayName, CreatedAt: account.CreatedAt.UTC().Format(time.RFC3339), Linked: linked,
-			Username: account.Username, UpdatedAt: account.UpdatedAt.UTC().Format(time.RFC3339), DeviceIDs: devices,
-			AppleID: account.AppleID, GoogleID: account.GoogleID,
+			UserID: userID, DisplayName: account.DisplayName, Username: account.Username,
+			CreatedAt: account.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: account.UpdatedAt.UTC().Format(time.RFC3339),
+			Linked: linked, DeviceCount: account.DeviceCount,
 		},
 		Profile: exportProfile{
 			Level: level, XP: state.XP, UnlockedWeapons: s.Table.UnlockedWeapons(level),
