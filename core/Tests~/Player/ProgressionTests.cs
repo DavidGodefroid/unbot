@@ -145,6 +145,62 @@ namespace Game.Core.Tests.Player
             Assert.Equal(30, NewProgression(totalXp: 99999999).Level);
         }
 
+        // Section 5 : le serveur crédite score et expérience ; son total et son niveau font foi.
+        [Fact]
+        public void A_confirmed_total_above_the_prediction_announces_the_missing_levels_and_weapons()
+        {
+            Progression progression = NewProgression(250);
+
+            progression.SetConfirmed(1800, 4);
+
+            Assert.Equal(1800L, progression.TotalXp);
+            Assert.Equal(4, progression.Level);
+            Assert.Equal("niveau 2, niveau 3, arme AssaultRifle, niveau 4", string.Join(", ", _events));
+            Assert.Equal("Pistol, AssaultRifle", string.Join(", ", progression.UnlockedWeapons));
+        }
+
+        [Fact]
+        public void A_confirmed_level_below_the_prediction_is_taken_silently_and_weapons_stay_unlocked()
+        {
+            Progression progression = NewProgression(890);
+            progression.AddPoints(10);
+            Assert.Equal(3, progression.Level);
+            _events.Clear();
+
+            progression.SetConfirmed(894, 2);
+
+            Assert.Equal(894L, progression.TotalXp);
+            Assert.Equal(2, progression.Level);
+            Assert.Empty(_events);
+            Assert.True(progression.IsUnlocked(WeaponId.AssaultRifle));
+
+            // Le niveau 3 est annoncé de nouveau quand il est regagné, l'arme déjà débloquée ne l'est pas.
+            progression.AddPoints(6);
+            Assert.Equal("niveau 3", Assert.Single(_events));
+        }
+
+        [Fact]
+        public void The_confirmed_level_wins_over_the_local_formula_and_is_deduced_when_absent()
+        {
+            Progression progression = NewProgression();
+
+            // 20 points d'expérience donnent le niveau 1 ; le serveur dit 5.
+            progression.SetConfirmed(20, 5);
+            Assert.Equal(5, progression.Level);
+            Assert.Equal(20L, progression.TotalXp);
+
+            // Sans niveau donné, la formule : 900 points = niveau 3. Hors bornes, le niveau est ramené entre 1 et 30.
+            progression.SetConfirmed(900);
+            Assert.Equal(3, progression.Level);
+            progression.SetConfirmed(900, 99);
+            Assert.Equal(30, progression.Level);
+            progression.SetConfirmed(900, -4);
+            Assert.Equal(1, progression.Level);
+            Assert.Equal(3, progression.LevelForXp(900));
+            Assert.Equal(30, progression.LevelForXp(long.MaxValue));
+            Assert.Throws<ArgumentOutOfRangeException>(() => progression.SetConfirmed(-1));
+        }
+
         [Fact]
         public void Invalid_arguments_are_rejected()
         {

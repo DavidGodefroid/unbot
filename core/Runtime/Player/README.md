@@ -47,6 +47,10 @@ reprises à l'identique par le serveur de match (`server/`). Toutes les valeurs 
 - Le meilleur score de série suit le score ENREGISTRÉ de la série en cours. Il ne redescend que si le
   serveur refuse une rencontre dont les points avaient été comptés d'avance (`Unrecord`).
 - Hors connexion, rien n'est enregistré : ni meilleur score, ni expérience, ni niveau.
+- Le serveur fait foi. Quand il crédite une rencontre, `Reconcile` reporte sur la série l'écart entre
+  son score et celui compté localement à la fin de cette rencontre, et reprend son multiplicateur (les
+  robots détruits hors connexion ne comptent donc plus dans le multiplicateur une fois reconnecté).
+  Au plafond, le multiplicateur ne dit plus combien de robots ont été détruits : le compte local est gardé.
 
 ## Progression (`Progression`)
 
@@ -56,3 +60,6 @@ reprises à l'identique par le serveur de match (`server/`). Toutes les valeurs 
   au lieu de déborder.
 - Une arme est débloquée quand le niveau atteint son `unlock_level` ; les armes prêtées relèvent de
   l'arsenal.
+- `AddPoints` est une prédiction locale ; `SetConfirmed` pose le total et le niveau rendus par le
+  serveur. Un niveau confirmé plus haut émet les événements de niveau et de déblocage manquants ; un
+  niveau plus bas est pris sans événement, et une arme débloquée le reste.

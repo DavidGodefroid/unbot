@@ -22,7 +22,8 @@ namespace Game.Core.Player
     /// classements (annexe A). <see cref="Score"/> et <see cref="Multiplier"/> sont ce que le joueur voit
     /// pendant sa partie, hors connexion compris ; <see cref="RecordedScore"/> en est la part marquée dans
     /// des rencontres créditées, et <see cref="BestScore"/> ne suit que celle-ci. Si le serveur refuse une
-    /// rencontre ou ne peut pas la recevoir, <see cref="Unrecord"/> retire ses points de la part enregistrée.</para>
+    /// rencontre ou ne peut pas la recevoir, <see cref="Unrecord"/> retire ses points de la part enregistrée ;
+    /// s'il la crédite, <see cref="Reconcile"/> aligne score et multiplicateur sur les siens.</para>
     /// </remarks>
     public sealed class StreakScore
     {
@@ -159,6 +160,50 @@ namespace Game.Core.Player
                 LastEndedRecordedScore = Math.Max(0, LastEndedRecordedScore - points);
                 _bestSettled = Math.Max(_bestBeforeLastEnd, LastEndedRecordedScore);
             }
+        }
+
+        /// <summary>
+        /// Le serveur a crédité une rencontre : son score de série et son multiplicateur font foi
+        /// (<c>EncounterReward.StreakScore</c> et <c>Multiplier</c>, relevés après cette rencontre).
+        /// L'écart avec ce qui avait été compté localement à la fin de la rencontre est reporté sur le
+        /// score affiché, sa part enregistrée et le nombre de robots qui fait le multiplicateur ; les
+        /// points marqués depuis sont gardés. Sans écart, rien ne change.
+        /// </summary>
+        /// <param name="generation"><see cref="Generation"/> de la série de cette rencontre : la série en
+        /// cours, ou celle qui vient de finir (seul son score enregistré est alors corrigé).</param>
+        /// <param name="recordedAtSummary"><see cref="RecordedScore"/> à la fin de la rencontre.</param>
+        /// <param name="killsAtSummary"><see cref="Kills"/> à la fin de la rencontre.</param>
+        /// <param name="serverScore">Score de série rendu par le serveur.</param>
+        /// <param name="serverMultiplier">Multiplicateur rendu par le serveur. Au plafond, il ne dit
+        /// plus combien de robots ont été détruits : le compte local est gardé s'il y est aussi.</param>
+        public void Reconcile(int generation, long recordedAtSummary, int killsAtSummary, long serverScore, float serverMultiplier)
+        {
+            long delta = Math.Max(0, serverScore) - recordedAtSummary;
+            if (generation == Generation - 1)
+            {
+                LastEndedRecordedScore = Math.Max(0, LastEndedRecordedScore + delta);
+                _bestSettled = Math.Max(_bestBeforeLastEnd, LastEndedRecordedScore);
+                return;
+            }
+
+            if (generation != Generation)
+            {
+                return;
+            }
+
+            RecordedScore = Math.Max(0, RecordedScore + delta);
+            Score = Math.Max(RecordedScore, Score + delta);
+            long scaled = ToScaled(serverMultiplier);
+            if (_bonusScaled <= 0 || float.IsNaN(serverMultiplier))
+            {
+                return;
+            }
+
+            long capKills = (_maxScaled - Scale + _bonusScaled - 1) / _bonusScaled;
+            long serverKills = scaled >= _maxScaled
+                ? Math.Max(killsAtSummary, capKills)
+                : Math.Max(0, (scaled - Scale + (_bonusScaled / 2)) / _bonusScaled);
+            Kills = (int)Math.Clamp(Kills + serverKills - killsAtSummary, 0, int.MaxValue);
         }
 
         private static long ToScaled(float rate) => (long)Math.Round(rate * (double)Scale, MidpointRounding.AwayFromZero);
