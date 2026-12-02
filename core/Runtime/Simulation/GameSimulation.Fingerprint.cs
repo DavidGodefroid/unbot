@@ -45,6 +45,8 @@ namespace Game.Core.Simulation
             hash.Add(_bestBeforeCurrentStreak);
             hash.Add(BestStreakScoreBeforeLastStreak);
             hash.Add(_confirmedSequenceStreak);
+            hash.Add(_profileCall != null);
+            hash.Add(_profileWaitedSteps);
             hash.Add(_lastStreakDenied);
             hash.Add(TotalXp);
             hash.Add(_confirmedXp);

@@ -159,6 +159,7 @@ namespace Game.Core.Simulation
 
         partial void PollBackend()
         {
+            PollProfile();
             for (int i = 0; i < _rewardCalls.Count; i++)
             {
                 PendingReward pending = _rewardCalls[i].AfterOneMoreStep();
