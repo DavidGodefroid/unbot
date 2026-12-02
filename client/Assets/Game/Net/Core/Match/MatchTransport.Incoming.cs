@@ -62,6 +62,15 @@ namespace Game.Net.Match
             }
         }
 
+        /// <summary>Nouveau match : aucun siège connu jusqu'à son premier <c>SquadRoster</c>.</summary>
+        private void ClearSeats()
+        {
+            lock (_incoming)
+            {
+                _users.Clear();
+            }
+        }
+
         private IMatchMessage Incoming(IMatchMessage message)
         {
             switch (message)
@@ -85,10 +94,7 @@ namespace Game.Net.Match
                         host = _users.TryGetValue(roster.HostSeat, out string id) ? id : string.Empty;
                     }
 
-                    if (host.Length > 0)
-                    {
-                        SetHost(host);
-                    }
+                    SetHost(host); // hôte absent du roster : inconnu, plutôt qu'un hôte périmé
 
                     return roster;
                 case HostMigrationMessage migration:

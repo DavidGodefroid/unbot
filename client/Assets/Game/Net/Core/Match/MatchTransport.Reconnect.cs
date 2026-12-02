@@ -21,11 +21,11 @@ namespace Game.Net.Match
     /// repasse en solo proprement.
     /// <list type="bullet">
     /// <item>Essais espacés de 1, 2 puis 4 s au plus ; un seul à la fois.</item>
-    /// <item>À la reprise : <c>shot_seq</c> repart de 1 et les robots partent complets (ADR 0008),
-    /// avant le passage à Connected. Le serveur a pu changer d'hôte pendant la coupure sans que
-    /// ce client reçoive <c>HostMigration</c>, et il n'annonce pas l'hôte à qui revient : l'hôte
-    /// devient inconnu (<see cref="HostChanged"/> avec un identifiant vide) jusqu'au prochain
-    /// <c>HostMigration</c> (voir client/README.md).</item>
+    /// <item>Avant chaque essai : <c>shot_seq</c> repart de 1, les robots partiront complets (ADR 0008),
+    /// les bases des variations reçues sont vidées et l'hôte devient inconnu (<see cref="HostChanged"/>
+    /// avec un identifiant vide) : le serveur a pu en changer pendant la coupure. Le <c>SquadRoster</c>
+    /// que Nakama envoie à l'entrant AVANT la réponse à <c>match_join</c> (ADR 0010, point 2) le
+    /// redonne, et rien ne l'écrase ensuite.</item>
     /// <item>Un essai dont le socket se ferme avant la fin échoue ; un essai qui réussit trop
     /// tard (place perdue, match quitté) quitte aussitôt le match : pas de joueur fantôme.</item>
     /// <item>Les messages envoyés pendant la coupure sont perdus : ce sont des états que le suivant remplace,
@@ -102,6 +102,11 @@ namespace Game.Net.Match
                     attempt = _attempt;
                     matchId = _matchId;
                     closes = _closes;
+                    ForgetHost();
+                    _members.Clear();
+                    _members.Add(LocalUserId);
+                    ClearPending();
+                    NewConnection(); // avant l'entrée : ce qui précède sa réponse est de la nouvelle connexion
                 }
             }
 
@@ -130,7 +135,6 @@ namespace Game.Net.Match
                 join = null;
             }
 
-            bool hostForgotten;
             lock (_gate)
             {
                 if (attempt != _attempt || State != MatchConnectionState.Reconnecting)
@@ -151,19 +155,8 @@ namespace Game.Net.Match
                     return; // échec, ou socket fermé pendant l'essai : l'essai suivant est prévu
                 }
 
-                hostForgotten = HostUserId.Length > 0;
-                HostUserId = string.Empty;
-                _members.Clear();
-                _members.Add(LocalUserId);
                 _members.UnionWith(join.PresentUserIds);
-                ClearPending();
-                NewConnection(); // avant Connected : aucun tir ne part avec l'ancien numéro
                 State = MatchConnectionState.Connected;
-            }
-
-            if (hostForgotten)
-            {
-                HostChanged?.Invoke(string.Empty, false);
             }
 
             Reconnected?.Invoke();

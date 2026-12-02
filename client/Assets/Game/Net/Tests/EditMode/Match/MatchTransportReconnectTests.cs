@@ -187,6 +187,7 @@ namespace Game.Net.Tests.Match
         {
             Join(false);
             _socket.Receive(new HostMigrationMessage { NewHostUserId = "autre" });
+            _transport.Update();
             var changes = new List<(string, bool)>();
             _transport.HostChanged += (host, local) => changes.Add((host, local));
             _socket.Drop();
@@ -219,6 +220,7 @@ namespace Game.Net.Tests.Match
         public void FormerHostDoesNotAssumeItIsStillHost()
         {
             Join(true);
+            _transport.Update();
             var changes = new List<(string, bool)>();
             _transport.HostChanged += (host, local) => changes.Add((host, local));
             _socket.Drop();

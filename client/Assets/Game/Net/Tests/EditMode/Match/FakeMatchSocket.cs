@@ -104,9 +104,17 @@ namespace Game.Net.Tests.Match
                 return Task.FromException<MatchSocketJoin>(new InvalidOperationException("entrée refusée"));
             }
 
+            foreach (IMatchMessage early in BeforeJoinReply)
+            {
+                Receive(early); // Nakama 3.42.0 : SquadRoster et WaveState précèdent la réponse à match_join
+            }
+
             var join = new MatchSocketJoin(LocalUserId, Present.ToArray());
             return HeldJoin == null ? Task.FromResult(join) : HeldJoin.Task.ContinueWith(_ => join, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
+
+        /// <summary>Messages que le faux serveur envoie à chaque entrée, avant sa réponse.</summary>
+        public List<IMatchMessage> BeforeJoinReply { get; } = new List<IMatchMessage>();
 
         /// <summary>Non null : l'entrée dans le match attend que le test complète cette source ; la suite de
         /// l'essai s'exécute alors dans SetResult, sur le thread du test.</summary>

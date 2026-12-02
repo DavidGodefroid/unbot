@@ -37,7 +37,7 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual("moi", _transport.LocalUserId);
             CollectionAssert.AreEquivalent(new[] { "moi", "hôte", "autre" }, _transport.MemberUserIds);
             CollectionAssert.AreEqual(new[] { "m1" }, _socket.Joins);
-            Assert.AreEqual(string.Empty, _transport.HostUserId, "le serveur n'annonce pas l'hôte initial");
+            Assert.AreEqual(string.Empty, _transport.HostUserId, "sans SquadRoster, hôte inconnu");
             Assert.IsFalse(_transport.IsLocalHost);
         }
 
@@ -221,6 +221,7 @@ namespace Game.Net.Tests.Match
             _socket.Receive(new HostMigrationMessage { NewHostUserId = "moi" });
             _socket.Receive(new HostMigrationMessage { NewHostUserId = "moi" });
             _socket.Receive(new HostMigrationMessage { NewHostUserId = "autre" });
+            _transport.Update();
 
             CollectionAssert.AreEqual(new[] { ("moi", true), ("autre", false) }, changes);
             Assert.AreEqual("autre", _transport.HostUserId);

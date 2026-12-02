@@ -104,11 +104,14 @@ namespace Game.Net.Tests.Match
         {
             Receive(Roster(host: 2));
             Assert.AreEqual(Other, _transport.HostUserId);
+            Assert.IsEmpty(_hosts, "levé par Update, pas sur le thread du socket");
+            _transport.Update();
             CollectionAssert.AreEqual(new[] { (Other, false) }, _hosts);
             Assert.AreEqual((1u, 2u, Other), (_transport.LocalSeat, _transport.SeatOf(Other), _transport.UserOfSeat(2)));
             Assert.AreEqual(string.Empty, _transport.UserOfSeat(3));
 
             Receive(Roster(host: 2));
+            _transport.Update();
             Assert.AreEqual(1, _hosts.Count, "même hôte : pas d'événement");
 
             Receive(new HostMigrationMessage { NewHostSeat = 1 });
@@ -135,6 +138,7 @@ namespace Game.Net.Tests.Match
 
             Receive(Roster(host: 1)); // ADR 0010 : envoyé d'abord à l'entrant, reprise comprise
             Assert.IsTrue(_transport.IsLocalHost);
+            _transport.Update();
             CollectionAssert.AreEqual(new[] { (Me, true), (string.Empty, false), (Me, true) }, _hosts);
         }
 

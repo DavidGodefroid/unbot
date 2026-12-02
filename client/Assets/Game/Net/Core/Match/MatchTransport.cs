@@ -40,6 +40,8 @@ namespace Game.Net.Match
         private readonly object _gate = new object();
         private readonly ConcurrentQueue<ReceivedMatchMessage> _inbox = new ConcurrentQueue<ReceivedMatchMessage>();
         private readonly HashSet<string> _members = new HashSet<string>(StringComparer.Ordinal);
+        private readonly ConcurrentQueue<(string Host, bool Local)> _hostChanges = new ConcurrentQueue<(string, bool)>();
+        private (string Host, bool Local) _announcedHost = (string.Empty, false); // dernier changement mis en file
         private PlayerStateMessage _pendingState;
         private IMatchMessage _pendingRobots; // RobotSnapshotMessage ou CompactRobotSnapshotMessage
         private double _due;
@@ -56,7 +58,8 @@ namespace Game.Net.Match
             _socket.Closed += OnClosed;
         }
 
-        /// <summary>L'hôte de géométrie a changé : nouvel hôte, et vrai si c'est le joueur local.</summary>
+        /// <summary>L'hôte de géométrie a changé : nouvel hôte, et vrai si c'est le joueur local. Levé
+        /// par <see cref="Update"/>, sur le thread de la simulation, jamais sur celui du socket.</summary>
         public event Action<string, bool> HostChanged;
 
         public MatchConnectionState State { get; private set; }
@@ -84,7 +87,9 @@ namespace Game.Net.Match
         public Task JoinAsync(string matchId, CancellationToken cancellationToken) => JoinAsync(matchId, false, cancellationToken);
 
         /// <param name="localCreatedMatch">Vrai pour le créateur de l'escouade (<c>rpc_create_squad</c>) :
-        /// le serveur en fait l'hôte sans l'annoncer (voir client/README.md, « Ce qui manque au contrat »).</param>
+        /// il se tient pour l'hôte si aucun <c>SquadRoster</c> n'a désigné l'hôte avant la réponse à
+        /// <c>match_join</c>. Nakama envoie <c>SquadRoster</c> et <c>WaveState</c> AVANT cette réponse
+        /// (ordre observé) : tout ce qui sert à les recevoir est remis à zéro avant d'entrer.</param>
         public async Task JoinAsync(string matchId, bool localCreatedMatch, CancellationToken cancellationToken)
         {
             if (string.IsNullOrEmpty(matchId))
@@ -103,6 +108,13 @@ namespace Game.Net.Match
                 State = MatchConnectionState.Connecting;
                 _matchId = matchId;
                 closes = _closes;
+                LocalUserId = string.Empty;
+                _members.Clear();
+                ForgetHost();
+                ClearPending();
+                _due = 0;
+                ClearSeats();
+                NewConnection(); // avant l'entrée : les messages qui précèdent sa réponse sont de cette connexion
             }
 
             MatchSocketJoin join;
@@ -121,13 +133,14 @@ namespace Game.Net.Match
             lock (_gate)
             {
                 LocalUserId = join.LocalUserId;
-                _members.Clear();
                 _members.Add(join.LocalUserId);
                 _members.UnionWith(join.PresentUserIds);
-                HostUserId = localCreatedMatch ? join.LocalUserId : string.Empty;
-                ClearPending();
-                _due = 0;
-                NewConnection(); // avant Connected : aucun tir ne part avec l'ancien numéro
+                if (localCreatedMatch && HostUserId.Length == 0)
+                {
+                    HostUserId = join.LocalUserId;
+                }
+
+                QueueHostChange(); // LocalUserId connu : l'hôte d'un SquadRoster arrivé avant peut être soi
                 // Socket fermé pendant l'entrée : son Closed a été vu hors de Connected.
                 lost = closes != _closes || !_socket.IsConnected;
                 State = lost ? MatchConnectionState.Reconnecting : MatchConnectionState.Connected;
@@ -188,6 +201,10 @@ namespace Game.Net.Match
             }
 
             UpdateReconnection(now);
+            while (_hostChanges.TryDequeue(out (string Host, bool Local) change))
+            {
+                HostChanged?.Invoke(change.Host, change.Local);
+            }
         }
 
         public bool TryReceive(out ReceivedMatchMessage received) => _inbox.TryDequeue(out received);
@@ -252,24 +269,41 @@ namespace Game.Net.Match
 
         private void SetHost(string host)
         {
-            bool local;
             lock (_gate)
             {
-                if (host == HostUserId)
-                {
-                    return;
-                }
-
                 HostUserId = host ?? string.Empty;
-                local = LocalUserId.Length > 0 && HostUserId == LocalUserId;
+                QueueHostChange();
+            }
+        }
+
+        /// <summary>Sous <c>_gate</c> : met en file le changement d'hôte s'il y en a un, pour <see cref="Update"/>.</summary>
+        private void QueueHostChange()
+        {
+            if (LocalUserId.Length == 0)
+            {
+                return; // avant la réponse à match_join : annoncé à l'entrée, avec « local » juste
             }
 
-            if (local)
+            (string, bool) current = (HostUserId, LocalUserId.Length > 0 && HostUserId == LocalUserId);
+            if (current == _announcedHost)
+            {
+                return;
+            }
+
+            if (current.Item2)
             {
                 ForceFullRobots(); // ADR 0008 : tous les robots après une migration d'hôte
             }
 
-            HostChanged?.Invoke(HostUserId, local);
+            _announcedHost = current;
+            _hostChanges.Enqueue(current);
+        }
+
+        /// <summary>Sous <c>_gate</c> : hôte inconnu jusqu'au prochain <c>SquadRoster</c>.</summary>
+        private void ForgetHost()
+        {
+            HostUserId = string.Empty;
+            QueueHostChange();
         }
 
         private void Reset()
@@ -279,6 +313,11 @@ namespace Game.Net.Match
                 State = MatchConnectionState.Disconnected;
                 LocalUserId = string.Empty;
                 HostUserId = string.Empty;
+                _announcedHost = (string.Empty, false);
+                while (_hostChanges.TryDequeue(out _))
+                {
+                }
+
                 _matchId = string.Empty;
                 _members.Clear();
                 ClearPending();

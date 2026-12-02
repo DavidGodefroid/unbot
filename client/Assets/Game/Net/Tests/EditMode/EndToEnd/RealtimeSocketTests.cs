@@ -82,6 +82,39 @@ namespace Game.Net.Tests.EndToEnd
             Wait(guestTransport.LeaveAsync(CancellationToken.None));
         }
 
+        /// <summary>B1 : Nakama envoie SquadRoster et WaveState AVANT la réponse à match_join ; l'hôte doit
+        /// être connu après l'entrée et après une reprise, sans que le transport l'écrase.</summary>
+        [Test]
+        public void HostIsKnownAfterEntryAndAfterAResume()
+        {
+            (HttpRpcTransport host, string matchId, string joinToken) = CreateSquad();
+            HttpRpcTransport guest = Player();
+            Call(guest, "rpc_join_squad", "{\"join_token\":\"" + joinToken + "\"}");
+
+            var hostTransport = new MatchTransport(Socket(host), new StopwatchClock());
+            Wait(hostTransport.JoinAsync(matchId, false, CancellationToken.None)); // sans se dire créateur
+            Assert.IsTrue(Until(hostTransport, () => hostTransport.IsLocalHost), "hôte désigné par le SquadRoster d'entrée");
+
+            ProtobufMatchSocket guestSocket = Socket(guest);
+            var guestTransport = new MatchTransport(guestSocket, new StopwatchClock());
+            var changes = new ConcurrentQueue<(string Host, bool Local)>();
+            guestTransport.HostChanged += (h, l) => changes.Enqueue((h, l));
+            Wait(guestTransport.JoinAsync(matchId, CancellationToken.None));
+            Until(guestTransport, () => guestTransport.HostUserId.Length > 0);
+            Assert.AreEqual(hostTransport.LocalUserId, guestTransport.HostUserId, "hôte connu dès l'entrée");
+            Assert.AreEqual(2u, guestTransport.LocalSeat);
+            Assert.IsTrue(Drain(guestTransport).Any(m => m is WaveStateMessage), "WaveState d'entrée gardé");
+
+            Wait(guestSocket.CloseAsync(CancellationToken.None));
+            Assert.IsTrue(Until(guestTransport, () => guestTransport.State == MatchConnectionState.Connected && guestTransport.HostUserId.Length > 0, 10), "reprise en moins de 10 s");
+            Assert.AreEqual(hostTransport.LocalUserId, guestTransport.HostUserId, "hôte connu après la reprise");
+            CollectionAssert.AreEqual(new[] { (hostTransport.LocalUserId, false), (string.Empty, false), (hostTransport.LocalUserId, false) }, changes);
+            Assert.AreEqual(0, guestTransport.RejectedMessages);
+
+            Wait(guestTransport.LeaveAsync(CancellationToken.None));
+            Wait(hostTransport.LeaveAsync(CancellationToken.None));
+        }
+
         [Test]
         public void JoinWithoutSeatIsRefusedAndUnknownMatchIsNotFound()
         {
@@ -118,6 +151,32 @@ namespace Game.Net.Tests.EndToEnd
             Assert.IsFalse(socket.IsConnected);
             Wait(socket.ConnectAsync(CancellationToken.None));
             Assert.IsTrue(socket.IsConnected, "une connexion neuve après la fermeture");
+        }
+
+        /// <summary>Appelle Update jusqu'à ce que la condition tienne (vrai) ou que le délai passe (faux).
+        /// L'ordre « SquadRoster avant la réponse à match_join » n'est pas une garantie de Nakama.</summary>
+        private static bool Until(MatchTransport transport, Func<bool> condition, double seconds = 2)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            transport.Update();
+            while (!condition() && watch.Elapsed.TotalSeconds < seconds)
+            {
+                Thread.Sleep(10);
+                transport.Update();
+            }
+
+            return condition();
+        }
+
+        private static List<IMatchMessage> Drain(MatchTransport transport)
+        {
+            var messages = new List<IMatchMessage>();
+            while (transport.TryReceive(out ReceivedMatchMessage m))
+            {
+                messages.Add(m.Message);
+            }
+
+            return messages;
         }
 
         private static T Wait<T>(Task<T> task)
