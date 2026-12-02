@@ -1,29 +1,9 @@
 using System;
 using System.Collections.Concurrent;
-using Game.AR.Coloc;
 using UnityEngine;
 
 namespace Game.App
 {
-    /// <summary>Le format des liens est celui de <see cref="QrPayload"/> (ADR 0011) : aucun autre décodeur.</summary>
-    public sealed class QrPayloadLinkDecoder : ISquadLinkDecoder
-    {
-        public SquadLinkStatus TryDecode(string url, out SquadLink link)
-        {
-            QrPayloadStatus status = QrPayload.TryDecode(url, out QrPayload payload);
-            link = status != QrPayloadStatus.Valid ? default
-                : payload.Kind == QrPayloadKind.Resync ? new SquadLink(SquadLinkKind.Resync, payload.MatchId, null)
-                : new SquadLink(SquadLinkKind.Join, payload.MatchId, payload.JoinToken);
-            return status switch
-            {
-                QrPayloadStatus.Valid => SquadLinkStatus.Valid,
-                QrPayloadStatus.UnsupportedVersion => SquadLinkStatus.UnsupportedVersion,
-                QrPayloadStatus.Malformed => SquadLinkStatus.Malformed,
-                _ => SquadLinkStatus.Foreign,
-            };
-        }
-    }
-
     /// <summary>
     /// Liens profonds du système, remis au fil du jeu (<c>SquadLinkTarget.Offer</c>) : <c>Application.absoluteURL</c> au
     /// lancement (application ouverte par le lien), <c>Application.deepLinkActivated</c> ensuite (API lues
