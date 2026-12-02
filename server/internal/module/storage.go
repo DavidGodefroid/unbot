@@ -34,57 +34,9 @@ const (
 	profileKey        = "profile"
 )
 
-// serverOnlyCollections liste les collections de stockage réservées au serveur. Toute
-// collection que le module est seul à écrire (profil, plus tard d'autres) doit y
-// figurer : les hooks ci-dessous refusent aux clients d'y écrire ou d'y supprimer quoi
-// que ce soit, y compris un objet qui n'existe pas encore.
-var serverOnlyCollections = map[string]bool{
-	profileCollection: true,
-}
-
-// codePermissionDenied est le code gRPC « PermissionDenied » (HTTP 403).
-const codePermissionDenied = 7
-
-// StorageHooks est la partie de runtime.Initializer qui filtre les écritures de stockage
-// des clients. Les appels du module lui-même (nk.StorageWrite) ne passent pas par là.
-type StorageHooks interface {
-	RegisterBeforeWriteStorageObjects(fn func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, in *api.WriteStorageObjectsRequest) (*api.WriteStorageObjectsRequest, error)) error
-	RegisterBeforeDeleteStorageObjects(fn func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, in *api.DeleteStorageObjectsRequest) (*api.DeleteStorageObjectsRequest, error)) error
-}
-
-// registerStorageGuards refuse aux clients l'écriture et la suppression d'objets dans les
-// collections réservées au serveur. Une requête qui en vise une est refusée en entier.
-func registerStorageGuards(hooks StorageHooks) error {
-	err := hooks.RegisterBeforeWriteStorageObjects(func(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, in *api.WriteStorageObjectsRequest) (*api.WriteStorageObjectsRequest, error) {
-		for _, object := range in.GetObjects() {
-			if err := guardCollection(object.GetCollection()); err != nil {
-				return nil, err
-			}
-		}
-		return in, nil
-	})
-	if err != nil {
-		return err
-	}
-	return hooks.RegisterBeforeDeleteStorageObjects(func(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, in *api.DeleteStorageObjectsRequest) (*api.DeleteStorageObjectsRequest, error) {
-		for _, id := range in.GetObjectIds() {
-			if err := guardCollection(id.GetCollection()); err != nil {
-				return nil, err
-			}
-		}
-		return in, nil
-	})
-}
-
-func guardCollection(collection string) error {
-	if serverOnlyCollections[collection] {
-		return runtime.NewError("collection réservée au serveur : "+collection, codePermissionDenied)
-	}
-	return nil
-}
-
 // profileStore range la copie des profils dans le stockage Nakama. Les objets ne sont ni
-// lisibles ni modifiables par les clients : seul le module y accède.
+// lisibles ni modifiables par les clients : seul le module y accède, l'API de stockage
+// leur est fermée (deniedAPIs).
 type profileStore struct{ nk Nakama }
 
 func (s profileStore) Read(ctx context.Context, userID string) (profile.Object, bool, error) {

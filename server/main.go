@@ -15,7 +15,11 @@ import (
 
 // InitModule est le point d'entrée appelé par Nakama au chargement du greffon.
 func InitModule(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, initializer runtime.Initializer) error {
-	return module.Init(ctx, logger, db, nk, initializer, module.Getenv(ctx))
+	if err := module.Init(ctx, logger, db, nk, initializer, module.Getenv(ctx)); err != nil {
+		return err
+	}
+	// Ni les données des autres joueurs, ni les API standard que le jeu n'utilise pas.
+	return module.RegisterDenied(initializer)
 }
 
 func main() {}

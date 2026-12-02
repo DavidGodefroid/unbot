@@ -92,24 +92,30 @@ func (r *Realtime) send(envelope *rtapi.Envelope) error {
 
 // Join rejoint le match ; l'erreur porte le refus de Nakama ou du match.
 func (r *Realtime) Join(matchID string) error {
+	_, err := r.Request(&rtapi.Envelope{Message: &rtapi.Envelope_MatchJoin{MatchJoin: &rtapi.MatchJoin{Id: &rtapi.MatchJoin_MatchId{MatchId: matchID}}}})
+	return err
+}
+
+// Request envoie un message avec un identifiant de corrélation et attend la réponse ;
+// une réponse d'erreur est rendue en erreur, avec son message.
+func (r *Realtime) Request(envelope *rtapi.Envelope) (*rtapi.Envelope, error) {
 	r.mu.Lock()
 	r.cid++
-	cid := fmt.Sprint(r.cid)
+	envelope.Cid = fmt.Sprint(r.cid)
 	ack := make(chan *rtapi.Envelope, 1)
-	r.acks[cid] = ack
+	r.acks[envelope.Cid] = ack
 	r.mu.Unlock()
-	err := r.send(&rtapi.Envelope{Cid: cid, Message: &rtapi.Envelope_MatchJoin{MatchJoin: &rtapi.MatchJoin{Id: &rtapi.MatchJoin_MatchId{MatchId: matchID}}}})
-	if err != nil {
-		return err
+	if err := r.send(envelope); err != nil {
+		return nil, err
 	}
 	select {
-	case envelope := <-ack:
-		if e := envelope.GetError(); e != nil {
-			return errors.New(e.GetMessage())
+	case reply := <-ack:
+		if e := reply.GetError(); e != nil {
+			return reply, errors.New(e.GetMessage())
 		}
-		return nil
+		return reply, nil
 	case <-time.After(10 * time.Second):
-		return errors.New("pas de réponse à l'entrée dans le match")
+		return nil, errors.New("pas de réponse du socket")
 	}
 }
 

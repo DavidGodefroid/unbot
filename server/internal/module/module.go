@@ -64,8 +64,9 @@ type RPCFunc = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk r
 
 // Registrar est la partie de runtime.Initializer dont le module a besoin.
 type Registrar interface {
-	StorageHooks
 	AccountHooks
+	AccountGuardHooks
+	ProviderHooks
 	RegisterRpc(id string, fn RPCFunc) error
 	RegisterMatch(name string, fn MatchFactory) error
 	RegisterShutdown(fn func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule)) error
@@ -102,9 +103,13 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	table := progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlockLevels)
 	warn := func(format string, args ...any) { logger.Warn(format, args...) }
 	profiles := &profile.Service{Store: profileStore{nk}, Accounts: accounts{nk}, Table: table, Warn: warn}
-	// Avant tout RPC : aucun client ne doit pouvoir écrire un profil à la place du serveur.
-	if err := registerStorageGuards(reg); err != nil {
-		return fmt.Errorf("module: protection du stockage : %w", err)
+	// Avant tout RPC : le pseudonyme affiché aux classements est filtré.
+	if err := registerAccountGuards(reg, accounts{nk}); err != nil {
+		return fmt.Errorf("module: filtre du compte : %w", err)
+	}
+	// Ni adresse, ni nom, ni photo des comptes Apple et Google (section 7).
+	if err := registerProviderGuards(reg, db); err != nil {
+		return fmt.Errorf("module: comptes Apple et Google : %w", err)
 	}
 	// Avant les RPC : une rencontre validée écrit dans les classements.
 	if err := createLeaderboards(ctx, nk, cfg.Progression.Leaderboards.WeeklyResetCronUTC); err != nil {
@@ -166,6 +171,12 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		expired, cleared, err := encounters.Sweep(ctx)
 		if err != nil {
 			logger.Error("rétention des rencontres : %v", err)
+		}
+		// ADR 0013, point 6 : au démarrage puis avec la rétention.
+		if scrubbed, err := scrubAccounts(ctx, db); err != nil {
+			logger.Error("comptes existants : adresse, photo et pseudonyme non nettoyés : %v", err)
+		} else if scrubbed > 0 {
+			logger.Info("comptes existants : %d compte(s) nettoyé(s)", scrubbed)
 		}
 		if expired > 0 || cleared > 0 {
 			logger.Info("rétention des rencontres : %d expirée(s), %d cellule(s) effacée(s)", expired, cleared)
