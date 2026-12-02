@@ -79,8 +79,8 @@ namespace Game.AR.Tests
         [Test]
         public void BlocksEmptiedOfAllPlanesServeElsewhere()
         {
-            // La pièce, plus rien, puis la pièce six blocs plus loin (dans le rayon de conservation) : les blocs vidés sont rendus à la
-            // réserve et servent aux nouveaux, au lieu de rester dans la table.
+            // La pièce, plus rien, puis la pièce six blocs plus loin : les blocs vidés sont rendus à
+            // la réserve et servent aux nouveaux, au lieu de rester dans la table.
             var vertical = new List<VerticalPlane>();
             var horizontal = new List<HorizontalPlane>();
             PlaneVolumesTests.Room(vertical, horizontal);
