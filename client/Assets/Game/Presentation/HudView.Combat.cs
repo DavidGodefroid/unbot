@@ -24,7 +24,8 @@ namespace Game.Presentation
         private readonly int[] _markerShown = new int[64];
         private VisualElement _thumb, _connection, _connectionChoices;
         private Label _wave, _toast, _recoveryKills, _connectionText;
-        private Button _zoom;
+        private VisualElement _zoom;
+        private bool _zoomedShown;
         private WeaponId _equippedShown = (WeaponId)(-1);
         private int _waveShown = -1, _robotsShown = -1, _nextShown = -1, _toastNumber;
         private string _toastKey, _connectionKey;
@@ -93,6 +94,12 @@ namespace Game.Presentation
             }
 
             Show(_zoom, combat.ZoomAvailable);
+            if (combat.Zoomed != _zoomedShown)
+            {
+                _zoomedShown = combat.Zoomed;
+                _zoom.style.backgroundColor = _zoomedShown ? Accent : Panel;
+            }
+
             ApplyMarkers(combat);
             int next = combat.NextWaveSeconds;
             if (combat.Wave != _waveShown || combat.RobotsLeft != _robotsShown || next != _nextShown)
@@ -172,15 +179,21 @@ namespace Game.Presentation
             _thumb.Insert(0, weapons);
             for (int i = 0; i < _weaponButtons.Length; i++)
             {
-                _weaponButtons[i] = new Button { text = _texts.Get(HudModel.WeaponKeyOf((WeaponId)i)) };
+                var weapon = (WeaponId)i;
+                // Bouton à action : un rappel PointerDownEvent ne serait jamais appelé (InputView).
+                _weaponButtons[i] = new Button(() => Input.RequestWeapon(weapon)) { text = _texts.Get(HudModel.WeaponKeyOf(weapon)) };
                 _weaponButtons[i].style.borderBottomWidth = 3f;
                 weapons.Add(_weaponButtons[i]);
-                Input.AddWeapon(_weaponButtons[i], (WeaponId)i);
             }
 
-            _zoom = new Button { text = _texts.Get(TextKey.HudZoom) };
+            // Zoom : élément simple basculé à l'appui, comme le tir (une main suffit).
+            _zoom = new VisualElement();
+            _zoom.style.backgroundColor = Panel;
+            _zoom.style.paddingLeft = _zoom.style.paddingRight = 12f;
+            Border(_zoom, Color.white, 2f, 8f);
             _thumb.Insert(1, _zoom);
-            Input.AddZoom(_zoom);
+            Text(_zoom, TextKey.HudZoom);
+            Input.AddZoomToggle(_zoom);
 
             _wave = Text(score.parent, string.Empty);
             _toast = Text(_combat, string.Empty);

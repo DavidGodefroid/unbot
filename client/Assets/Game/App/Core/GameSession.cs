@@ -155,7 +155,7 @@ namespace Game.App
                 return 0;
             }
 
-            _input.Frame(raw);
+            _input.Frame(raw, Combat.ZoomAvailable);
             int steps = _clock.Accumulate(deltaSeconds);
             for (int i = 0; i < steps; i++)
             {

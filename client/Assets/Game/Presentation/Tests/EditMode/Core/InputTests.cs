@@ -50,12 +50,41 @@ namespace Game.Presentation.Tests
         {
             var mapper = new InputMapper();
             mapper.Frame(new RawInput(fireDown: true, reloadPressed: true, switchTo: WeaponId.AssaultRifle));
-            mapper.Frame(new RawInput(fireDown: true, zoomDown: true, switchTo: WeaponId.SniperRifle));
+            mapper.Frame(new RawInput(fireDown: true, zoomPressed: true));
+            mapper.Frame(new RawInput(fireDown: true, switchTo: WeaponId.SniperRifle));
             Assert.IsTrue(mapper.HasPendingEdges);
             PlayerInput step = mapper.TakeStep();
-            Assert.IsTrue(step.TriggerPressed && step.TriggerHeld && step.Reload && step.Zoom);
+            Assert.IsTrue(step.TriggerPressed && step.TriggerHeld && step.Reload);
+            Assert.IsFalse(step.Zoom, "changer d'arme coupe le zoom");
             Assert.AreEqual(WeaponId.SniperRifle, step.SwitchTo, "le changement le plus récent l'emporte");
             Assert.IsFalse(mapper.HasPendingEdges);
+        }
+
+        [Test]
+        public void The_zoom_is_a_toggle_one_tap_on_one_tap_off_cut_by_a_weapon_change_or_a_weapon_without_zoom()
+        {
+            var mapper = new InputMapper();
+            mapper.Frame(new RawInput(zoomPressed: true));
+            Assert.IsTrue(mapper.TakeStep().Zoom, "une touche : zoom");
+            for (int frame = 0; frame < 10; frame++)
+            {
+                mapper.Frame(default);
+                Assert.IsTrue(mapper.TakeStep().Zoom, "le zoom reste sans tenir le bouton");
+            }
+
+            mapper.Frame(new RawInput(zoomPressed: true));
+            Assert.IsFalse(mapper.TakeStep().Zoom, "deuxième touche : plus de zoom");
+
+            mapper.Frame(new RawInput(zoomPressed: true));
+            mapper.Frame(new RawInput(switchTo: WeaponId.Pistol));
+            Assert.IsFalse(mapper.TakeStep().Zoom, "changement d'arme");
+
+            mapper.Frame(new RawInput(zoomPressed: true));
+            Assert.IsTrue(mapper.ZoomOn);
+            mapper.Frame(default, zoomAvailable: false);
+            Assert.IsFalse(mapper.TakeStep().Zoom, "arme sans zoom en main (prêt terminé, mort)");
+            mapper.Frame(new RawInput(zoomPressed: true), zoomAvailable: false);
+            Assert.IsFalse(mapper.ZoomOn, "pas de zoom sur une arme qui ne zoome pas");
         }
 
         [Test]

@@ -217,14 +217,14 @@ namespace Game.Presentation
             VisualElement thumb = _thumb = Corner(_combat, top: false, left: false);
             _reloading = Text(thumb, TextKey.HudReloading);
             _ammo = Text(thumb, string.Empty);
-            var reload = new Button { text = _texts.Get(TextKey.HudReload) };
-            thumb.Add(reload);
+            // Rechargement : bouton à action ; tir : élément simple, pas un Button (voir InputView).
+            thumb.Add(new Button(() => Input.PressReload()) { text = _texts.Get(TextKey.HudReload) });
             var fire = Box(thumb, new Color(1f, 0.55f, 0.1f, 0.85f));
             fire.style.width = 120f;
             fire.style.height = 120f;
             Border(fire, Color.white, 3f, 60f);
             Text(fire, TextKey.HudFire).pickingMode = PickingMode.Ignore;
-            Input = new InputView(fire, reload);
+            Input = new InputView(fire);
 
             _message = Text(_combat, string.Empty);
             _message.style.position = Position.Absolute;
