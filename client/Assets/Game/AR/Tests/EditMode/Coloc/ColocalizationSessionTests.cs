@@ -22,7 +22,7 @@ namespace Game.AR.Tests
                 _now += Frame;
                 if (hostPublishes)
                 {
-                    _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), hostStill, 0));
+                    _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), hostStill, 0, 0.1f));
                 }
 
                 session.Tick(_now, codeSeen, ColocTestKit.CodeInJ());
@@ -110,7 +110,7 @@ namespace Game.AR.Tests
             for (int i = 0; i < 10; i++)
             {
                 _now += Frame;
-                _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), true, 0));
+                _link.Inbox.Enqueue(new HostCodeSample(ColocTestKit.CodeInH(), true, 0, 0.1f));
                 Pose seen = ColocTestKit.CodeInJ();
                 var shifted = new Pose(seen.Position + new Vector3(i % 2 == 0 ? 0.04f : -0.04f, 0f, 0f), seen.Rotation);
                 session.Tick(_now, true, shifted);
