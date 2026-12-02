@@ -155,7 +155,8 @@ check_server() {
   local tags=()
   if [ "${UNBOT_INTEGRATION:-0}" = 1 ]; then
     need docker
-    tags=(-tags integration)
+    # La suite d'intégration dure près de 10 min, le délai par défaut de « go test ».
+    tags=(-tags integration -timeout 20m)
     step "server : go test -race avec les tests d'intégration (seuil $SERVER_MIN_COVERAGE %)"
   else
     step "server : go test -race (seuil $SERVER_MIN_COVERAGE %)"
