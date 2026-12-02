@@ -40,7 +40,8 @@ namespace Game.Core.Robots
         /// temps de son explosion.</summary>
         public IReadOnlyList<Robot> Robots => _robots;
 
-        /// <summary>Ajoute un robot en Arrivée. Un robot volant est placé dans sa tranche de vol.</summary>
+        /// <summary>Ajoute un robot en Arrivée. <paramref name="position"/> suit la convention de
+        /// <see cref="RobotBody"/> ; le centre d'un robot volant est ramené dans sa tranche de vol.</summary>
         public Robot Spawn(uint id, RobotType type, Vector3 position)
         {
             int index = 0;

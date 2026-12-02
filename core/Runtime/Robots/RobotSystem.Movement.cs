@@ -169,7 +169,7 @@ namespace Game.Core.Robots
             bool withoutSight = false;
             if (config.Flies || range > 0f)
             {
-                float sight = range > 0f ? (config.Flies ? robot.CruiseHeight : 0f) + config.MuzzleHeightMeters : -1f;
+                float sight = range > 0f ? (config.Flies ? robot.CruiseHeight : 0f) + RobotBody.MuzzleOffset(config) : -1f;
                 found = _rangePathfinder.FindPath(
                     _geometry, robot.Position, goal, range, config.Flies ? robot.CruiseHeight : (float?)null, sight, sightTarget, robot.Path);
                 withoutSight = _rangePathfinder.LastWithoutSight;

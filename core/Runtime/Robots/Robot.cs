@@ -63,7 +63,8 @@ namespace Game.Core.Robots
 
         public RobotConfig Config { get; }
 
-        /// <summary>Pied du robot au sol (y = 0), ou centre de l'Éclaireur en vol.</summary>
+        /// <summary>Point du sol sous un robot au sol (y = 0) ; centre du corps d'un robot volant.
+        /// Convention unique, écrite dans <see cref="RobotBody"/>.</summary>
         public Vector3 Position { get; internal set; }
 
         /// <summary>Rotation autour de Y, en radians, 0 vers +Z.</summary>
@@ -84,7 +85,8 @@ namespace Game.Core.Robots
         /// <summary>Vrai tant que le robot tient un jeton d'attaque.</summary>
         public bool HasAttackToken { get; internal set; }
 
-        /// <summary>Position du canon : d'où part le tir.</summary>
-        public Vector3 Muzzle => Position + new Vector3(0f, Config.MuzzleHeightMeters, 0f);
+        /// <summary>Position du canon : d'où part le tir. <c>muzzle_height_m</c> au-dessus de la base
+        /// du corps, donc au centre de l'Éclaireur (<see cref="RobotBody.MuzzleOf"/>).</summary>
+        public Vector3 Muzzle => RobotBody.MuzzleOf(Config, Position);
     }
 }

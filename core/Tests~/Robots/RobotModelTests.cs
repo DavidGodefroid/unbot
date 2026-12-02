@@ -12,8 +12,10 @@ namespace Game.Core.Tests.Robots
     {
         private static readonly RobotsConfig Config = BalanceLoader.LoadFromDirectory(BalanceSpecTests.BalanceDirectory).Robots;
 
+        // Le canon est à muzzle_height_m de la base du corps. La position de l'Éclaireur est le centre de
+        // son corps (0,4 m de haut), sa base 0,2 m plus bas : son canon (0,2 m) est donc à sa position.
         [Theory]
-        [InlineData(RobotType.Scout, 40, 0.2f)]
+        [InlineData(RobotType.Scout, 40, 0f)]
         [InlineData(RobotType.Soldier, 100, 1.3f)]
         [InlineData(RobotType.Brute, 250, 1.2f)]
         [InlineData(RobotType.Marksman, 80, 1.4f)]
@@ -28,6 +30,30 @@ namespace Game.Core.Tests.Robots
             Assert.Equal(new Vector3(1f, muzzleHeight, 2f), robot.Muzzle);
             Assert.Null(robot.TargetPlayerId);
             Assert.False(robot.HasAttackToken);
+        }
+
+        [Fact]
+        public void Body_points_follow_one_convention_feet_on_the_ground_or_centre_in_flight()
+        {
+            // Soldat : 1,7 m de haut, point faible à 1,55 m, canon à 1,3 m, mesurés depuis le sol.
+            RobotConfig soldier = Config[RobotType.Soldier];
+            var ground = new Vector3(1f, 0f, 2f);
+            Assert.Equal(ground, RobotBody.BaseOf(soldier, ground));
+            Assert.Equal(new Vector3(1f, 1.7f, 2f), RobotBody.TopOf(soldier, ground));
+            Assert.Equal(new Vector3(1f, 0.85f, 2f), RobotBody.CenterOf(soldier, ground));
+            Assert.Equal(new Vector3(1f, 1.55f, 2f), RobotBody.WeakPointOf(soldier, ground));
+            Assert.Equal(new Vector3(1f, 1.3f, 2f), RobotBody.MuzzleOf(soldier, ground));
+
+            // Éclaireur : 0,4 m de haut, point faible et canon à 0,2 m de la base ; position = centre.
+            RobotConfig scout = Config[RobotType.Scout];
+            var flying = new Vector3(1f, 2f, 2f);
+            Assert.Equal(1.8f, RobotBody.BaseOf(scout, flying).Y, 5);
+            Assert.Equal(2.2f, RobotBody.TopOf(scout, flying).Y, 5);
+            Assert.Equal(2f, RobotBody.CenterOf(scout, flying).Y, 5);
+            Assert.Equal(2f, RobotBody.WeakPointOf(scout, flying).Y, 5);
+            Assert.Equal(2f, RobotBody.MuzzleOf(scout, flying).Y, 5);
+            Assert.Equal(-0.2f, RobotBody.BaseOffset(scout), 5);
+            Assert.Equal(0f, RobotBody.MuzzleOffset(scout), 5);
         }
 
         [Theory]

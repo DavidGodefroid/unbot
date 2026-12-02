@@ -13,7 +13,7 @@ namespace Game.Core.Simulation
     /// Le combat d'un pas, avant l'avancée du cycle des groupes ; la mort est traitée en fin de pas. Ordre fixe :
     /// <list type="number">
     /// <item>armes du joueur (<see cref="PlayerShot.Step"/>) ; les cibles sont les robots vulnérables
-    /// (ni détruits, ni au début de leur Arrivée), le corps d'un robot volant étant centré sur sa position ;</item>
+    /// (ni détruits, ni au début de leur Arrivée) ;</item>
     /// <item>dégâts au robot touché, arrondis à l'entier le plus proche, la demie vers le haut, 1 au moins ;</item>
     /// <item><see cref="RobotSystem.Tick"/>, avec le joueur local pour seule cible ;</item>
     /// <item>événements des robots, dans l'ordre : un tir touche si la ligne est dégagée et la cible à
@@ -144,10 +144,7 @@ namespace Game.Core.Simulation
             RobotsConfig rules = _config.Robots;
             bool vulnerable = robot.State != RobotState.Destroyed
                 && (robot.State != RobotState.Arriving || robot.StateSeconds >= rules.ArrivalInvulnerableSeconds - TimeEpsilon);
-            Vector3 feet = robot.Config.Flies
-                ? robot.Position - new Vector3(0f, robot.Config.BodyHeightMeters / 2f, 0f)
-                : robot.Position;
-            return ShotTarget.FromRobot(robot.Id, feet, robot.Config, vulnerable);
+            return ShotTarget.FromRobot(robot, vulnerable);
         }
 
         private void ApplyPlayerShot(in FiredShot shot, bool active)

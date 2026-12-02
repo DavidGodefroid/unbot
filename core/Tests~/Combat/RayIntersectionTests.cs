@@ -103,12 +103,14 @@ namespace Game.Core.Tests.Combat
             Assert.Equal(expected, distance, 4);
         }
 
+        // La base du cylindre est la position d'un robot au sol ; celle d'un robot volant est une
+        // demi-hauteur de corps sous sa position, qui est le centre de son corps.
         [Theory]
-        [InlineData(RobotType.Scout, 0.3f, 0.4f, 0.1f, 0.2f)]
-        [InlineData(RobotType.Soldier, 0.35f, 1.7f, 0.12f, 1.55f)]
-        [InlineData(RobotType.Brute, 0.6f, 2.1f, 0.15f, 1.4f)]
+        [InlineData(RobotType.Scout, 0.3f, 0.4f, 0.1f, 0.2f, -0.2f)]
+        [InlineData(RobotType.Soldier, 0.35f, 1.7f, 0.12f, 1.55f, 0f)]
+        [InlineData(RobotType.Brute, 0.6f, 2.1f, 0.15f, 1.4f, 0f)]
         public void Target_is_built_from_the_robot_config(
-            RobotType type, float bodyRadius, float bodyHeight, float weakRadius, float weakHeight)
+            RobotType type, float bodyRadius, float bodyHeight, float weakRadius, float weakHeight, float baseOffset)
         {
             RobotConfig robot = CombatTestData.Config.Robots[type];
             var position = new Vector3(1f, 2f, 3f);
@@ -116,11 +118,15 @@ namespace Game.Core.Tests.Combat
             ShotTarget target = ShotTarget.FromRobot(9, position, robot, targetable: true);
 
             Assert.Equal(9u, target.RobotId);
-            Assert.Equal(position, target.Position);
+            Assert.Equal(1f, target.Position.X);
+            Assert.Equal(2f + baseOffset, target.Position.Y, 5);
+            Assert.Equal(3f, target.Position.Z);
             Assert.Equal(bodyRadius, target.BodyRadiusMeters);
             Assert.Equal(bodyHeight, target.BodyHeightMeters);
             Assert.Equal(weakRadius, target.WeakPointRadiusMeters);
-            Assert.Equal(new Vector3(1f, 2f + weakHeight, 3f), target.WeakPointCenter);
+            Assert.Equal(2f + baseOffset + weakHeight, target.WeakPointCenter.Y, 5);
+            Assert.Equal(1f, target.WeakPointCenter.X);
+            Assert.Equal(3f, target.WeakPointCenter.Z);
             Assert.True(target.Targetable);
             Assert.False(ShotTarget.FromRobot(9, position, robot, targetable: false).Targetable);
         }

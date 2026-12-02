@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using Game.Core.Balance;
 using Game.Core.Contracts;
+using Game.Core.Robots;
 
 namespace Game.Core.Spawning
 {
@@ -20,7 +21,8 @@ namespace Game.Core.Spawning
 
         public RobotType Type { get; }
 
-        /// <summary>Point au sol, ou centre du corps en vol pour un robot volant.</summary>
+        /// <summary>Position du robot au sens de <see cref="RobotBody"/> : point au sol, ou centre du
+        /// corps en vol pour un robot volant.</summary>
         public Vector3 Position { get; }
     }
 
@@ -248,11 +250,9 @@ namespace Game.Core.Spawning
                     return Invalid;
                 }
 
-                Vector3 muzzle = point + new Vector3(0f, robot.MuzzleHeightMeters, 0f);
-                Vector3 top = point + new Vector3(0f, robot.BodyHeightMeters, 0f);
                 if (robot.Flies)
                 {
-                    // Corps centré sur la position de vol (ADR 0001) : hauteur tirée, sinon bas de l'intervalle.
+                    // Corps centré sur la position de vol (RobotBody) : hauteur tirée, sinon bas de l'intervalle.
                     float half = robot.BodyHeightMeters / 2f;
                     float low = robot.FlightHeightMeters!.Min;
                     if (!IsFlightClear(point, height, half))
@@ -266,9 +266,11 @@ namespace Game.Core.Spawning
                     }
 
                     position = point + new Vector3(0f, height, 0f);
-                    muzzle = position;
-                    top = position + new Vector3(0f, half, 0f);
                 }
+
+                // Mêmes points que le robot une fois apparu : son canon et le sommet de son corps.
+                Vector3 muzzle = RobotBody.MuzzleOf(robot, position);
+                Vector3 top = RobotBody.TopOf(robot, position);
 
                 byte verdict = Hidden;
                 for (int i = 0; i < _cameras.Count; i++)

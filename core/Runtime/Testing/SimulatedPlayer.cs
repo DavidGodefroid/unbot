@@ -111,10 +111,9 @@ namespace Game.Core.Testing
         /// <summary>Point visé sur un robot : son point faible, ou le centre de son corps.</summary>
         private Vector3 AimPoint(Robot robot)
         {
-            RobotConfig config = robot.Config;
-            float half = config.BodyHeightMeters / 2f;
-            Vector3 feet = config.Flies ? robot.Position - new Vector3(0f, half, 0f) : robot.Position;
-            return feet + new Vector3(0f, _options.AimAtWeakPoint ? config.WeakPointHeightMeters : half, 0f);
+            return _options.AimAtWeakPoint
+                ? RobotBody.WeakPointOf(robot.Config, robot.Position)
+                : RobotBody.CenterOf(robot.Config, robot.Position);
         }
 
         /// <summary>Cherche la cible et dit si un robot vise le joueur avec une ligne dégagée.</summary>

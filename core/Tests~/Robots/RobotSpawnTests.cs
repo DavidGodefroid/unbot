@@ -53,8 +53,9 @@ namespace Game.Core.Tests.Robots
             var world = new RobotWorld();
             Robot scout = world.System.Spawn(1, RobotType.Scout, new Vector3(0f, y, 0f));
 
+            // La position est le centre du corps, et le canon de l'Éclaireur y est aussi.
             Assert.Equal(expected, scout.Position.Y);
-            Assert.Equal(expected + 0.2f, scout.Muzzle.Y, 4);
+            Assert.Equal(expected, scout.Muzzle.Y, 4);
         }
 
         [Fact]

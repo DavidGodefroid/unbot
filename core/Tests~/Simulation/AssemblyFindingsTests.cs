@@ -6,6 +6,7 @@ using Game.Core.Contracts;
 using Game.Core.Player;
 using Game.Core.Robots;
 using Game.Core.Simulation;
+using Game.Core.Spawning;
 using Game.Core.Testing;
 using Xunit;
 
@@ -45,31 +46,47 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
-        public void A_flying_robot_is_centred_on_its_position_but_shot_targets_expect_the_base_of_the_body()
+        public void A_flying_robot_has_one_position_convention_shared_by_shots_muzzle_and_spawn()
         {
+            // Corrigé dans Robots/ et Combat/ : Robot.Position est le centre du corps d'un robot volant
+            // (RobotBody), et ShotTarget.FromRobot en déduit la base du cylindre.
             RobotConfig scout = Config.Robots[RobotType.Scout];
             var robots = new RobotSystem(Config.Robots, new List<RobotEvent>());
             Robot robot = robots.Spawn(1, RobotType.Scout, new Vector3(0f, 2f, 5f));
             var geometry = new FakeWorldGeometry(-10f, -10f, 10f, 10f);
-            var origin = new Vector3(0f, 1.9f, 0f);
-            Vector3 belowCentre = Vector3.Normalize(new Vector3(0f, 1.9f, 5f) - origin);
+            var targets = new List<ShotTarget> { ShotTarget.FromRobot(robot, true) };
+            WeaponConfig pistol = Config.Weapons[WeaponId.Pistol];
+            ShotResult At(float height) => ShotResolver.Resolve(
+                geometry, new Vector3(0f, height, 0f), Vector3.UnitZ, 50f, targets, Config.Weapons, pistol);
 
-            // Robot.Position est le centre de l'Éclaireur ; ShotTarget.Position est la base du cylindre.
-            // Passer la position telle quelle décale le corps d'une demi-hauteur vers le haut : un tir
-            // 10 cm sous le centre, en plein corps, passe dessous.
-            var naive = new List<ShotTarget> { ShotTarget.FromRobot(1, robot.Position, scout, true) };
-            ShotResult missed = ShotResolver.Resolve(geometry, origin, belowCentre, 50f, naive, Config.Weapons, Config.Weapons[WeaponId.Pistol]);
-            Assert.NotEqual(ShotHitKind.Robot, missed.Kind);
+            // Corps de 0,4 m de haut centré à 2 m : touché à 1,9 m et à 2,1 m, pas à 1,75 ni à 2,25 m.
+            Assert.Equal(ShotHitKind.Robot, At(1.9f).Kind);
+            Assert.Equal(ShotHitKind.Robot, At(2.1f).Kind);
+            Assert.NotEqual(ShotHitKind.Robot, At(1.75f).Kind);
+            Assert.NotEqual(ShotHitKind.Robot, At(2.25f).Kind);
+            Assert.True(At(2f).WeakPoint);
 
-            // La simulation descend la base d'une demi-hauteur : le même tir touche.
-            Vector3 feet = robot.Position - new Vector3(0f, scout.BodyHeightMeters / 2f, 0f);
-            var fixedUp = new List<ShotTarget> { ShotTarget.FromRobot(1, feet, scout, true) };
-            ShotResult hit = ShotResolver.Resolve(geometry, origin, belowCentre, 50f, fixedUp, Config.Weapons, Config.Weapons[WeaponId.Pistol]);
-            Assert.Equal(ShotHitKind.Robot, hit.Kind);
+            // Le canon est à 0,2 m de la base, donc au centre : là où SpawnPlacer juge « hors de vue ».
+            Assert.Equal(robot.Position, robot.Muzzle);
+            Assert.Equal(scout.BodyHeightMeters / 2f, RobotBody.TopOf(scout, robot.Position).Y - robot.Muzzle.Y, 5);
 
-            // Même écart pour le canon : Robot.Muzzle le met au sommet du corps (centre + 0,2 m), alors
-            // que SpawnPlacer juge la vue depuis le centre.
-            Assert.Equal(scout.BodyHeightMeters / 2f, robot.Muzzle.Y - robot.Position.Y, 3);
+            // Un Éclaireur placé « hors de vue » derrière un mur de 3 m l'est encore une fois apparu : même canon.
+            var room = new FakeWorldGeometry(-6f, -6f, 6f, 6f);
+            room.AddBox(new Vector3(-6f, 0f, 2f), new Vector3(4f, 3f, 2.2f));
+            room.PlayerPosition = new Vector3(0f, 1.6f, -2f);
+            var placed = new List<RobotPlacement>();
+            SpawnPlacer.Place(
+                Config, new[] { new EncounterRobot { RobotId = 2, Type = RobotType.Scout } }, new[] { room.PlayerPosition }, room, new SeededRandom(5), placed, new List<EncounterRobot>());
+            Robot hidden = robots.Spawn(2, RobotType.Scout, Assert.Single(placed).Position);
+            Assert.Equal(placed[0].Position, hidden.Position);
+            Assert.False(room.IsLineClear(hidden.Muzzle, room.PlayerPosition));
+            Assert.False(room.IsLineClear(RobotBody.TopOf(scout, hidden.Position), room.PlayerPosition));
+
+            // Plus aucune correction recopiée : le joueur simulé détruit un Éclaireur en visant son point faible.
+            var world = new SimWorld(SimWorld.OpenRoom());
+            world.Backend.QueueEncounter(new[] { RobotType.Scout });
+            Assert.True(world.PlayUntil(() => world.Count(GameEventKind.RobotDestroyed) == 1, 30));
+            Assert.Contains(world.Of(GameEventKind.RobotHit), hit => hit.Flag);
         }
 
         [Fact]
