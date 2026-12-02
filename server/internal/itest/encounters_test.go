@@ -36,6 +36,7 @@ const (
 	cellExport
 	cellDeletion
 	cellDeletionDuringCompletion
+	cellExportRows
 )
 
 // encounterCell rend une cellule à distance 3 de l'exemple : ni l'exemple ni ses voisines
