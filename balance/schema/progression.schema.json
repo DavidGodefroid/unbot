@@ -73,6 +73,11 @@
         "cell_state_retention_days": {
           "type": "integer",
           "minimum": 0
+        },
+        "cell_state_retention_minutes": {
+          "description": "ADR 0013 : rétention de cell_state en minutes ; prime sur cell_state_retention_days quand elle est présente.",
+          "type": "integer",
+          "minimum": 30
         }
       }
     }
