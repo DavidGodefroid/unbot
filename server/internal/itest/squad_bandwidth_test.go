@@ -3,8 +3,10 @@
 package itest
 
 import (
+	"fmt"
 	"math"
 	"sort"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,16 +26,18 @@ type eventProfile struct {
 	hitsPerPlayer float64
 	robotShots    float64 // RobotFireIntent par seconde pour l'escouade
 	unblocked     bool    // un tir de robot sur deux non bloqué (Éclaireurs et Soldats)
-	// minDuration : durée minimale de la mesure. Le profil s'arrête au plus tard à 60 s, ou
-	// plus tôt quand tous les robots sont détruits (ADR 0010, amendement : le profil soutenu
-	// se mesure sur la durée où des robots restent en vie, au moins 15 s ; avec les points de
-	// vie de robots.json, l'escouade les détruit en 16 à 27 s).
+	// minDuration : durée minimale de la mesure, qui ne compte que les groupes en cours (de la
+	// pose des robots au dernier détruit), au plus 60 s. ADR 0010, amendement : le profil
+	// soutenu se mesure sur la durée où des robots restent en vie, au moins 15 s. Ses 9
+	// touches/s (un kill pour dix touches) détruisent un groupe de 12 robots en 12 à 17 s
+	// selon la composition tirée : il enchaîne donc les groupes, chacun joué comme le
+	// premier, entractes exclus, jusqu'à 20 s au moins, sans changer les cadences.
 	minDuration time.Duration
 }
 
 var (
 	lightProfile     = eventProfile{name: "léger", hitsPerPlayer: 0.25, robotShots: 1, minDuration: 59 * time.Second}
-	sustainedProfile = eventProfile{name: "soutenu", hitsPerPlayer: 2.25, robotShots: 4, unblocked: true, minDuration: 15 * time.Second}
+	sustainedProfile = eventProfile{name: "soutenu", hitsPerPlayer: 2.25, robotShots: 4, unblocked: true, minDuration: 20 * time.Second}
 )
 
 const (
@@ -199,116 +203,176 @@ func extrapolated(samples []sample, delay float64) float64 {
 func TestSquadBandwidthEndToEnd(t *testing.T) {
 	t.Parallel()
 	for _, profile := range []eventProfile{lightProfile, sustainedProfile} {
-		t.Run(profile.name, func(t *testing.T) { measureBandwidth(t, profile) })
+		t.Run(profile.name, func(t *testing.T) {
+			t.Parallel() // deux escouades : le profil soutenu attend un entracte de 20 à 40 s
+			measureBandwidth(t, profile)
+		})
 	}
 }
 
-func measureBandwidth(t *testing.T, profile eventProfile) {
-	// Niveau 10 : la composition la plus résistante (1 120 points de vie), pour que le
-	// profil soutenu dure le plus longtemps possible.
-	matchID, players := openSquadWith(t, "bandwidth-"+profile.name, func(i int, s *Session) {
-		if i == 0 {
-			seedState(t, s.UserID, 13500, 0, 0, 0)
+// window est une période mesurée : un groupe, de la pose de ses robots à son dernier robot
+// détruit ou à la fin des 60 s. Les entractes n'en font pas partie.
+type window struct{ from, to time.Time }
+
+// bench joue l'escouade de mesure : les poses et les tirs des quatre clients, groupe après
+// groupe. Les poses suivent une seule horloge, origin, pour que les ticks ne reculent jamais.
+type bench struct {
+	t                   *testing.T
+	profile             eventProfile
+	matchID             string
+	players             []*squadPlayer
+	seats               map[string]uint32
+	homes               []*matchpb.Vec3
+	origin              time.Time
+	lastSent            []*matchpb.PlayerState
+	nextFrame, nextShot []time.Time
+	shots, hits         []int // tirs de chaque joueur dans le groupe ; tirs de robots visant chaque joueur
+	target              int
+	robotSeq            uint32
+	// Groupe en cours.
+	robots   []*hostRobot
+	hostSent map[uint32]*matchpb.CompactRobotPose
+	killed   map[uint32]bool
+	read     int
+	spawned  map[uint32][]uint32 // robots de chaque groupe
+}
+
+func (b *bench) clock(now time.Time) float64 { return now.Sub(b.origin).Seconds() + 10 } // ticks après ceux de openSquad
+
+// anchor recale les ClientFrame à 10 Hz sur from, en phase décalée d'un joueur à l'autre,
+// pour qu'une attente ne se rattrape pas par une rafale de trames.
+func (b *bench) anchor(from time.Time) {
+	for i := range b.players {
+		b.nextFrame[i] = from.Add(time.Duration(i) * phaseOffset)
+	}
+}
+
+// sendFrames envoie les ClientFrame dus. Avec nextFull, l'hôte y joint ses robots
+// (tous toutes les 5 s, sinon les variations) ; sans, sa pose seule (entracte).
+func (b *bench) sendFrames(now time.Time, nextFull *time.Time) {
+	at := b.clock(now)
+	for i, p := range b.players {
+		if now.Before(b.nextFrame[i]) {
+			continue
 		}
-	})
-	host := players[0]
-	host.send(t, matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 200})
+		b.nextFrame[i] = b.nextFrame[i].Add(sendEvery)
+		state := playerPose(i, b.homes[i], at)
+		p.pos, b.lastSent[i] = meters(state.PositionCm), state
+		frame := &matchpb.ClientFrame{State: state}
+		if i == 0 && nextFull != nil {
+			snapshot := &matchpb.CompactRobotSnapshot{Tick: state.Tick}
+			full := !now.Before(*nextFull)
+			if full {
+				*nextFull, snapshot.Full = nextFull.Add(fullEvery), true
+			}
+			for _, r := range b.robots {
+				pose := r.pose(at)
+				switch base := b.hostSent[pose.RobotId]; {
+				case full:
+					snapshot.Robots = append(snapshot.Robots, pose)
+				case !proto.Equal(base, pose):
+					snapshot.Deltas = append(snapshot.Deltas, robotDeltaOf(base, pose))
+				}
+				b.hostSent[pose.RobotId] = proto.CloneOf(pose)
+			}
+			frame.Robots = snapshot
+		}
+		if err := p.rt.SendMode(b.matchID, int64(matchpb.OpCode_OP_CODE_CLIENT_FRAME), frame, false); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+}
+
+// waveIn rend le dernier WaveState du groupe number dans la phase donnée, nil sinon.
+func waveIn(t *testing.T, p *squadPlayer, phase matchpb.MatchPhase, number uint32) *matchpb.WaveState {
+	if w := lastWave(t, p, phase); w.GetWave() == number {
+		return w
+	}
+	return nil
+}
+
+// idle joue l'entracte (20 à 40 s, spawn.json) jusqu'au scan du groupe number : poses
+// seules, rien n'est mesuré.
+func (b *bench) idle(number uint32) {
+	b.anchor(time.Now())
+	deadline, check := time.Now().Add(time.Minute), time.Now()
+	for now := time.Now(); ; now = time.Now() {
+		b.sendFrames(now, nil)
+		if !now.Before(check) {
+			if waveIn(b.t, b.players[0], matchpb.MatchPhase_SCANNING, number) != nil {
+				return
+			}
+			check = now.Add(200 * time.Millisecond)
+		}
+		if now.After(deadline) {
+			b.t.Fatalf("profil %s : pas de scan du groupe %d une minute après l'entracte", b.profile.name, number)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// place envoie la surface de l'hôte, attend la composition du groupe number et place ses
+// robots sur le cercle.
+func (b *bench) place(number uint32) {
+	host := b.players[0]
+	host.send(b.t, b.matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 200})
 	var wave *matchpb.WaveState
-	await(t, "composition du groupe", func() bool { wave = lastWave(t, host, matchpb.MatchPhase_ENCOUNTER); return wave != nil })
+	await(b.t, "composition du groupe", func() bool { wave = waveIn(b.t, host, matchpb.MatchPhase_ENCOUNTER, number); return wave != nil })
 	if len(wave.Spawns) != 12 {
-		t.Fatalf("%d robots, 12 attendus", len(wave.Spawns))
+		b.t.Fatalf("groupe %d : %d robots, 12 attendus", number, len(wave.Spawns))
 	}
 	health := map[matchpb.RobotType]int{matchpb.RobotType_SCOUT: 40, matchpb.RobotType_SOLDIER: 100, matchpb.RobotType_BRUTE: 250, matchpb.RobotType_MARKSMAN: 80}
-	robots, report := make([]*hostRobot, 12), &matchpb.PlacementReport{}
-	placed := time.Now()
+	b.robots, b.hostSent, b.killed = make([]*hostRobot, 12), map[uint32]*matchpb.CompactRobotPose{}, map[uint32]bool{}
+	report, placed := &matchpb.PlacementReport{}, time.Now()
 	for i, s := range wave.Spawns {
-		robots[i] = &hostRobot{spawn: s, i: i, health: health[s.Type], placed: placed}
-		report.Robots = append(report.Robots, &matchpb.RobotPlacement{RobotId: s.RobotId, Position: meters(robots[i].pose(0).Position)})
+		b.robots[i] = &hostRobot{spawn: s, i: i, health: health[s.Type], placed: placed}
+		report.Robots = append(report.Robots, &matchpb.RobotPlacement{RobotId: s.RobotId, Position: meters(b.robots[i].pose(0).Position)})
 	}
-	host.send(t, matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, report)
-	seats := map[string]uint32{}
-	for _, a := range lastRoster(t, host).GetSeats() {
-		seats[a.UserId] = a.Seat
+	for _, s := range wave.Spawns {
+		b.spawned[number] = append(b.spawned[number], s.RobotId)
 	}
-	homes := make([]*matchpb.Vec3, len(players))
-	for i, p := range players {
-		homes[i] = p.pos
-	}
+	b.read = len(host.rt.Received()) // les KillConfirmed des groupes précédents sont lus
+	host.send(b.t, b.matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, report)
+}
 
-	type traffic struct{ in, out map[int64]int }
-	before := make([]traffic, len(players))
-	for i, p := range players {
-		before[i].in, before[i].out = p.rt.Traffic()
+// alive dit s'il reste un robot du groupe en vie. Fin du groupe : le dernier KillConfirmed
+// reçu par l'hôte, et non la vie que les clients décomptent : un tir refusé par le serveur
+// la fausserait (issue #20).
+func (b *bench) alive() bool {
+	data := b.players[0].rt.Received()
+	for _, d := range data[b.read:] {
+		f := &matchpb.ServerFrame{}
+		if d.GetOpCode() == int64(matchpb.OpCode_OP_CODE_SERVER_FRAME) && proto.Unmarshal(d.GetData(), f) == nil {
+			for _, k := range f.Kills {
+				b.killed[k.RobotId] = true
+			}
+		}
 	}
-	start := time.Now()
-	clock := func() float64 { return time.Since(start).Seconds() + 10 } // ticks après ceux de openSquad
-	lastSent := make([]*matchpb.PlayerState, len(players))
-	hostSent := map[uint32]*matchpb.CompactRobotPose{}
-	nextFrame := make([]time.Time, len(players))
-	nextShot := make([]time.Time, len(players))
-	shots := make([]int, len(players))
+	b.read = len(data)
+	return len(b.killed) < len(b.robots)
+}
+
+// play joue le groupe en cours de from jusqu'à end ou au dernier robot détruit. Chaque
+// groupe est joué comme le premier : mêmes cadences, mêmes délais depuis from.
+func (b *bench) play(from, end time.Time) {
+	t, profile, host, players, robots, matchID, seats := b.t, b.profile, b.players[0], b.players, b.robots, b.matchID, b.seats
+	nextShot, shots, hits, target, robotSeq, alive, sendFrames := b.nextShot, b.shots, b.hits, b.target, b.robotSeq, b.alive, b.sendFrames
+	defer func() { b.target, b.robotSeq = target, robotSeq }()
+	b.anchor(from)
 	for i := range players {
-		nextFrame[i] = start.Add(time.Duration(i) * phaseOffset)
 		// Après l'arrivée des robots (invulnérables 0,5 s), en phase décalée d'un joueur à l'autre.
-		nextShot[i] = start.Add(time.Second + time.Duration(float64(i)/profile.hitsPerPlayer/4*float64(time.Second)))
+		nextShot[i], shots[i] = from.Add(time.Second+time.Duration(float64(i)/profile.hitsPerPlayer/4*float64(time.Second))), 0
 	}
-	nextFull, nextRobotShot, robotSeq, target := start, start.Add(500*time.Millisecond), uint32(0), 0
+	nextFull, nextRobotShot := from, from.Add(500*time.Millisecond)
 	type pendingReport struct {
 		at  time.Time
 		to  *squadPlayer
 		msg *matchpb.DamageReport
 	}
 	var pending []pendingReport
-	// Fin du profil : le dernier KillConfirmed reçu par l'hôte, et non la vie que les
-	// clients décomptent : un tir refusé par le serveur la fausserait (issue #20).
-	killed, read := map[uint32]bool{}, 0
-	alive := func() bool {
-		data := host.rt.Received()
-		for _, d := range data[read:] {
-			f := &matchpb.ServerFrame{}
-			if d.GetOpCode() == int64(matchpb.OpCode_OP_CODE_SERVER_FRAME) && proto.Unmarshal(d.GetData(), f) == nil {
-				for _, k := range f.Kills {
-					killed[k.RobotId] = true
-				}
-			}
-		}
-		read = len(data)
-		return len(killed) < len(robots)
-	}
-	hits := make([]int, len(players)) // tirs de robots visant chaque joueur
-	end := start.Add(60 * time.Second)
 	for now := time.Now(); now.Before(end) && alive(); now = time.Now() {
-		at := clock()
-		for i, p := range players { // ClientFrame à 10 Hz, en phase décalée
-			if now.Before(nextFrame[i]) {
-				continue
-			}
-			nextFrame[i] = nextFrame[i].Add(sendEvery)
-			state := playerPose(i, homes[i], at)
-			p.pos, lastSent[i] = meters(state.PositionCm), state
-			frame := &matchpb.ClientFrame{State: state}
-			if i == 0 {
-				snapshot := &matchpb.CompactRobotSnapshot{Tick: state.Tick}
-				full := !now.Before(nextFull)
-				if full {
-					nextFull, snapshot.Full = nextFull.Add(fullEvery), true
-				}
-				for _, r := range robots {
-					pose := r.pose(at)
-					switch base := hostSent[pose.RobotId]; {
-					case full:
-						snapshot.Robots = append(snapshot.Robots, pose)
-					case !proto.Equal(base, pose):
-						snapshot.Deltas = append(snapshot.Deltas, robotDeltaOf(base, pose))
-					}
-					hostSent[pose.RobotId] = proto.CloneOf(pose)
-				}
-				frame.Robots = snapshot
-			}
-			if err := p.rt.SendMode(matchID, int64(matchpb.OpCode_OP_CODE_CLIENT_FRAME), frame, false); err != nil {
-				t.Fatal(err)
-			}
-		}
+		at := b.clock(now)
+		sendFrames(now, &nextFull)
 		for i, p := range players { // touches au pistolet, robot le plus résistant, 10 points
 			if now.Before(nextShot[i]) {
 				continue
@@ -373,18 +437,95 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	elapsed := time.Since(start)
-	time.Sleep(500 * time.Millisecond) // dernières trames
+}
 
+// benchRuns numérote les escouades de mesure.
+var benchRuns atomic.Int32
+
+func measureBandwidth(t *testing.T, profile eventProfile) {
+	// Niveau 10 : la composition la plus résistante (1 120 points de vie), pour que chaque
+	// groupe du profil soutenu dure le plus longtemps possible.
+	// Comptes neufs à chaque passage : avec -count, ceux du passage précédent sont encore
+	// dans leur escouade.
+	label := fmt.Sprintf("bandwidth-%s-%d", profile.name, benchRuns.Add(1))
+	matchID, players := openSquadWith(t, label, func(i int, s *Session) {
+		if i == 0 {
+			seedState(t, s.UserID, 13500, 0, 0, 0)
+		}
+	})
+	n := len(players)
+	b := &bench{t: t, profile: profile, matchID: matchID, players: players, seats: map[string]uint32{}, homes: make([]*matchpb.Vec3, n),
+		lastSent: make([]*matchpb.PlayerState, n), nextFrame: make([]time.Time, n), nextShot: make([]time.Time, n), shots: make([]int, n), hits: make([]int, n), spawned: map[uint32][]uint32{}}
+	b.place(1)
+	for _, a := range lastRoster(t, players[0]).GetSeats() {
+		b.seats[a.UserId] = a.Seat
+	}
+	for i, p := range players {
+		b.homes[i] = p.pos
+	}
+
+	// Mesure : 60 s au plus, sur la durée où des robots restent en vie (ADR 0010, point 10
+	// et amendement). Le profil soutenu enchaîne les groupes, entractes exclus, jusqu'à
+	// minDuration : un groupe de 12 robots ne tient que 12 à 17 s à ses 9 touches/s.
+	type traffic struct{ in, out map[int64]int }
+	totals := make([]traffic, n)
+	for i := range totals {
+		totals[i] = traffic{map[int64]int{}, map[int64]int{}}
+	}
+	var windows []window
+	var elapsed time.Duration
+	b.origin = time.Now()
+	for number := uint32(1); ; number++ {
+		if number > 1 {
+			b.idle(number)
+			b.place(number)
+		}
+		before := make([]traffic, n)
+		for i, p := range players {
+			before[i].in, before[i].out = p.rt.Traffic()
+		}
+		from := time.Now()
+		b.play(from, from.Add(60*time.Second-elapsed))
+		to := time.Now()
+		time.Sleep(500 * time.Millisecond) // dernières trames, comptées
+		for i, p := range players {
+			in, out := p.rt.Traffic()
+			for op, v := range diff(in, before[i].in) {
+				totals[i].in[op] += v
+			}
+			for op, v := range diff(out, before[i].out) {
+				totals[i].out[op] += v
+			}
+		}
+		windows, elapsed = append(windows, window{from, to}), elapsed+to.Sub(from)
+		t.Logf("profil %s, groupe %d : %v mesurées, %d robots détruits", profile.name, number, to.Sub(from).Round(10*time.Millisecond), len(b.killed))
+		if elapsed >= profile.minDuration || len(b.killed) < len(b.robots) {
+			break
+		}
+	}
+	inWindow := func(at time.Time) int { // groupe mesuré à l'arrivée, -1 hors mesure
+		for k, w := range windows {
+			if !at.Before(w.from) && at.Before(w.to.Add(500*time.Millisecond)) {
+				return k
+			}
+		}
+		return -1
+	}
+
+	host, robots, seats, lastSent, hostSent, killed, start := players[0], b.robots, b.seats, b.lastSent, b.hostSent, b.killed, b.origin
 	worst, hostID := 0.0, host.id()
 	for i, p := range players {
-		in, out := p.rt.Traffic()
-		in, out = diff(in, before[i].in), diff(out, before[i].out)
+		in, out := totals[i].in, totals[i].out
 		received, sent := kbps(sum(in), elapsed), kbps(sum(out), elapsed)
 		worst = max(worst, received, sent)
 		v := &view{seats: map[uint32]*matchpb.PlayerState{}, robots: map[uint32]*matchpb.CompactRobotPose{}}
-		streams := map[uint32][]sample{} // par siège ; 0 : robots
-		frames, separate, damaged, kills, allKills, intermission := 0, 0, 0, 0, 0, false
+		type stream struct {
+			window int
+			seat   uint32 // 0 : robots
+		}
+		streams := map[stream][]sample{}
+		frames, separate, damaged, kills, waveKills := 0, 0, 0, 0, 0
+		intermissions := map[uint32]bool{}
 		parts := map[string]int{} // octets de charge des trames, par partie
 		data, arrivals := p.rt.ReceivedAt()
 		for k, d := range data {
@@ -395,10 +536,9 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 					t.Fatal(err)
 				}
 				v.apply(t, f)
-				if !intermission {
-					allKills += len(f.Kills)
-				}
-				if arrivals[k].Before(start) {
+				waveKills += len(f.Kills)
+				w := inWindow(arrivals[k])
+				if w < 0 {
 					continue
 				}
 				frames++
@@ -409,49 +549,56 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 				parts["événements"] += proto.Size(&matchpb.ServerFrame{FireIntents: f.FireIntents, RobotsDamaged: f.RobotsDamaged, Kills: f.Kills, Scores: f.Scores, Downed: f.Downed})
 				arrived := arrivals[k].Sub(start).Seconds()
 				for _, s := range f.Players {
-					streams[s.Seat] = append(streams[s.Seat], sample{float64(s.Tick) / stepTicks, arrived})
+					streams[stream{w, s.Seat}] = append(streams[stream{w, s.Seat}], sample{float64(s.Tick) / stepTicks, arrived})
 				}
 				for _, s := range f.PlayerDeltas {
-					streams[s.Seat] = append(streams[s.Seat], sample{float64(v.seats[s.Seat].Tick) / stepTicks, arrived})
+					streams[stream{w, s.Seat}] = append(streams[stream{w, s.Seat}], sample{float64(v.seats[s.Seat].Tick) / stepTicks, arrived})
 				}
 				if f.Robots != nil {
-					streams[0] = append(streams[0], sample{float64(f.Robots.Tick) / stepTicks, arrived})
+					streams[stream{w, 0}] = append(streams[stream{w, 0}], sample{float64(f.Robots.Tick) / stepTicks, arrived})
 				}
 			case matchpb.OpCode_OP_CODE_WAVE_STATE:
 				w := &matchpb.WaveState{}
 				if err := proto.Unmarshal(d.GetData(), w); err != nil {
 					t.Fatal(err)
 				}
-				if w.Phase != matchpb.MatchPhase_INTERMISSION || intermission {
+				if w.Phase != matchpb.MatchPhase_INTERMISSION || intermissions[w.Wave] {
 					continue
 				}
-				// Issue #20 : avant l'entracte, le dernier kill et l'état final de chaque robot.
-				intermission = true
-				for _, r := range robots {
-					if got := v.robots[r.spawn.RobotId]; p.id() != hostID && got.GetState() != matchpb.RobotState_DESTROYED {
-						t.Errorf("joueur %d : robot %d %v à l'entracte", i, r.spawn.RobotId, got)
+				// Issue #20 : avant chaque entracte, le dernier kill et l'état final de chaque
+				// robot du groupe.
+				intermissions[w.Wave] = true
+				for _, id := range b.spawned[w.Wave] {
+					if got := v.robots[id]; p.id() != hostID && got.GetState() != matchpb.RobotState_DESTROYED {
+						t.Errorf("joueur %d : robot %d %v à l'entracte du groupe %d", i, id, got, w.Wave)
 					}
 				}
-				if allKills != len(robots) {
-					t.Errorf("joueur %d : %d KillConfirmed avant l'entracte, %d robots", i, allKills, len(robots))
+				if waveKills != len(b.spawned[w.Wave]) {
+					t.Errorf("joueur %d : %d KillConfirmed avant l'entracte du groupe %d, %d robots", i, waveKills, w.Wave, len(b.spawned[w.Wave]))
 				}
+				waveKills = 0
 			case 1, 2, 3, 6, 7, 8, 13, 18:
 				separate++
 			}
 		}
-		if intermission != (len(killed) == len(robots)) {
-			t.Errorf("joueur %d : entracte annoncé %v, %d robots détruits selon l'hôte", i, intermission, len(killed))
+		cleared := len(windows) - 1 // groupes entièrement détruits
+		if len(killed) == len(robots) {
+			cleared++
 		}
-		worstLate := 0.0
-		for _, s := range streams {
-			worstLate = max(worstLate, extrapolated(s, 0.150))
+		if len(intermissions) != cleared {
+			t.Errorf("joueur %d : %d entractes annoncés, %d groupes détruits selon l'hôte", i, len(intermissions), cleared)
 		}
-		t.Logf("profil %s, joueur %d : reçu %.1f kbit/s %v, envoyé %.1f kbit/s %v (octets par code) ; %d ServerFrame (%.1f/s), charge des trames %v ; %.1f RobotDamaged/s, %d kills ; images extrapolées à 150 ms : %.1f %% au pire des flux",
-			profile.name, i, received, in, sent, out, frames, float64(frames)/elapsed.Seconds(), parts, float64(damaged)/elapsed.Seconds(), kills, 100*worstLate)
-		if separate > 0 || frames > int(elapsed.Seconds()*15)+15 {
+		late := make([]float64, len(windows)) // au pire des flux, par groupe, en %
+		for s, samples := range streams {
+			late[s.window] = max(late[s.window], math.Round(1000*extrapolated(samples, 0.150))/10)
+		}
+		t.Logf("profil %s, joueur %d : reçu %.1f kbit/s %v, envoyé %.1f kbit/s %v (octets par code) ; %d ServerFrame (%.1f/s), charge des trames %v ; %.1f RobotDamaged/s, %d kills ; images extrapolées à 150 ms, au pire des flux de chaque groupe : %v %%",
+			profile.name, i, received, in, sent, out, frames, float64(frames)/elapsed.Seconds(), parts, float64(damaged)/elapsed.Seconds(), kills, late)
+		if separate > 0 || frames > int(elapsed.Seconds()*15)+15*len(windows) {
 			t.Errorf("joueur %d : %d messages d'état ou d'événement envoyés seuls, %d ServerFrame en %v", i, separate, frames, elapsed)
 		}
-		// Reconstruction à l'identique : coéquipiers (pose envoyée) et robots (pose de l'hôte).
+		// Reconstruction à l'identique : coéquipiers (pose envoyée) et robots du dernier
+		// groupe (pose de l'hôte).
 		for j, other := range players {
 			got, want := v.seats[seats[other.id()]], lastSent[j]
 			if j != i && (got == nil || got.Tick != want.Tick || !proto.Equal(got.PositionCm, want.PositionCm) || got.YawCdeg != want.YawCdeg ||
@@ -472,7 +619,7 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 			t.Errorf("joueur %d : %d MatchError, dont %s", i, len(codes), codes[0])
 		}
 	}
-	t.Logf("profil %s : %v mesurées (au plus 60 s, jusqu'au dernier robot détruit ; au moins %v)", profile.name, elapsed.Round(time.Second), profile.minDuration)
+	t.Logf("profil %s : %v mesurées en %d groupes (au plus 60 s, robots en vie, entractes exclus ; au moins %v)", profile.name, elapsed.Round(10*time.Millisecond), len(windows), profile.minDuration)
 	if profile.unblocked && len(killed) < len(robots) { // le profil soutenu va jusqu'au dernier robot
 		t.Errorf("profil %s : %d robots détruits en %v, %d attendus", profile.name, len(killed), elapsed, len(robots))
 	}
