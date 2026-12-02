@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Code pur de Game.App : sans UnityEngine ; Game.Core et le cœur pur de Game.Presentation. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Game.App.Pure</AssemblyName>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Seulement Core/ : voir Directory.Build.props. -->
+    <Compile Include="$(UnbotApp)/Core/**/*.cs" />
+    <ProjectReference Include="$(UnbotRoot)/core/Game.Core.csproj" />
+    <ProjectReference Include="../../presentation-pure-tests/Lib/Game.Presentation.Pure.csproj" />
+  </ItemGroup>
+</Project>
