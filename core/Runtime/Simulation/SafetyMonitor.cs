@@ -29,7 +29,10 @@ namespace Game.Core.Simulation
     /// mettent en pause dès le premier pas. La demande de reprise est ignorée tant que le suivi ou
     /// la lumière manquent ; après une pause de vitesse elle est acceptée tout de suite, et le
     /// décompte repart de zéro : un joueur toujours trop rapide est remis en pause après la même durée.
-    /// Si une autre cause apparaît pendant la pause, <see cref="Reason"/> la reflète.
+    /// Si une autre cause apparaît pendant la pause, <see cref="Reason"/> la reflète. Une pause de
+    /// vitesse reprend sa raison <see cref="PauseReason.Speed"/> dès que suivi et lumière reviennent
+    /// tant que la vitesse dépasse encore le seuil : une coupure brève du suivi en roulant ne doit pas
+    /// faire passer la pause pour une simple perte de suivi.
     /// </remarks>
     internal sealed class SafetyMonitor
     {
@@ -39,6 +42,7 @@ namespace Game.Core.Simulation
 
         private readonly SafetyConfig _config;
         private float _fastSeconds;
+        private bool _pausedForSpeed;
 
         public SafetyMonitor(SafetyConfig config)
         {
@@ -58,12 +62,18 @@ namespace Game.Core.Simulation
             PauseReason blocker = !pose.IsTracking ? PauseReason.TrackingLost
                 : !pose.IsLightSufficient ? PauseReason.LowLight
                 : PauseReason.None;
+            bool fast = pose.Velocity.Length() * MetersPerSecondToKmh > _config.SpeedPauseKmh;
             if (IsPaused)
             {
                 if (blocker != PauseReason.None)
                 {
                     Reason = blocker;
                     return false;
+                }
+
+                if (_pausedForSpeed && fast)
+                {
+                    Reason = PauseReason.Speed;
                 }
 
                 if (!resumeRequested)
@@ -73,10 +83,10 @@ namespace Game.Core.Simulation
 
                 Reason = PauseReason.None;
                 _fastSeconds = 0f;
+                _pausedForSpeed = false;
                 return true;
             }
 
-            bool fast = pose.Velocity.Length() * MetersPerSecondToKmh > _config.SpeedPauseKmh;
             _fastSeconds = fast ? _fastSeconds + dt : 0f;
             if (blocker == PauseReason.None && _fastSeconds >= _config.SpeedPauseDurationSeconds - TimeEpsilon)
             {
@@ -89,6 +99,7 @@ namespace Game.Core.Simulation
             }
 
             Reason = blocker;
+            _pausedForSpeed = blocker == PauseReason.Speed;
             _fastSeconds = 0f;
             return true;
         }
