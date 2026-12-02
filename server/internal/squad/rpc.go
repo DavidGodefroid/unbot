@@ -34,6 +34,9 @@ type Service struct {
 	LoadState func(ctx context.Context, userID string) (*profile.State, error)
 	// Now rend l'heure (time.Now si nil) : oubli des jetons échus.
 	Now func() time.Time
+	// Accounts donne le pseudonyme filtré du compte (ADR 0013), annoncé aux membres dans
+	// SquadRoster (ADR 0015). Nil ou en erreur : pseudonyme vide, l'entrée n'est pas refusée.
+	Accounts profile.Accounts
 
 	mu sync.Mutex
 	// seats retient le match où chaque joueur a une place (ADR 0008, point 8). Le match
@@ -137,7 +140,7 @@ func (s *Service) HandleCreateSquad(ctx context.Context, userID string, payload 
 		return nil, fmt.Errorf("squad: état du joueur : %w", err) // pas d'entrée avec un état vierge
 	}
 	encoded, _ := json.Marshal(state)
-	matchID, err = s.Matches.MatchCreate(ctx, ModuleName, map[string]any{"creator": userID, "cell": input.Cell, "state": string(encoded)})
+	matchID, err = s.Matches.MatchCreate(ctx, ModuleName, map[string]any{"creator": userID, "cell": input.Cell, "state": string(encoded), "name": s.displayName(ctx, userID)})
 	if err != nil {
 		return nil, fmt.Errorf("squad: création du match : %w", err)
 	}
@@ -170,7 +173,7 @@ func (s *Service) HandleJoinSquad(ctx context.Context, userID string, payload []
 	if err != nil {
 		return nil, fmt.Errorf("squad: état du joueur : %w", err) // pas d'entrée avec un état vierge
 	}
-	reply, err := s.signal(ctx, matchID, signal{Op: "join", UserID: userID, Token: input.JoinToken, State: state})
+	reply, err := s.signal(ctx, matchID, signal{Op: "join", UserID: userID, Token: input.JoinToken, State: state, Name: s.displayName(ctx, userID)})
 	switch {
 	case notFound(err):
 		return nil, rpc.Errorf(rpc.NotFound, "escouade fermée")
@@ -183,6 +186,19 @@ func (s *Service) HandleJoinSquad(ctx context.Context, userID string, payload []
 		return nil, rpc.Errorf(rpc.Code(reply.Error), "entrée refusée par l'escouade")
 	}
 	return nil, fmt.Errorf("squad: réponse inattendue du match : %s", reply.Error)
+}
+
+// displayName rend le pseudonyme du compte, vide s'il est illisible : un nom manquant ne
+// coûte pas sa place au joueur.
+func (s *Service) displayName(ctx context.Context, userID string) string {
+	if s.Accounts == nil {
+		return ""
+	}
+	name, err := s.Accounts.DisplayName(ctx, userID)
+	if err != nil {
+		return ""
+	}
+	return name
 }
 
 func (s *Service) now() time.Time {

@@ -51,7 +51,7 @@ func newHarness(t *testing.T) *harness {
 		Random: func() uint64 { h.random += 0x9e3779b97f4a7c15; return h.random ^ h.random>>29 },
 		Warn:   func(format string, args ...any) { t.Logf(format, args...) },
 	}
-	h.s = New(deps, matchID, "host", h.state("host"), "", h.now)
+	h.s = New(deps, matchID, "host", "", h.state("host"), "", h.now)
 	return h
 }
 

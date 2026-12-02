@@ -68,6 +68,7 @@ type Outgoing struct {
 // member est un joueur qui a une place dans l'escouade, connecté ou non.
 type member struct {
 	userID        string
+	displayName   string         // pseudonyme filtré (ADR 0013, 0015), lu par le RPC ; vide s'il est inconnu
 	reservedUntil time.Time      // place libérée à cette date sans connexion : échéance du jeton
 	initial       *profile.State // état qui fait foi, lu par le RPC avant l'entrée
 	connected     bool
@@ -134,21 +135,21 @@ type Squad struct {
 	*encounterState
 }
 
-// New crée le match id, ouvert par creator, d'état state, dans cell, en LOBBY. Appelé hors
-// de la boucle du match (MatchInit), il lit la menace de la cellule.
-func New(deps Deps, id, creator string, state *profile.State, cell string, now time.Time) *Squad {
+// New crée le match id, ouvert par creator, de pseudonyme name et d'état state, dans cell, en
+// LOBBY. Appelé hors de la boucle du match (MatchInit), il lit la menace de la cellule.
+func New(deps Deps, id, creator, name string, state *profile.State, cell string, now time.Time) *Squad {
 	s := &Squad{
 		deps: deps, id: id, cell: cell, members: map[string]*member{}, tokens: map[string]*joinToken{},
 		emptySince: now, lastStep: now, encounterState: newEncounterState(), pending: map[string][]encounter.SquadEvent{},
 	}
 	s.threat.Store(int64(deps.Threat(cell)))
-	s.seat(creator, state, now, now.Add(JoinTokenTTL))
+	s.seat(creator, name, state, now, now.Add(JoinTokenTTL))
 	return s
 }
 
 // seat donne une place à userID, gardée jusqu'à reservedUntil s'il ne se connecte pas.
-func (s *Squad) seat(userID string, state *profile.State, now, reservedUntil time.Time) {
-	s.members[userID] = &member{userID: userID, initial: state, reservedUntil: reservedUntil, tokens: msgBurst, refilled: now, seat: s.freeSeat()}
+func (s *Squad) seat(userID, name string, state *profile.State, now, reservedUntil time.Time) {
+	s.members[userID] = &member{userID: userID, displayName: name, initial: state, reservedUntil: reservedUntil, tokens: msgBurst, refilled: now, seat: s.freeSeat()}
 	s.order = append(s.order, userID)
 }
 
@@ -204,6 +205,8 @@ type signal struct {
 	Token  string `json:"token"`
 	// State : état qui fait foi du joueur, lu par rpc_join_squad hors de la boucle du match.
 	State *profile.State `json:"state,omitempty"`
+	// Name : pseudonyme du joueur, lu par rpc_join_squad avec son état (ADR 0015).
+	Name string `json:"name,omitempty"`
 }
 
 // SignalReply est la réponse de Signal. Error porte un code de docs/rpc.md.
@@ -265,7 +268,7 @@ func (s *Squad) signal(in signal, now time.Time) SignalReply {
 			m.departed, m.leftAt = false, now
 			return SignalReply{}
 		}
-		s.seat(in.UserID, in.State, now, t.expires) // place libérée à l'échéance du jeton
+		s.seat(in.UserID, in.Name, in.State, now, t.expires) // place libérée à l'échéance du jeton
 		return SignalReply{}
 	}
 	return SignalReply{Error: "INVALID_ARGUMENT"}
@@ -484,7 +487,7 @@ func (s *Squad) roster() *matchpb.SquadRoster {
 	roster := &matchpb.SquadRoster{HostSeat: s.seatOf(s.host)}
 	for _, id := range s.order {
 		if m := s.members[id]; !m.departed {
-			roster.Seats = append(roster.Seats, &matchpb.SeatAssignment{Seat: m.seat, UserId: id, Connected: m.connected})
+			roster.Seats = append(roster.Seats, &matchpb.SeatAssignment{Seat: m.seat, UserId: id, Connected: m.connected, DisplayName: m.displayName})
 		}
 	}
 	return roster

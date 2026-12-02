@@ -40,11 +40,12 @@ func (m *match) MatchInit(ctx context.Context, _ runtime.Logger, _ *sql.DB, _ ru
 	creator, _ := params["creator"].(string)
 	cellID, _ := params["cell"].(string)
 	encoded, _ := params["state"].(string)
+	name, _ := params["name"].(string)
 	var state profile.State
 	if err := json.Unmarshal([]byte(encoded), &state); err != nil || state.UserID != creator || creator == "" {
 		return nil, 0, "" // Nakama refuse la création : rpc_create_squad échoue
 	}
-	return &matchState{squad: New(m.deps, id, creator, &state, cellID, m.now()), presences: map[string]runtime.Presence{}, queues: map[string][]Outgoing{}}, TickRate, matchLabel
+	return &matchState{squad: New(m.deps, id, creator, name, &state, cellID, m.now()), presences: map[string]runtime.Presence{}, queues: map[string][]Outgoing{}}, TickRate, matchLabel
 }
 
 func (m *match) MatchJoinAttempt(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, _ runtime.MatchDispatcher, _ int64, state any, presence runtime.Presence, _ map[string]string) (any, bool, string) {
