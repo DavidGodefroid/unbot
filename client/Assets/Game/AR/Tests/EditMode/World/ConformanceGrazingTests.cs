@@ -19,7 +19,7 @@ namespace Game.AR.Tests
         /// <summary>Tire des rayons de l'intérieur du couloir vers ses deux murs latéraux et
         /// compte ceux qui les traversent : la géométrie AR ne touche rien, ou touche plus de
         /// 15 cm derrière le mur de la référence.</summary>
-        static void RaysThroughTheSideWalls(SyntheticScan scan, ArWorldGeometry world, out double left, out double right)
+        internal static void RaysThroughTheSideWalls(SyntheticScan scan, ArWorldGeometry world, out double left, out double right)
         {
             int[] rays = new int[2];
             int[] through = new int[2];

@@ -28,6 +28,10 @@ namespace Game.AR.Tests
 
         static readonly float[] Pitches = { -0.15f, 0.35f, 0.9f };
 
+        /// <summary>Second motif de scan : quatre inclinaisons, à utiliser avec dix caps et un
+        /// arrêt tous les 1,1 m. Les murs y sont vus sous d'autres angles qu'avec le premier.</summary>
+        public static readonly float[] SecondPitches = { -0.25f, 0.15f, 0.55f, 1f };
+
         readonly float[] _depth = new float[Columns * Rows];
         uint _noiseState = 20261201u;
 
@@ -62,6 +66,11 @@ namespace Game.AR.Tests
         /// <summary>Amplitude d'un bruit uniforme ajouté à chaque profondeur, en mètres : 0 par
         /// défaut. Tiré d'un générateur congruentiel local, le même sous .NET et sous Unity.</summary>
         public float Noise { get; set; }
+
+        /// <summary>Écart type d'un bruit gaussien ajouté à chaque profondeur, en mètres : 0 par
+        /// défaut. Non borné, contrairement à <see cref="Noise"/> : une mesure sur vingt s'écarte
+        /// de plus de deux écarts types. Même générateur (Box-Muller sur ses tirages).</summary>
+        public float GaussianNoise { get; set; }
 
         /// <summary>Arrêts de scan ajoutés à la grille régulière de <see cref="ScanEverywhere"/>,
         /// repère du jeu.</summary>
@@ -155,20 +164,34 @@ namespace Game.AR.Tests
 
         float NextNoise()
         {
-            if (Noise == 0f)
+            float noise = 0f;
+            if (Noise != 0f)
             {
-                return 0f;
+                noise += Noise * ((2f * NextUnit()) - 1f);
             }
 
+            if (GaussianNoise != 0f)
+            {
+                // Box-Muller ; 1 - u est dans ]0 ; 1], son logarithme est fini.
+                float radius = MathF.Sqrt(-2f * MathF.Log(1f - NextUnit()));
+                noise += GaussianNoise * radius * MathF.Cos(2f * MathF.PI * NextUnit());
+            }
+
+            return noise;
+        }
+
+        /// <summary>Réel dans [0 ; 1[.</summary>
+        float NextUnit()
+        {
             _noiseState = unchecked((_noiseState * 1664525u) + 1013904223u);
-            return Noise * (((_noiseState >> 8) / 8388608f) - 1f);
+            return (_noiseState >> 8) / 16777216f;
         }
 
         /// <summary>Tour complet sur place, à trois inclinaisons (un peu vers le haut, vers le
         /// bas, vers le sol), puis publication.</summary>
-        public void Sweep(Vector3 position, int headings = 8)
+        public void Sweep(Vector3 position, int headings = 8, float[] pitches = null)
         {
-            foreach (float pitch in Pitches)
+            foreach (float pitch in pitches ?? Pitches)
             {
                 for (int n = 0; n < headings; n++)
                 {
@@ -182,7 +205,7 @@ namespace Game.AR.Tests
         /// <summary>Scan complet : un tour à hauteur d'yeux tous les <paramref name="step"/>
         /// mètres sur les cases praticables, puis un tour bras levé (2 m), qui voit le dessus
         /// des obstacles plus bas. Renvoie les positions visitées, repère du jeu.</summary>
-        public List<Vector3> ScanEverywhere(float step = 1.6f, bool raised = true)
+        public List<Vector3> ScanEverywhere(float step = 1.6f, bool raised = true, int headings = 8, float[] pitches = null)
         {
             var stops = new List<Vector3>();
             for (float z = MinZ + 0.5f; z < MaxZ; z += step)
@@ -203,10 +226,10 @@ namespace Game.AR.Tests
             stops.Sort((a, b) => Vector3.DistanceSquared(b, player).CompareTo(Vector3.DistanceSquared(a, player)));
             foreach (Vector3 stop in stops)
             {
-                Sweep(stop);
+                Sweep(stop, headings, pitches);
                 if (raised)
                 {
-                    Sweep(new Vector3(stop.X, 2f, stop.Z));
+                    Sweep(new Vector3(stop.X, 2f, stop.Z), headings, pitches);
                 }
             }
 
