@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Threading;
 using System.Threading.Tasks;
+using Game.Net.Match;
 
 namespace Game.Net.Tests.Match
 {
@@ -29,8 +30,16 @@ namespace Game.Net.Tests.Match
 
         public int Connections { get; private set; }
 
+        /// <summary>Faux : la prochaine connexion échoue.</summary>
+        public bool Accepts { get; set; } = true;
+
         public async Task<WebSocket> Connect(CancellationToken cancellationToken)
         {
+            if (!Accepts)
+            {
+                throw new WebSocketException("connexion refusée (test)");
+            }
+
             var client = new TcpClient();
             Task<TcpClient> accept = _listener.AcceptTcpClientAsync();
             await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)_listener.LocalEndpoint).Port).ConfigureAwait(false);
@@ -68,6 +77,24 @@ namespace Game.Net.Tests.Match
                 while (!result.EndOfMessage);
                 return bytes.ToArray();
             }
+        }
+
+        /// <summary>Lit la prochaine enveloppe et rend son cid (requêtes match_join et match_leave).</summary>
+        public async Task<string> ReceiveCidAsync()
+        {
+            byte[] bytes = await ReceiveAsync().ConfigureAwait(false);
+            var r = new ProtoReader(bytes, 0, bytes.Length);
+            string cid = string.Empty;
+            while (!r.AtEnd && r.NextField(out int field, out WireType type))
+            {
+                bool ok = field == 1 ? r.String(out cid) : r.Skip(field, type);
+                if (!ok)
+                {
+                    break;
+                }
+            }
+
+            return cid;
         }
 
         /// <summary>Envoie un message binaire au client, en <paramref name="fragments"/> trames.</summary>
