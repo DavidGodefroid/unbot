@@ -370,7 +370,7 @@ func (s SQLStore) usersTable(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	var present bool
-	err := s.DB.QueryRowContext(ctx, `SELECT to_regclass('public.users') IS NOT NULL`).Scan(&present)
+	err := s.DB.QueryRowContext(ctx, `SELECT to_regclass('users') IS NOT NULL`).Scan(&present)
 	if present {
 		usersTables.Store(s.DB, true)
 	}

@@ -27,6 +27,9 @@ import (
 // db est ouverte par TestMain sur un PostgreSQL en conteneur, migrations appliquées.
 var db *sql.DB
 
+// hostDSN est l'adresse de la base, pour les tests qui ouvrent leur propre connexion.
+var hostDSN string
+
 func TestMain(m *testing.M) {
 	if !itest.Enabled() {
 		fmt.Println("SAUTÉ : tests d'intégration des rencontres (UNBOT_INTEGRATION=1 pour les lancer)")
@@ -51,6 +54,7 @@ func run(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "migrations rejouées : %q, %v\n", out, err)
 		return 1
 	}
+	hostDSN = pg.HostDSN
 	if db, err = sql.Open("pgx", pg.HostDSN); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1

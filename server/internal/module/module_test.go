@@ -126,7 +126,7 @@ func TestInitRegistersRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.reg.rpcs) != 5 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
+	if len(f.reg.rpcs) != 6 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
 		t.Errorf("%d RPC enregistrés, journal %q", len(f.reg.rpcs), f.logger.lines)
 	}
 
@@ -139,7 +139,7 @@ func TestInitRegistersRPCs(t *testing.T) {
 	}
 
 	for id, payload := range map[string]string{"rpc_get_profile": `{}`, "rpc_enter_cell": `{"cell":"891f1d48a37ffff"}`, "rpc_request_encounter": `{"playable_area_m2":12,"device_tier":"A"}`,
-		"rpc_complete_encounter": `{"encounter_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","duration_ms":1,"shots_fired":1}`, "rpc_get_leaderboard": `{"kind":"WEEKLY"}`} {
+		"rpc_complete_encounter": `{"encounter_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","duration_ms":1,"shots_fired":1}`, "rpc_get_leaderboard": `{"kind":"WEEKLY"}`, "rpc_export_data": `{}`} {
 		if body, err := f.call(t, id, "", payload); err != nil || !strings.Contains(body, `"code":"UNAUTHENTICATED"`) {
 			t.Errorf("%s sans session : %s, %v", id, body, err)
 		}
@@ -161,6 +161,12 @@ func TestInitRegistersRPCs(t *testing.T) {
 	if body, err := f.call(t, "rpc_complete_encounter", userID, `{"encounter_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","duration_ms":1,"shots_fired":1}`); err == nil || body != "" ||
 		!f.logger.contains("ERROR rpc_complete_encounter : panne interne : encounter: complétion") {
 		t.Errorf("rpc_complete_encounter sans base : %s, %v", body, err)
+	}
+	// L'export lit la base, absente en test unitaire : sa réponse est vérifiée dans le
+	// paquet encounter et de bout en bout (itest).
+	if body, err := f.call(t, "rpc_export_data", userID, `{}`); err == nil || body != "" ||
+		!f.logger.contains("ERROR rpc_export_data : panne interne : encounter: export") {
+		t.Errorf("rpc_export_data sans base : %s, %v", body, err)
 	}
 	// Les classements sont créés au chargement et lus par rpc_get_leaderboard.
 	if err := (boards{f.nk}).Write(context.Background(), leaderboard.BestStreak, userID, 51); err != nil {

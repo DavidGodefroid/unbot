@@ -19,6 +19,7 @@ type fakeNakama struct {
 	objects  map[string]*runtime.StorageWrite
 	writes   int
 	user     *api.User
+	account  *api.Account // s'il est posé, le compte entier rendu par AccountGetId
 	failWith error
 	// Classements (leaderboards_test.go) : ceux qui existent, les joueurs qui ont choisi
 	// un pseudonyme, et la panne à rendre.
@@ -28,6 +29,9 @@ type fakeNakama struct {
 }
 
 func (f *fakeNakama) AccountGetId(context.Context, string) (*api.Account, error) { //nolint:revive // nom imposé par Nakama
+	if f.account != nil {
+		return f.account, f.failWith
+	}
 	return &api.Account{User: f.user}, f.failWith
 }
 
