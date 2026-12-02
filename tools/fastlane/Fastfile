@@ -1,15 +1,21 @@
-# Envois de builds par .github/workflows/release.yml, sur un tag vX.Y.Z.
+# Signature et envois de builds par .github/workflows/release.yml (procédure : docs/release.md).
 #
 # ÉTAT : NON TESTÉ. Aucune de ces voies n'a tourné : il n'existe encore ni compte Apple,
 # ni compte Google, ni certificat. À valider par un humain au premier tag.
 #
 # Deux destinations seulement, toutes deux privées : la piste INTERNE de Play Console
-# et TestFlight sans testeurs externes. Aucune voie ne publie sur un store ni ne soumet
-# un build en revue : cette décision reste humaine (CLAUDE.md, « S'arrêter et demander »).
-# N'ajoute pas de voie « production », « beta » publique ou « deliver » ici sans elle.
+# (release en brouillon, à déployer à la main dans la console) et TestFlight sans testeurs
+# externes. Aucune voie ne publie sur un store ni ne soumet un build en revue : cette
+# décision reste humaine (CLAUDE.md, « S'arrêter et demander »). N'ajoute pas de voie
+# « production », « beta » publique ou « deliver » ici sans elle.
 #
-# Lancement :  cd tools && bundle exec fastlane android internal
-#              cd tools && bundle exec fastlane ios beta
+# Signature iOS : certificat de distribution et profil passés en secrets GitHub, pas
+# fastlane match (qui exige un dépôt ou un stockage de certificats en plus : service à
+# décider par l'humain).
+#
+# Lancement :  cd tools && bundle exec fastlane ios build     (signe, produit l'IPA, n'envoie rien)
+#              cd tools && bundle exec fastlane ios upload    ($IPA_PATH vers TestFlight)
+#              cd tools && bundle exec fastlane android internal  ($AAB_PATH vers la piste interne)
 # Aucun secret dans ce fichier : tout vient de variables d'environnement.
 
 require "json"
@@ -32,6 +38,7 @@ platform :android do
     upload_to_play_store(
       package_name: APPLICATION_ID,
       track: "internal",
+      release_status: "draft", # seul statut accepté par Play pour une appli jamais publiée
       aab: required_env("AAB_PATH"),
       json_key: required_env("PLAY_JSON_KEY_PATH"),
       skip_upload_metadata: true,
@@ -43,8 +50,8 @@ platform :android do
 end
 
 platform :ios do
-  desc "Compile le projet Xcode produit par Unity ($XCODE_PROJECT_DIR) et l'envoie sur TestFlight"
-  lane :beta do
+  desc "Compile et signe le projet Xcode produit par Unity ($XCODE_PROJECT_DIR) en $IPA_PATH, sans envoi"
+  lane :build do
     project_dir = required_env("XCODE_PROJECT_DIR")
     project = File.join(project_dir, "Unity-iPhone.xcodeproj")
     profile_path = required_env("IOS_PROFILE_PATH")
@@ -61,12 +68,6 @@ platform :ios do
     profile_name = sh(
       "security cms -D -i '#{profile_path}' | plutil -extract Name raw -o - -", log: false
     ).strip
-
-    api_key = app_store_connect_api_key(
-      key_id: required_env("APPSTORE_KEY_ID"),
-      issuer_id: required_env("APPSTORE_ISSUER_ID"),
-      key_content: required_env("APPSTORE_KEY_P8")
-    )
 
     set_info_plist_value(
       path: File.join(project_dir, "Info.plist"),
@@ -87,11 +88,21 @@ platform :ios do
       scheme: "Unity-iPhone",
       export_method: "app-store",
       export_options: { provisioningProfiles: { APPLICATION_ID => profile_name } },
-      output_directory: File.join(project_dir, "output"),
-      output_name: "Unbot.ipa"
+      output_directory: File.dirname(required_env("IPA_PATH")),
+      output_name: File.basename(required_env("IPA_PATH"))
+    )
+  end
+
+  desc "Envoie l'IPA signée ($IPA_PATH) sur TestFlight, sans testeurs externes ni revue"
+  lane :upload do
+    api_key = app_store_connect_api_key(
+      key_id: required_env("APPSTORE_KEY_ID"),
+      issuer_id: required_env("APPSTORE_ISSUER_ID"),
+      key_content: required_env("APPSTORE_KEY_P8")
     )
     upload_to_testflight(
       api_key: api_key,
+      ipa: required_env("IPA_PATH"),
       skip_waiting_for_build_processing: true, # donc aucune distribution à des testeurs
       distribute_external: false,
       skip_submission: true
