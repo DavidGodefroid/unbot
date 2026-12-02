@@ -73,6 +73,20 @@ jobs:
       - if: steps.detect.outputs.present == 'true'
         run: tools/check.sh ar
 
+  # Cœur pur de Game.Net (codec et client des RPC, file des résumés, session, cellule H3) :
+  # compilé et testé hors Unity, donc sans licence et à chaque exécution. Les tests de bout en
+  # bout contre un serveur Nakama n'y tournent pas (ignorés sans UNBOT_E2E_URL).
+  net:
+    name: check.sh net
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tools
+      - run: tools/check.sh net
+
   # Les secrets ne sont pas lisibles dans un « if: » de job : ce job les résume en une sortie.
   license:
     name: Licence Unity disponible ?
