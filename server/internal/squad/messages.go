@@ -19,13 +19,14 @@ var decoders = map[matchpb.OpCode]func() proto.Message{
 	matchpb.OpCode_OP_CODE_PLACEMENT_REPORT:       func() proto.Message { return &matchpb.PlacementReport{} },
 	matchpb.OpCode_OP_CODE_PICKUP_CLAIM:           func() proto.Message { return &matchpb.PickupClaim{} },
 	matchpb.OpCode_OP_CODE_COLOC_SAMPLE:           func() proto.Message { return &matchpb.ColocSample{} },
+	matchpb.OpCode_OP_CODE_CLIENT_FRAME:           func() proto.Message { return &matchpb.ClientFrame{} },
 }
 
-// isState dit si op est un message d'état (1, 2, 18) : jamais relayé tel quel, seul le
-// dernier compte (ADR 0008, points 9 et 10).
+// isState dit si op est un message d'état (1, 2, 18, 20) : jamais relayé tel quel, seul le
+// dernier compte (ADR 0008, points 9 et 10 ; ADR 0010, point 5).
 func isState(op matchpb.OpCode) bool {
 	return op == matchpb.OpCode_OP_CODE_PLAYER_STATE || op == matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT ||
-		op == matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT
+		op == matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT || op == matchpb.OpCode_OP_CODE_CLIENT_FRAME
 }
 
 // Handle traite un message reçu de userID. Un message refusé vaut à son émetteur un
@@ -38,7 +39,7 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 		return
 	}
 	code := matchpb.OpCode_OP_CODE_UNSPECIFIED
-	if op > 0 && op <= int64(matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT) {
+	if op > 0 && op <= int64(matchpb.OpCode_OP_CODE_CLIENT_FRAME) {
 		code = matchpb.OpCode(op)
 	}
 	if !isState(code) && !m.allow(now) {
@@ -69,10 +70,13 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 			s.robotSnapshot(msg, now)
 		}
 	case *matchpb.CompactRobotSnapshot:
-		if userID != s.host {
-			s.failOnce(m, &m.stateWarned, ErrNotHost, "seul l'hôte déplace les robots", now)
-		} else {
-			s.compactSnapshot(msg, now)
+		s.hostRobots(m, msg, now)
+	case *matchpb.ClientFrame: // un message 1 suivi d'un message 18 (ADR 0010, point 5)
+		if msg.State != nil {
+			s.playerState(m, msg.State, now)
+		}
+		if msg.Robots != nil {
+			s.hostRobots(m, msg.Robots, now)
 		}
 	case *matchpb.RobotFireIntent:
 		s.robotFire(userID, msg, now)
@@ -90,6 +94,15 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 	}
 }
 
+// hostRobots applique les robots compacts de m, s'il est l'hôte.
+func (s *Squad) hostRobots(m *member, snapshot *matchpb.CompactRobotSnapshot, now time.Time) {
+	if m.userID != s.host {
+		s.failOnce(m, &m.stateWarned, ErrNotHost, "seul l'hôte déplace les robots", now)
+	} else if !s.compactSnapshot(snapshot, now) {
+		s.failOnce(m, &m.stateWarned, ErrInvalidMessage, "variation de robot sans pose absolue sur cette connexion", now)
+	}
+}
+
 // failOnce envoie un MatchError à m au plus une fois par seconde (last : date du précédent).
 func (s *Squad) failOnce(m *member, last *time.Time, code, detail string, now time.Time) {
 	if now.Sub(*last) >= time.Second {
@@ -101,9 +114,10 @@ func (s *Squad) failOnce(m *member, last *time.Time, code, detail string, now ti
 // playerState garde la pose, l'arme et la couverture déclarées, et le dernier PlayerState,
 // envoyé aux autres dans les ServerFrame avec le siège du joueur et le statut tenu par le
 // serveur : un client ne se déclare pas en vie quand il est à terre. Il peut seulement se
-// mettre en pause.
+// mettre en pause. La position vient de la forme compacte si elle est remplie, sinon de
+// position (ADR 0010, point 4).
 func (s *Squad) playerState(m *member, state *matchpb.PlayerState, now time.Time) {
-	m.moveTo(state.GetPosition(), now)
+	m.moveTo(positionOf(state), now)
 	m.weapon = state.GetWeapon().String()
 	m.arsenal.switchTo(m.weapon, now)
 	m.life.paused = state.GetStatus() == matchpb.PlayerStatus_PAUSED
@@ -112,10 +126,24 @@ func (s *Squad) playerState(m *member, state *matchpb.PlayerState, now time.Time
 	m.state, m.stateChanged = state, true
 }
 
+// positionOf rend la position d'un PlayerState : position_cm si elle est remplie, sinon
+// position (nil sans l'une ni l'autre).
+func positionOf(state *matchpb.PlayerState) *matchpb.Vec3 {
+	if state.GetPositionCm() != nil {
+		return meters(state.GetPositionCm())
+	}
+	return state.GetPosition()
+}
+
 // robotFire retient le tir d'un robot de l'hôte en attendant le DamageReport de sa
-// cible, et le relaie à tous les autres joueurs (la cible comprise).
+// cible, et le relaie à tous les autres joueurs (la cible comprise). La cible est désignée
+// par son siège ou par son identifiant ; le relais ne porte que le siège (ADR 0010, point 3
+// et amendement).
 func (s *Squad) robotFire(userID string, intent *matchpb.RobotFireIntent, now time.Time) {
 	r := s.robots[intent.GetRobotId()]
+	if intent.GetTargetSeat() != 0 {
+		intent.TargetUserId = s.userAt(intent.GetTargetSeat())
+	}
 	target := s.members[intent.GetTargetUserId()]
 	switch {
 	case userID != s.host:
@@ -132,6 +160,7 @@ func (s *Squad) robotFire(userID string, intent *matchpb.RobotFireIntent, now ti
 		s.fail(userID, ErrFireRate, "cadence ou temps de visée du robot")
 	default:
 		s.shots[shotKey{intent.GetRobotId(), intent.GetShotSeq()}] = robotShot{target: target.userID, muzzle: intent.GetMuzzle(), at: now}
+		intent.TargetSeat, intent.TargetUserId = target.seat, ""
 		s.send(matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, intent, nil, userID)
 	}
 }
@@ -156,7 +185,7 @@ func (s *Squad) damageReport(m *member, report *matchpb.DamageReport, now time.T
 	}
 	downed := m.life.damage(cfg.DamagePerShot)
 	if downed {
-		s.broadcast(matchpb.OpCode_OP_CODE_DOWNED_STATE, &matchpb.DownedState{UserId: m.userID, RemainingMs: m.life.remainingMs()})
+		s.broadcast(matchpb.OpCode_OP_CODE_DOWNED_STATE, &matchpb.DownedState{Seat: m.seat, RemainingMs: m.life.remainingMs()})
 	}
 	s.sendScore(m, now)
 }
