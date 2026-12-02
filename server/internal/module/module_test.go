@@ -34,6 +34,8 @@ type fakeRegistrar struct {
 	failWith     error
 	failHooks    error
 	failAccount  error
+	matches      []string
+	failMatch    error
 }
 
 func (f *fakeRegistrar) RegisterAfterDeleteAccount(fn accountHook) error {
@@ -44,6 +46,12 @@ func (f *fakeRegistrar) RegisterAfterDeleteAccount(fn accountHook) error {
 func (f *fakeRegistrar) RegisterRpc(id string, fn RPCFunc) error { //nolint:revive // nom imposé par Nakama
 	f.rpcs[id] = fn
 	return f.failWith
+}
+
+func (f *fakeRegistrar) RegisterMatch(name string, fn MatchFactory) error {
+	f.matches = append(f.matches, name)
+	_ = fn
+	return f.failMatch
 }
 
 func (f *fakeRegistrar) RegisterBeforeWriteStorageObjects(fn writeHook) error {
@@ -126,7 +134,7 @@ func TestInitRegistersRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.reg.rpcs) != 6 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
+	if len(f.reg.rpcs) != 8 || len(f.reg.matches) != 1 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
 		t.Errorf("%d RPC enregistrés, journal %q", len(f.reg.rpcs), f.logger.lines)
 	}
 

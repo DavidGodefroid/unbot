@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/davidgodefroid/unbot/server/internal/progression"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 	"github.com/davidgodefroid/unbot/server/internal/score"
+	"github.com/davidgodefroid/unbot/server/internal/squad"
 )
 
 // codeInternal est le code gRPC « Internal » (HTTP 500) rendu pour une panne interne,
@@ -51,6 +53,9 @@ const taskTimeout = 5 * time.Minute
 // codeCanceled est le code gRPC « Canceled » : le client a coupé avant la réponse.
 const codeCanceled = 1
 
+// MatchFactory est la signature d'une fabrique de match (runtime.Initializer.RegisterMatch).
+type MatchFactory = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule) (runtime.Match, error)
+
 // RPCFunc est la signature d'un RPC Nakama (runtime.Initializer.RegisterRpc).
 type RPCFunc = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, payload string) (string, error)
 
@@ -59,6 +64,7 @@ type Registrar interface {
 	StorageHooks
 	AccountHooks
 	RegisterRpc(id string, fn RPCFunc) error
+	RegisterMatch(name string, fn MatchFactory) error
 }
 
 // Getenv lit une variable dans l'environnement du runtime Nakama (--runtime.env), puis
@@ -104,6 +110,10 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	}
 	// L'état du joueur qui fait foi est en SQL (player_state), tenu par les rencontres.
 	profiles.States = encounters
+	squads := &squad.Service{Matches: nk, Resolution: cfg.Spawn.Cell.H3Resolution}
+	if err := reg.RegisterMatch(squad.ModuleName, squad.NewMatch(squadDeps(ctx, logger, cfg, table, cells, encounters))); err != nil {
+		return fmt.Errorf("module: enregistrement du match d'escouade : %w", err)
+	}
 	handlers := []struct {
 		id      string
 		handler rpc.Handler
@@ -114,6 +124,8 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 		{"rpc_complete_encounter", encounters.HandleCompleteEncounter},
 		{"rpc_get_leaderboard", (&leaderboard.Service{Board: boards{nk}}).HandleGetLeaderboard},
 		{"rpc_export_data", encounters.HandleExportData},
+		{"rpc_create_squad", squads.HandleCreateSquad},
+		{"rpc_join_squad", squads.HandleJoinSquad},
 	}
 	// Avant les RPC : la suppression d'un compte efface tout ce que le jeu garde du joueur.
 	if err := registerAccountCleanup(reg, encounters); err != nil {
@@ -232,5 +244,63 @@ func every(ctx context.Context, interval time.Duration, task func()) {
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+// squadTimeout borne une lecture faite depuis la boucle d'un match (menace, état d'un
+// joueur) ; settleSquadTimeout, le règlement d'un groupe, fait hors de la boucle.
+const (
+	squadTimeout       = 2 * time.Second
+	settleSquadTimeout = 30 * time.Second
+	settleSquadTries   = 3
+)
+
+// squadDeps relie le match d'escouade aux services du module.
+func squadDeps(ctx context.Context, logger runtime.Logger, cfg *balance.Config, table *progression.Table,
+	cells *cell.Service, encounters *encounter.Service,
+) squad.Deps {
+	return squad.Deps{
+		Config: cfg, Table: table, Rules: score.NewRules(cfg),
+		Threat: func(cellID string) int {
+			if cellID == "" {
+				return cfg.Spawn.Threat.DefaultWithoutLocation
+			}
+			ctx, cancel := context.WithTimeout(ctx, squadTimeout)
+			defer cancel()
+			level, _, err := cells.Threat(ctx, cellID)
+			if err != nil {
+				logger.Error("match d'escouade : menace de la cellule : %v", err)
+				return cfg.Spawn.Threat.DefaultWithoutLocation
+			}
+			return level
+		},
+		LoadState: func(userID string) (*profile.State, error) {
+			ctx, cancel := context.WithTimeout(ctx, squadTimeout)
+			defer cancel()
+			return encounters.LoadState(ctx, userID)
+		},
+		// Le règlement passe par la base : il ne retient pas la boucle du match. Rejouable,
+		// il est retenté ; un échec persistant est journalisé.
+		Settle: func(wave encounter.SquadWave) {
+			go func() {
+				var err error
+				for try := 1; try <= settleSquadTries; try++ {
+					settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleSquadTimeout)
+					err = encounters.SettleSquad(settle, wave)
+					cancel()
+					if err == nil {
+						return
+					}
+					time.Sleep(time.Duration(try) * time.Second)
+				}
+				logger.Error("match %s : règlement du groupe %d en échec : %v", wave.MatchID, wave.Wave, err)
+			}()
+		},
+		Random: func() uint64 {
+			var raw [8]byte
+			_, _ = rand.Read(raw[:])
+			return binary.BigEndian.Uint64(raw[:])
+		},
+		Warn: func(format string, args ...any) { logger.Warn(format, args...) },
 	}
 }
