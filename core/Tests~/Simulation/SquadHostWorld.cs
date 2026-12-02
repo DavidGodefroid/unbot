@@ -73,5 +73,26 @@ namespace Game.Core.Tests.Squad
         }
 
         public static int Steps(float seconds) => (int)MathF.Round(seconds / Dt);
+
+        /// <summary>Copie des poses du dernier pas, comme le serveur les rend dans <c>HostMigration</c> :
+        /// cible par siège seulement.</summary>
+        public RobotSnapshotMessage Snapshot()
+        {
+            return new RobotSnapshotMessage
+            {
+                Tick = Sim.Tick,
+                Robots = Sim.Poses.Select(p => new RobotPoseData
+                {
+                    RobotId = p.RobotId,
+                    Position = p.Position,
+                    Yaw = p.Yaw,
+                    State = p.State,
+                    TargetSeat = p.TargetSeat,
+                    AimProgress = p.AimProgress,
+                }).ToArray(),
+            };
+        }
+
+        public string Trace() => string.Join(";", Sim.Poses.Select(p => $"{p.RobotId}:{p.Position}:{p.Yaw}:{p.State}:{p.TargetSeat}:{p.AimProgress}"));
     }
 }
