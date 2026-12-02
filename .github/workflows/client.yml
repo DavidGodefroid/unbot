@@ -87,6 +87,57 @@ jobs:
       - uses: ./.github/actions/setup-tools
       - run: tools/check.sh net
 
+  # Cœurs purs de Game.Presentation (HUD, robots, entrées) et de Game.App (états de
+  # l'application, session de jeu) : compilés et testés hors Unity, donc sans licence. Jobs
+  # toujours lancés, neutres (comme ar) tant que leur dossier Core/ n'existe pas.
+  presentation:
+    name: check.sh presentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Le cœur pur de Game.Presentation existe-t-il ?
+        id: detect
+        run: |
+          if [ -d client/Assets/Game/Presentation/Core ]; then
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "present=false" >>"$GITHUB_OUTPUT"
+            msg="client/Assets/Game/Presentation/Core n'existe pas encore : tests hors Unity de Game.Presentation NON LANCÉS. Job neutre."
+            echo "::notice title=presentation non vérifié::$msg"
+            echo "### NEUTRE : $msg" >>"$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.detect.outputs.present == 'true'
+        uses: ./.github/actions/setup-tools
+      - if: steps.detect.outputs.present == 'true'
+        run: tools/check.sh presentation
+
+  app:
+    name: check.sh app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Le cœur pur de Game.App existe-t-il ?
+        id: detect
+        run: |
+          if [ -d client/Assets/Game/App/Core ]; then
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "present=false" >>"$GITHUB_OUTPUT"
+            msg="client/Assets/Game/App/Core n'existe pas encore : tests hors Unity de Game.App NON LANCÉS. Job neutre."
+            echo "::notice title=app non vérifié::$msg"
+            echo "### NEUTRE : $msg" >>"$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.detect.outputs.present == 'true'
+        uses: ./.github/actions/setup-tools
+      - if: steps.detect.outputs.present == 'true'
+        run: tools/check.sh app
+
   # Les secrets ne sont pas lisibles dans un « if: » de job : ce job les résume en une sortie.
   license:
     name: Licence Unity disponible ?
