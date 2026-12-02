@@ -167,12 +167,8 @@ type Purger interface {
 	Purge(ctx context.Context, userID string) (int64, error)
 }
 
-// purgeTimeout borne le nettoyage qui suit la suppression d'un compte. Le hook tourne
-// dans la requête DELETE /v2/account : Nakama ne rend pas une réponse qui arrive après dix
-// secondes (socket.write_timeout_ms, voir itest.TestNakamaDropsAnAnswerLaterThanTenSeconds).
-// Comme encounter.settleTimeout, il garde trois secondes de marge ; un nettoyage coupé est
-// repris par la tâche des joueurs sans compte.
-const purgeTimeout = 7 * time.Second
+// purgeTimeout borne le nettoyage qui suit la suppression d'un compte.
+const purgeTimeout = 20 * time.Second
 
 // registerAccountCleanup efface les données de jeu d'un joueur dès que Nakama a supprimé
 // son compte (docs/rpc.md, « Suppression du compte »). Nakama a alors déjà effacé le

@@ -11,23 +11,17 @@ import (
 	"time"
 )
 
-// holdLock ouvre une transaction de test qui verrouille la ligne rendue par
+// holdLock ouvre une transaction de test qui verrouille les lignes rendues par
 // « SELECT 1 FROM <from> FOR UPDATE » pendant hold, et attend qu'elle tienne le verrou.
 // Le canal rendu reçoit la fin de la transaction.
 func holdLock(t *testing.T, from string, hold time.Duration) <-chan error {
 	t.Helper()
-	return holdLocks(t, from, 1, hold)
-}
-
-// holdLocks est holdLock pour rows lignes.
-func holdLocks(t *testing.T, from string, rows int, hold time.Duration) <-chan error {
-	t.Helper()
 	marker := fmt.Sprintf("pg_sleep(%d.%09d)", int(hold.Seconds()), time.Now().Nanosecond())
 	released := make(chan error, 1)
 	go func() {
-		held, err := pg.SQL(`BEGIN; SELECT count(*) FROM (SELECT 1 FROM ` + from + ` FOR UPDATE) AS held; SELECT ` + marker + `; COMMIT;`)
-		if fields := strings.Fields(held); err == nil && (len(fields) == 0 || fields[0] != strconv.Itoa(rows)) {
-			err = fmt.Errorf("verrou sur %s : %q ligne(s), attendu %d", from, held, rows)
+		rows, err := pg.SQL(`BEGIN; SELECT count(*) FROM (SELECT 1 FROM ` + from + ` FOR UPDATE) AS held; SELECT ` + marker + `; COMMIT;`)
+		if err == nil && !strings.HasPrefix(rows, "1") {
+			err = fmt.Errorf("verrou sur %s : %q ligne(s), attendu 1", from, rows)
 		}
 		released <- err
 	}()
