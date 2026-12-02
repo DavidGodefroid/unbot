@@ -65,6 +65,41 @@ namespace Game.App.Tests
         }
 
         [Test]
+        public void A_short_tracking_loss_while_still_driving_never_lets_the_player_resume()
+        {
+            // Relecture de la PR #445 : 21,6 km/h, suivi coupé 0,5 s puis rétabli.
+            SessionRig rig = InCombat();
+            rig.Pose.Velocity = new Vector3(6f, 0f, 0f);
+            Assert.IsTrue(rig.TickUntil(() => rig.Sim.State == GameState.Paused, 3.2));
+            rig.Pose.IsTracking = false;
+            rig.TickUntil(() => false, 0.5);
+            rig.Pose.IsTracking = true;
+            for (int n = 0; n < 5 * 60; n++)
+            {
+                rig.Tick();
+                Assert.IsFalse(rig.Session.Hud.CanResume, "toujours à 21,6 km/h");
+                rig.Session.Resume();
+            }
+
+            rig.TickUntil(() => false, 0.5);
+            Assert.AreEqual(GameState.Paused, rig.Sim.State, "aucun appui n'a repris la partie");
+        }
+
+        [Test]
+        public void A_player_pause_taken_while_driving_can_be_lifted_once_stopped_for_a_second()
+        {
+            SessionRig rig = InCombat();
+            rig.Pose.Velocity = Running;
+            rig.Tick();
+            rig.Session.TogglePause();
+            rig.TickUntil(() => false, 1);
+            Assert.IsFalse(rig.Session.Hud.CanResume, "en roulant : bouton désactivé");
+            rig.Pose.Velocity = Vector3.Zero;
+            Assert.IsFalse(rig.TickUntil(() => rig.Session.Hud.CanResume, HudModel.ResumeSettleSeconds - 0.1));
+            Assert.IsTrue(rig.TickUntil(() => rig.Session.Hud.CanResume, 0.2), "le temps compte aussi pendant la pause du joueur");
+        }
+
+        [Test]
         public void The_pause_button_never_lifts_a_safety_pause()
         {
             SessionRig rig = PausedForSpeed();

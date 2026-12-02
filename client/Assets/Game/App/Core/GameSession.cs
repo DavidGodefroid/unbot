@@ -160,9 +160,10 @@ namespace Game.App
             AnimationSeconds = 0f;
             if (UserPaused)
             {
-                // Rien n'avance ; seule la reprise demandée par le bouton pause compte.
+                // Rien n'avance ; seule la reprise demandée par le bouton pause compte. Le HUD reçoit
+                // le temps réel : le temps passé sous le seuil de vitesse avant « Reprendre » compte.
                 _input.ClearEdges();
-                Hud.Update(null, 0f, true, frustum.VerticalFovDegrees);
+                Hud.Update(null, double.IsNaN(deltaSeconds) ? 0f : (float)Math.Max(0d, deltaSeconds), true, frustum.VerticalFovDegrees);
                 Feedback?.ObservePause(true);
                 return 0;
             }

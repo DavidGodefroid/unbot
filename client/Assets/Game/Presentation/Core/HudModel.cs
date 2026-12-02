@@ -25,12 +25,23 @@ namespace Game.Presentation
         private const float DegreesToRadians = MathF.PI / 180f;
         private const float MetersPerSecondToKmh = 3.6f;
 
+        /// <summary>Temps continu sous le seuil de vitesse avant de permettre « Reprendre », en
+        /// secondes. Constante technique (hystérésis contre le clignotement du bouton autour de
+        /// 15 km/h), pas une règle d'équilibrage.</summary>
+        public const float ResumeSettleSeconds = 1f;
+
+        // Tolérance sur une somme de pas en simple précision.
+        private const float TimeEpsilon = 1e-4f;
+
         private readonly BalanceConfig _config;
         private readonly PresentationSettings _settings;
         private readonly GameSimulation _simulation;
         private readonly IWorldGeometry _geometry;
         private readonly IPlayerPose _pose;
         private float _breakReminderLeft;
+
+        // Temps continu sous le seuil de vitesse ; au départ, rien ne dit que le joueur roule.
+        private float _slowSeconds = ResumeSettleSeconds;
 
         public HudModel(
             BalanceConfig config,
@@ -87,9 +98,10 @@ namespace Game.Presentation
         public string PauseReasonKey { get; private set; }
 
         /// <summary>Faux tant que la cause d'une pause automatique dure : suivi perdu, lumière
-        /// (la simulation ignore alors la demande de reprise), ou, après une pause de vitesse, joueur
-        /// encore au-dessus du seuil (sinon la reprise serait suivie d'une nouvelle pause trois
-        /// secondes plus tard, en roulant).</summary>
+        /// (la simulation ignore alors la demande de reprise), ou, quelle que soit la raison de la
+        /// pause, joueur qui n'est pas resté <see cref="ResumeSettleSeconds"/> sans interruption sous
+        /// le seuil de vitesse (sinon la reprise serait suivie d'une nouvelle pause trois secondes
+        /// plus tard, en roulant, et le bouton clignoterait autour de 15 km/h).</summary>
         public bool CanResume { get; private set; }
 
         /// <summary>Consigne sous la raison de la pause (« Arrêtez-vous pour reprendre »), ou <c>null</c>.</summary>
@@ -141,12 +153,16 @@ namespace Game.Presentation
 
         /// <summary>Met le modèle à jour après un appel à <c>Advance</c>.</summary>
         /// <param name="events">Événements émis depuis la dernière mise à jour.</param>
-        /// <param name="deltaSeconds">Temps réel écoulé, pour les messages temporaires.</param>
+        /// <param name="deltaSeconds">Temps réel écoulé, pour les messages temporaires et le temps passé
+        /// sous le seuil de vitesse (<see cref="ResumeSettleSeconds"/>), pause du joueur comprise.</param>
         /// <param name="userPaused">Pause demandée par le joueur (bouton pause).</param>
         /// <param name="verticalFovDegrees">Champ de vision vertical de la caméra.</param>
         public void Update(IReadOnlyList<GameEvent> events, float deltaSeconds, bool userPaused, float verticalFovDegrees)
         {
-            _breakReminderLeft = MathF.Max(0f, _breakReminderLeft - MathF.Max(0f, deltaSeconds));
+            float dt = deltaSeconds > 0f ? deltaSeconds : 0f;
+            _breakReminderLeft = MathF.Max(0f, _breakReminderLeft - dt);
+            bool fast = _pose.Velocity.Length() * MetersPerSecondToKmh > _config.Safety.SpeedPauseKmh;
+            _slowSeconds = fast ? 0f : MathF.Min(ResumeSettleSeconds, _slowSeconds + dt);
             for (int i = 0; events != null && i < events.Count; i++)
             {
                 if (events[i].Kind == GameEventKind.BreakReminder)
@@ -185,8 +201,9 @@ namespace Game.Presentation
                 : HudScreen.Combat;
             // Une pause de sécurité prime sur la pause du joueur : c'est sa raison qu'il faut lire.
             PauseReasonKey = paused ? PauseKeyOf(sim.PauseReason) : null;
-            bool stillFast = sim.PauseReason == PauseReason.Speed
-                && _pose.Velocity.Length() * MetersPerSecondToKmh > _config.Safety.SpeedPauseKmh;
+            // Seuil franchi pendant la seconde passée : pas de reprise, quelle que soit la raison
+            // (une perte de suivi en roulant ne doit pas ouvrir la porte).
+            bool stillFast = paused && _slowSeconds < ResumeSettleSeconds - TimeEpsilon;
             CanResume = paused && _pose.IsTracking && _pose.IsLightSufficient && !stillFast;
             ResumeHintKey = paused && stillFast ? TextKey.PauseSpeedStillFast : null;
 
