@@ -103,6 +103,10 @@ namespace Game.Perf
             volumes.Update(vertical, horizontal, camera, grid, out _);
             grid.Publish();
             long full = Visit(grid, volumes, vertical, horizontal, camera);
+            int voxels = volumes.VoxelCount;
+            var voxelizer = new PlaneVoxelizer();
+            var points = new List<Vector3>();
+            bench.Run(group, "dont voxélisation seule (PlaneVoxelizer.Voxelize)", samples, k => voxelizer.Voxelize(vertical, horizontal, camera, points, out _), note: $"{points.Count} points pour {voxels} voxels pleins");
 
             // Contours neufs préparés d'avance : leur allocation est celle de PlaneSource, pas de la grille.
             var grownV = new VerticalPlane[4][];

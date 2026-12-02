@@ -33,6 +33,10 @@ namespace Game.AR.Occupancy
         long _cachedKey = -1;
         Block _cachedBlock;
 
+        /// <summary>Dernière clé ajoutée à <c>_changed</c> par <c>SetFull</c> depuis qu'il a été
+        /// vidé ; -1 sinon. Toute vidange de <c>_changed</c> la remet à -1.</summary>
+        long _changedKey = -1;
+
         /// <param name="settings">Réglages ; <c>null</c> pour les valeurs par défaut (annexe E, règle d'intégration de l'ADR 0004).</param>
         public OccupancyGrid(OccupancySettings settings = null)
         {
@@ -175,6 +179,7 @@ namespace Game.AR.Occupancy
             _touched.Clear();
             _removed.Clear();
             _changed.Clear();
+            _changedKey = -1;
             _hitPairCount = 0;
             _cachedKey = -1;
             _cachedBlock = null;
