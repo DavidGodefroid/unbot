@@ -110,7 +110,8 @@ namespace Game.AR.Tests
         [Test]
         public void LongestPayloadGivesTheReferenceVersionTenMatrix()
         {
-            string text = new QrPayload(new string('m', 64), new string('t', 128)).Encode();
+            // 213 octets, la capacité de la version 10 : plus long que tout contenu de QrPayload.
+            string text = QrPayload.Prefix + "1/" + new string('m', 64) + "/" + new string('t', 128);
             QrCode code = QrEncoder.Encode(Encoding.ASCII.GetBytes(text));
             Assert.AreEqual(10, code.Version);
             Assert.AreEqual("5f60212259f868babcf1b238fa358321afa2f90d6501f3d75a144bb5c0c054d4", Sha256(Rows(code)));

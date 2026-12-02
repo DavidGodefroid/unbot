@@ -32,7 +32,7 @@ namespace Game.AR.Coloc
     /// <summary>
     /// Encodeur QR code minimal (ISO/IEC 18004) : mode octet, niveau de correction M,
     /// versions 1 à 10. Aucune bibliothèque QR n'est dans le projet : celui-ci suffit au contenu
-    /// de <see cref="QrPayload"/> (213 octets au plus). La lecture du code ne passe pas par ici
+    /// de <see cref="QrPayload"/> (113 octets au plus, version 7). La lecture du code ne passe pas par ici
     /// mais par le suivi d'images d'AR Foundation.
     /// </summary>
     public static class QrEncoder
