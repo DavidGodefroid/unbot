@@ -1,0 +1,194 @@
+package squad
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/davidgodefroid/unbot/server/gen/matchpb"
+	"github.com/davidgodefroid/unbot/server/internal/encounter"
+	"github.com/davidgodefroid/unbot/server/internal/profile"
+	"github.com/davidgodefroid/unbot/server/internal/progression"
+	"github.com/davidgodefroid/unbot/server/internal/score"
+)
+
+const matchID = "4f1c2a52-0000-4000-8000-000000000000.unbot"
+
+var harnessStart = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+
+// harness pilote un Squad sans Nakama : horloge à la main, messages encodés comme par
+// les clients, sorties décodées.
+type harness struct {
+	t       *testing.T
+	s       *Squad
+	now     time.Time
+	settled []encounter.SquadWave
+	states  map[string]*profile.State
+	seq     map[string]uint32
+	random  uint64
+	out     []Outgoing
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	cfg := loadBalance(t)
+	unlocks := map[string]int{}
+	for name, weapon := range cfg.Weapons.Weapons {
+		unlocks[name] = weapon.UnlockLevel
+	}
+	h := &harness{t: t, now: harnessStart, states: map[string]*profile.State{}, seq: map[string]uint32{}}
+	deps := Deps{
+		Config: cfg, Table: progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlocks), Rules: score.NewRules(cfg),
+		Threat: func(string) int { return 2 },
+		LoadState: func(userID string) (*profile.State, error) {
+			if state := h.states[userID]; state != nil {
+				return state, nil
+			}
+			return &profile.State{UserID: userID}, nil
+		},
+		Settle: func(wave encounter.SquadWave) { h.settled = append(h.settled, wave) },
+		Random: func() uint64 { h.random += 0x9e3779b97f4a7c15; return h.random ^ h.random>>29 },
+		Warn:   func(format string, args ...any) { t.Logf(format, args...) },
+	}
+	h.s = New(deps, matchID, "host", "", h.now)
+	return h
+}
+
+// signal envoie un signal au match et décode sa réponse.
+func (h *harness) signal(op, userID, token string) SignalReply {
+	data, _ := json.Marshal(signal{Op: op, UserID: userID, Token: token})
+	var reply SignalReply
+	if err := json.Unmarshal([]byte(h.s.Signal(string(data), h.now)), &reply); err != nil {
+		h.t.Fatal(err)
+	}
+	return reply
+}
+
+// join réserve une place à chaque joueur avec un jeton de l'hôte, puis le connecte.
+func (h *harness) join(users ...string) {
+	h.t.Helper()
+	for _, userID := range users {
+		token := h.signal("token", "host", "").Token
+		if reply := h.signal("join", userID, token); reply.Error != "" {
+			h.t.Fatalf("join %s : %s", userID, reply.Error)
+		}
+		h.s.Connect(userID, h.now)
+	}
+}
+
+// advance avance l'horloge par pas du match et rend faux si le match s'est fermé.
+func (h *harness) advance(d time.Duration) bool {
+	step := time.Second / TickRate
+	for end := h.now.Add(d); h.now.Before(end); {
+		h.now = h.now.Add(min(step, end.Sub(h.now)))
+		if !h.s.Step(h.now) {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *harness) send(userID string, op matchpb.OpCode, msg proto.Message) {
+	data, err := proto.Marshal(msg)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.s.Handle(userID, int64(op), data, h.now)
+}
+
+// drain rend les messages envoyés depuis le dernier appel.
+func (h *harness) drain() []Outgoing {
+	h.out = append(h.out, h.s.Drain()...)
+	out := h.out
+	h.out = nil
+	return out
+}
+
+// find décode les messages d'un code envoyés à userID ("" : peu importe le destinataire).
+func find[T proto.Message](h *harness, op matchpb.OpCode, userID string, out []Outgoing, factory func() T) []T {
+	var found []T
+	for _, o := range out {
+		if o.Op != op || (userID != "" && (o.Except == userID || (o.To != nil && !contains(o.To, userID)))) {
+			continue
+		}
+		msg := factory()
+		if err := proto.Unmarshal(o.Data, msg); err != nil {
+			h.t.Fatal(err)
+		}
+		found = append(found, msg)
+	}
+	return found
+}
+
+func contains(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+func errorsTo(h *harness, userID string, out []Outgoing) []string {
+	var codes []string
+	for _, e := range find(h, matchpb.OpCode_OP_CODE_MATCH_ERROR, userID, out, func() *matchpb.MatchError { return &matchpb.MatchError{} }) {
+		codes = append(codes, e.Code)
+	}
+	return codes
+}
+
+func vec(x, y, z float32) *matchpb.Vec3 { return &matchpb.Vec3{X: x, Y: y, Z: z} }
+
+// stand place userID debout en (x, z), téléphone à 1,5 m.
+func (h *harness) stand(userID string, x, z float32) {
+	h.send(userID, matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Position: vec(x, 1.5, z)})
+}
+
+// startWave mène l'escouade jusqu'au combat : surface de l'hôte, robots placés à 5 m du
+// point (0, 0) et dans leur effet d'arrivée terminé.
+func (h *harness) startWave(host string) {
+	h.t.Helper()
+	h.send(host, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 30})
+	if h.s.Phase() != matchpb.MatchPhase_ENCOUNTER {
+		h.t.Fatalf("phase %v après la surface", h.s.Phase())
+	}
+	report := &matchpb.PlacementReport{}
+	for _, id := range sortedKeys(h.s.robots) {
+		report.Robots = append(report.Robots, &matchpb.RobotPlacement{RobotId: id, Position: vec(0, 0, 5)})
+	}
+	h.send(host, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, report)
+	h.advance(time.Second)
+}
+
+// shoot déclare un tir au pistolet, au point faible, de (0, 1.5, 0) vers le robot.
+func (h *harness) shoot(userID string, robotID uint32) {
+	h.seq[userID]++
+	h.send(userID, matchpb.OpCode_OP_CODE_SHOT_CLAIM, &matchpb.ShotClaim{
+		ShotSeq: h.seq[userID], Weapon: matchpb.WeaponId_PISTOL, Origin: vec(0, 1.5, 0), Direction: vec(0, 0, 1),
+		RobotId: robotID, WeakPoint: true, Distance: 5,
+	})
+}
+
+// killAll détruit tous les robots au pistolet, en respectant cadence et rechargement.
+func (h *harness) killAll(userID string) {
+	h.t.Helper()
+	for _, id := range sortedKeys(h.s.robots) {
+		for tries := 0; !h.s.robots[id].destroyed; tries++ {
+			if tries > 40 {
+				h.t.Fatalf("robot %d jamais détruit : %v", id, errorsTo(h, userID, h.drain()))
+			}
+			h.shoot(userID, id)
+			for _, code := range errorsTo(h, userID, h.s.Drain()) {
+				if code != ErrNoAmmo {
+					h.t.Fatalf("tir refusé : %s", code)
+				}
+			}
+			h.advance(400 * time.Millisecond)
+		}
+	}
+}
+
+func (h *harness) String() string { return fmt.Sprintf("phase %v, groupe %d", h.s.Phase(), h.s.Wave()) }

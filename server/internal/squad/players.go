@@ -21,7 +21,8 @@ const (
 // fin de la récupération. La relève se calcule depuis les positions des PlayerState :
 // coéquipier en jeu et connecté le plus proche, distance horizontale.
 func (s *Squad) stepPlayers(dt float64, now time.Time) {
-	downedTick := now.Sub(s.lastDowned) >= downedInterval
+	// Demi-pas de tolérance : trois pas de 1/15 s font 199,99… ms.
+	downedTick := now.Sub(s.lastDowned) >= downedInterval-time.Second/(2*TickRate)
 	if downedTick {
 		s.lastDowned = now
 	}
