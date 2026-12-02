@@ -314,13 +314,30 @@ func (s *Squad) electHost() {
 	s.host = ""
 	for _, id := range s.order {
 		if s.members[id].connected {
-			s.host = id
-			break
+			if id != previous {
+				s.setHost(id)
+			}
+			return
 		}
 	}
-	if s.host == "" || s.host == previous {
-		return
+}
+
+// passHost passe l'hôte au membre connecté suivant, dans l'ordre des places, comme pour
+// une perte d'hôte (ADR 0008, point 4).
+func (s *Squad) passHost() {
+	i := slices.Index(s.order, s.host)
+	for k := 1; k < len(s.order); k++ {
+		if id := s.order[(i+k)%len(s.order)]; s.members[id].connected {
+			s.setHost(id)
+			return
+		}
 	}
+}
+
+// setHost désigne l'hôte ; un changement d'hôte est annoncé par HostMigration, avec le
+// dernier RobotSnapshot.
+func (s *Squad) setHost(id string) {
+	s.host = id
 	if s.hosted {
 		snapshot := s.snapshot
 		if snapshot == nil {

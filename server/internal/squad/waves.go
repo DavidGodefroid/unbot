@@ -2,6 +2,7 @@ package squad
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/davidgodefroid/unbot/server/gen/matchpb"
@@ -12,6 +13,12 @@ import (
 // robotShotTTL borne l'attente du DamageReport d'un tir de robot : passé ce délai, le tir
 // est compté comme bloqué.
 const robotShotTTL = 5 * time.Second
+
+// Délais de l'ADR 0008, point 4 : tolérances réseau, pas des réglages de jeu.
+const (
+	placementTimeout  = 10 * time.Second // robot que l'hôte n'a pas placé : retiré du groupe
+	hostReportTimeout = 20 * time.Second // aucun PlacementReport de l'hôte en SCANNING : migration
+)
 
 type robot struct {
 	id        uint32
@@ -54,6 +61,9 @@ type encounterState struct {
 	phaseEnds  time.Time
 	lastDowned time.Time
 	lastMedkit time.Time
+	// phaseStarted : entrée en SCANNING ou en ENCOUNTER (délais de l'ADR 0008, point 4).
+	phaseStarted time.Time
+	withdrawn    bool // robots non placés déjà retirés
 }
 
 func newEncounterState() *encounterState {
@@ -77,16 +87,26 @@ func (s *Squad) waveState(now time.Time) *matchpb.WaveState {
 	return state
 }
 
-// stepPhase enchaîne les phases de l'annexe D : LOBBY, puis SCANNING dès que l'escouade
-// compte assez de joueurs connectés ; ENCOUNTER sur le PlacementReport de l'hôte ;
-// INTERMISSION au dernier robot détruit ; SCANNING à la fin de l'entracte.
+// stepPhase enchaîne les phases de l'annexe D et de l'ADR 0008 : LOBBY, puis SCANNING dès
+// que l'escouade compte assez de joueurs connectés ; ENCOUNTER sur le PlacementReport de
+// l'hôte, l'hôte passant au membre connecté suivant s'il se tait 20 s ; robots non placés
+// retirés 10 s après l'entrée en ENCOUNTER ; INTERMISSION au dernier robot placé détruit ;
+// SCANNING à la fin de l'entracte.
 func (s *Squad) stepPhase(now time.Time) {
 	switch s.phase {
 	case matchpb.MatchPhase_LOBBY:
 		if s.connected() >= s.deps.Config.Player.Squad.MinPlayers {
 			s.enterScanning(now)
 		}
+	case matchpb.MatchPhase_SCANNING:
+		if now.Sub(s.phaseStarted) >= hostReportTimeout {
+			s.phaseStarted = now
+			s.passHost()
+		}
 	case matchpb.MatchPhase_ENCOUNTER:
+		if !s.withdrawn && now.Sub(s.phaseStarted) >= placementTimeout {
+			s.withdrawUnplaced(now)
+		}
 		if s.log != nil && s.allDestroyed() {
 			s.endWave(now)
 		}
@@ -121,9 +141,28 @@ func (s *Squad) allDestroyed() bool {
 	return true
 }
 
+// withdrawUnplaced retire du groupe les robots que l'hôte n'a pas placés : ils ne comptent
+// ni comme détruits ni comme restants et ne rapportent rien (ADR 0008, point 4).
+func (s *Squad) withdrawUnplaced(now time.Time) {
+	s.withdrawn = true
+	for id, r := range s.robots {
+		if r.placedAt.IsZero() {
+			delete(s.robots, id)
+		}
+	}
+	if s.log == nil || len(s.robots) == len(s.log.composition.Robots) {
+		return
+	}
+	s.log.composition.Robots = slices.DeleteFunc(slices.Clone(s.log.composition.Robots), func(r spawn.Robot) bool {
+		return s.robots[uint32(r.RobotID)] == nil //nolint:gosec // 12 robots au plus
+	})
+	s.broadcast(matchpb.OpCode_OP_CODE_WAVE_STATE, s.waveState(now))
+}
+
 func (s *Squad) enterScanning(now time.Time) {
 	s.phase, s.wave = matchpb.MatchPhase_SCANNING, s.wave+1
 	s.encounterState = newEncounterState()
+	s.phaseStarted = now
 	s.broadcast(matchpb.OpCode_OP_CODE_WAVE_STATE, s.waveState(now))
 }
 
@@ -157,7 +196,7 @@ func (s *Squad) compose(area float32, now time.Time) error {
 		s.pickups[id] = &pickup{msg: &matchpb.Pickup{PickupId: id, Type: matchpb.PickupType(matchpb.PickupType_value[p.Type]),
 			Weapon: matchpb.WeaponId(matchpb.WeaponId_value[p.Weapon])}}
 	}
-	s.phase = matchpb.MatchPhase_ENCOUNTER
+	s.phase, s.phaseStarted = matchpb.MatchPhase_ENCOUNTER, now
 	s.broadcast(matchpb.OpCode_OP_CODE_WAVE_STATE, s.waveState(now))
 	return nil
 }

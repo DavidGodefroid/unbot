@@ -206,3 +206,67 @@ func TestSquadShotSeqRestartsOnReconnectEndToEnd(t *testing.T) {
 		t.Errorf("tir n° 1 après reconnexion : erreurs %v", errorCodes(t, p))
 	}
 }
+
+// B2 : un robot que l'hôte ne place pas est retiré au bout de 10 s ; le groupe se termine
+// quand les robots placés sont détruits (ADR 0008, point 4).
+func TestSquadUnplacedRobotIsWithdrawnEndToEnd(t *testing.T) {
+	t.Parallel()
+	matchID, players := openSquad(t, "unplaced")
+	host := players[0]
+	host.send(t, matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 30})
+	var wave *matchpb.WaveState
+	await(t, "composition du groupe", func() bool { wave = lastWave(t, host, matchpb.MatchPhase_ENCOUNTER); return wave != nil })
+	placed, missing := wave.Spawns[:len(wave.Spawns)-1], wave.Spawns[len(wave.Spawns)-1]
+	report, snapshot := &matchpb.PlacementReport{}, &matchpb.RobotSnapshot{Tick: 1}
+	for _, spawn := range placed {
+		report.Robots = append(report.Robots, &matchpb.RobotPlacement{RobotId: spawn.RobotId, Position: robotTarget})
+		snapshot.Robots = append(snapshot.Robots, &matchpb.RobotPose{RobotId: spawn.RobotId, Position: robotTarget})
+	}
+	host.send(t, matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, report)
+	host.send(t, matchID, matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT, snapshot)
+	time.Sleep(time.Second)
+	for i, spawn := range placed {
+		destroy(t, matchID, players[i%len(players)], spawn)
+	}
+	if err := WaitFor(15*time.Second, func() error {
+		if lastWave(t, players[1], matchpb.MatchPhase_INTERMISSION) == nil {
+			return fmt.Errorf("groupe jamais terminé, robot %d jamais placé", missing.RobotId)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	withdrawn := false
+	for _, state := range waves(t, players[1]) {
+		if state.Phase == matchpb.MatchPhase_ENCOUNTER && len(state.Spawns) == len(placed) {
+			withdrawn = true
+		}
+	}
+	rows := sqlExec(t, fmt.Sprintf(`SELECT count(*) FROM encounters WHERE match_id = '%s' AND status = 'completed'`, matchID))
+	if !withdrawn || rows != "4" {
+		t.Errorf("WaveState sans le robot retiré : %v, %s lignes réglées", withdrawn, rows)
+	}
+}
+
+// B2 : un hôte qui n'envoie aucun PlacementReport 20 s après l'entrée en SCANNING est
+// remplacé par le membre connecté suivant (ADR 0008, point 4).
+func TestSquadSilentHostIsReplacedEndToEnd(t *testing.T) {
+	t.Parallel()
+	matchID, players := openSquad(t, "silent-host")
+	var migration *matchpb.HostMigration
+	if err := WaitFor(25*time.Second, func() error {
+		found := received(t, players[2], matchpb.OpCode_OP_CODE_HOST_MIGRATION, func() *matchpb.HostMigration { return &matchpb.HostMigration{} })
+		if len(found) == 0 {
+			return fmt.Errorf("aucune migration d'hôte")
+		}
+		migration = found[0]
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if migration.NewHostUserId != players[1].id() {
+		t.Fatalf("nouvel hôte %s, attendu %s", migration.NewHostUserId, players[1].id())
+	}
+	players[1].send(t, matchID, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 30})
+	await(t, "composition par le nouvel hôte", func() bool { return lastWave(t, players[3], matchpb.MatchPhase_ENCOUNTER) != nil })
+}
