@@ -174,4 +174,15 @@ func TestShortLoadHasNoServerErrorEndToEnd(t *testing.T) {
 	drained(t, members)
 	audit(t, members, "ignored", func(*member) string { return "0" },
 		`xp IS DISTINCT FROM completed_points OR copy_xp IS DISTINCT FROM xp OR (completed_points > 0 AND weekly IS DISTINCT FROM completed_points) OR not_completed <> 0`)
+	// Ces 50 comptes ont une trentaine de rencontres chacun : laissés là, ils occuperaient
+	// seuls la première page des classements, que les tests suivants lisent. Ils sont
+	// supprimés comme le ferait le client, et rien n'en reste.
+	each(members, 8, func(i int, m *member) {
+		if err := nakama.DeleteAccount(m.session); err != nil {
+			t.Errorf("suppression du compte n° %d : %v", i, err)
+		}
+	})
+	if left := leftovers(t, users(members)); left != noLeftovers {
+		t.Errorf("après la suppression des comptes de la charge : %q", left)
+	}
 }
