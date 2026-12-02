@@ -324,6 +324,9 @@ namespace Game.Core.Contracts
 
         /// <summary>Côté du QR affiché par l'hôte, en mètres (ADR 0011).</summary>
         public float QrSideM { get; set; }
+
+        /// <summary>Instant de la capture dans l'horloge du match, en secondes, estimé par l'émetteur (ADR 0012).</summary>
+        public double MatchTimeS { get; set; }
     }
 
     public sealed class MatchErrorMessage : IMatchMessage
