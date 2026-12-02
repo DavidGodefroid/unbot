@@ -37,6 +37,22 @@ type fakeRegistrar struct {
 	matches      []string
 	failMatch    error
 	shutdown     func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule)
+	// hooks garde les autres hooks par nom de méthode (Register…) ; failHook fait échouer
+	// l'enregistrement de celui qui porte ce nom.
+	hooks    map[string]any
+	failHook string
+}
+
+// keep note un hook enregistré sous le nom de sa méthode d'enregistrement.
+func (f *fakeRegistrar) keep(name string, fn any) error {
+	if f.hooks == nil {
+		f.hooks = map[string]any{}
+	}
+	f.hooks[name] = fn
+	if name == f.failHook {
+		return errors.New("enregistrement refusé : " + name)
+	}
+	return nil
 }
 
 func (f *fakeRegistrar) RegisterAfterDeleteAccount(fn accountHook) error {
@@ -109,12 +125,15 @@ type fixture struct {
 	logger *fakeLogger
 }
 
-func initModule(t *testing.T, dir string) (fixture, error) {
+func initModule(t *testing.T, dir string, setup ...func(*fakeRegistrar)) (fixture, error) {
 	t.Helper()
 	f := fixture{
 		nk:     &fakeNakama{objects: map[string]*runtime.StorageWrite{}, user: &api.User{Username: "généré", DisplayName: "Pseudo"}},
 		reg:    &fakeRegistrar{rpcs: map[string]RPCFunc{}},
 		logger: &fakeLogger{},
+	}
+	for _, fn := range setup {
+		fn(f.reg)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
