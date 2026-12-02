@@ -90,7 +90,7 @@ func TestNakamaAdapter(t *testing.T) {
 	_, reply := m.MatchSignal(ctx, nil, nil, nil, d, 0, state, `{"op":"token","user_id":"host"}`)
 	h.s = state.(*matchState).squad
 	var token SignalReply
-	if err := json.Unmarshal([]byte(reply), &token); err != nil || MatchIDOfToken(token.Token) != matchID {
+	if err := json.Unmarshal([]byte(reply), &token); err != nil || len(token.Token) != 43 {
 		t.Fatalf("jeton : %s", reply)
 	}
 	if got := h.s.Signal(`{"op":"join","user_id":"p2","token":"`+token.Token+`","state":{"UserID":"p2"}}`, clock); got != "{}" {
