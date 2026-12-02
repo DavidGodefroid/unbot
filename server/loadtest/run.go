@@ -1,9 +1,7 @@
-// Commande loadtest : joueurs simulés contre un serveur Nakama qui porte le module
-// d'Unbot (docs/spec.md, section 6, « Exploitation » ; procédure dans README.md).
-//
-//	go run ./loadtest -players 1000 -ramp 2m -duration 10m \
-//	  -containers nakama=unbot-nakama-1,postgres=unbot-postgres-1 -out rapport
-package main
+// Package loadtest simule des joueurs contre un serveur Nakama qui porte le module
+// d'Unbot (docs/spec.md, section 6, « Exploitation »). Commande : cmd/loadtest ;
+// procédure dans README.md.
+package loadtest
 
 import (
 	"context"
@@ -181,12 +179,9 @@ func processCPU() time.Duration {
 	return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
 }
 
-func main() {
-	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
-}
-
-// run rend le code de sortie : 0 charge tenue, 1 charge non tenue, 2 usage ou panne.
-func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+// Main lance la commande avec ses arguments et rend le code de sortie : 0 charge tenue,
+// 1 charge non tenue, 2 usage ou panne.
+func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	c, err := parseFlags(args, getenv)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
