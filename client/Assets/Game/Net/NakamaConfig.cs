@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Game.Net
@@ -23,6 +24,13 @@ namespace Game.Net
             return new NakamaEndpoint(scheme, host, port, serverKey);
         }
 
+        /// <summary>Raisons de refuser cet asset dans un build de release (<see cref="NakamaReleaseCheck"/>) ;
+        /// vide s'il convient. Lu par le script d'éditeur <c>NetBuildCheck</c>.</summary>
+        public IReadOnlyList<string> ReleaseProblems()
+        {
+            return NakamaReleaseCheck.Problems(scheme, host, serverKey);
+        }
+
         public void Apply(NakamaEndpoint endpoint)
         {
             scheme = endpoint.Scheme;
@@ -33,7 +41,10 @@ namespace Game.Net
     }
 
     /// <summary><see cref="IKeyValueStore"/> sur <c>PlayerPrefs</c> : identifiant d'appareil et jetons de
-    /// session. À n'utiliser que depuis le thread principal. ÉCRIT SANS ÉDITEUR, NON COMPILÉ.</summary>
+    /// session, EN CLAIR (Keychain et Keystore : décision ultérieure). Chaque écriture appelle
+    /// <c>PlayerPrefs.Save()</c> : les appelants écrivent donc le moins possible
+    /// (<see cref="SessionVault"/>). À n'utiliser que depuis le thread principal.
+    /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ.</summary>
     public sealed class PlayerPrefsStore : IKeyValueStore
     {
         public string Read(string key)

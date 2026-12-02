@@ -49,9 +49,9 @@ namespace Game.Net
 
         public bool IsLocal => Host == "localhost" || Host == "127.0.0.1" || Host == "::1";
 
-        /// <summary>Faux si un serveur distant est joint en clair ou avec la clé de développement :
-        /// à refuser dans un build de release.</summary>
-        public bool IsFitForRelease => !IsLocal && Scheme == "https" && ServerKey != DevelopmentServerKey;
+        /// <summary>Faux si un serveur distant est joint en clair, ou si la clé est celle de
+        /// développement : à refuser dans un build de release (<see cref="NakamaReleaseCheck"/>).</summary>
+        public bool IsFitForRelease => NakamaReleaseCheck.IsFitForRelease(Scheme, Host, ServerKey);
 
         /// <summary>
         /// Sans <c>NAKAMA_HOST</c> : <see cref="Development"/>. Avec : cet hôte, en <c>https</c> s'il
