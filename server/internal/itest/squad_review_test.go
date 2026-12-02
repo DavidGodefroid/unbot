@@ -379,13 +379,16 @@ func TestSquadWeaponSwitchCadenceEndToEnd(t *testing.T) {
 	spawns := startEncounter(t, matchID, players[0])
 	p := players[1]
 	weapons := []matchpb.WeaponId{matchpb.WeaponId_PISTOL, matchpb.WeaponId_ASSAULT_RIFLE, matchpb.WeaponId_SNIPER_RIFLE}
+	start := time.Now()
 	for i := 0; i < 40; i++ { // 2 s, une arme différente toutes les 50 ms
 		p.shootAt(t, matchID, spawns[i%len(spawns)].RobotId, weapons[i%3], robotTarget, toward(p.pos, robotTarget))
 		time.Sleep(50 * time.Millisecond)
 	}
+	elapsed := time.Since(start)
 	time.Sleep(time.Second)
-	// Chaque tir admis doit suivre le précédent d'au moins 0,5 s moins 0,3 s de gigue.
-	if admitted := damagedBy(t, p, p.id()); admitted > 11 || admitted == 0 {
-		t.Errorf("%d tirs admis en 2 s en alternant les armes ; erreurs %v", admitted, errorCodes(t, p))
+	// Chaque tir admis suit le précédent d'au moins 0,5 s moins 0,3 s de gigue : au plus
+	// un tir par tranche de 0,2 s, plus le premier et un d'écart de gigue.
+	if admitted, most := damagedBy(t, p, p.id()), int(elapsed/(200*time.Millisecond))+2; admitted > most || admitted == 0 {
+		t.Errorf("%d tirs admis en %v en alternant les armes, au plus %d ; erreurs %v", admitted, elapsed, most, errorCodes(t, p))
 	}
 }
