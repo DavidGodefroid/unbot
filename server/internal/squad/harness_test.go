@@ -181,7 +181,8 @@ func (h *harness) stand(userID string, x, z float32) {
 
 // startWave mène l'escouade jusqu'au combat : surface de l'hôte, robots placés à 5 m du
 // point (0, 0) et dans leur effet d'arrivée terminé.
-func (h *harness) startWave(host string) {
+func (h *harness) startWave() {
+	const host = "host"
 	h.t.Helper()
 	h.send(host, matchpb.OpCode_OP_CODE_PLACEMENT_REPORT, &matchpb.PlacementReport{PlayableAreaM2: 30})
 	if h.s.Phase() != matchpb.MatchPhase_ENCOUNTER {

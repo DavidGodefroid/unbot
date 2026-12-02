@@ -167,7 +167,7 @@ func (s *Squad) Drain() []Outgoing {
 		s.rosterDirty = false
 		s.broadcast(matchpb.OpCode_OP_CODE_SQUAD_ROSTER, s.roster())
 	}
-	out := append(s.out, s.waves...)
+	out := slices.Concat(s.out, s.waves)
 	s.out, s.waves = nil, nil
 	return out
 }

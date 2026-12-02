@@ -16,7 +16,7 @@ func combat(t *testing.T) *harness {
 	h.s.Connect("host", h.now)
 	h.join("p2", "p3")
 	h.advance(time.Second)
-	h.startWave("host")
+	h.startWave()
 	h.stand("host", 0, 0)
 	h.stand("p2", 3, 0)
 	h.stand("p3", 0, 3)

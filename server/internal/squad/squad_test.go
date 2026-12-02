@@ -33,7 +33,7 @@ func TestLifecycle(t *testing.T) {
 	if codes := errorsTo(h, "p2", h.drain()); len(codes) != 1 || codes[0] != ErrNotHost || h.s.Phase() != matchpb.MatchPhase_SCANNING {
 		t.Fatalf("surface envoyée par un autre que l'hôte : %v", codes)
 	}
-	h.startWave("host")
+	h.startWave()
 	states := waveStates(h, h.drain())
 	if len(states) == 0 || states[0].Phase != matchpb.MatchPhase_ENCOUNTER || len(states[0].Spawns) < 4 || states[0].Seed == 0 {
 		t.Fatalf("composition (palier 20 à 100 m², deux joueurs) : %v", states)
@@ -116,7 +116,7 @@ func TestSeatsHostMigrationAndClose(t *testing.T) {
 	h.s.Connect("host", h.now)
 	h.join("p2", "p3")
 	h.advance(time.Second)
-	h.startWave("host")
+	h.startWave()
 	snapshot := &matchpb.RobotSnapshot{Tick: 7, Robots: []*matchpb.RobotPose{{RobotId: 1, Position: vec(1, 0, 4)}}}
 	h.send("host", matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT, snapshot)
 	h.send("p2", matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT, snapshot)

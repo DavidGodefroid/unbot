@@ -130,7 +130,7 @@ func TestWaveStateThreatLevel(t *testing.T) {
 		}
 	}
 	h.drain()
-	h.startWave("host")
+	h.startWave()
 	h.s.threat.Store(5) // la menace change : le groupe en cours reste tiré au niveau 3
 	h.s.Disconnect("p3", h.now)
 	h.s.Connect("p3", h.now)
