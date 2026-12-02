@@ -56,6 +56,15 @@ namespace Game.Net.Tests.Match
         /// <summary>{"fromUserId":"u-1","serverTimeMs":"1764590400123","qrPosition":{"x":0.5,"y":1.25,"z":-2},"qrRotation":{"w":1},"still":true}</summary>
         public const string ColocSample = "0a03752d3110fbe4a2cead331a0f0d0000003f150000a03f1d000000c02205250000803f2801";
 
+        /// <summary>{"tick":5,"position":{"x":1},"rotation":{"w":1},"inCover":true,"seat":3}</summary>
+        public const string SeatedPlayerState = "080512050d0000803f1a05250000803f30013803";
+
+        /// <summary>{"tick":31,"robots":[{"robotId":2,"position":{"xCm":-150,"zCm":325},"yawCdeg":-9000,"state":"AIMING","targetSeat":2,"aimProgress":255},{"robotId":3,"position":{}}],"full":true}</summary>
+        public const string CompactRobotSnapshot = "081f12150802120608ab02188a0518cf8c012003280230ff011204080312001801";
+
+        /// <summary>{"tick":90,"players":[{"tick":4,"position":{"y":1.5},"rotation":{"w":1},"inCover":true,"seat":2}],"robots":{"tick":31,"robots":[{"robotId":1,"position":{"xCm":1}}]}}</summary>
+        public const string ServerFrame = "085a121408041205150000c03f1a05250000803f300138021a0a081f1206080112020802";
+
         /// <summary>{"code":"NOT_HOST","detail":"seul l'hôte déplace les robots"}</summary>
         public const string MatchError = "0a084e4f545f484f535412207365756c206c2768c3b474652064c3a9706c616365206c657320726f626f7473";
 

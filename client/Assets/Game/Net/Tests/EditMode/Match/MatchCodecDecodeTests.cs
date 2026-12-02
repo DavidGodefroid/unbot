@@ -22,10 +22,13 @@ namespace Game.Net.Tests.Match
 
             Assert.IsTrue(MatchCodec.TryDecode((long)expected.OpCode, Bytes(name), out IMatchMessage decoded));
 
-            Assert.AreEqual(expected.GetType(), decoded.GetType());
-            // Le codage est injectif : mêmes octets, mêmes valeurs. Seule exception voulue :
-            // la rotation nulle devient l'identité (MissingOrZeroRotationReadsAsIdentity).
-            IMatchMessage read = name == nameof(MatchVectors.PlayerStateDefaults) ? new PlayerStateMessage() : expected;
+            // Le codage est injectif : mêmes octets, mêmes valeurs. Exceptions voulues : la
+            // rotation nulle devient l'identité (MissingOrZeroRotationReadsAsIdentity) ; un
+            // PlayerState seul (code 1) se lit en PlayerStateMessage de Game.Core, qui n'a pas
+            // encore in_cover ni seat (ils ne sont lus que dans ServerFrame).
+            IMatchMessage read = name == nameof(MatchVectors.PlayerStateDefaults) ? new PlayerStateMessage()
+                : expected is SeatedPlayerState seated ? seated.State : expected;
+            Assert.AreEqual(read.GetType(), decoded.GetType());
             Assert.AreEqual(Hex(MatchCodec.Encode(read)), Hex(MatchCodec.Encode(decoded)));
         }
 

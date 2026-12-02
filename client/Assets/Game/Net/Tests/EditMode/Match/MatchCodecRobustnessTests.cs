@@ -10,7 +10,7 @@ namespace Game.Net.Tests.Match
     public sealed class MatchCodecRobustnessTests
     {
         [TestCase(0)]
-        [TestCase(17)]
+        [TestCase(19)]
         [TestCase(-1)]
         [TestCase(long.MaxValue)]
         public void UnknownOpCodeIsRejected(long opCode)

@@ -33,11 +33,26 @@ namespace Game.Net.Match
             switch (message)
             {
                 case PlayerStateMessage m:
+                    WritePlayerState(w, new SeatedPlayerState { State = m });
+                    break;
+                case SeatedPlayerState m:
+                    WritePlayerState(w, m);
+                    break;
+                case CompactRobotSnapshotMessage m:
+                    WriteCompactSnapshot(w, m);
+                    break;
+                case ServerFrameMessage m:
                     w.UInt(1, m.Tick);
-                    w.Message(2, m.Position, WriteVec3);
-                    w.Message(3, m.Rotation, WriteQuat);
-                    w.UInt(4, (ulong)m.Weapon);
-                    w.UInt(5, (ulong)m.Status);
+                    foreach (SeatedPlayerState player in m.Players)
+                    {
+                        w.Message(2, player, WritePlayerState);
+                    }
+
+                    if (m.Robots != null)
+                    {
+                        w.Message(3, m.Robots, WriteCompactSnapshot);
+                    }
+
                     break;
                 case RobotSnapshotMessage m:
                     WriteSnapshot(w, m);
@@ -174,6 +189,42 @@ namespace Game.Net.Match
             w.Float(2, q.Y);
             w.Float(3, q.Z);
             w.Float(4, q.W);
+        }
+
+        private static void WritePlayerState(ProtoWriter w, SeatedPlayerState p)
+        {
+            PlayerStateMessage m = p.State ?? new PlayerStateMessage();
+            w.UInt(1, m.Tick);
+            w.Message(2, m.Position, WriteVec3);
+            w.Message(3, m.Rotation, WriteQuat);
+            w.UInt(4, (ulong)m.Weapon);
+            w.UInt(5, (ulong)m.Status);
+            w.Bool(6, p.InCover);
+            w.UInt(7, p.Seat);
+        }
+
+        private static void WriteCompactSnapshot(ProtoWriter w, CompactRobotSnapshotMessage m)
+        {
+            w.UInt(1, m.Tick);
+            foreach (CompactRobotPose robot in m.Robots)
+            {
+                w.Message(2, robot, (rw, r) =>
+                {
+                    rw.UInt(1, r.RobotId);
+                    rw.Message(2, r.Position, (vw, v) =>
+                    {
+                        vw.SInt(1, Compact.ToCentimeters(v.X));
+                        vw.SInt(2, Compact.ToCentimeters(v.Y));
+                        vw.SInt(3, Compact.ToCentimeters(v.Z));
+                    });
+                    rw.SInt(3, Compact.ToCentidegrees(r.Yaw));
+                    rw.UInt(4, (ulong)r.State);
+                    rw.UInt(5, r.TargetSeat);
+                    rw.UInt(6, Compact.ToAimByte(r.AimProgress));
+                });
+            }
+
+            w.Bool(3, m.Full);
         }
 
         private static void WritePickup(ProtoWriter w, PickupData p)

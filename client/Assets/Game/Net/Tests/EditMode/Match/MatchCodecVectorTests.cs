@@ -73,6 +73,29 @@ namespace Game.Net.Tests.Match
             {
                 FromUserId = "u-1", ServerTimeMs = 1764590400123UL, QrPosition = new Vector3(0.5f, 1.25f, -2f), QrRotation = Quaternion.Identity, Still = true,
             },
+            [nameof(MatchVectors.SeatedPlayerState)] = new SeatedPlayerState
+            {
+                State = new PlayerStateMessage { Tick = 5, Position = Vector3.UnitX }, InCover = true, Seat = 3,
+            },
+            [nameof(MatchVectors.CompactRobotSnapshot)] = new CompactRobotSnapshotMessage
+            {
+                Tick = 31,
+                Full = true,
+                Robots = new[]
+                {
+                    new CompactRobotPose
+                    {
+                        RobotId = 2, Position = new Vector3(-1.5f, 0, 3.25f), Yaw = Compact.FromCentidegrees(-9000), State = RobotState.Aiming, TargetSeat = 2, AimProgress = 1,
+                    },
+                    new CompactRobotPose { RobotId = 3 },
+                },
+            },
+            [nameof(MatchVectors.ServerFrame)] = new ServerFrameMessage
+            {
+                Tick = 90,
+                Players = new[] { new SeatedPlayerState { State = new PlayerStateMessage { Tick = 4, Position = new Vector3(0, 1.5f, 0) }, InCover = true, Seat = 2 } },
+                Robots = new CompactRobotSnapshotMessage { Tick = 31, Robots = new[] { new CompactRobotPose { RobotId = 1, Position = new Vector3(0.01f, 0, 0) } } },
+            },
             [nameof(MatchVectors.MatchError)] = new MatchErrorMessage { Code = "NOT_HOST", Detail = "seul l'hôte déplace les robots" },
         };
 
@@ -89,7 +112,8 @@ namespace Game.Net.Tests.Match
                 covered.Add(message.OpCode);
             }
 
-            Assert.AreEqual(Enum.GetValues(typeof(MatchOpCode)).Length - 1, covered.Count, "un vecteur par code d'opération, sauf Unspecified");
+            // Les 16 codes de MatchOpCode sauf Unspecified, plus les codes 17 et 18 de l'ADR 0008.
+            Assert.AreEqual(Enum.GetValues(typeof(MatchOpCode)).Length - 1 + 2, covered.Count, "un vecteur par code d'opération");
         }
 
         [TestCaseSource(nameof(Names))]

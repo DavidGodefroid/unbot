@@ -14,7 +14,7 @@ namespace Game.Net.Match
         public static bool TryDecode(long opCode, byte[] payload, out IMatchMessage message)
         {
             message = null;
-            if (payload == null || payload.Length > MaxPayloadBytes || opCode <= 0 || opCode > (long)MatchOpCode.MatchError)
+            if (payload == null || payload.Length > MaxPayloadBytes || opCode <= 0 || opCode > (long)Adr0008OpCodes.CompactRobotSnapshot)
             {
                 return false;
             }
@@ -38,6 +38,8 @@ namespace Game.Net.Match
                 MatchOpCode.HostMigration => Read(ref r, new HostMigrationMessage(), ReadHostMigration),
                 MatchOpCode.ColocSample => Read(ref r, new ColocSampleMessage(), ReadColoc),
                 MatchOpCode.MatchError => Read(ref r, new MatchErrorMessage(), ReadError),
+                Adr0008OpCodes.ServerFrame => Read(ref r, new FrameBuilder(), ReadFrame)?.Build(),
+                Adr0008OpCodes.CompactRobotSnapshot => Read(ref r, new CompactBuilder(), ReadCompactSnapshot)?.Build(),
                 _ => null,
             };
             message = decoded;
@@ -73,6 +75,40 @@ namespace Game.Net.Match
             (3, WireType.LengthDelimited) => Quat(ref r, v => m.Rotation = v),
             (4, WireType.Varint) => Enum(ref r, WeaponId.SniperRifle, v => m.Weapon = v),
             (5, WireType.Varint) => Enum(ref r, PlayerStatus.Paused, v => m.Status = v),
+            _ => r.Skip(t),
+        };
+
+        private static bool ReadSeated(ref ProtoReader r, int f, WireType t, SeatedPlayerState m) => (f, t) switch
+        {
+            (6, WireType.Varint) => Bool(ref r, v => m.InCover = v),
+            (7, WireType.Varint) => U32(ref r, v => m.Seat = v),
+            _ => ReadPlayerState(ref r, f, t, m.State),
+        };
+
+        private static bool ReadFrame(ref ProtoReader r, int f, WireType t, FrameBuilder m) => (f, t) switch
+        {
+            (1, WireType.Varint) => U32(ref r, v => m.Message.Tick = v),
+            (2, WireType.LengthDelimited) => Add(m.Players, ReadNested(ref r, new SeatedPlayerState(), ReadSeated)),
+            (3, WireType.LengthDelimited) => (m.Message.Robots = ReadNested(ref r, new CompactBuilder(), ReadCompactSnapshot)?.Build()) != null,
+            _ => r.Skip(t),
+        };
+
+        private static bool ReadCompactSnapshot(ref ProtoReader r, int f, WireType t, CompactBuilder m) => (f, t) switch
+        {
+            (1, WireType.Varint) => U32(ref r, v => m.Message.Tick = v),
+            (2, WireType.LengthDelimited) => Add(m.Robots, ReadNested(ref r, new CompactRobotPose(), ReadCompactPose)),
+            (3, WireType.Varint) => Bool(ref r, v => m.Message.Full = v),
+            _ => r.Skip(t),
+        };
+
+        private static bool ReadCompactPose(ref ProtoReader r, int f, WireType t, CompactRobotPose m) => (f, t) switch
+        {
+            (1, WireType.Varint) => U32(ref r, v => m.RobotId = v),
+            (2, WireType.LengthDelimited) => CompactVec3(ref r, v => m.Position = v),
+            (3, WireType.Varint) => S32(ref r, v => m.Yaw = Compact.FromCentidegrees(v)),
+            (4, WireType.Varint) => Enum(ref r, RobotState.Destroyed, v => m.State = v),
+            (5, WireType.Varint) => U32(ref r, v => m.TargetSeat = v),
+            (6, WireType.Varint) => U32(ref r, v => m.AimProgress = Math.Min(v, 255u) / 255f),
             _ => r.Skip(t),
         };
 
@@ -252,6 +288,13 @@ namespace Game.Net.Match
 
         private static bool I32(ref ProtoReader r, Action<int> set) => U64(ref r, v => set(unchecked((int)v)));
 
+        /// <summary>sint32 : zigzag sur les 32 bits de poids faible, comme en Go.</summary>
+        private static bool S32(ref ProtoReader r, Action<int> set) => U64(ref r, v =>
+        {
+            uint u = unchecked((uint)v);
+            set(unchecked((int)(u >> 1) ^ -(int)(u & 1)));
+        });
+
         private static bool Bool(ref ProtoReader r, Action<bool> set) => U64(ref r, v => set(v != 0));
 
         private static bool Enum<TEnum>(ref ProtoReader r, TEnum max, Action<TEnum> set)
@@ -319,6 +362,19 @@ namespace Game.Net.Match
             return true;
         }
 
+        private static bool CompactVec3(ref ProtoReader r, Action<Vector3> set)
+        {
+            var cm = new int[3];
+            if (ReadNested(ref r, cm, (ref ProtoReader inner, int f, WireType t, int[] v) =>
+                f >= 1 && f <= 3 && t == WireType.Varint ? S32(ref inner, x => v[f - 1] = x) : inner.Skip(t)) == null)
+            {
+                return false;
+            }
+
+            set(new Vector3(cm[0] / Compact.CentimetersPerMeter, cm[1] / Compact.CentimetersPerMeter, cm[2] / Compact.CentimetersPerMeter));
+            return true;
+        }
+
         /// <summary>Vec3 (champs 1 à 3) et Quat (champs 1 à 4) : des réels fixed32.</summary>
         private static bool ReadFloats(ref ProtoReader r, int f, WireType t, float[] v)
         {
@@ -346,6 +402,32 @@ namespace Game.Net.Match
             public List<RobotPoseData> Robots { get; } = new List<RobotPoseData>();
 
             public RobotSnapshotMessage Build() => new RobotSnapshotMessage { Tick = Tick, Robots = Robots };
+        }
+
+        private sealed class FrameBuilder
+        {
+            public ServerFrameMessage Message { get; } = new ServerFrameMessage();
+
+            public List<SeatedPlayerState> Players { get; } = new List<SeatedPlayerState>();
+
+            public ServerFrameMessage Build()
+            {
+                Message.Players = Players;
+                return Message;
+            }
+        }
+
+        private sealed class CompactBuilder
+        {
+            public CompactRobotSnapshotMessage Message { get; } = new CompactRobotSnapshotMessage();
+
+            public List<CompactRobotPose> Robots { get; } = new List<CompactRobotPose>();
+
+            public CompactRobotSnapshotMessage Build()
+            {
+                Message.Robots = Robots;
+                return Message;
+            }
         }
 
         private sealed class KillBuilder

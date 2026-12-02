@@ -31,6 +31,9 @@ vectors=(
   'HostMigration|HostMigration|{"newHostUserId":"u-3","lastSnapshot":{"tick":42,"robots":[{"robotId":1,"position":{"x":1,"z":1},"yaw":1.5,"state":"FIRING"}]}}'
   'HostMigrationEmpty|HostMigration|{"newHostUserId":"u-3"}'
   'ColocSample|ColocSample|{"fromUserId":"u-1","serverTimeMs":"1764590400123","qrPosition":{"x":0.5,"y":1.25,"z":-2},"qrRotation":{"w":1},"still":true}'
+  'SeatedPlayerState|PlayerState|{"tick":5,"position":{"x":1},"rotation":{"w":1},"inCover":true,"seat":3}'
+  'CompactRobotSnapshot|CompactRobotSnapshot|{"tick":31,"robots":[{"robotId":2,"position":{"xCm":-150,"zCm":325},"yawCdeg":-9000,"state":"AIMING","targetSeat":2,"aimProgress":255},{"robotId":3,"position":{}}],"full":true}'
+  'ServerFrame|ServerFrame|{"tick":90,"players":[{"tick":4,"position":{"y":1.5},"rotation":{"w":1},"inCover":true,"seat":2}],"robots":{"tick":31,"robots":[{"robotId":1,"position":{"xCm":1}}]}}'
   'MatchError|MatchError|{"code":"NOT_HOST","detail":"seul l'"'"'hôte déplace les robots"}'
 )
 

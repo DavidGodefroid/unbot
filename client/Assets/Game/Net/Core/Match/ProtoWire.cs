@@ -44,6 +44,9 @@ namespace Game.Net.Match
         /// <summary>int32 et int64 : un négatif s'écrit sur dix octets, comme en Go.</summary>
         public void Int(int field, long value) => UInt(field, unchecked((ulong)value));
 
+        /// <summary>sint32 : codage zigzag, un petit négatif reste court.</summary>
+        public void SInt(int field, int value) => UInt(field, (uint)((value << 1) ^ (value >> 31)));
+
         public void Bool(int field, bool value) => UInt(field, value ? 1UL : 0UL);
 
         /// <summary>Écrit sauf si les 32 bits sont nuls : -0 est écrit, comme en Go.</summary>
