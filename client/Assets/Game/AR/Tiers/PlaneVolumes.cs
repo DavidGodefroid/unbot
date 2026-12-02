@@ -20,6 +20,11 @@ namespace Game.AR.Tiers
     /// bloc de la grille, et le bloc courant reste en cache, côté propriétaires comme côté grille
     /// (<see cref="BlockLookups"/>) ; <see cref="OperationBudget"/> étale un gros calcul sur
     /// plusieurs mises à jour, retrait des anciens volumes compris.</para>
+    /// <para>Retrait en deux temps (issue #531) : un ancien volume est rendu (un voxel sans plus
+    /// aucun plan passe « en attente » et reste plein), volume par volume, sans rien retirer de la
+    /// grille ; les voxels en attente ne sont vidés qu'à la mise à jour complète. Sans budget
+    /// (mise à jour forcée comprise), le rendu passe avant les plans, qui reprennent les listes
+    /// rendues : rien n'est alloué une fois les réserves à la taille de la scène.</para>
     /// Sans Unity ; un seul thread à la fois, celui de la grille.
     /// </summary>
     public sealed class PlaneVolumes
@@ -29,19 +34,29 @@ namespace Game.AR.Tiers
         /// pas borné par le budget (docs/device-tests/M3.md, « mise à jour forcée »).</summary>
         public const int MaxIncompleteUpdates = 8;
 
+        /// <summary>Nombre de plans d'un voxel sans plan mais encore plein dans la grille.</summary>
+        const ushort Pending = ushort.MaxValue;
+
         readonly PlaneVoxelizer _voxelizer;
         readonly VoxelLayout _layout;
         readonly Dictionary<long, Owners> _owners = new Dictionary<long, Owners>();
         readonly Stack<Owners> _ownersPool = new Stack<Owners>();
         readonly List<Entry> _entries = new List<Entry>();
-        readonly Stack<Entry> _pool = new Stack<Entry>();
+        readonly List<Entry> _pool = new List<Entry>();
+        readonly List<int> _todo = new List<int>();
+        readonly List<VoxelIndex> _scratch = new List<VoxelIndex>();
         long _ownersKey = -1;
         Owners _ownersBlock;
+        Owners _pendingBlocks;
+        int _created;
+        int _unseen;
         int _voxelCount;
+        long _pending;
         int _cursor;
         int _incomplete;
         long _removedOperations;
         bool _rebuilding;
+        bool _fit;
 
         /// <param name="voxelizer">Règles de voxélisation.</param>
         /// <param name="settings">Réglages de la grille alimentée ; <c>null</c> pour l'annexe E.</param>
@@ -56,10 +71,13 @@ namespace Game.AR.Tiers
         /// mise à jour suivante, qui commence par eux : le calcul est étalé sur plusieurs images.
         /// Tant qu'une mise à jour est incomplète, aucun volume n'est retiré : un mur remplacé reste
         /// dans la grille jusqu'à ce que tous les plans aient leur volume. Le retrait des anciens
-        /// volumes compte aussi : s'il ne tient pas dans ce qui reste du budget après les plans
-        /// calculés, il attend la mise à jour suivante, dont il est alors la première opération.
-        /// Ni un plan ni le retrait ne sont coupés : une mise à jour dépasse le budget d'au plus
-        /// une de ces deux unités, sauf la mise à jour forcée (<see cref="MaxIncompleteUpdates"/>).</summary>
+        /// volumes compte aussi, volume par volume : ceux qui tiennent dans ce qui reste du budget
+        /// après les plans calculés sont rendus, les autres le sont tous ensemble par la mise à
+        /// jour suivante qui n'a plus de plan à calculer. Les voxels restés sans plan sont vidés
+        /// une fois tout calculé et tout rendu, dans ce qui reste du budget, sinon par la mise à
+        /// jour suivante. Un plan n'est jamais coupé : une mise à jour dépasse le budget d'au plus
+        /// un plan, sauf celle qui rend le reste des anciens volumes et la mise à jour forcée
+        /// (<see cref="MaxIncompleteUpdates"/>).</summary>
         public long OperationBudget { get; set; }
 
         /// <summary>Faux si la dernière mise à jour a laissé des plans à calculer : il faut en
@@ -76,7 +94,7 @@ namespace Game.AR.Tiers
         public int Recomputed { get; private set; }
 
         /// <summary>Opérations de la dernière mise à jour : colonnes et voxels examinés par le
-        /// voxéliseur, plus un par voxel d'ancien volume retiré.</summary>
+        /// voxéliseur, plus un par voxel d'ancien volume rendu (vidage final non compté).</summary>
         public long Visited => _voxelizer.Visited + _removedOperations;
 
         /// <summary>Recherches dans la table des propriétaires pendant la dernière mise à jour :
@@ -102,13 +120,15 @@ namespace Game.AR.Tiers
             foreach (Owners block in _owners.Values)
             {
                 Array.Clear(block.Counts, 0, block.Counts.Length);
-                block.NonZero = 0;
-                _ownersPool.Push(block);
+                Recycle(block);
             }
 
             _owners.Clear();
             _ownersKey = -1;
             _ownersBlock = null;
+            _pendingBlocks = null;
+            _pending = 0;
+            _unseen = 0;
             _voxelCount = 0;
             _cursor = 0;
             _incomplete = 0;
@@ -144,85 +164,99 @@ namespace Game.AR.Tiers
             int walls = vertical != null ? vertical.Count : 0;
             int count = walls + (known && horizontal != null ? horizontal.Count : 0);
             bool limited = OperationBudget > 0 && _incomplete < MaxIncompleteUpdates;
-            int next = -1;
+
+            // Plans déjà connus marqués vus, les autres en file à partir de celui où la mise à
+            // jour précédente s'est arrêtée : aucun n'attend sans fin derrière des plans qui
+            // changent à chaque image.
+            _todo.Clear();
             for (int k = 0; k < count; k++)
             {
-                // Les plans sont parcourus à partir de celui où la mise à jour précédente s'est
-                // arrêtée : aucun n'attend sans fin derrière des plans qui changent à chaque image.
                 int n = (_cursor + k) % count;
+                bool seen = n < walls
+                    ? Mark(vertical[n].Boundary, default, 0)
+                    : !_voxelizer.IsVolume(horizontal[n - walls], floor) || Mark(horizontal[n - walls].Boundary, horizontal[n - walls], layer);
+                if (!seen)
+                {
+                    _todo.Add(n);
+                }
+            }
+
+            _unseen = 0;
+            for (int n = 0; n < _entries.Count; n++)
+            {
+                _unseen += _entries[n].Seen ? 0 : 1;
+            }
+
+            // Sans budget (complète), réserve trop courte : anciens volumes rendus d'abord, pour
+            // que leurs listes resservent.
+            _fit = !limited && _pool.Count < _todo.Count;
+            if (_fit)
+            {
+                Release(long.MaxValue);
+            }
+
+            int next = -1;
+            for (int t = 0; t < _todo.Count; t++)
+            {
+                int n = _todo[t];
+                if (limited && Visited >= OperationBudget)
+                {
+                    next = n;
+                    break;
+                }
+
+                _scratch.Clear();
                 if (n < walls)
                 {
                     VerticalPlane plane = vertical[n];
-                    if (!Mark(plane.Boundary, default, 0) && !OverBudget(limited, n, ref next))
-                    {
-                        Entry entry = Rent(plane.Boundary, default, 0);
-                        _voxelizer.AddWall(plane, camera, entry.Voxels);
-                        Own(entry, grid);
-                    }
+                    _voxelizer.AddWall(plane, camera, _scratch);
+                    Own(Rent(plane.Boundary, default, 0), grid);
                 }
                 else
                 {
                     HorizontalPlane plane = horizontal[n - walls];
-                    if (_voxelizer.IsVolume(plane, floor) && !Mark(plane.Boundary, plane, layer) && !OverBudget(limited, n, ref next))
-                    {
-                        Entry entry = Rent(plane.Boundary, plane, layer);
-                        _voxelizer.AddColumn(plane, floor, camera, entry.Voxels);
-                        Own(entry, grid);
-                    }
+                    _voxelizer.AddColumn(plane, floor, camera, _scratch);
+                    Own(Rent(plane.Boundary, plane, layer), grid);
                 }
             }
 
-            // Le retrait des volumes qui ne sont plus dans la liste compte dans le budget : s'il
-            // n'y tient pas après les plans calculés, il ouvre la mise à jour suivante.
-            long removal = next < 0 ? Unseen() : 0;
-            bool deferred = limited && removal > 0 && _voxelizer.Visited > 0 && _voxelizer.Visited + removal > OperationBudget;
-            Complete = next < 0 && !deferred;
+            // Avec budget : ceux qui tiennent dans le reste ; sans plan calculé, tous ensemble.
+            Release(limited && Recomputed > 0 ? OperationBudget : long.MaxValue);
+
+            // Vidage des voxels restés sans plan : seulement une fois tout calculé et tout rendu.
+            // S'il ne tient pas dans ce qui reste du budget, il ouvre la mise à jour suivante.
+            bool deferred = limited && _pending > 0 && Recomputed > 0 && Visited + _pending > OperationBudget;
+            Complete = next < 0 && _unseen == 0 && !deferred;
             _cursor = next < 0 ? 0 : next;
             _incomplete = Complete ? 0 : _incomplete + 1;
             _rebuilding &= !Complete;
-            for (int n = _entries.Count - 1; Complete && n >= 0; n--)
+            if (Complete)
             {
-                Entry entry = _entries[n];
-                if (!entry.Seen)
-                {
-                    _removedOperations += entry.Voxels.Count;
-                    Disown(entry, grid);
-                    _entries[n] = _entries[_entries.Count - 1];
-                    _entries.RemoveAt(_entries.Count - 1);
-                    Return(entry);
-                }
+                Empty(grid);
             }
 
             return known;
         }
 
-        /// <summary>Voxels des volumes qui ne sont plus dans la liste : coût de leur retrait.</summary>
-        long Unseen()
+        /// <summary>Rend, du dernier au premier, les anciens volumes qui tiennent entiers sous
+        /// <paramref name="limit"/> opérations.</summary>
+        void Release(long limit)
         {
-            long voxels = 0;
-            for (int n = 0; n < _entries.Count; n++)
+            for (int n = _entries.Count - 1; n >= 0 && _unseen > 0; n--)
             {
-                voxels += _entries[n].Seen ? 0 : _entries[n].Voxels.Count;
+                Entry entry = _entries[n];
+                if (entry.Seen || Visited + entry.Voxels.Count > limit)
+                {
+                    continue;
+                }
+
+                _removedOperations += entry.Voxels.Count;
+                Disown(entry);
+                _entries[n] = _entries[_entries.Count - 1];
+                _entries.RemoveAt(_entries.Count - 1);
+                Return(entry);
+                _unseen--;
             }
-
-            return voxels;
-        }
-
-        /// <summary>Vrai si le budget est atteint : le plan <paramref name="n"/> attend, et la
-        /// mise à jour suivante commencera par le premier plan laissé ainsi.</summary>
-        bool OverBudget(bool limited, int n, ref int next)
-        {
-            if (!limited || Visited < OperationBudget)
-            {
-                return false;
-            }
-
-            if (next < 0)
-            {
-                next = n;
-            }
-
-            return true;
         }
 
         /// <summary>Marque vu le plan déjà connu qui a ce contour (ou ces valeurs, sans contour) et
@@ -250,11 +284,33 @@ namespace Game.AR.Tiers
             return a.Height == b.Height && a.MinX == b.MinX && a.MinZ == b.MinZ && a.MaxX == b.MaxX && a.MaxZ == b.MaxZ;
         }
 
+        /// <summary>Volume du plan qui vient d'être voxélisé dans <c>_scratch</c>, recopié dans la
+        /// dernière liste rendue ; après un rendu en tête de mise à jour, dans la plus petite qui le
+        /// contient (sinon la plus grande), pour que les listes gardent leur taille.</summary>
         Entry Rent(object boundary, in HorizontalPlane values, int layer)
         {
-            Entry entry = _pool.Count > 0 ? _pool.Pop() : new Entry();
+            int need = _scratch.Count, best = _fit ? -1 : _pool.Count - 1;
+            for (int n = 0; _fit && n < _pool.Count; n++)
+            {
+                int capacity = _pool[n].Voxels.Capacity, current = best < 0 ? 0 : _pool[best].Voxels.Capacity;
+                best = best < 0 || (capacity >= need ? current < need || capacity < current : current < need && capacity > current) ? n : best;
+            }
+
+            // Seule allocation : un plan de plus que jamais ; la réserve pourra tous les reprendre.
+            Entry entry = best >= 0 ? _pool[best] : new Entry();
+            if (best >= 0)
+            {
+                _pool[best] = _pool[_pool.Count - 1];
+                _pool.RemoveAt(_pool.Count - 1);
+            }
+            else if (_pool.Capacity < ++_created)
+            {
+                _pool.Capacity = 2 * _created;
+            }
+
             (entry.Boundary, entry.Values, entry.Layer, entry.Seen) = (boundary, values, layer, true);
             entry.Voxels.Clear();
+            entry.Voxels.AddRange(_scratch);
             _entries.Add(entry);
             Recomputed++;
             return entry;
@@ -264,7 +320,13 @@ namespace Game.AR.Tiers
         {
             entry.Boundary = null;
             entry.Voxels.Clear();
-            _pool.Push(entry);
+            _pool.Add(entry);
+        }
+
+        void Recycle(Owners block)
+        {
+            (block.NonZero, block.Waiting, block.NextPending, block.Listed) = (0, 0, null, false);
+            _ownersPool.Push(block);
         }
 
         void Own(Entry entry, OccupancyGrid grid)
@@ -281,7 +343,16 @@ namespace Game.AR.Tiers
                 Owners block = Block(_layout.Key(x, y, z), true);
                 int index = _layout.Local(x, y, z);
                 int owners = block.Counts[index];
-                if (owners == ushort.MaxValue)
+                if (owners == Pending)
+                {
+                    // Voxel d'un volume rendu, encore plein : il retrouve un plan.
+                    block.Counts[index] = 1;
+                    block.Waiting--;
+                    _pending--;
+                    continue;
+                }
+
+                if (owners == Pending - 1)
                 {
                     throw new InvalidOperationException("Trop de plans dans un même voxel.");
                 }
@@ -296,7 +367,9 @@ namespace Game.AR.Tiers
             }
         }
 
-        void Disown(Entry entry, OccupancyGrid grid)
+        /// <summary>Retire un plan à chaque voxel du volume, sans toucher à la grille : un voxel qui
+        /// n'en a plus passe en attente (<see cref="Empty"/>).</summary>
+        void Disown(Entry entry)
         {
             List<VoxelIndex> voxels = entry.Voxels;
             for (int n = 0; n < voxels.Count; n++)
@@ -307,8 +380,7 @@ namespace Game.AR.Tiers
                     continue;
                 }
 
-                long key = _layout.Key(x, y, z);
-                Owners block = Block(key, false);
+                Owners block = Block(_layout.Key(x, y, z), false);
                 int index = _layout.Local(x, y, z);
                 if (block == null || block.Counts[index] == 0)
                 {
@@ -317,17 +389,52 @@ namespace Game.AR.Tiers
 
                 if (--block.Counts[index] == 0)
                 {
-                    block.NonZero--;
-                    _voxelCount--;
-                    grid.SetFull(x, y, z, false);
-                    if (block.NonZero == 0)
+                    block.Counts[index] = Pending;
+                    _pending++;
+                    block.Waiting++;
+                    if (!block.Listed)
                     {
-                        _owners.Remove(key);
-                        _ownersPool.Push(block);
-                        _ownersBlock = null;
+                        (block.Listed, block.NextPending, _pendingBlocks) = (true, _pendingBlocks, block);
                     }
                 }
             }
+        }
+
+        /// <summary>Vide dans la grille les voxels restés en attente, bloc par bloc ; un bloc sans
+        /// plus aucun voxel est rendu.</summary>
+        void Empty(OccupancyGrid grid)
+        {
+            int size = _layout.BlockSize;
+            for (Owners block = _pendingBlocks, after; block != null; block = after)
+            {
+                (after, block.NextPending, block.Listed) = (block.NextPending, null, false);
+                VoxelIndex origin = _layout.BlockOrigin(block.Key);
+                for (int index = 0; block.Waiting > 0 && index < block.Counts.Length; index++)
+                {
+                    if (block.Counts[index] == Pending)
+                    {
+                        block.Counts[index] = 0;
+                        block.Waiting--;
+                        block.NonZero--;
+                        _voxelCount--;
+                        int x = origin.X + (index % size);
+                        int z = origin.Z + (index / size % size);
+                        int y = origin.Y + (index / size / size);
+                        grid.SetFull(x, y, z, false);
+                    }
+                }
+
+                if (block.NonZero == 0)
+                {
+                    _owners.Remove(block.Key);
+                    Recycle(block);
+                }
+            }
+
+            _pendingBlocks = null;
+            _pending = 0;
+            _ownersKey = -1;
+            _ownersBlock = null;
         }
 
         /// <summary>Même domaine que <see cref="VoxelLayout.TryVoxel"/> : hors de lui, un voxel
@@ -351,6 +458,7 @@ namespace Game.AR.Tiers
             if (!_owners.TryGetValue(key, out Owners block) && create)
             {
                 block = _ownersPool.Count > 0 ? _ownersPool.Pop() : new Owners(_layout.Volume);
+                block.Key = key;
                 _owners.Add(key, block);
             }
 
@@ -363,7 +471,11 @@ namespace Game.AR.Tiers
         sealed class Owners
         {
             public readonly ushort[] Counts;
+            public long Key;
             public int NonZero;
+            public int Waiting;
+            public Owners NextPending;
+            public bool Listed;
 
             public Owners(int volume)
             {

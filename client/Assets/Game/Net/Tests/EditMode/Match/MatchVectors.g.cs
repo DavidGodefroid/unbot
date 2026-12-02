@@ -101,6 +101,9 @@ namespace Game.Net.Tests.Match
         /// <summary>{"seats":[{"seat":1,"userId":"u-1","connected":true},{"seat":2,"userId":"u-2"}],"hostSeat":1}</summary>
         public const string SquadRoster = "0a0908011203752d3118010a0708021203752d321001";
 
+        /// <summary>{"seats":[{"seat":1,"userId":"u-1","connected":true,"displayName":"Zoé_42"},{"seat":2,"userId":"u-2"}],"hostSeat":1}</summary>
+        public const string SquadRosterNames = "0a1208011203752d31180122075a6fc3a95f34320a0708021203752d321001";
+
         /// <summary>{"tick":93,"deltas":[{"robotId":2,"dxCm":-7,"dzCm":3,"dyawCdeg":150},{"robotId":3,"state":"ARRIVING","targetSeat":0,"aimProgress":0},{"robotId":4,"state":"FIRING","targetSeat":3,"aimProgress":255}]}</summary>
         public const string CompactRobotSnapshotDeltas = "085d22090802100d200628ac0222080803300038004000220908043004380340ff01";
 

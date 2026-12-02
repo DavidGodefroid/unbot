@@ -164,6 +164,7 @@ namespace Game.Net.Match
                             sw.UInt(1, a.Seat);
                             sw.String(2, a.UserId);
                             sw.Bool(3, a.Connected);
+                            sw.String(4, a.DisplayName);
                         });
                     }
 
