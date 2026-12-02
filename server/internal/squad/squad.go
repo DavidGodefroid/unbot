@@ -1,0 +1,353 @@
+package squad
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/davidgodefroid/unbot/server/gen/matchpb"
+	"github.com/davidgodefroid/unbot/server/internal/balance"
+	"github.com/davidgodefroid/unbot/server/internal/encounter"
+	"github.com/davidgodefroid/unbot/server/internal/profile"
+	"github.com/davidgodefroid/unbot/server/internal/progression"
+	"github.com/davidgodefroid/unbot/server/internal/score"
+)
+
+// Durées de la section 5 et de l'annexe D (protocole du match, pas des réglages de jeu).
+const (
+	TickRate     = 15               // pas du match autoritaire par seconde
+	JoinTokenTTL = 2 * time.Minute  // validité d'un jeton d'entrée
+	seatHold     = 30 * time.Second // place gardée après une déconnexion
+	emptyClose   = 60 * time.Second // fermeture du match sans joueur connecté
+)
+
+// Limite de débit par joueur, tous messages confondus : l'hôte envoie PlayerState et
+// RobotSnapshot à 10 Hz, plus ses tirs, ceux de ses robots et la colocalisation.
+const (
+	msgRatePerS = 60.0
+	msgBurst    = 120.0
+)
+
+// Deps porte ce dont le match a besoin hors de lui-même.
+type Deps struct {
+	Config *balance.Config
+	Table  *progression.Table
+	Rules  score.Rules
+	// Threat rend le niveau de menace de la cellule ("" : localisation refusée).
+	Threat func(cell string) int
+	// LoadState rend l'état du joueur qui fait foi (player_state), à sa première connexion.
+	LoadState func(userID string) (*profile.State, error)
+	// Settle règle un groupe terminé (encounter.Service.SettleSquad). Appelé dans la boucle
+	// du match : il ne doit pas la bloquer.
+	Settle func(encounter.SquadWave)
+	// Random rend 64 bits imprévisibles : graines, jetons, délais entre deux groupes.
+	Random func() uint64
+	// Warn journalise ce qui demande l'attention de l'exploitant.
+	Warn func(format string, args ...any)
+}
+
+// Outgoing est un message à envoyer : To nil désigne tous les joueurs connectés, sauf Except.
+type Outgoing struct {
+	Op     matchpb.OpCode
+	Data   []byte
+	To     []string
+	Except string
+}
+
+// member est un joueur qui a une place dans l'escouade, connecté ou non.
+type member struct {
+	userID        string
+	seatedAt      time.Time
+	connected     bool
+	everConnected bool
+	leftAt        time.Time
+	life          *life
+	arsenal       *arsenal
+	streak        score.Streak
+	xp            int64
+	pos           *matchpb.Vec3
+	weapon        string
+	lastShotSeq   uint32
+	shot          bool // un ShotClaim a déjà été admis : lastShotSeq a un sens
+	tokens        float64
+	refilled      time.Time
+	warned        time.Time // dernier MatchError RATE_LIMITED envoyé
+	lastScore     time.Time // dernier ScoreUpdate de régénération
+	shownHealth   int32
+}
+
+// Squad est l'état d'un match d'escouade. Toutes ses méthodes sont appelées par la seule
+// boucle du match : aucun verrou.
+type Squad struct {
+	deps       Deps
+	id, cell   string
+	phase      matchpb.MatchPhase
+	wave       uint32
+	host       string
+	hosted     bool // un hôte a déjà été désigné : tout changement est une migration
+	members    map[string]*member
+	order      []string // places, de la plus ancienne à la plus récente
+	tokens     map[string]time.Time
+	emptySince time.Time
+	lastStep   time.Time
+	out        []Outgoing
+	*encounterState
+}
+
+// New crée le match id, ouvert par creator dans cell, en LOBBY.
+func New(deps Deps, id, creator, cell string, now time.Time) *Squad {
+	s := &Squad{
+		deps: deps, id: id, cell: cell, members: map[string]*member{}, tokens: map[string]time.Time{},
+		emptySince: now, lastStep: now, encounterState: newEncounterState(),
+	}
+	s.seat(creator, now)
+	return s
+}
+
+func (s *Squad) seat(userID string, now time.Time) {
+	s.members[userID] = &member{userID: userID, seatedAt: now, tokens: msgBurst, refilled: now}
+	s.order = append(s.order, userID)
+}
+
+// Phase, Wave et Host décrivent l'état courant.
+func (s *Squad) Phase() matchpb.MatchPhase { return s.phase }
+
+// Wave rend le rang du groupe en cours ou à venir, à partir de 1 (0 en LOBBY).
+func (s *Squad) Wave() uint32 { return s.wave }
+
+// Host rend l'hôte de géométrie, "" si aucun joueur n'est connecté.
+func (s *Squad) Host() string { return s.host }
+
+// Drain rend et vide les messages à envoyer.
+func (s *Squad) Drain() []Outgoing {
+	out := s.out
+	s.out = nil
+	return out
+}
+
+func (s *Squad) send(op matchpb.OpCode, msg proto.Message, to []string, except string) {
+	data, err := proto.Marshal(msg)
+	if err != nil {
+		s.deps.Warn("match %s : message %v non sérialisable : %v", s.id, op, err)
+		return
+	}
+	s.out = append(s.out, Outgoing{Op: op, Data: data, To: to, Except: except})
+}
+
+func (s *Squad) broadcast(op matchpb.OpCode, msg proto.Message) { s.send(op, msg, nil, "") }
+
+func (s *Squad) fail(userID, code, detail string) {
+	s.send(matchpb.OpCode_OP_CODE_MATCH_ERROR, &matchpb.MatchError{Code: code, Detail: detail}, []string{userID}, "")
+}
+
+// signal est l'entrée de Signal (runtime.MatchSignal), en JSON.
+type signal struct {
+	Op     string `json:"op"` // "token" : jeton d'un membre ; "join" : place réservée par un jeton
+	UserID string `json:"user_id"`
+	Token  string `json:"token"`
+}
+
+// SignalReply est la réponse de Signal. Error porte un code de docs/rpc.md.
+type SignalReply struct {
+	Token     string `json:"token,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// Signal sert rpc_create_squad (« token » : nouveau jeton pour un membre) et
+// rpc_join_squad (« join » : réserve une place à qui présente un jeton valable).
+func (s *Squad) Signal(data string, now time.Time) string {
+	var in signal
+	var reply SignalReply
+	if err := json.Unmarshal([]byte(data), &in); err != nil || in.UserID == "" {
+		reply.Error = "INVALID_ARGUMENT"
+	} else {
+		reply = s.signal(in, now)
+	}
+	out, _ := json.Marshal(reply)
+	return string(out)
+}
+
+func (s *Squad) signal(in signal, now time.Time) SignalReply {
+	switch in.Op {
+	case "token":
+		if s.members[in.UserID] == nil {
+			return SignalReply{Error: "NOT_FOUND"}
+		}
+		token := fmt.Sprintf("%016x%016x.%s", s.deps.Random(), s.deps.Random(), s.id)
+		expires := now.Add(JoinTokenTTL)
+		s.tokens[token] = expires
+		return SignalReply{Token: token, ExpiresAt: expires.UTC().Format(time.RFC3339)}
+	case "join":
+		expires, found := s.tokens[in.Token]
+		switch {
+		case !found:
+			return SignalReply{Error: "NOT_FOUND"}
+		case now.After(expires):
+			return SignalReply{Error: "EXPIRED"}
+		case s.members[in.UserID] != nil:
+			return SignalReply{} // déjà membre : rejouer l'appel ne coûte rien
+		case len(s.members) >= s.deps.Config.Player.Squad.MaxPlayers:
+			return SignalReply{Error: "SQUAD_FULL"}
+		}
+		s.seat(in.UserID, now)
+		return SignalReply{}
+	}
+	return SignalReply{Error: "INVALID_ARGUMENT"}
+}
+
+// MatchIDOfToken rend le match d'un jeton d'entrée, "" s'il est mal formé.
+func MatchIDOfToken(token string) string {
+	secret, matchID, found := strings.Cut(token, ".")
+	if !found || len(secret) != 32 || matchID == "" {
+		return ""
+	}
+	return matchID
+}
+
+// CanJoin dit si userID peut ouvrir une connexion au match : il faut une place.
+func (s *Squad) CanJoin(userID string) bool { return s.members[userID] != nil }
+
+// Connect note la connexion de userID ; à la première, son état est chargé.
+func (s *Squad) Connect(userID string, now time.Time) {
+	m := s.members[userID]
+	if m == nil {
+		return
+	}
+	if !m.everConnected {
+		s.load(m)
+	}
+	m.connected, m.everConnected = true, true
+	s.emptySince = time.Time{}
+	s.electHost()
+	// Le nouveau venu reçoit l'état du match ; les autres, son score.
+	s.send(matchpb.OpCode_OP_CODE_WAVE_STATE, s.waveState(now), []string{userID}, "")
+	for _, id := range s.order {
+		if other := s.members[id]; other.connected && other.life != nil {
+			s.send(matchpb.OpCode_OP_CODE_SCORE_UPDATE, s.scoreOf(other), []string{userID}, "")
+		}
+	}
+	s.send(matchpb.OpCode_OP_CODE_SCORE_UPDATE, s.scoreOf(m), nil, userID)
+}
+
+// load lit l'état qui fait foi du joueur : expérience, série, armes prêtées.
+func (s *Squad) load(m *member) {
+	cfg := s.deps.Config
+	state, err := s.deps.LoadState(m.userID)
+	if err != nil {
+		s.deps.Warn("match %s : état de %s illisible, partie avec un état vierge : %v", s.id, m.userID, err)
+		state = &profile.State{UserID: m.userID}
+	}
+	m.life, m.xp, m.streak = newLife(cfg.Player), state.XP, state.Streak
+	m.arsenal = newArsenal(cfg.Weapons, s.deps.Table.UnlockedWeapons(s.level(m)))
+	for _, weapon := range state.LoanedWeapons {
+		m.arsenal.loan(weapon, cfg.Pickups.WeaponCrate.LoanAmmo[weapon])
+	}
+	m.shownHealth = m.life.points()
+}
+
+func (s *Squad) level(m *member) int { return s.deps.Table.Level(m.xp) }
+
+// Disconnect note la déconnexion de userID : sa place est gardée seatHold.
+func (s *Squad) Disconnect(userID string, now time.Time) {
+	m := s.members[userID]
+	if m == nil || !m.connected {
+		return
+	}
+	m.connected, m.leftAt = false, now
+	s.dropShotsAt(userID)
+	if s.connected() == 0 {
+		s.emptySince = now
+	}
+	s.electHost()
+}
+
+func (s *Squad) connected() int {
+	n := 0
+	for _, m := range s.members {
+		if m.connected {
+			n++
+		}
+	}
+	return n
+}
+
+// electHost garde l'hôte s'il est connecté, sinon désigne le membre connecté le plus
+// ancien et envoie HostMigration avec le dernier RobotSnapshot.
+func (s *Squad) electHost() {
+	if m := s.members[s.host]; m != nil && m.connected {
+		return
+	}
+	previous := s.host
+	s.host = ""
+	for _, id := range s.order {
+		if s.members[id].connected {
+			s.host = id
+			break
+		}
+	}
+	if s.host == "" || s.host == previous {
+		return
+	}
+	if s.hosted {
+		snapshot := s.snapshot
+		if snapshot == nil {
+			snapshot = &matchpb.RobotSnapshot{}
+		}
+		s.broadcast(matchpb.OpCode_OP_CODE_HOST_MIGRATION, &matchpb.HostMigration{NewHostUserId: s.host, LastSnapshot: snapshot})
+	}
+	s.hosted = true
+}
+
+// allow décompte un message de m ; faux au-delà de la limite de débit.
+func (m *member) allow(now time.Time) bool {
+	m.tokens = min(msgBurst, m.tokens+now.Sub(m.refilled).Seconds()*msgRatePerS)
+	m.refilled = now
+	if m.tokens < 1 {
+		return false
+	}
+	m.tokens--
+	return true
+}
+
+// Step avance le match à now : minuteries des joueurs, phases, places et fermeture. Faux
+// quand le match doit se fermer ; le groupe en cours est alors réglé tel qu'il est.
+func (s *Squad) Step(now time.Time) bool {
+	dt := max(0, now.Sub(s.lastStep).Seconds())
+	s.lastStep = now
+	s.stepPlayers(dt, now)
+	s.stepPhase(now)
+	for _, id := range slices.Clone(s.order) {
+		m := s.members[id]
+		gone := m.everConnected && !m.connected && now.Sub(m.leftAt) >= seatHold
+		if gone || (!m.everConnected && now.Sub(m.seatedAt) >= JoinTokenTTL) {
+			delete(s.members, id)
+			s.order = slices.DeleteFunc(s.order, func(other string) bool { return other == id })
+		}
+	}
+	for token, expires := range s.tokens {
+		if now.After(expires) {
+			delete(s.tokens, token)
+		}
+	}
+	if !s.emptySince.IsZero() && now.Sub(s.emptySince) >= emptyClose {
+		s.Close(now)
+		return false
+	}
+	return true
+}
+
+func (s *Squad) scoreOf(m *member) *matchpb.ScoreUpdate {
+	return &matchpb.ScoreUpdate{
+		UserId: m.userID, StreakScore: m.streak.Score, Multiplier: float32(s.deps.Rules.Multiplier(m.streak.Kills)), Health: m.life.points(),
+	}
+}
+
+func (s *Squad) sendScore(m *member, now time.Time) {
+	m.shownHealth, m.lastScore = m.life.points(), now
+	s.broadcast(matchpb.OpCode_OP_CODE_SCORE_UPDATE, s.scoreOf(m))
+}
