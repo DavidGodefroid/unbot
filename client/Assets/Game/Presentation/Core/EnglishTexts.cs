@@ -89,6 +89,21 @@ namespace Game.Presentation
             [TextKey.AccountUnavailable] = "Not available in this version yet.",
             [TextKey.AccountAlreadyLinked] = "This account is already linked to another player.",
             [TextKey.AccountFailed] = "The operation failed. Try again later.",
+            [TextKey.HudWave] = "Wave {0}",
+            [TextKey.HudRobotsLeft] = "Robots: {0}",
+            [TextKey.HudNextWave] = "Next wave in {0} s",
+            [TextKey.HudZoom] = "Zoom",
+            [TextKey.HudLocked] = "Lvl {0}",
+            [TextKey.HudLoaned] = "On loan",
+            [TextKey.HudPickupMedkit] = "Medkit · {0} m",
+            [TextKey.HudPickupAmmo] = "Ammo · {0} m",
+            [TextKey.HudPickupWeapon] = "Weapon · {0} m",
+            [TextKey.RecoveryBestKills] = "Best kills",
+            [TextKey.RecoveryKill] = "{0}: {1} pts",
+            [TextKey.RecoveryWeakPoint] = "(weak point)",
+            [TextKey.RecoveryRecord] = "New record!",
+            [TextKey.BootPlayOffline] = "Play offline",
+            [TextKey.BootRetry] = "Retry",
         };
     }
 }

@@ -1,0 +1,202 @@
+using System;
+using System.Collections.Generic;
+using Game.Core.Contracts;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace Game.Presentation
+{
+    /// <content>
+    /// HUD complet de l'annexe C (M3) : sélecteur des trois armes, zoom, marqueurs d'objets avec leur
+    /// distance, vague et entracte, messages brefs, meilleurs kills à l'écran de fin de série, menus
+    /// de la pause, écran Démarrage, inversion gaucher. Recopie <see cref="CombatHud"/>,
+    /// <see cref="StreakFeed"/> et <see cref="ConnectionScreen"/> ; une chaîne n'est refaite que si sa
+    /// valeur change. ÉCRIT SANS ÉDITEUR, NON COMPILÉ, JAMAIS EXÉCUTÉ.
+    /// </content>
+    public sealed partial class HudView
+    {
+        private static readonly Color Accent = new Color(1f, 0.55f, 0.1f);
+        private static readonly ScreenId[] PauseMenus = { ScreenId.Profile, ScreenId.Leaderboards, ScreenId.Zone, ScreenId.Squad, ScreenId.Settings };
+        private readonly Button[] _weaponButtons = new Button[3];
+        private readonly WeaponSlot[] _weaponShown = new WeaponSlot[3];
+        private readonly bool[] _weaponFilled = new bool[3];
+        private readonly List<Label> _markers = new List<Label>();
+        private readonly int[] _markerShown = new int[64];
+        private VisualElement _thumb, _connection, _connectionChoices;
+        private Label _wave, _toast, _recoveryKills, _connectionText;
+        private Button _zoom;
+        private WeaponId _equippedShown = (WeaponId)(-1);
+        private int _waveShown = -1, _robotsShown = -1, _nextShown = -1, _toastNumber;
+        private string _toastKey, _connectionKey;
+        private KillEntry _firstKillShown;
+        private bool _recordShown;
+
+        /// <summary>Bouton d'un écran de menu dans l'écran de pause.</summary>
+        public event Action<ScreenId> MenuRequested;
+
+        public event Action PlayOffline;
+
+        public event Action RetryConnection;
+
+        /// <summary>Commandes du pouce à gauche (gaucher) ou à droite (annexe C).</summary>
+        public void SetControlsOnLeft(bool left)
+        {
+            _thumb.style.left = left ? new StyleLength(16f) : new StyleLength(StyleKeyword.Auto);
+            _thumb.style.right = left ? new StyleLength(StyleKeyword.Auto) : new StyleLength(16f);
+            _thumb.style.alignItems = left ? Align.FlexStart : Align.FlexEnd;
+        }
+
+        /// <summary>Écran Démarrage : connexion, puis offre du mode hors connexion.</summary>
+        public void ShowConnection(ConnectionScreen connection)
+        {
+            bool shown = connection != null && !connection.IsResolved;
+            Show(_connection, shown);
+            if (shown && !ReferenceEquals(connection.MessageKey, _connectionKey))
+            {
+                _connectionKey = connection.MessageKey;
+                _connectionText.text = _texts.Get(TextKey.AppName) + "\n\n" + _texts.Get(_connectionKey);
+            }
+
+            if (shown)
+            {
+                Show(_connectionChoices, connection.ShowsChoices);
+            }
+        }
+
+        public void ApplyCombat(CombatHud combat, StreakFeed streak)
+        {
+            for (int i = 0; i < _weaponButtons.Length; i++)
+            {
+                WeaponSlot slot = combat.Weapons[i];
+                WeaponSlot shown = _weaponShown[i];
+                if (!_weaponFilled[i] || slot.Access != shown.Access || slot.Magazine != shown.Magazine || slot.Reserve != shown.Reserve)
+                {
+                    (_weaponShown[i], _weaponFilled[i]) = (slot, true);
+                    string state = slot.Access == WeaponAccess.Locked ? _texts.Format(TextKey.HudLocked, TextTable.Number(slot.UnlockLevel))
+                        : slot.Access == WeaponAccess.Loaned ? _texts.Get(TextKey.HudLoaned)
+                        : string.Empty;
+                    _weaponButtons[i].text = _texts.Get(HudModel.WeaponKeyOf(slot.Weapon)) + "\n" + state;
+                    _weaponButtons[i].SetEnabled(slot.Access != WeaponAccess.Locked);
+                }
+            }
+
+            if (combat.Equipped != _equippedShown)
+            {
+                _equippedShown = combat.Equipped;
+                for (int i = 0; i < _weaponButtons.Length; i++)
+                {
+                    _weaponButtons[i].style.borderBottomColor = (WeaponId)i == _equippedShown ? Accent : Color.clear;
+                }
+            }
+
+            Show(_zoom, combat.ZoomAvailable);
+            ApplyMarkers(combat);
+            int next = combat.NextWaveSeconds;
+            if (combat.Wave != _waveShown || combat.RobotsLeft != _robotsShown || next != _nextShown)
+            {
+                (_waveShown, _robotsShown, _nextShown) = (combat.Wave, combat.RobotsLeft, next);
+                _wave.text = next > 0 ? _texts.Format(TextKey.HudNextWave, TextTable.Number(next))
+                    : combat.Wave > 0 ? _texts.Format(TextKey.HudWave, TextTable.Number(combat.Wave)) + "  " + _texts.Format(TextKey.HudRobotsLeft, TextTable.Number(combat.RobotsLeft))
+                    : string.Empty;
+            }
+
+            if (!ReferenceEquals(streak.ToastKey, _toastKey) || streak.ToastNumber != _toastNumber)
+            {
+                (_toastKey, _toastNumber) = (streak.ToastKey, streak.ToastNumber);
+                _toast.text = _toastKey == null ? string.Empty
+                    : _texts.Format(_toastKey, _toastKey == TextKey.ToastWeaponLoaned || _toastKey == TextKey.ToastWeaponUnlocked ? _texts.Get(streak.ToastWeaponKey) : TextTable.Number(_toastNumber), TextTable.Number(_toastNumber));
+                Show(_toast, _toastKey != null);
+            }
+
+            KillEntry first = streak.LastStreakKills[0];
+            // Champ par champ : Equals d'une struct passerait par une boîte, donc une allocation par image.
+            bool same = first.Points == _firstKillShown.Points && first.Type == _firstKillShown.Type && first.WeakPoint == _firstKillShown.WeakPoint;
+            if (!same || streak.LastStreakRecord != _recordShown || _recoveryKills.text.Length == 0)
+            {
+                (_firstKillShown, _recordShown) = (first, streak.LastStreakRecord);
+                string text = streak.LastStreakRecord ? _texts.Get(TextKey.RecoveryRecord) + "\n" : string.Empty;
+                text += _texts.Get(TextKey.RecoveryBestKills);
+                for (int i = 0; i < StreakFeed.TopKills && streak.LastStreakKills[i].Points > 0; i++)
+                {
+                    KillEntry kill = streak.LastStreakKills[i];
+                    text += "\n" + _texts.Format(TextKey.RecoveryKill, _texts.Get(StreakFeed.RobotKeyOf(kill.Type)), TextTable.Number(kill.Points))
+                        + (kill.WeakPoint ? " " + _texts.Get(TextKey.RecoveryWeakPoint) : string.Empty);
+                }
+
+                _recoveryKills.text = text;
+            }
+        }
+
+        private void ApplyMarkers(CombatHud combat)
+        {
+            while (_markers.Count < combat.MarkerCount && _markers.Count < _markerShown.Length)
+            {
+                Label marker = Text(_combat, string.Empty);
+                marker.style.position = Position.Absolute;
+                marker.style.translate = new Translate(Length.Percent(-50f), Length.Percent(-50f));
+                _markers.Add(marker);
+            }
+
+            for (int i = 0; i < _markers.Count; i++)
+            {
+                bool shown = i < combat.MarkerCount;
+                Show(_markers[i], shown);
+                if (!shown)
+                {
+                    continue;
+                }
+
+                PickupMarker m = combat.Markers[i];
+                int key = (m.DistanceMeters * 4) + (int)m.Type + 1; // 0 : jamais rempli
+                if (key != _markerShown[i])
+                {
+                    _markerShown[i] = key;
+                    string name = m.Type == PickupType.Medkit ? TextKey.HudPickupMedkit : m.Type == PickupType.AmmoCrate ? TextKey.HudPickupAmmo : TextKey.HudPickupWeapon;
+                    _markers[i].text = _texts.Format(name, TextTable.Number(m.DistanceMeters));
+                }
+
+                _markers[i].style.left = Length.Percent((m.Screen.X + 1f) * 50f);
+                _markers[i].style.top = Length.Percent((1f - m.Screen.Y) * 50f);
+                _markers[i].style.opacity = m.OnScreen ? 1f : 0.7f;
+            }
+        }
+
+        /// <summary>Appelé à la fin de <c>Build</c> : les éléments du HUD complet.</summary>
+        private void BuildCombat(VisualElement root, Label score)
+        {
+            var weapons = new VisualElement { pickingMode = PickingMode.Ignore };
+            weapons.style.flexDirection = FlexDirection.Row;
+            _thumb.Insert(0, weapons);
+            for (int i = 0; i < _weaponButtons.Length; i++)
+            {
+                _weaponButtons[i] = new Button { text = _texts.Get(HudModel.WeaponKeyOf((WeaponId)i)) };
+                _weaponButtons[i].style.borderBottomWidth = 3f;
+                weapons.Add(_weaponButtons[i]);
+                Input.AddWeapon(_weaponButtons[i], (WeaponId)i);
+            }
+
+            _zoom = new Button { text = _texts.Get(TextKey.HudZoom) };
+            _thumb.Insert(1, _zoom);
+            Input.AddZoom(_zoom);
+
+            _wave = Text(score.parent, string.Empty);
+            _toast = Text(_combat, string.Empty);
+            _toast.style.position = Position.Absolute;
+            _toast.style.top = Length.Percent(20f);
+            _toast.style.alignSelf = Align.Center;
+            _toast.style.color = Accent;
+            _recoveryKills = Text(_recovery, string.Empty);
+
+            foreach (ScreenId screen in PauseMenus)
+            {
+                _pause.Add(new Button(() => MenuRequested?.Invoke(screen)) { text = _texts.Get(ScreenNavigator.TitleKeyOf(screen)) });
+            }
+
+            _connection = Modal(root, out _connectionText);
+            _connectionChoices = new VisualElement();
+            _connectionChoices.Add(new Button(() => PlayOffline?.Invoke()) { text = _texts.Get(TextKey.BootPlayOffline) });
+            _connectionChoices.Add(new Button(() => RetryConnection?.Invoke()) { text = _texts.Get(TextKey.BootRetry) });
+            _connection.Add(_connectionChoices);
+        }
+    }
+}

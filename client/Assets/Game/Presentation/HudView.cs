@@ -6,12 +6,12 @@ using UnityEngine.UIElements;
 namespace Game.Presentation
 {
     /// <summary>
-    /// HUD brut de M2 et panneaux Avertissement, Permissions, Scan, Pause, Récupération, construits
+    /// HUD de M2 (complété en M3 par <c>HudView.Combat.cs</c>) et panneaux Avertissement, Permissions, Scan, Pause, Récupération, construits
     /// par code en UI Toolkit (annexe C). Recopie <see cref="HudModel"/> et
     /// <see cref="ThreatIndicators"/> ; tout texte vient de <see cref="TextTable"/>.
     /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ, JAMAIS EXÉCUTÉ.
     /// </summary>
-    public sealed class HudView : MonoBehaviour
+    public sealed partial class HudView : MonoBehaviour
     {
         private static readonly Color Panel = new Color(0f, 0f, 0f, 0.55f);
         private static readonly Color Red = new Color(1f, 0.2f, 0.15f);
@@ -214,7 +214,7 @@ namespace Game.Presentation
             pause.style.left = Length.Percent(45f);
             _combat.Add(pause);
 
-            var thumb = Corner(_combat, top: false, left: false);
+            VisualElement thumb = _thumb = Corner(_combat, top: false, left: false);
             _reloading = Text(thumb, TextKey.HudReloading);
             _ammo = Text(thumb, string.Empty);
             var reload = new Button { text = _texts.Get(TextKey.HudReload) };
@@ -248,6 +248,7 @@ namespace Game.Presentation
             _denied = Modal(root, out Label denied);
             denied.text = _texts.Get(TextKey.PermissionCameraDenied);
             _denied.Add(new Button(() => OpenSettings?.Invoke()) { text = _texts.Get(TextKey.PermissionOpenSettings) });
+            BuildCombat(root, _score);
             ShowStage(false, false, false);
         }
 

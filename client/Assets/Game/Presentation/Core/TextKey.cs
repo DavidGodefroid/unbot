@@ -83,5 +83,20 @@ namespace Game.Presentation
         public const string AccountUnavailable = "account.unavailable";
         public const string AccountAlreadyLinked = "account.already_linked";
         public const string AccountFailed = "account.failed";
+        public const string HudWave = "hud.wave";
+        public const string HudRobotsLeft = "hud.robots_left";
+        public const string HudNextWave = "hud.next_wave";
+        public const string HudZoom = "hud.zoom";
+        public const string HudLocked = "hud.weapon.locked";
+        public const string HudLoaned = "hud.weapon.loaned";
+        public const string HudPickupMedkit = "hud.pickup.medkit";
+        public const string HudPickupAmmo = "hud.pickup.ammo";
+        public const string HudPickupWeapon = "hud.pickup.weapon";
+        public const string RecoveryBestKills = "recovery.best_kills";
+        public const string RecoveryKill = "recovery.kill";
+        public const string RecoveryWeakPoint = "recovery.weak_point";
+        public const string RecoveryRecord = "recovery.record";
+        public const string BootPlayOffline = "boot.play_offline";
+        public const string BootRetry = "boot.retry";
     }
 }
