@@ -23,7 +23,9 @@ namespace Game.Core.Player
     /// pendant sa partie, hors connexion compris ; <see cref="RecordedScore"/> en est la part marquée dans
     /// des rencontres créditées, et <see cref="BestScore"/> ne suit que celle-ci. Si le serveur refuse une
     /// rencontre ou ne peut pas la recevoir, <see cref="Unrecord"/> retire ses points de la part enregistrée ;
-    /// s'il la crédite, <see cref="Reconcile"/> aligne score et multiplicateur sur les siens.</para>
+    /// s'il la crédite, <see cref="Reconcile"/> aligne score et multiplicateur sur les siens. Après une
+    /// mort que le serveur n'a pas apprise, la série locale repart de zéro et ne reprend jamais la part
+    /// de série que le serveur aurait gardée d'avant cette mort (ADR 0006).</para>
     /// </remarks>
     public sealed class StreakScore
     {
@@ -176,9 +178,13 @@ namespace Game.Core.Player
         /// <param name="serverScore">Score de série rendu par le serveur.</param>
         /// <param name="serverMultiplier">Multiplicateur rendu par le serveur. Au plafond, il ne dit
         /// plus combien de robots ont été détruits : le compte local est gardé s'il y est aussi.</param>
-        public void Reconcile(int generation, long recordedAtSummary, int killsAtSummary, long serverScore, float serverMultiplier)
+        /// <param name="lowerOnly">Vrai quand la série du serveur peut contenir une part antérieure à une
+        /// mort qu'il n'a pas apprise (ADR 0006) : son score et son multiplicateur peuvent faire baisser
+        /// ceux de la série locale, jamais les faire monter.</param>
+        public void Reconcile(int generation, long recordedAtSummary, int killsAtSummary, long serverScore, float serverMultiplier, bool lowerOnly = false)
         {
             long delta = Math.Max(0, serverScore) - recordedAtSummary;
+            delta = lowerOnly ? Math.Min(0, delta) : delta;
             if (generation == Generation - 1)
             {
                 LastEndedRecordedScore = Math.Max(0, LastEndedRecordedScore + delta);
@@ -203,7 +209,8 @@ namespace Game.Core.Player
             long serverKills = scaled >= _maxScaled
                 ? Math.Max(killsAtSummary, capKills)
                 : Math.Max(0, (scaled - Scale + (_bonusScaled / 2)) / _bonusScaled);
-            Kills = (int)Math.Clamp(Kills + serverKills - killsAtSummary, 0, int.MaxValue);
+            long killsDelta = serverKills - killsAtSummary;
+            Kills = (int)Math.Clamp(Kills + (lowerOnly ? Math.Min(0, killsDelta) : killsDelta), 0, int.MaxValue);
         }
 
         private static long ToScaled(float rate) => (long)Math.Round(rate * (double)Scale, MidpointRounding.AwayFromZero);

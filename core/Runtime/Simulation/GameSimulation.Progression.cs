@@ -94,6 +94,12 @@ namespace Game.Core.Simulation
 
                 _unconfirmed.Add(stake);
                 UnconfirmedXp += stake.PredictedXp;
+                if (stake.Died)
+                {
+                    // Le serveur n'a peut-être pas reçu la mort : elle sera déclarée à la prochaine demande.
+                    StreakEndedUnknownToServer(stake.Streak + 1);
+                }
+
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
                 return;
             }
@@ -121,7 +127,7 @@ namespace Game.Core.Simulation
                 long total = PredictedTotal();
                 int level = Math.Clamp(reward.Level, 1, _player.Progression.MaxLevel);
                 _player.Progression.SetConfirmed(total, _pendingXp == 0 ? level : Math.Max(level, _player.Progression.LevelForXp(total)));
-                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier);
+                streak.Reconcile(stake.Streak, stake.RecordedScore, stake.Kills, reward.StreakScore, reward.Multiplier, stake.Streak >= _lowerOnlyFromStreak);
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, amount: reward.Points, detail: reward.Level, flag: true));
             }
             else
@@ -129,6 +135,12 @@ namespace Game.Core.Simulation
                 LastBackendError = result.Error;
                 _player.Progression.SetConfirmed(PredictedTotal());
                 streak.Unrecord(stake.Streak, stake.Points);
+                if (stake.Died && result.Error == BackendErrorCode.Unknown)
+                {
+                    // Erreur hors contrat : rien ne dit que le serveur a appris la mort.
+                    StreakEndedUnknownToServer(stake.Streak + 1);
+                }
+
                 Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
             }
 

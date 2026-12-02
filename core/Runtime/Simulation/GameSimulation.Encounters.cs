@@ -68,6 +68,9 @@ namespace Game.Core.Simulation
         private bool _askedAgain;
         private int _retrySteps;
         private int _retryIn;
+        private bool _streakEndUndeclared;
+        private bool _requestDeclaresStreakEnd;
+        private int _lowerOnlyFromStreak = int.MaxValue;
 
         public EncounterPhase EncounterPhase { get; private set; }
 
@@ -106,6 +109,14 @@ namespace Game.Core.Simulation
 
         /// <summary>Secondes avant la demande du groupe suivant, pendant <see cref="EncounterPhase.Intermission"/>.</summary>
         public float NextGroupSeconds => EncounterPhase == EncounterPhase.Intermission ? MathF.Max(0f, _nextGroupSeconds) : 0f;
+
+        /// <summary>
+        /// Vrai tant que le serveur n'a pas appris la fin de la dernière série (ADR 0006) : le joueur
+        /// est mort dans un groupe généré localement, ou le résumé qui déclarait sa mort n'a pas été
+        /// confirmé. Chaque demande de rencontre porte alors <c>StreakEnded</c>, jusqu'à ce qu'une
+        /// demande qui le portait délivre une rencontre nouvelle.
+        /// </summary>
+        public bool StreakEndUndeclared => _streakEndUndeclared;
 
         /// <summary>Dernier résumé de rencontre construit, envoyé ou non.</summary>
         public EncounterSummary? LastSummary { get; private set; }
@@ -196,6 +207,9 @@ namespace Game.Core.Simulation
                 }
                 else if (encounter.IsSuccess && !redelivered)
                 {
+                    // Rencontre nouvelle : le serveur a terminé la série avant de la composer. Une
+                    // redélivrance ne lit pas l'entrée, la déclaration reste donc à faire.
+                    _streakEndUndeclared &= !_requestDeclaresStreakEnd;
                     StartEncounter(encounter.Value!, credited: true);
                 }
                 else
@@ -234,6 +248,12 @@ namespace Game.Core.Simulation
 
         partial void OnPlayerDied()
         {
+            if (EncounterPhase != EncounterPhase.Active || !_credited)
+            {
+                // Aucun résumé ne dira cette mort au serveur : elle sera déclarée à la prochaine demande.
+                StreakEndedUnknownToServer(_player.Streak.Generation);
+            }
+
             if (EncounterPhase == EncounterPhase.Active)
             {
                 FinishGroup(died: true);
@@ -245,6 +265,15 @@ namespace Game.Core.Simulation
             EncounterPhase = EncounterPhase.None;
             GroupsDestroyedInStreak = 0;
             ResetRobots();
+        }
+
+        /// <summary>ADR 0006 : une série s'est terminée sans que le serveur le sache. La fin de série
+        /// est à déclarer, et les séries locales à partir de <paramref name="nextStreak"/> ne reprennent
+        /// jamais ce que le serveur aurait gardé de la série close (<c>StreakScore.Reconcile</c>).</summary>
+        private void StreakEndedUnknownToServer(int nextStreak)
+        {
+            _streakEndUndeclared = true;
+            _lowerOnlyFromStreak = Math.Min(_lowerOnlyFromStreak, nextStreak);
         }
 
         /// <summary>Retire tous les robots. Le système est gardé, avec tous ses tampons.</summary>
@@ -267,7 +296,9 @@ namespace Game.Core.Simulation
                 Cell = _options.Cell,
                 PlayableAreaM2 = _geometry.PlayableArea,
                 DeviceTier = _options.DeviceTier,
+                StreakEnded = _streakEndUndeclared,
             };
+            _requestDeclaresStreakEnd = _streakEndUndeclared;
             _encounterCall = BackendCalls.RequestEncounter(_backend, request, _options.CancellationToken);
             _waitedSteps = 0;
             EncounterPhase = EncounterPhase.Requesting;
@@ -365,7 +396,8 @@ namespace Game.Core.Simulation
                     _recordedPoints,
                     died ? streak.LastEndedRecordedScore : streak.RecordedScore,
                     died ? 0 : streak.Kills,
-                    ++_summarySequence);
+                    ++_summarySequence,
+                    died);
                 _lastCompletedId = summary.EncounterId;
                 if (_rewardCalls.Count >= MaxPendingRewards)
                 {

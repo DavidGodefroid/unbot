@@ -56,6 +56,102 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
+        public void A_request_that_declares_the_end_of_the_streak_ends_it_before_composing()
+        {
+            // ADR 0006 : deux groupes détruits, puis une demande avec StreakEnded.
+            var backend = new FakeBackend(Config, 1);
+            Complete(backend, Summary(Deliver(backend)));
+            Complete(backend, Summary(Deliver(backend)));
+            long streak = backend.StreakScore;
+            Assert.True(streak > 0);
+            Assert.Equal(3, Deliver(backend).Wave);
+
+            var request = new EncounterRequest { PlayableAreaM2 = 30f, StreakEnded = true };
+            Encounter fresh = Now(backend.RequestEncounterAsync(request, CancellationToken.None)).Value!;
+
+            Assert.Equal(1, fresh.Wave);
+            Assert.Equal(0, backend.StreakScore);
+            Assert.Equal(0, backend.StreakKills);
+            Assert.Equal(1f, backend.Multiplier);
+            Assert.Equal(streak, backend.BestStreakScore);
+            Assert.Equal(0, backend.GroupsDestroyedInStreak);
+            Assert.Equal(1, backend.StreakEndsDeclared);
+            Assert.Same(request, backend.Requests[^1]);
+
+            // Un serveur d'avant l'ADR ne lit pas le champ.
+            var old = new FakeBackend(Config, 1) { IgnoresStreakEnded = true };
+            Complete(old, Summary(Deliver(old)));
+            Assert.Equal(2, Now(old.RequestEncounterAsync(request, CancellationToken.None)).Value!.Wave);
+            Assert.Equal(0, old.StreakEndsDeclared);
+            Assert.True(old.StreakScore > 0);
+        }
+
+        [Fact]
+        public void In_redelivery_mode_the_open_encounter_is_delivered_again_whatever_the_request_says()
+        {
+            // ADR 0005 : au plus une rencontre ouverte ; elle est redélivrée à l'identique tant que son résumé manque.
+            var backend = new FakeBackend(Config, 1) { RedeliversOpenEncounter = true };
+            Complete(backend, Summary(Deliver(backend)));
+            Encounter open = Deliver(backend);
+            long streak = backend.StreakScore;
+
+            var declaring = new EncounterRequest { PlayableAreaM2 = 55f, StreakEnded = true };
+            Encounter again = Now(backend.RequestEncounterAsync(declaring, CancellationToken.None)).Value!;
+
+            Assert.Same(open, again);
+            Assert.Equal(1, backend.Redeliveries);
+            Assert.Equal(2, backend.Delivered.Count);
+            Assert.Equal(0, backend.StreakEndsDeclared);
+            Assert.Equal(streak, backend.StreakScore);
+
+            // Résumé reçu : la demande suivante compose une rencontre nouvelle, et lit StreakEnded.
+            Assert.True(Complete(backend, Summary(open)).IsSuccess);
+            Encounter next = Now(backend.RequestEncounterAsync(declaring, CancellationToken.None)).Value!;
+            Assert.NotEqual(open.EncounterId, next.EncounterId);
+            Assert.Equal(1, next.Wave);
+            Assert.Equal(1, backend.StreakEndsDeclared);
+        }
+
+        [Fact]
+        public void An_expired_encounter_ends_the_streak_and_refuses_its_summary()
+        {
+            var backend = new FakeBackend(Config, 1) { RedeliversOpenEncounter = true };
+            Complete(backend, Summary(Deliver(backend)));
+            Encounter open = Deliver(backend);
+            long streak = backend.StreakScore;
+
+            backend.ExpireOpenEncounter();
+            backend.ExpireOpenEncounter();
+
+            Assert.Equal(0, backend.StreakScore);
+            Assert.Equal(streak, backend.BestStreakScore);
+            Assert.Equal(BackendErrorCode.Expired, Complete(backend, Summary(open)).Error);
+            Assert.Equal(1, Deliver(backend).Wave);
+            Assert.Equal(0, backend.Redeliveries);
+        }
+
+        [Fact]
+        public void A_delayed_summary_is_judged_only_when_it_arrives()
+        {
+            var backend = new FakeBackend(Config, 1) { RedeliversOpenEncounter = true, SummaryDelaySteps = 3, LatencySteps = 0 };
+            Encounter open = Deliver(backend);
+
+            Task<BackendResult<EncounterReward>> reward = backend.CompleteEncounterAsync(Summary(open), CancellationToken.None);
+            backend.AdvanceStep();
+            backend.AdvanceStep();
+
+            // Pas encore arrivé : la rencontre est toujours en cours pour le serveur.
+            Assert.False(reward.IsCompleted);
+            Assert.Empty(backend.Summaries);
+            Assert.Same(open, Deliver(backend));
+
+            backend.AdvanceStep();
+            Assert.True(Now(reward).IsSuccess);
+            Assert.Single(backend.Summaries);
+            Assert.NotSame(open, Deliver(backend));
+        }
+
+        [Fact]
         public void Online_encounter_follows_the_spawn_rules_of_the_spec()
         {
             var backend = new FakeBackend(Config, 1);

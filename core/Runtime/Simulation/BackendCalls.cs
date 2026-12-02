@@ -95,8 +95,9 @@ namespace Game.Core.Simulation
     /// réponse du serveur à son résumé.</summary>
     internal readonly struct EncounterStake
     {
-        public EncounterStake(long predictedXp, int streak, long points, long recordedScore, int kills, int sequence = 0)
+        public EncounterStake(long predictedXp, int streak, long points, long recordedScore, int kills, int sequence = 0, bool died = false)
         {
+            Died = died;
             Sequence = sequence;
             PredictedXp = predictedXp;
             Streak = streak;
@@ -122,6 +123,9 @@ namespace Game.Core.Simulation
 
         /// <summary>Robots détruits dans la série à la fin de cette rencontre ; zéro si elle finit par une mort.</summary>
         public int Kills { get; }
+
+        /// <summary>Vrai si le résumé de cette rencontre déclare la mort du joueur.</summary>
+        public bool Died { get; }
     }
 
     /// <summary>Résumé de rencontre envoyé, en attente de sa récompense.</summary>
