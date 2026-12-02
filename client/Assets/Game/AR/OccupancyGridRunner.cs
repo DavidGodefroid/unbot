@@ -30,9 +30,13 @@ namespace Game.AR
     /// volumes remplacés tant que tout n'est pas recalculé. La 9ᵉ tâche incomplète de suite va au
     /// bout sans budget (<see cref="PlaneVolumes.MaxIncompleteUpdates"/>). Une grille repartie de
     /// zéro n'est publiée qu'une fois complète (<see cref="PlaneVolumes.ReadyToPublish"/>).</para>
+    /// <para>Niveaux A et B : <see cref="OccupancySettings.DepthFrameStep"/> à 2 n'intègre qu'une
+    /// image de profondeur nouvelle sur deux (repli, désactivé par défaut ; règle dans
+    /// docs/device-tests/M3.md).</para>
     /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. La spec demande un job Burst ; ce lot utilise un
-    /// <see cref="Task"/>, à remplacer si le budget de 4 ms n'est pas tenu sur appareil. Le
-    /// délégué est créé une fois ; il reste l'objet <see cref="Task"/> alloué par intégration.</para>
+    /// <see cref="Task"/>. Le job Burst est reporté après la mesure sur appareil (ADR 0003
+    /// amendée) : il ne s'ouvre que si le repli ne suffit pas. Le délégué est créé une fois ; il
+    /// reste l'objet <see cref="Task"/> alloué par intégration.</para>
     /// </summary>
     public sealed class OccupancyGridRunner : IDisposable
     {

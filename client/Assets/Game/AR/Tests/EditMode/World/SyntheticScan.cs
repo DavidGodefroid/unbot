@@ -32,6 +32,15 @@ namespace Game.AR.Tests
         /// régressions ne doivent pas dépendre du trajet de scan.</summary>
         public static readonly float[] OtherPitches = { -0.3f, 0.1f, 0.5f, 0.9f };
 
+        /// <summary>Mesure du repli des niveaux A et B (docs/device-tests/M3.md) : avec
+        /// <c>UNBOT_DEPTH_FRAME_STEP=2</c> dans l'environnement de <c>dotnet test</c>, chaque scan
+        /// saute une image sur deux, par la même porte que <c>DepthFrameSource</c>. Sans la
+        /// variable (cas de <c>tools/check.sh</c>, qui ne la transmet pas) : toutes les images.</summary>
+        static readonly int DepthFrameStep =
+            int.TryParse(Environment.GetEnvironmentVariable("UNBOT_DEPTH_FRAME_STEP"), out int step) && step > 1 ? step : 1;
+
+        readonly DepthFrameGate _turns = new DepthFrameGate(DepthFrameStep);
+        int _offered;
         readonly float[] _depth = new float[Columns * Rows];
         uint _noiseState = 20261201u;
 
@@ -158,6 +167,11 @@ namespace Game.AR.Tests
         /// <paramref name="pitch"/> positif regarde vers le bas. Ne publie pas.</summary>
         public void Capture(Vector3 position, float yaw, float pitch)
         {
+            if (!_turns.TakeTurn(_offered++))
+            {
+                return;
+            }
+
             Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yaw, pitch, 0f);
             for (int v = 0; v < Rows; v++)
             {

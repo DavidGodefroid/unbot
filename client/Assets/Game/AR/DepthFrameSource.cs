@@ -23,7 +23,7 @@ namespace Game.AR
         readonly AROcclusionManager _occlusion;
         readonly ARCameraManager _cameraManager;
         readonly DepthSourceSettings _source;
-        readonly DepthFrameGate _gate = new DepthFrameGate();
+        readonly DepthFrameGate _gate;
         readonly int _columns;
         readonly int _rows;
         readonly float[] _depth;
@@ -45,6 +45,7 @@ namespace Game.AR
             _source = (source ?? new DepthSourceSettings()).ValidatedCopy();
             _occlusion = occlusion;
             _cameraManager = cameraManager;
+            _gate = new DepthFrameGate(settings.DepthFrameStep);
             _columns = settings.SampleColumns;
             _rows = settings.SampleRows;
             _depth = new float[_columns * _rows];
@@ -52,7 +53,8 @@ namespace Game.AR
         }
 
         /// <summary>
-        /// Lit la dernière image de profondeur brute, si elle est nouvelle. L'image rendue
+        /// Lit la dernière image de profondeur brute, si elle est nouvelle et que c'est son tour
+        /// (<see cref="OccupancySettings.DepthFrameStep"/> : une sur deux en repli). L'image rendue
         /// partage ses tableaux avec cette source : elle n'est valable que jusqu'au prochain
         /// appel. Faux si cette image a déjà été lue (même <c>XRCpuImage.timestamp</c>), si la
         /// profondeur ou les paramètres de la caméra ne sont pas disponibles, ou si le format
@@ -78,6 +80,7 @@ namespace Game.AR
                 timestamp = depthImage.timestamp;
                 float32 = depthImage.format == XRCpuImage.Format.DepthFloat32;
                 if (!_gate.IsNew(timestamp)
+                    || !_gate.TakeTurn(timestamp)
                     || (!float32 && depthImage.format != XRCpuImage.Format.DepthUint16)
                     || !CopyDepth(depthImage, float32))
                 {

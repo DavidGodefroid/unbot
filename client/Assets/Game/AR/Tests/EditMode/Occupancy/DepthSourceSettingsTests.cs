@@ -49,6 +49,38 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void EveryNewImageTakesItsTurnByDefault()
+        {
+            Assert.AreEqual(1, new OccupancySettings().DepthFrameStep, "repli désactivé par défaut");
+            var gate = new DepthFrameGate();
+            for (int n = 0; n < 4; n++)
+            {
+                Assert.IsTrue(gate.IsNew(n));
+                Assert.IsTrue(gate.TakeTurn(n));
+                gate.Accept(n);
+            }
+        }
+
+        [Test]
+        public void FallbackReadsOneNewImageOutOfTwo()
+        {
+            var gate = new DepthFrameGate(new OccupancySettings { DepthFrameStep = 2 }.ValidatedCopy().DepthFrameStep);
+            Assert.IsTrue(gate.IsNew(1.0));
+            Assert.IsFalse(gate.TakeTurn(1.0), "première image nouvelle : sautée sans être lue");
+            Assert.IsFalse(gate.IsNew(1.0), "une image sautée ne revient pas à l'image de rendu suivante");
+            Assert.IsTrue(gate.IsNew(1.033));
+            Assert.IsTrue(gate.TakeTurn(1.033), "la suivante est lue");
+            Assert.IsTrue(gate.IsNew(1.033), "pas encore acceptée : la lecture peut échouer");
+            gate.Accept(1.033);
+            Assert.IsFalse(gate.IsNew(1.033));
+            Assert.IsTrue(gate.IsNew(1.066));
+            Assert.IsFalse(gate.TakeTurn(1.066));
+            Assert.IsTrue(gate.IsNew(1.1));
+            Assert.IsTrue(gate.TakeTurn(1.1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new DepthFrameGate(0));
+        }
+
+        [Test]
         public void DefaultsAreMetresForFloatsAndMillimetresForIntegers()
         {
             var settings = new DepthSourceSettings();
