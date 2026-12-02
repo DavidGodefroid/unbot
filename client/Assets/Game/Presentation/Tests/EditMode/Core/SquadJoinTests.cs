@@ -107,6 +107,27 @@ namespace Game.Presentation.Tests
             Assert.AreEqual(TextKey.SquadLinkInvalid, screen.MessageKey);
         }
 
+        /// <summary>Un invité entré dans le match, en cours d'alignement.</summary>
+        internal static (SquadScreen, SquadScreenTests.SquadBackend, SquadScreenTests.Entry) Joined()
+        {
+            var (screen, backend, entry) = SquadScreenTests.Rig();
+            Task join = screen.JoinAsync(SquadScreenTests.Match, "tok9", default);
+            backend.Reply(BackendResult<SquadTicket>.Success(new SquadTicket { MatchId = SquadScreenTests.Match }));
+            entry.Reply(true);
+            join.Wait();
+            Assert.AreEqual(SquadPhase.Aligning, screen.Phase);
+            return (screen, backend, entry);
+        }
+
+        /// <summary>Un invité aligné.</summary>
+        internal static (SquadScreen, SquadScreenTests.SquadBackend, SquadScreenTests.Entry) Aligned()
+        {
+            var rig = Joined();
+            rig.Item1.SetAlignStep(SquadAlignStep.Aligned);
+            Assert.AreEqual(SquadPhase.Aligned, rig.Item1.Phase);
+            return rig;
+        }
+
         private static void Step(SquadScreen screen, SquadAlignStep step, SquadPhase phase, string key)
         {
             screen.SetAlignStep(step);

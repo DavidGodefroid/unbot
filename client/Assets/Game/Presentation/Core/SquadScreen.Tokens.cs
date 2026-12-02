@@ -22,8 +22,14 @@ namespace Game.Presentation
 
         partial void RenewToken(bool connected, DateTimeOffset utcNow)
         {
-            bool due = QrToken.Length == 0 ? utcNow >= _retryAt
-                : _tokenExpiresAt != default && utcNow >= _tokenExpiresAt.AddSeconds(-TokenRefreshMarginSeconds);
+            bool expiring = _tokenExpiresAt != default && utcNow >= _tokenExpiresAt.AddSeconds(-TokenRefreshMarginSeconds);
+            if (QrToken.Length > 0 && _tokenExpiresAt != default && utcNow >= _tokenExpiresAt)
+            {
+                QrToken = string.Empty; // un code expiré ne fait plus entrer personne : il n'est plus affiché
+            }
+
+            // Le délai entre deux essais vaut pour les deux cas : plus de jeton, ou jeton bientôt expiré.
+            bool due = (QrToken.Length == 0 || expiring) && utcNow >= _retryAt;
             if (Phase == SquadPhase.Hosting && connected && due && !_refreshing)
             {
                 _retryAt = utcNow.AddSeconds(TokenRetrySeconds);
