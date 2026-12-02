@@ -363,3 +363,8 @@ Les deux commentaires d'en-tête de l'ADR 0008 (« 10 Hz : dernier PlayerState d
 Aucun client de l'ancienne forme n'a été publié. Le serveur ne remplit donc plus que les sièges dans les événements (`target_seat`, `by_seat`, `assist_seats`, `seat`, `reviver_seat`, `new_host_seat`) et laisse vides les champs d'identifiant correspondants, qui restent au contrat. Le client retrouve l'identifiant d'un siège par `SquadRoster`. Mesure du serveur (#412) en profil soutenu, reçu par un non-hôte : 22,3 à 23,6 kbit/s avec les deux formes, 18,1 avec les sièges seuls.
 
 Le profil soutenu se mesure sur la durée où des robots restent en vie, au moins 15 s : avec les points de vie de `balance/robots.json`, l'escouade les détruit en 16 à 27 s.
+
+## Amendement du 2026-12-03 : durée de mesure du profil soutenu
+
+Le profil soutenu se mesure sur la durée où des robots restent en vie, groupe après groupe, de la pose des robots au dernier détruit, entractes exclus : au moins 20 s, au plus 60 s. À 9 touches par seconde et un kill pour dix touches, l'escouade détruit un groupe de 12 robots en 12 à 21 s selon la composition tirée ; le test enchaîne donc les groupes, chacun joué comme le premier, jusqu'à 20 s de mesure (#546). Le débit est la somme des octets des fenêtres rapportée à la somme de leurs durées.
+
