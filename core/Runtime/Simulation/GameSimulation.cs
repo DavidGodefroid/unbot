@@ -204,25 +204,32 @@ namespace Game.Core.Simulation
         public long BestStreakScoreBeforeLastStreak { get; private set; }
 
         /// <summary>
-        /// Record de la dernière série terminée par une mort. <see cref="StreakRecordState.Confirmed"/> :
-        /// sa part confirmée (<see cref="LastStreakRecordedScore"/>) dépasse
-        /// <see cref="BestStreakScoreBeforeLastStreak"/>. <see cref="StreakRecordState.Pending"/> : seule sa
-        /// part prédite le dépasse, et une réponse à un résumé de cette série est encore attendue ou s'est
-        /// perdue sans qu'aucune récompense plus récente ne l'ait remplacée. Sinon
-        /// <see cref="StreakRecordState.None"/>. Calculé à la lecture, sans allocation.
+        /// Record de la dernière série terminée par une mort, prudent : il n'est annoncé que si le serveur
+        /// a accepté tout ce qu'il a répondu pour cette série depuis la mort. <see cref="StreakRecordState.None"/>
+        /// dès qu'une de ces réponses est un refus ou une erreur. Sinon, tant qu'une réponse à un résumé de
+        /// cette série est attendue, ou perdue sans qu'une récompense plus récente l'ait remplacée :
+        /// <see cref="StreakRecordState.Pending"/> si sa part prédite ou confirmée dépasse
+        /// <see cref="BestStreakScoreBeforeLastStreak"/>. Ensuite : <see cref="StreakRecordState.Confirmed"/>
+        /// si sa part confirmée (<see cref="LastStreakRecordedScore"/>) le dépasse. Calculé à la lecture,
+        /// sans allocation.
         /// </summary>
         public StreakRecordState LastStreakRecord
         {
             get
             {
-                if (LastStreakRecordedScore > BestStreakScoreBeforeLastStreak)
+                if (_lastStreakDenied)
                 {
-                    return StreakRecordState.Confirmed;
+                    return StreakRecordState.None;
                 }
 
-                return _predictedLastStreakRecorded > BestStreakScoreBeforeLastStreak && AwaitsStakeOfStreak(_player.Streak.Generation - 1)
-                    ? StreakRecordState.Pending
-                    : StreakRecordState.None;
+                if (AwaitsStakeOfStreak(_player.Streak.Generation - 1))
+                {
+                    return Math.Max(_predictedLastStreakRecorded, LastStreakRecordedScore) > BestStreakScoreBeforeLastStreak
+                        ? StreakRecordState.Pending
+                        : StreakRecordState.None;
+                }
+
+                return LastStreakRecordedScore > BestStreakScoreBeforeLastStreak ? StreakRecordState.Confirmed : StreakRecordState.None;
             }
         }
 
@@ -375,6 +382,7 @@ namespace Game.Core.Simulation
             _confirmedStreakScore = 0;
             BestStreakScoreBeforeLastStreak = _bestBeforeCurrentStreak;
             _bestBeforeCurrentStreak = _confirmedBestStreak;
+            _lastStreakDenied = false;
         }
 
         private void Emit(in GameEvent gameEvent) => _events.Add(gameEvent);

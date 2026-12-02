@@ -40,15 +40,7 @@ namespace Game.Core.Tests.GameLoop
             return new Encounter { EncounterId = id, Seed = seed, ThreatLevel = 1, Wave = 1, Robots = group };
         }
 
-        public Func<Task<BackendResult<PlayerProfile>>> OnProfile { get; set; } = Fail<PlayerProfile>;
-
-        public int ProfileCalls { get; private set; }
-
-        public Task<BackendResult<PlayerProfile>> GetProfileAsync(CancellationToken cancellationToken)
-        {
-            ProfileCalls++;
-            return OnProfile();
-        }
+        public Task<BackendResult<PlayerProfile>> GetProfileAsync(CancellationToken cancellationToken) => Fail<PlayerProfile>();
 
         public Task<BackendResult<CellInfo>> EnterCellAsync(string cell, CancellationToken cancellationToken) => OnEnterCell(cell);
 

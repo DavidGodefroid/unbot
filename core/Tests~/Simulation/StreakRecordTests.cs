@@ -10,8 +10,7 @@ namespace Game.Core.Tests.GameLoop
     /// #328, relecture de la pile #332 → #333. Série recommencée par le serveur après un refus
     /// <c>IMPLAUSIBLE</c> (docs/rpc.md : « la série se termine … quand un résumé est rejeté »), plafond
     /// des réponses tardives quand le serveur ignore la déclaration de mort (ADR 0006, 0007), meilleur
-    /// score d'avant la série et record de la dernière série (<c>LastStreakRecord</c>), profil rechargé
-    /// au retour en ligne.
+    /// score d'avant la série et record de la dernière série (<c>LastStreakRecord</c>).
     /// </summary>
     public class StreakRecordTests
     {
@@ -108,6 +107,24 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(ProfileBest, world.Sim.BestStreakScoreBeforeLastStreak);
         }
 
+        [Theory]
+        [InlineData(BackendErrorCode.Implausible)]
+        [InlineData(BackendErrorCode.Unknown)]
+        public void A_record_is_not_announced_when_the_summary_that_carries_the_death_is_refused(BackendErrorCode refusal)
+        {
+            // Groupe 1 accepté (10, plus que le profil) : à la mort, la réponse au résumé qui la porte est
+            // attendue. Refusée, le record n'est pas annoncé, même si sa part confirmée bat le profil.
+            (SimWorld world, _) = ConfirmedRecordTests.Game(new[] { Scout, ScoutAndBrute }, Accepted(10, 10, 1.1f), Refused(refusal));
+            ClearScoutGroup(world);
+            ScoreThenDie(world);
+            Assert.Equal(10, world.Sim.LastStreakRecordedScore);
+            Assert.Equal(StreakRecordState.Pending, world.Sim.LastStreakRecord);
+
+            world.Step();
+            Assert.Equal(10, world.Sim.LastStreakRecordedScore);
+            Assert.Equal(StreakRecordState.None, world.Sim.LastStreakRecord);
+        }
+
         [Fact]
         public void A_record_confirmed_after_the_death_is_the_score_to_beat_for_the_next_streak()
         {
@@ -144,40 +161,6 @@ namespace Game.Core.Tests.GameLoop
             Assert.True(world.StepUntil(() => world.Count(GameEventKind.GroupStarted) == 2, 120));
             ClearScoutGroup(world);
             Assert.Equal(StreakRecordState.None, world.Sim.LastStreakRecord);
-        }
-
-        [Fact]
-        public void The_reloaded_profile_raises_the_best_score_after_lost_answers()
-        {
-            // Réponse au groupe 1 perdue, mais le serveur l'a reçue (rejeu) : son profil dit 50.
-            (SimWorld world, StubBackend backend) = ConfirmedRecordTests.Game(new[] { Scout }, Refused(BackendErrorCode.Offline), Accepted(11, 21, 1.2f));
-            backend.OnProfile = () => Task.FromResult(BackendResult<PlayerProfile>.Success(new PlayerProfile { BestStreak = 50 }));
-            ClearScoutGroup(world);
-            Assert.Equal(0, backend.ProfileCalls);
-            Assert.Equal(ProfileBest, world.Sim.BestStreakScore);
-
-            ClearScoutGroup(world);
-            Assert.Equal(1, backend.ProfileCalls);
-            world.Step();
-            Assert.Equal(50, world.Sim.BestStreakScore);
-            Assert.Equal(21, world.Sim.ConfirmedStreakScore);
-
-            ClearScoutGroup(world);
-            Assert.Equal(1, backend.ProfileCalls);
-        }
-
-        [Fact]
-        public void A_profile_that_never_answers_is_dropped_after_the_timeout()
-        {
-            (SimWorld world, StubBackend backend) = ConfirmedRecordTests.Game(new[] { Scout }, Refused(BackendErrorCode.Offline), Accepted(11, 21, 1.2f));
-            var never = new TaskCompletionSource<BackendResult<PlayerProfile>>();
-            backend.OnProfile = () => never.Task;
-            ClearScoutGroup(world);
-            ClearScoutGroup(world);
-            world.Step((int)(new GameSimulationOptions().BackendTimeoutSeconds * GameSimulation.StepsPerSecond) + 1);
-            never.SetResult(BackendResult<PlayerProfile>.Success(new PlayerProfile { BestStreak = 50 }));
-            world.Step();
-            Assert.Equal(21, world.Sim.BestStreakScore);
         }
     }
 }

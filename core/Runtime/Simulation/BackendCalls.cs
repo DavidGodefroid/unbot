@@ -64,18 +64,6 @@ namespace Game.Core.Simulation
                 return Failed<EncounterReward>(exception.Message);
             }
         }
-
-        public static Task<BackendResult<PlayerProfile>> GetProfile(IBackend backend, CancellationToken token)
-        {
-            try
-            {
-                return backend.GetProfileAsync(token) ?? Failed<PlayerProfile>(null);
-            }
-            catch (Exception exception)
-            {
-                return Failed<PlayerProfile>(exception.Message);
-            }
-        }
 #pragma warning restore CA1031
 
         /// <summary>
