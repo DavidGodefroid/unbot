@@ -62,14 +62,15 @@ namespace Game.Net.Match
     /// <see cref="Interpolation.DelaySeconds"/> de retard sur l'horloge de l'hôte estimée par
     /// <see cref="RemoteClock"/>. Une trame partielle ne porte que les robots changés : les
     /// autres gardent leur pose à cette date. Une trame complète retire les robots absents.
-    /// Un seul thread.
+    /// Quand l'horloge de l'hôte change de base (<see cref="RemoteClock.Epoch"/> : saccade de
+    /// l'hôte, nouvel hôte), chaque piste repart de sa dernière pose. Un seul thread.
     /// </summary>
     public sealed class RobotInterpolator
     {
         private readonly Dictionary<uint, PoseTrack<CompactRobotPose>> _tracks = new Dictionary<uint, PoseTrack<CompactRobotPose>>();
         private readonly HashSet<uint> _seen = new HashSet<uint>();
         private readonly List<uint> _gone = new List<uint>();
-        private double _latest = double.NegativeInfinity;
+        private int _epoch;
 
         public RemoteClock Clock { get; } = new RemoteClock();
 
@@ -84,17 +85,13 @@ namespace Game.Net.Match
             }
 
             double time = (double)snapshot.Tick / Interpolation.TicksPerSecond;
-            if (time < _latest - RemoteClock.SnapSeconds)
-            {
-                _tracks.Clear(); // horloge de l'hôte repartie (nouvel hôte) : sa RemoteClock repart d'elle-même
-            }
-
-            _latest = Math.Max(_latest, time);
             Clock.AddSample(time, localSeconds);
+            bool newBase = Clock.Epoch != _epoch;
+            _epoch = Clock.Epoch;
             _seen.Clear();
             foreach (CompactRobotPose robot in snapshot.Robots)
             {
-                if (!_tracks.TryGetValue(robot.RobotId, out PoseTrack<CompactRobotPose> track))
+                if (newBase || !_tracks.TryGetValue(robot.RobotId, out PoseTrack<CompactRobotPose> track))
                 {
                     _tracks[robot.RobotId] = track = new PoseTrack<CompactRobotPose>();
                 }
@@ -115,6 +112,10 @@ namespace Game.Net.Match
                 {
                     _gone.Add(entry.Key);
                 }
+                else if (newBase)
+                {
+                    entry.Value.Restart(time);
+                }
                 else
                 {
                     entry.Value.Hold(time); // inchangé depuis la trame précédente
@@ -131,7 +132,6 @@ namespace Game.Net.Match
         public void Reset()
         {
             _tracks.Clear();
-            _latest = double.NegativeInfinity;
             Clock.Reset();
         }
 
@@ -187,8 +187,7 @@ namespace Game.Net.Match
     /// </summary>
     public sealed class TeammateInterpolator
     {
-        private readonly Dictionary<uint, (RemoteClock Clock, PoseTrack<SeatedPlayerState> Track)> _seats =
-            new Dictionary<uint, (RemoteClock, PoseTrack<SeatedPlayerState>)>();
+        private readonly Dictionary<uint, Seat> _seats = new Dictionary<uint, Seat>();
 
         public IEnumerable<uint> Seats => _seats.Keys;
 
@@ -200,22 +199,33 @@ namespace Game.Net.Match
             }
 
             double time = (double)player.State.Tick / Interpolation.TicksPerSecond;
-            if (!_seats.TryGetValue(player.Seat, out var seat) || time < seat.Track.LatestTime - RemoteClock.SnapSeconds)
+            if (!_seats.TryGetValue(player.Seat, out Seat seat))
             {
-                // Nouveau siège, ou simulation de ce joueur redémarrée : piste neuve (sa RemoteClock repart d'elle-même).
-                _seats[player.Seat] = seat = (seat.Clock ?? new RemoteClock(), new PoseTrack<SeatedPlayerState>());
+                _seats[player.Seat] = seat = new Seat();
             }
 
-            if (seat.Track.Add(time, player.State.Position, player.State.Rotation, player))
+            // Chaque nouvel état nourrit l'horloge, même refusé par la piste : c'est ainsi qu'elle voit
+            // l'émetteur prendre du retard (saccade) et change de base. Un état répété ne la nourrit pas.
+            if (time > seat.Fed || time < seat.Fed - RemoteClock.SnapSeconds)
             {
                 seat.Clock.AddSample(time, localSeconds);
+                seat.Fed = time;
             }
+
+            if (seat.Epoch != seat.Clock.Epoch)
+            {
+                // Nouvelle base (saccade de l'émetteur, simulation redémarrée) : piste neuve.
+                seat.Track = new PoseTrack<SeatedPlayerState>();
+                seat.Epoch = seat.Clock.Epoch;
+            }
+
+            seat.Track.Add(time, player.State.Position, player.State.Rotation, player);
         }
 
         public bool TrySample(uint seat, double localSeconds, out TeammateView view)
         {
             view = default;
-            if (!_seats.TryGetValue(seat, out var entry))
+            if (!_seats.TryGetValue(seat, out Seat entry) || !entry.Clock.HasEstimate)
             {
                 return false;
             }
@@ -234,5 +244,17 @@ namespace Game.Net.Match
         public bool Remove(uint seat) => _seats.Remove(seat);
 
         public void Clear() => _seats.Clear();
+
+        private sealed class Seat
+        {
+            public RemoteClock Clock { get; } = new RemoteClock();
+
+            public PoseTrack<SeatedPlayerState> Track { get; set; } = new PoseTrack<SeatedPlayerState>();
+
+            public int Epoch { get; set; }
+
+            /// <summary>Date du dernier état qui a nourri l'horloge.</summary>
+            public double Fed { get; set; } = double.NegativeInfinity;
+        }
     }
 }

@@ -86,6 +86,25 @@ namespace Game.Net.Match
             return Add(time, last.Position, last.Rotation, last.Payload);
         }
 
+        /// <summary>Repart de zéro avec le dernier instantané seul, redaté <paramref name="time"/> :
+        /// l'horloge de l'émetteur a changé de base (<see cref="RemoteClock.Epoch"/>). Sans effet sans instantané.</summary>
+        public void Restart(double time)
+        {
+            if (_samples.Count > 0)
+            {
+                Sample last = _samples[_samples.Count - 1];
+                Restart(time, new TrackPose<TPayload>(last.Position, last.Rotation, last.Payload, false));
+            }
+        }
+
+        /// <summary>Repart de zéro avec la seule pose <paramref name="pose"/>, datée <paramref name="time"/>.</summary>
+        public void Restart(double time, in TrackPose<TPayload> pose)
+        {
+            _samples.Clear();
+            _rendered = double.NegativeInfinity;
+            Add(time, pose.Position, pose.Rotation, pose.Payload);
+        }
+
         /// <summary>Pose à la date <paramref name="time"/>. Faux sans aucun instantané.</summary>
         public bool TrySample(double time, out TrackPose<TPayload> pose)
         {

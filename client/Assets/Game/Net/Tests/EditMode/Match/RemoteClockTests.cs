@@ -69,12 +69,30 @@ namespace Game.Net.Tests.Match
         [Test]
         public void SlowerNetworkSlowsTheClockWithoutGoingBack()
         {
-            // La route change à t = 5 s : la latence passe de 50 à 250 ms.
-            var run = Simulate(5, seconds: 20, latency: 0.05, jitter: 0, spikeChance: 0, lossChance: 0, slowerAfter: 5);
+            // La route change à t = 5 s : la latence passe de 50 à 150 ms, moins que le retard de
+            // rendu : les instantanés arrivent encore avant la date rendue.
+            var run = Simulate(5, seconds: 20, latency: 0.05, jitter: 0, spikeChance: 0, lossChance: 0, slowerAfter: 5, slowerBy: 0.1);
 
             AssertSmoothAndMonotonic(run.Remote);
             (double local, double remote) = run.Remote.Last();
-            Assert.AreEqual(local - 0.25, remote + TrueOffset, 0.001, "la nouvelle latence est rattrapée");
+            Assert.AreEqual(local - 0.15, remote + TrueOffset, 0.001, "la nouvelle latence est rattrapée");
+        }
+
+        [Test]
+        public void MuchSlowerNetworkStartsANewBaseQuickly()
+        {
+            // La latence passe de 50 à 250 ms : plus que le retard de rendu. Glisser à 5 % laisserait
+            // les instantanés derrière la date rendue pendant des secondes : l'horloge recule une fois.
+            var run = Simulate(5, seconds: 20, latency: 0.05, jitter: 0, spikeChance: 0, lossChance: 0, slowerAfter: 5, slowerBy: 0.2);
+
+            Assert.AreEqual(1, run.Epochs, "une seule nouvelle base");
+            foreach ((double local, double remote) in run.Remote.Where(r => r.Local > 5 + 0.25 + RemoteClock.LateWindowSeconds + 0.1))
+            {
+                Assert.AreEqual(local - 0.25, remote + TrueOffset, 0.001, "nouvelle latence appliquée d'un coup (t = " + local + ")");
+            }
+
+            AssertSmoothAndMonotonic(run.Remote.Where(r => r.Local < 5.25).ToList());
+            AssertSmoothAndMonotonic(run.Remote.Where(r => r.Local > 6).ToList());
         }
 
         [Test]
@@ -123,7 +141,7 @@ namespace Game.Net.Tests.Match
 
         /// <summary>Un émetteur à 10 Hz derrière un réseau à latence variable, lu à 60 images par seconde.</summary>
         private static Run Simulate(
-            int seed, double seconds, double latency, double jitter, double spikeChance, double lossChance, double drift = 0, double slowerAfter = double.PositiveInfinity)
+            int seed, double seconds, double latency, double jitter, double spikeChance, double lossChance, double drift = 0, double slowerAfter = double.PositiveInfinity, double slowerBy = 0)
         {
             var random = new Random(seed);
             var arrivals = new List<(double Arrive, double Stamp)>();
@@ -134,7 +152,7 @@ namespace Game.Net.Tests.Match
                     continue;
                 }
 
-                double delay = (sent < slowerAfter ? latency : latency + 0.2) + jitter * random.NextDouble() + (random.NextDouble() < spikeChance ? 0.3 : 0);
+                double delay = (sent < slowerAfter ? latency : latency + slowerBy) + jitter * random.NextDouble() + (random.NextDouble() < spikeChance ? 0.3 : 0);
                 double stamp = (sent - TrueOffset) * (1 + drift);
                 arrivals.Add((sent + delay, stamp));
             }
@@ -156,6 +174,7 @@ namespace Game.Net.Tests.Match
                 run.Remote.Add((local, clock.ToRemote(local)));
             }
 
+            run.Epochs = clock.Epoch;
             return run;
         }
 
@@ -164,6 +183,9 @@ namespace Game.Net.Tests.Match
             public List<(double Local, double Offset)> Offsets { get; } = new List<(double, double)>();
 
             public List<(double Local, double Remote)> Remote { get; } = new List<(double, double)>();
+
+            /// <summary>Nouvelles bases au cours de la simulation.</summary>
+            public int Epochs { get; set; }
         }
     }
 }
