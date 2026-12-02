@@ -1,6 +1,6 @@
 # État du projet
 
-Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-01.
+Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-03.
 
 ## Jalons
 
@@ -9,7 +9,7 @@ Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-01.
 | M0 Fondations | Écrit, en attente | CI verte sur `main` (`core`, `proto`, `server`, `repo`, `tools`, `ar`, `net`, `presentation`, `app`). **Builds iOS et Android non produits** : licence Unity absente | En attente (build installable impossible sans licence ni comptes) |
 | M1 Cœur de combat | **Tenu** (2026-12-03) | Tenu : un joueur simulé termine une rencontre dans les trois pièces, en ligne et hors ligne ; même graine et mêmes entrées donnent le même résultat ; 1 278 tests, 98,8 % de lignes. Confirmé par trois relectures indépendantes | Aucun (la spec n'en demande pas) |
 | M2 AR solo, prototype | Écrit, en attente | **Non vérifiable ici** : le critère demande des tests PlayMode en XR Simulation, qui exigent l'éditeur ou une licence Unity en CI. Logique vérifiée hors Unity : géométrie AR conforme à la référence, boucle de jeu identique à la simulation, tir bloqué derrière la bibliothèque | En attente : check-list `docs/device-tests/M2.md` en préparation |
-| M3 Solo complet | Non démarré | — | En attente |
+| M3 Solo complet | En cours | — | En attente |
 | M4 Monde permanent | Serveur fait, en attente | Côté serveur tenu : tests d'intégration contre Nakama, résumés falsifiés rejetés (cinq relectures). Client `Game.Net` testé contre le vrai serveur hors Unity | En attente (« la progression survit à une réinstallation avec compte lié » : comptes Apple et Google) |
 | M5 Escouade | En cours | — | En attente |
 | M6 Bêta | Non démarré | — | En attente |
@@ -39,12 +39,15 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M1 | Clôture : robots figés, serveur muet, score hors connexion, défauts d'assemblage | #9 | Fait (PR #163 à #200) |
 | M1 | Mort hors connexion (ADR 0006, 0007), récompenses ordonnées et validées | #9 | Fait (PR #215 à #245, et #229 pour `Game.Net`). Relu : deux cas de série gonflée par un client non modifié trouvés et corrigés ; 120 parties sur 120 sans écart |
 | M2 | Grille d'occupation | #10 | Fait (PR #64 à #71) |
-| M2 | Sol, navigation, `IWorldGeometry`, pose, occlusion | #11 | Fait (PR #119 à #236) : deux relectures, règle `SurfaceAware` actée (ADR 0004 amendée). Suites en cours (navigation selon l'annexe E, vitesse datée par l'image caméra). Adaptateurs Unity **non compilés** |
+| M2 | Sol, navigation, `IWorldGeometry`, pose, occlusion | #11 | Fait (PR #119 à #236) : deux relectures, règle `SurfaceAware` actée (ADR 0004 amendée). Suites faites (PR #257, #265 : navigation selon l'annexe E, vitesse datée par l'image caméra ; ADR 0004 corrigée par #266 sur la mesure des fantômes). Adaptateurs Unity **non compilés** |
 | M2 | Boucle de jeu minimale (présentation) | #12 | Fait (PR #210 à #252) : relue, corrigée, correction d'intégration par l'orchestrateur. Vues Unity **non compilées** |
 | M4 | Module Go, profil, cellules, menace | #17 | Fait (PR #72 à #81, #95) |
 | M4 | Rencontres, vraisemblance, classements, suppression de compte, export | #18 | Fait (PR #102 à #247, suites #250) : cinq relectures |
 | M4 | Client Nakama, hors connexion, cellule H3 | #19 | Fait (PR #173 à #187, retouches #201 à #205, zone `check.sh net` #197). Partie réelle jouée par le joueur simulé à travers le client contre Nakama en conteneur. Adaptateur Unity **non compilé** ; DLL H3 à déposer avec leurs licences |
-| M5 | Match autoritaire, cycle de vie, relève, migration d'hôte | #20 | Agent en cours (`server/20-match`) |
+| M3 | HUD complet, écrans de l'annexe C, traductions | #14 | Agent en cours (`client/14-ecrans`) |
+| M5 | Match autoritaire, cycle de vie, relève, migration d'hôte | #20 | Écrit (PR #258 à #264), en relecture. Lacunes du contrat de match relevées (codes `MatchError`, rechargement, drapeau « à couvert ») : ADR 0008 à écrire par l'orchestrateur |
+| M5 | Transport de match, interpolation, conversion de repère | #21 | Agent en cours (`client/21-transport`) |
+| M5 | Colocalisation par QR (partie AR) | #22 | Agent en cours (`client/22-coloc`) ; l'écran Escouade suivra |
 
 La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR sont fusionnées en un seul squash depuis leur sommet ; les PR inférieures sont fermées avec un renvoi. Avant chaque fusion, l'orchestrateur relance `tools/check.sh` sur `main` fusionné avec la branche, plus un sabotage.
 
