@@ -63,6 +63,10 @@ namespace Game.AR.Tests
         /// défaut. Tiré d'un générateur congruentiel local, le même sous .NET et sous Unity.</summary>
         public float Noise { get; set; }
 
+        /// <summary>Arrêts de scan ajoutés à la grille régulière de <see cref="ScanEverywhere"/>,
+        /// repère du jeu.</summary>
+        public List<Vector3> ExtraStops { get; } = new List<Vector3>();
+
         /// <summary>Hauteur du sol dans le repère de la session.</summary>
         public float FloorHeight { get; }
 
@@ -87,12 +91,21 @@ namespace Game.AR.Tests
             room.AddBox(new Vector3(-0.6f, 0f, -0.4f), new Vector3(0.6f, 0.75f, 0.4f));
             room.AddBox(new Vector3(-2.4f, 0f, 0.8f), new Vector3(-1.2f, 2f, 1.2f));
             room.Fake.PlayerPosition = new Vector3(0f, 1.6f, -2f) + offset;
+
+            // Le coin entre la bibliothèque, le canapé et le mur du fond : aucun arrêt de la
+            // grille de scan n'y tombe, et lui seul voit le dos de la bibliothèque et le flanc
+            // gauche du canapé.
+            room.ExtraStops.Add(new Vector3(-1.8f, 1.5f, 1.9f) + offset);
             return room;
         }
 
         public static SyntheticScan Street(Vector3 offset = default, float floorHeight = 0f)
         {
-            var street = new SyntheticScan(-4f, -12f, 4f, 12f, offset, floorHeight, false);
+            // La rue fait 24 m, plus que le rayon de 15 m gardé autour de la caméra : scannée
+            // d'un bout à l'autre avec le réglage par défaut, elle perdrait à chaque aller-retour
+            // les faces qui ne se voient que d'un bout (l'arrière d'une voiture). Le scan de
+            // test garde tout ; la suppression au-delà du rayon a ses propres tests.
+            var street = new SyntheticScan(-4f, -12f, 4f, 12f, offset, floorHeight, false, new OccupancySettings { KeepRadius = 30f });
             street.AddBox(new Vector3(-3.8f, 0f, -9f), new Vector3(-2f, 1.5f, -4.6f));
             street.AddBox(new Vector3(-3.8f, 0f, 2f), new Vector3(-2f, 1.5f, 6.4f));
             street.AddBox(new Vector3(2f, 0f, -3f), new Vector3(3.8f, 1.5f, 1.4f));
@@ -182,6 +195,8 @@ namespace Game.AR.Tests
                     }
                 }
             }
+
+            stops.AddRange(ExtraStops);
 
             // Le scan finit près du joueur : la grille ne garde que 15 m autour de la caméra.
             Vector3 player = Player;
