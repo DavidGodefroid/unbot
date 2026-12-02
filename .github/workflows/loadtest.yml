@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       players:
-        description: Joueurs simulés
+        description: Joueurs simulés (1 à 2000)
         type: number
         default: 100
       duration:
-        description: Durée de la mesure après la montée (durée Go, ex. 3m)
+        description: Durée de la mesure après la montée, 30 min au plus (ex. 3m, 90s)
         type: string
         default: 3m
 
@@ -28,7 +28,7 @@ jobs:
   loadtest:
     name: test de charge
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     defaults:
       run:
         working-directory: server
@@ -39,14 +39,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
+      # Bornes : au plus 2 000 joueurs et 30 min de mesure. Au-delà, le runner partagé
+      # (4 vCPU pour le serveur et le générateur) mesure surtout sa propre saturation, et
+      # le job dépasserait son délai. Contrôlées avant toute installation.
       - name: Entrées
         run: |
-          [[ "$PLAYERS" =~ ^[1-9][0-9]{0,4}$ ]] || { echo "::error::players : entier de 1 à 99999"; exit 1; }
-          [[ "$DURATION" =~ ^[0-9]+(s|m)$ ]] || { echo "::error::duration : nombre suivi de s ou m"; exit 1; }
+          if ! [[ "$PLAYERS" =~ ^[1-9][0-9]{0,3}$ ]] || ((PLAYERS > 2000)); then
+            echo "::error::players : entier de 1 à 2000"
+            exit 1
+          fi
+          [[ "$DURATION" =~ ^([1-9][0-9]{0,3})(s|m)$ ]] ||
+            { echo "::error::duration : nombre suivi de s ou m (ex. 3m)"; exit 1; }
+          seconds="${BASH_REMATCH[1]}"
+          [ "${BASH_REMATCH[2]}" = s ] || seconds=$((seconds * 60))
+          ((seconds <= 1800)) || { echo "::error::duration : 30 min au plus"; exit 1; }
+      # Mêmes outils et même Go (celui de server/go.mod) que les autres workflows.
+      - uses: ./.github/actions/setup-tools
+        with:
+          go-version-file: server/go.mod
       - name: Compilation du module dans nakama-pluginbuilder
         run: docker compose --profile module run --rm module-build
       - name: Démarrage
