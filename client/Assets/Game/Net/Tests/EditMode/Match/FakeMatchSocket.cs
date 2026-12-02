@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Game.Core.Contracts;
+using Game.Net.Match;
+
+namespace Game.Net.Tests.Match
+{
+    /// <summary>
+    /// Socket de match en mémoire : garde ce qui est envoyé, laisse le test injecter réceptions,
+    /// présences et coupures, et décider du sort de chaque connexion et de chaque entrée.
+    /// </summary>
+    internal sealed class FakeMatchSocket : IMatchSocket
+    {
+        private readonly object _gate = new object();
+        private readonly List<(long OpCode, byte[] Payload)> _sent = new List<(long, byte[])>();
+
+        public FakeMatchSocket(string localUserId = "moi", params string[] present)
+        {
+            LocalUserId = localUserId;
+            Present = new List<string>(present);
+        }
+
+        public event Action<MatchSocketData> Received;
+
+        public event Action<IReadOnlyList<string>, IReadOnlyList<string>> PresenceChanged;
+
+        public event Action Closed;
+
+        public string LocalUserId { get; }
+
+        public List<string> Present { get; }
+
+        public bool IsConnected { get; private set; }
+
+        /// <summary>Faux : la prochaine connexion échoue (réseau absent).</summary>
+        public bool CanConnect { get; set; } = true;
+
+        /// <summary>Faux : la prochaine entrée dans le match est refusée (place perdue, match fermé).</summary>
+        public bool CanJoin { get; set; } = true;
+
+        public int Connects { get; private set; }
+
+        public List<string> Joins { get; } = new List<string>();
+
+        public List<string> Leaves { get; } = new List<string>();
+
+        public IReadOnlyList<(long OpCode, byte[] Payload)> Sent
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _sent.ToArray();
+                }
+            }
+        }
+
+        public List<IMatchMessage> SentMessages()
+        {
+            var messages = new List<IMatchMessage>();
+            foreach ((long op, byte[] payload) in Sent)
+            {
+                MatchCodec.TryDecode(op, payload, out IMatchMessage m);
+                messages.Add(m);
+            }
+
+            return messages;
+        }
+
+        public Task ConnectAsync(CancellationToken cancellationToken)
+        {
+            Connects++;
+            if (!CanConnect)
+            {
+                return Task.FromException(new InvalidOperationException("réseau absent"));
+            }
+
+            IsConnected = true;
+            return Task.CompletedTask;
+        }
+
+        public Task<MatchSocketJoin> JoinMatchAsync(string matchId, CancellationToken cancellationToken)
+        {
+            Joins.Add(matchId);
+            if (!IsConnected || !CanJoin)
+            {
+                return Task.FromException<MatchSocketJoin>(new InvalidOperationException("entrée refusée"));
+            }
+
+            return Task.FromResult(new MatchSocketJoin(LocalUserId, Present.ToArray()));
+        }
+
+        public Task LeaveMatchAsync(string matchId, CancellationToken cancellationToken)
+        {
+            Leaves.Add(matchId);
+            return Task.CompletedTask;
+        }
+
+        public void Send(string matchId, long opCode, byte[] payload)
+        {
+            lock (_gate)
+            {
+                _sent.Add((opCode, payload));
+            }
+        }
+
+        public void Receive(long opCode, byte[] payload, string sender = "") => Received?.Invoke(new MatchSocketData(opCode, payload, sender));
+
+        public void Receive(IMatchMessage message, string sender = "") => Receive((long)message.OpCode, MatchCodec.Encode(message), sender);
+
+        public void Presence(string[] joined, string[] left) => PresenceChanged?.Invoke(joined, left);
+
+        /// <summary>Coupe la connexion, comme une perte de réseau.</summary>
+        public void Drop()
+        {
+            IsConnected = false;
+            Closed?.Invoke();
+        }
+
+        public void ClearSent()
+        {
+            lock (_gate)
+            {
+                _sent.Clear();
+            }
+        }
+    }
+}
