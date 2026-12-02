@@ -94,6 +94,8 @@ namespace Game.App
                 MaxStepsPerAdvance = options.MaxStepsPerAdvance,
                 BackendTimeoutSeconds = options.BackendTimeoutSeconds,
                 SpawnRetrySeconds = options.SpawnRetrySeconds,
+                RedeliveryRetrySeconds = options.RedeliveryRetrySeconds,
+                RedeliveryRetries = options.RedeliveryRetries,
                 Robots = options.Robots,
                 CancellationToken = options.CancellationToken,
             };

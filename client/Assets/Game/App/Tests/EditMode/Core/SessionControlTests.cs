@@ -122,6 +122,8 @@ namespace Game.App.Tests
                 MaxStepsPerAdvance = 2,
                 BackendTimeoutSeconds = 5.5,
                 SpawnRetrySeconds = 1.5,
+                RedeliveryRetrySeconds = 3.5,
+                RedeliveryRetries = 7,
                 Robots = new RobotSystemOptions(),
                 CancellationToken = source.Token,
             };
