@@ -49,6 +49,9 @@ namespace Game.Presentation.Tests
 
         public bool UserPaused { get; set; }
 
+        /// <summary>Appelé après chaque pas avec ses événements, avant que la file soit vidée.</summary>
+        public Action<IReadOnlyList<GameEvent>> AfterStep { get; set; }
+
         /// <summary>Tous les événements émis depuis le début.</summary>
         public List<GameEvent> Log { get; } = new List<GameEvent>();
 
@@ -72,6 +75,7 @@ namespace Game.Presentation.Tests
             Sim.Step(input);
             Log.AddRange(Sim.Events);
             Hud.Update(Sim.Events, (float)GameSimulation.StepSeconds, UserPaused, Fov);
+            AfterStep?.Invoke(Sim.Events);
             Sim.ClearEvents();
         }
 
