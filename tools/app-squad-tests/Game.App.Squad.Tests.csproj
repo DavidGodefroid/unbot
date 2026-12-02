@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Adaptateurs d'escouade sans Unity et leurs tests EditMode, exécutés tels quels sous NUnit 3. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Game.App.Squad.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(UnbotApp)/Squad/SquadAdapters.cs" />
+    <Compile Include="$(UnbotApp)/Tests/EditMode/Squad/**/*.cs" />
+    <!-- Comme dans Unity, une seule assembly de tests EditMode : les aides de Core/ (faux, rigs) servent aussi ici. -->
+    <Compile Include="$(UnbotApp)/Tests/EditMode/Core/**/*.cs" />
+    <ProjectReference Include="../app-pure-tests/Lib/Game.App.Pure.csproj" />
+    <ProjectReference Include="../net-pure-tests/Lib/Game.Net.Pure.csproj" />
+    <ProjectReference Include="../ar-pure-tests/Lib/Game.AR.Pure.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+</Project>
