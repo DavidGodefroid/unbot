@@ -4,20 +4,15 @@ using Game.Core.Contracts;
 
 namespace Game.Core.Simulation
 {
-    /// <summary>Ce qui s'est passé pendant un appel à <see cref="SafetySession.Update"/>.</summary>
+    /// <summary>Ce qu'a produit un appel à <see cref="SafetySession.Update"/> : entrée en pause de sécurité
+    /// (raison dans <see cref="SafetySession.Reason"/>), reprise manuelle de cette pause, ou rappel de
+    /// pause (minutes dans <see cref="SafetySession.BreakReminderMinutes"/>).</summary>
     [Flags]
     public enum SafetyEvents
     {
         None = 0,
-
-        /// <summary>Entrée en pause de sécurité ; la raison est <see cref="SafetySession.Reason"/>.</summary>
         Paused = 1,
-
-        /// <summary>Pause de sécurité levée par la reprise manuelle.</summary>
         Resumed = 2,
-
-        /// <summary>Une tranche de jeu de <see cref="SafetyConfig.BreakReminderMinutes"/> vient de s'écouler
-        /// (total dans <see cref="SafetySession.BreakReminderMinutes"/>).</summary>
         BreakReminder = 4,
     }
 
@@ -35,8 +30,8 @@ namespace Game.Core.Simulation
     /// <para>Pendant la pause du joueur, les causes de sécurité ne sont pas évaluées et le temps de jeu
     /// n'avance pas ; seul le temps sous le seuil de vitesse compte. Le rappel compte le temps de jeu hors
     /// pause ; une pause ne remet pas le compte à zéro.</para>
-    /// <para>Le temps de jeu est une somme de pas en double précision : avec des pas de 1/30 s il tombe
-    /// au pas près pendant plus de cent heures. Aucune allocation par appel.</para>
+    /// <para>Le temps de jeu est une somme de pas en double précision : avec des pas de 1/30 s, les rappels
+    /// tombent au pas près pendant plus de cent heures. Aucune allocation par appel.</para>
     /// </remarks>
     public sealed class SafetySession
     {
@@ -58,13 +53,13 @@ namespace Game.Core.Simulation
         private double _playSeconds;
         private int _reminders;
 
+        /// <summary>Session pour l'appli (escouade), avec l'hystérésis <see cref="ResumeSettleSeconds"/>.</summary>
         /// <param name="config">Réglages de <c>balance/safety.json</c>.</param>
         public SafetySession(SafetyConfig config)
             : this(config, ResumeSettleSeconds)
         {
         }
 
-        /// <param name="config">Réglages de <c>balance/safety.json</c>.</param>
         /// <param name="settleSeconds">Hystérésis de reprise. <see cref="GameSimulation"/> passe zéro : en
         /// solo, l'appli applique déjà l'hystérésis (avec le temps de la pause du joueur, qu'elle seule voit)
         /// avant de donner le front de reprise.</param>

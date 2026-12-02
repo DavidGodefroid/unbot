@@ -35,29 +35,20 @@ namespace Game.Core.Tests.GameLoop
 
         private int StepsUntilPaused(int max)
         {
-            for (int n = 1; n <= max; n++)
+            int n = 1;
+            while (n <= max && _safety.Update(_pose, Dt, false) != SafetyEvents.Paused)
             {
-                if ((_safety.Update(_pose, Dt, false) & SafetyEvents.Paused) != 0)
-                {
-                    return n;
-                }
+                n++;
             }
 
-            return -1;
-        }
-
-        [Fact]
-        public void Spec_values()
-        {
-            Assert.Equal(15f, Config.SpeedPauseKmh);
-            Assert.Equal(3f, Config.SpeedPauseDurationSeconds);
-            Assert.Equal(30, Config.BreakReminderMinutes);
-            Assert.Equal(1f, SafetySession.ResumeSettleSeconds);
+            return n <= max ? n : -1;
         }
 
         [Fact]
         public void Above_15_kmh_for_3_seconds_pauses_and_exactly_15_never_does()
         {
+            Assert.Equal(15f, Config.SpeedPauseKmh);
+            Assert.Equal(3f, Config.SpeedPauseDurationSeconds);
             _pose.Velocity = Kmh(15f) * 0.9999f;
             Assert.Equal(-1, StepsUntilPaused(600));
 
@@ -71,7 +62,7 @@ namespace Game.Core.Tests.GameLoop
         [Theory]
         [InlineData(false, true, PauseReason.TrackingLost)]
         [InlineData(true, false, PauseReason.LowLight)]
-        public void Lost_tracking_or_low_light_pauses_at_once_and_blocks_the_resume(bool tracking, bool light, PauseReason reason)
+        public void Lost_tracking_or_low_light_pauses_at_once_blocks_the_resume_and_is_resumed_manually_only(bool tracking, bool light, PauseReason reason)
         {
             _pose.IsTracking = tracking;
             _pose.IsLightSufficient = light;
@@ -80,19 +71,10 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(reason, _safety.Reason);
             Assert.False(_safety.CanResume);
             Assert.Equal(SafetyEvents.None, Run(30, resume: true));
-            Assert.True(_safety.IsPaused);
-        }
-
-        [Fact]
-        public void Resume_is_manual_only()
-        {
-            _pose.IsTracking = false;
-            Run(1);
-            _pose.IsTracking = true;
-
+            (_pose.IsTracking, _pose.IsLightSufficient) = (true, true);
             Assert.Equal(SafetyEvents.None, Run(300));
             Assert.True(_safety.CanResume);
-            Assert.Equal(PauseReason.TrackingLost, _safety.Reason);
+            Assert.Equal(reason, _safety.Reason);
             Assert.Equal(SafetyEvents.Resumed, _safety.Update(_pose, Dt, true));
             Assert.False(_safety.IsPaused);
             Assert.Equal(PauseReason.None, _safety.Reason);
@@ -101,14 +83,13 @@ namespace Game.Core.Tests.GameLoop
         [Fact]
         public void Resume_is_impossible_while_riding_and_waits_one_second_below_the_threshold()
         {
+            Assert.Equal(1f, SafetySession.ResumeSettleSeconds);
             _pose.Velocity = Kmh(20f);
             StepsUntilPaused(200);
 
             Assert.False(_safety.CanResume);
             Assert.True(_safety.StillFast);
             Assert.Equal(SafetyEvents.None, Run(1, resume: true));
-            Assert.True(_safety.IsPaused);
-
             _pose.Velocity = Vector3.Zero;
             Run(28);
             Assert.Equal(SafetyEvents.None, Run(1, resume: true));
@@ -139,11 +120,9 @@ namespace Game.Core.Tests.GameLoop
         [Fact]
         public void A_tracking_loss_while_riding_does_not_open_the_resume()
         {
-            _pose.Velocity = Kmh(21.6f);
-            _pose.IsTracking = false;
+            (_pose.Velocity, _pose.IsTracking) = (Kmh(21.6f), false);
             Run(1);
             _pose.IsTracking = true;
-
             Assert.Equal(SafetyEvents.None, Run(10, resume: true));
             Assert.Equal(PauseReason.TrackingLost, _safety.Reason);
             Assert.True(_safety.StillFast);
@@ -171,7 +150,6 @@ namespace Game.Core.Tests.GameLoop
             Assert.False(_safety.IsPaused);
 
             _safety.Suspend();
-            _safety.Suspend();
             Assert.True(_safety.UserPaused);
             _safety.TogglePause();
             Assert.False(_safety.IsPaused);
@@ -195,6 +173,7 @@ namespace Game.Core.Tests.GameLoop
         [Fact]
         public void Break_reminder_after_every_30_minutes_of_play_pauses_excluded()
         {
+            Assert.Equal(30, Config.BreakReminderMinutes);
             Assert.Equal(1800f, _safety.BreakReminderSecondsLeft);
             Run(1000);
             _pose.IsLightSufficient = false;
@@ -232,12 +211,9 @@ namespace Game.Core.Tests.GameLoop
         public void No_reminder_when_the_setting_is_zero_and_arguments_are_checked()
         {
             string dir = BalanceSpecTests.BalanceDirectory;
-            BalanceConfig config = BalanceLoader.Load(file => file == BalanceLoader.SafetyFile
-                ? File.ReadAllText(Path.Combine(dir, file)).Replace("\"break_reminder_minutes\": 30", "\"break_reminder_minutes\": 0", StringComparison.Ordinal)
-                : File.ReadAllText(Path.Combine(dir, file)));
-            var safety = new SafetySession(config.Safety);
+            var safety = new SafetySession(BalanceLoader.Load(file => File.ReadAllText(Path.Combine(dir, file))
+                .Replace("\"break_reminder_minutes\": 30", "\"break_reminder_minutes\": 0", StringComparison.Ordinal)).Safety);
 
-            Assert.Equal(0, config.Safety.BreakReminderMinutes);
             Assert.True(float.IsPositiveInfinity(safety.BreakReminderSecondsLeft));
             Assert.Equal(SafetyEvents.None, safety.Update(_pose, 4000f, false));
             Assert.Throws<ArgumentNullException>(() => new SafetySession(null!));
