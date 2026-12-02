@@ -119,6 +119,21 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
+        public void CloseWaitsForClosedEvenWhenTheReadLoopSeesTheCloseFirst()
+        {
+            var raised = new ManualResetEventSlim();
+            _connection.Closed += () =>
+            {
+                Thread.Sleep(50);
+                raised.Set();
+            };
+            Task echo = Task.Run(() => _server.Server.CloseAsync(WebSocketCloseStatus.NormalClosure, string.Empty, CancellationToken.None));
+            _connection.CloseAsync(CancellationToken.None).Wait();
+            Assert.IsTrue(raised.IsSet, "Closed levé avant la fin de CloseAsync");
+            echo.Wait(5000);
+        }
+
+        [Test]
         public void CloseSendsACloseFrame()
         {
             _connection.CloseAsync(CancellationToken.None).Wait();

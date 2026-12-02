@@ -28,6 +28,7 @@ namespace Game.Net.Match
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
         private readonly ConcurrentQueue<byte[]> _outbox = new ConcurrentQueue<byte[]>();
         private readonly SemaphoreSlim _signal = new SemaphoreSlim(0);
+        private readonly TaskCompletionSource<bool> _done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _closed;
         private int _dropped;
 
@@ -63,7 +64,8 @@ namespace Game.Net.Match
             }
         }
 
-        /// <summary>Envoie une trame de fermeture, puis coupe la connexion.</summary>
+        /// <summary>Envoie une trame de fermeture, coupe la connexion et attend que <see cref="Closed"/> ait été
+        /// levé, même par la boucle de lecture qui aurait vu la fermeture la première.</summary>
         public async Task CloseAsync(CancellationToken cancellationToken)
         {
             try
@@ -78,6 +80,7 @@ namespace Game.Net.Match
             }
 
             Abort();
+            await _done.Task.ConfigureAwait(false);
         }
 
         /// <summary>Coupe la connexion sans trame de fermeture et lève <see cref="Closed"/> au premier appel.</summary>
@@ -91,7 +94,14 @@ namespace Game.Net.Match
             _stop.Cancel();
             _socket.Abort();
             _socket.Dispose();
-            Closed?.Invoke();
+            try
+            {
+                Closed?.Invoke();
+            }
+            finally
+            {
+                _done.TrySetResult(true);
+            }
         }
 
         /// <summary><see cref="Abort"/>, puis libère les ressources des boucles.</summary>
