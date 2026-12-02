@@ -25,14 +25,14 @@ Projet Unity 6000.3.29f1 du jeu : AR Foundation 6.3.5 (ARKit et ARCore), URP, IL
 | `Assets/Game/AR/` | `Game.AR` : adaptateurs AR Foundation. `ArRig.Create()` construit la session, l'origine XR et la caméra (avec `AROcclusionManager`). Grille d'occupation dans `Occupancy/`, niveau d'appareil dans `Tiers/` : voir [Grille d'occupation](#grille-doccupation). |
 | `Assets/Game/Net/` | `Game.Net` : client Nakama, `IBackend` sur les RPC : voir [Game.Net](#gamenet). |
 | `Assets/Game/Presentation/` | `Game.Presentation` : HUD, flèches, modèles d'affichage des robots, entrées ; vues UI Toolkit et formes simples : voir [Boucle de jeu M2](#boucle-de-jeu-m2). |
-| `Assets/Game/App/` | `Game.App` : scène `Main`, `AppBootstrap` (point de composition), `Core/` (`AppFlow`, `GameSession`), `Editor/ProjectSetup.cs` et `Editor/BalanceSync.cs`. |
+| `Assets/Game/App/` | `Game.App` : scène `Main`, `AppBootstrap` (point de composition), `ArWorldSource`, `Core/` (`AppFlow`, `AppRuntime`, `GameSession`, `M2TestBackend`), `Editor/ProjectSetup.cs` et `Editor/BalanceSync.cs`. |
 | `Assets/Game/*/Tests/{EditMode,PlayMode}/` | Une assembly de tests par assembly et par mode. |
 
 Dépendances entre assemblies (spec, section 4) : `Game.AR`, `Game.Net` et `Game.Presentation` référencent `Game.Core` et ne se référencent pas entre elles ; `Game.App` référence tout.
 
 ### La scène Main
 
-La scène ne contient qu'un objet `App` portant `AppBootstrap`. Les objets AR (`AR Session`, `XR Origin` > `Camera Offset` > `Main Camera`) sont créés par code dans `ArRig.Create()`, selon la hiérarchie décrite par la documentation d'AR Foundation 6.3.5. Raison : une scène YAML écrite à la main devrait reproduire les champs sérialisés de six composants de paquets sans pouvoir les valider ; le code passe par leur API publique, relue dans les sources au tag. La caméra n'a pas d'`AudioListener` : il viendra avec le son, dans `Game.Presentation`.
+La scène ne contient qu'un objet `App` portant `AppBootstrap`. Les objets AR (`AR Session`, `XR Origin` > `Camera Offset` > `Main Camera`) sont créés par code dans `ArRig.Create()`, appelé par `AppBootstrap` seulement après l'avertissement accepté et la caméra accordée, selon la hiérarchie décrite par la documentation d'AR Foundation 6.3.5. Raison : une scène YAML écrite à la main devrait reproduire les champs sérialisés de six composants de paquets sans pouvoir les valider ; le code passe par leur API publique, relue dans les sources au tag. La caméra n'a pas d'`AudioListener` : il viendra avec le son, dans `Game.Presentation`.
 
 ### Grille d'occupation
 
@@ -129,47 +129,52 @@ Le build de test de M2 : scan, un Soldat en formes simples, tir du joueur, règl
 | Chemin | Rôle | État |
 |---|---|---|
 | `Assets/Game/Presentation/Core/` | `HudModel`, `TextTable` (clés fr/en), `ThreatIndicators` et `ScreenProjection` (flèches), `RobotViewModel` (pose, animation, laser, interpolation), `FixedStepClock`, `InputMapper`, `PresentationSettings` | C# pur, compilé et testé hors Unity contre la vraie simulation et les vrais `balance/*.json`. Pas encore par Unity. |
-| `Assets/Game/App/Core/` | `AppFlow` (Démarrage → Avertissement → Permissions → Jeu), `GameSession` (composition de la simulation et des modèles), `IArWorldSource`, `IGameEventListener` | Idem, avec le test de bout en bout du critère M2 (salon de test, un Soldat, bibliothèque). |
-| `Assets/Game/Presentation/*.cs` | `RobotView`, `WorldViews` (robots et objets), `SceneShapes`, `HudView` (UI Toolkit par code), `InputView` | Écrit sans éditeur, **jamais compilé ni exécuté**. |
-| `Assets/Game/App/AppBootstrap.cs`, `UnityAppServices.cs` | Composition, permission caméra, `PlayerPrefs`, lecture de `balance/` ; adaptateur `ArWorldSource` derrière `UNBOT_AR_WORLD` | Idem. |
-| `Assets/Game/App/Editor/BalanceSync.cs` | Copie `../balance/*.json` vers `Assets/Game/App/Resources/Balance/` à l'ouverture, avant chaque build, et par **Unbot > Synchroniser balance/** | Idem. Les copies sont ignorées par `client/.gitignore` : `balance/` reste la seule source. |
+| `Assets/Game/App/Core/` | `AppFlow` (Démarrage → Avertissement → Permissions → Jeu), `AppRuntime` (rien ne démarre avant le consentement), `GameSession` (composition de la simulation et des modèles, pause et reprise), `M2TestBackend` (un Soldat par groupe), `IArWorldSource`, `IGameEventListener` | Idem, avec le test de bout en bout du critère M2 (salon de test, un Soldat, bibliothèque) et celui du backend de test (un Soldat à chaque groupe). |
+| `Assets/Game/Presentation/*.cs` | `RobotView`, `WorldViews` (robots et objets), `SceneShapes`, `PresentationAssets`, `HudView` (UI Toolkit par code), `InputView` | Écrit sans éditeur, **jamais compilé ni exécuté**. |
+| `Assets/Game/Presentation/Materials/`, `Resources/PresentationAssets.asset` | Matériaux URP Lit (métal, lumière émissive) et Unlit (laser), en YAML, et l'asset qui les référence | Écrits à la main sur le modèle de `Lit.mat` d'URP (branche `6000.3/staging` de Unity-Technologies/Graphics), **jamais importés par Unity**. |
+| `Assets/Game/App/AppBootstrap.cs`, `UnityAppServices.cs`, `ArWorldSource.cs` | Composition, permission caméra et réglages de l'application, `PlayerPrefs`, lecture de `balance/` ; adaptateur de `Game.AR.ArWorld` | Idem. `ArWorldSource.cs` ne compile qu'avec la pile #11 fusionnée. |
+| `Assets/Game/App/Editor/BalanceSync.cs` | Copie les sept fichiers de `../balance/` vers `Assets/Game/App/Generated/Resources/Balance/` à l'ouverture, avant chaque build, et par **Unbot > Synchroniser balance/** ; un message par fichier absent | Idem. `Generated/` et son `.meta` sont ignorés par `client/.gitignore` : `balance/` reste la seule source. |
 
 Règles tenues par le code :
 
-- **Rien avant le consentement.** `GameSession` exige un `Consent`, que seul `AppFlow` donne une fois l'avertissement accepté (version de l'application mémorisée : il revient après chaque mise à jour) et la caméra accordée. Caméra refusée : écran bloquant jusqu'au retour depuis les réglages.
+- **Rien avant le consentement.** `AppFlow` ne donne un `Consent` qu'une fois l'avertissement accepté (version de l'application mémorisée : il revient après chaque mise à jour) et la caméra accordée. `AppRuntime` ne crée qu'à ce moment le rig AR, donc la session AR (sur Android, `ARCoreSessionSubsystem` demanderait sinon la caméra lui-même, par-dessus l'avertissement), et le backend : aucune authentification ni aucun appel réseau avant. Entre le consentement et le monde prêt : écran de scan et sa consigne. Caméra refusée : écran bloquant ; **Ouvrir les réglages** lance sur Android l'intent `android.settings.APPLICATION_DETAILS_SETTINGS` (non confirmé sur appareil ; en cas d'échec, l'erreur est journalisée et le texte de l'écran guide le joueur), sur iOS `app-settings:`. Demande système fermée sans réponse : retour à l'explication.
+- **Backend du build de test.** `M2TestBackend` par défaut : chaque groupe est UN Soldat, sans objet ; aucun réseau, aucun score (« score non enregistré »). Avec un asset `NakamaConfig` dans un dossier `Resources/`, `RpcBackend` à la place, sauf si le symbole `UNBOT_M2_TEST` est défini (Player Settings > Scripting Define Symbols), qui force le mode test M2.
+- **Pause.** Le bouton du haut met en pause ou reprend ; **Reprendre** sur l'écran de pause reprend en un appui, pause du joueur comme pause de sécurité (dont la cause doit avoir cessé).
 - **Pas de localisation en M2.** La cellule est vide, le serveur applique la menace par défaut (2). `CellIndexers.Create` sera branché avec M4.
 - **Pas de VContainer.** Une scène, une poignée d'objets construits dans `AppBootstrap` : un conteneur n'apporterait rien ici.
 - **Pas à pas.** `GameSession.Tick` compte les pas de 1/30 s dus par la même règle qu'`Advance` et exécute chacun, pour que l'affichage interpole entre les deux derniers pas (rendu à 60 Hz). Les fronts d'entrée vont au premier pas seulement.
-- **Occlusion.** Sur téléphone, `ARCameraBackground` applique l'occlusion d'`AROcclusionManager` (documentation d'AR Foundation 6.3.5, « Configure occlusion »). Les robots doivent être **opaques et écrire la profondeur** : c'est le cas du matériau par défaut d'URP Lit (`_Surface` = 0, `_ZWrite` = 1). Un matériau transparent ne serait pas masqué par le décor.
+- **Occlusion et matériaux.** Sur téléphone, `ARCameraBackground` applique l'occlusion d'`AROcclusionManager` (documentation d'AR Foundation 6.3.5, « Configure occlusion »). Les robots doivent être **opaques et écrire la profondeur**. Hors éditeur, URP ne fournit pas de matériau par défaut et `Shader.Find` peut rendre `null` : les formes prennent les matériaux de `Presentation/Materials/` (Lit et Unlit par GUID, `_Surface` = 0, `_ZWrite` = 1, file 2000, `_EMISSION` pour la lumière), embarqués par `Resources/PresentationAssets.asset`. Asset absent : un message d'erreur, robots magenta, aucune exception.
+- **Silhouette.** Engin à chenilles : coque basse et large, caisson d'un bloc, bandeau capteur encastré, canon central, cœur orange du point faible (un cube sur arête) entre deux montants sous un toit plat. Ni tête, ni bras, ni jambes (section 7, `docs/art-direction.md`). Les volumes suivent l'emprise de `balance/robots.json`, qui place le point faible du Soldat à 1,55 m.
 - **Son et haptique.** Interface `IGameEventListener` en place, implémentation vide (`SilentFeedback`) : jalon M3.
 
-Tester le cœur pur hors Unity : un projet .NET calqué sur `tools/net-pure-tests/` lie `Presentation/Core` et `Presentation/Tests/EditMode/Core`, un autre `App/Core` et `App/Tests/EditMode/Core` ; les zones `tools/check.sh presentation` et `app` restent à ajouter par devops.
+Tester le cœur pur hors Unity : un projet .NET calqué sur `tools/net-pure-tests/` lie `Presentation/Core` et `Presentation/Tests/EditMode/Core`, un autre `App/Core` et `App/Tests/EditMode/Core` (zones `tools/check.sh presentation` et `app`, apportées par devops). Les tests retrouvent `balance/` depuis le chemin de leur propre source : ni `UNBOT_ROOT` ni dossier de lancement à fournir quand ils tournent depuis le dépôt.
 
 #### Obtenir le build de test de M2
 
 Dans l'ordre, avec l'éditeur 6000.3.29f1 :
 
+**Ordre de fusion** : la pile #11 (`ArWorld`, sommet `client/11-monde-23b`) AVANT la pile #12. `ArWorldSource.cs` et `AppBootstrap` utilisent `ArWorld` et `ArRig.World` : sans la pile #11, `Game.App` ne compile pas. Aucun symbole ni aucune modification de code n'est à faire à la main.
+
 1. Faire la [Première ouverture](#première-ouverture) ci-dessous.
-2. Fusionner la pile #11 (`ArWorld`), puis définir le symbole `UNBOT_AR_WORLD` (Player Settings > Scripting Define Symbols, iOS et Android) et, dans `AppBootstrap.Awake`, affecter `World = new ArWorldSource(<l'ArWorld du rig>)`. Sans cela, l'application s'arrête après les permissions sur un écran de scan vide.
-3. Corriger les erreurs de compilation des fichiers marqués « non compilé » (vues, `AppBootstrap`, `UnityAppServices`, `BalanceSync`).
-4. Lancer **Unbot > Synchroniser balance/** et vérifier que `Assets/Game/App/Resources/Balance/` contient les sept fichiers JSON.
-5. Créer un asset **Panel Settings** (Create > UI Toolkit > Panel Settings Asset) nommé `HudPanelSettings` dans un dossier `Resources/` de `Assets/Game/App/`, avec le thème par défaut que l'éditeur propose : sans thème, les textes du HUD risquent de ne pas s'afficher. Échelle conseillée : *Scale With Screen Size*, 1080 × 1920, *Match* 0,5.
-6. Facultatif : un asset `NakamaConfig` dans `Resources/` pour jouer contre un serveur ; sans lui, le jeu tourne hors connexion et affiche « score non enregistré ».
-7. Lancer les tests EditMode et PlayMode, puis Play avec XR Simulation.
-8. Build Android (ARCore) et iOS (ARKit), installer sur un téléphone.
+2. Corriger les erreurs de compilation des fichiers marqués « non compilé » (vues, `AppBootstrap`, `UnityAppServices`, `ArWorldSource`, `PresentationAssets`, `BalanceSync`). Vérifier que les trois matériaux de `Presentation/Materials/` s'ouvrent avec le shader URP Lit ou Unlit (pas magenta) et que `PresentationAssets` les référence.
+3. Lancer **Unbot > Synchroniser balance/** et vérifier que `Assets/Game/App/Generated/Resources/Balance/` contient les sept fichiers JSON. En CI, lancer `-executeMethod Game.App.Editor.BalanceSync.SyncOrFail` avant les tests : sans ces copies, `AppBootstrap` journalise « Réglage absent du build » et le test PlayMode de la scène échoue.
+4. Créer un asset **Panel Settings** (Create > UI Toolkit > Panel Settings Asset) nommé `HudPanelSettings` dans un dossier `Resources/` de `Assets/Game/App/`, avec le thème par défaut que l'éditeur propose : sans thème, les textes du HUD risquent de ne pas s'afficher. Échelle conseillée : *Scale With Screen Size*, 1080 × 1920, *Match* 0,5.
+5. Ne PAS ajouter d'asset `NakamaConfig` pour le test humain de M2 : sans lui, `M2TestBackend` donne un Soldat à chaque groupe (« score non enregistré »). Avec lui, définir `UNBOT_M2_TEST` pour garder le mode test.
+6. Lancer les tests EditMode et PlayMode, puis Play avec XR Simulation.
+7. Build Android (ARCore) et iOS (ARKit), installer sur un téléphone.
 
 #### Ce qu'il faut observer sur appareil
 
 Rien de ce qui suit n'a été observé. À noter dans `docs/device-tests/` :
 
-1. Premier lancement : avertissement (quatre règles), puis explication de la caméra, puis demande système. Refus : écran bloquant. Second lancement : directement le jeu.
+1. Premier lancement : avertissement (quatre règles), puis explication de la caméra, puis demande système, et **aucune demande de caméra ni image avant d'avoir accepté l'avertissement**. Refus : écran bloquant ; **Ouvrir les réglages** ouvre la page de l'application. Second lancement : directement le jeu.
 2. Scan : le pourcentage monte en balayant le sol ; le combat commence après 4 m² et 3 s ; conseil après 15 s si le sol n'est pas trouvé.
-3. Un Soldat tombe du haut et grandit, en formes simples sombres, un œil et un point faible orange, **aucune silhouette humaine**.
+3. Un Soldat, et un seul à chaque groupe, tombe du haut et grandit : engin sombre à chenilles, bandeau capteur et cœur orange, **aucune silhouette humaine** (ni tête, ni bras).
 4. Il vise : laser jaune du canon vers le téléphone ; flèche rouge au bord de l'écran s'il est hors champ.
 5. **Critère M2** : accroupi ou caché derrière un canapé ou une voiture pendant la visée, le tir est bloqué, l'icône « À couvert » est visible et la vie ne baisse pas. À découvert, la vie baisse et une flèche blanche montre le tireur.
 6. Le Soldat est masqué par les meubles réels placés devant lui (occlusion, appareils de niveau A ou B).
 7. Tir : le bouton côté pouce tire, le réticule s'ouvre, les munitions baissent, le rechargement s'affiche ; un tir à travers un meuble ne touche pas ; à découvert, le Soldat est détruit (rétrécit et disparaît), le score s'affiche.
-8. Pause (bouton du haut) : tout s'arrête ; reprise. Marcher vite ou masquer la caméra : pause de sécurité avec sa raison.
+8. Pause (bouton du haut) : tout s'arrête ; **Reprendre** en un appui. Marcher vite ou masquer la caméra : pause de sécurité avec sa raison ; une fois la cause disparue, **Reprendre** en un appui.
 9. Fluidité : 60 images/s visées, aucun à-coup des robots.
 
 ### Ce que fait ProjectSetup
