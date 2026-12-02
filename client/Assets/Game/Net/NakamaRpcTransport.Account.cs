@@ -14,19 +14,24 @@ namespace Game.Net
     /// fournisseur refusé revient en HTTP 401, donc en <see cref="RpcStatus.Unauthenticated"/>, comme
     /// une session expirée ; le détail les distingue. Un compte déjà lié ailleurs revient en
     /// <see cref="RpcStatus.Rejected"/> (non observé).
+    /// Vie privée (section 7, #272) : le SDK 3.23.0 passe <c>importEmail = true</c> par défaut aux
+    /// liaisons et authentifications Apple et Google, et Nakama 3.42.0 enregistre alors l'adresse
+    /// électronique du compte. Tout appel de ce genre passe donc <c>importEmail: false</c>, ce que
+    /// vérifie <c>Tests/EditMode/Core/ProviderEmailImportTests.cs</c>. Le nom et la photo d'un compte
+    /// Google sont, eux, enregistrés par le serveur quel que soit ce paramètre : voir client/README.md.
     /// </content>
     public sealed partial class NakamaRpcTransport
     {
         /// <summary>Lie le compte à un compte Apple. <paramref name="identityToken"/> : jeton d'identité rendu par Sign in with Apple.</summary>
         public Task<RpcReply> LinkAppleAsync(string identityToken, CancellationToken cancellationToken)
         {
-            return WithSession(session => _client.LinkAppleAsync(session, identityToken, NoRetry, cancellationToken), cancellationToken);
+            return WithSession(session => _client.LinkAppleAsync(session, identityToken, importEmail: false, retryConfiguration: NoRetry, canceller: cancellationToken), cancellationToken);
         }
 
         /// <summary>Lie le compte à un compte Google. <paramref name="idToken"/> : jeton OAuth rendu par Google Sign-In.</summary>
         public Task<RpcReply> LinkGoogleAsync(string idToken, CancellationToken cancellationToken)
         {
-            return WithSession(session => _client.LinkGoogleAsync(session, idToken, NoRetry, cancellationToken), cancellationToken);
+            return WithSession(session => _client.LinkGoogleAsync(session, idToken, importEmail: false, retryConfiguration: NoRetry, canceller: cancellationToken), cancellationToken);
         }
 
         /// <summary>
