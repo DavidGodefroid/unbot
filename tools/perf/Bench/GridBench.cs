@@ -106,7 +106,46 @@ namespace Game.Perf
             int voxels = volumes.VoxelCount;
             var voxelizer = new PlaneVoxelizer();
             var points = new List<Vector3>();
-            bench.Run(group, "dont voxélisation seule (PlaneVoxelizer.Voxelize)", samples, k => voxelizer.Voxelize(vertical, horizontal, camera, points, out _), note: $"{points.Count} points pour {voxels} voxels pleins");
+            Result alone = bench.Run(group, "dont voxélisation seule (PlaneVoxelizer.Voxelize)", samples, k => voxelizer.Voxelize(vertical, horizontal, camera, points, out _));
+            alone.Note = $"{points.Count} points pour {voxels} voxels pleins";
+
+            // Ce que fait OccupancyGridRunner : un calcul complet étalé en tâches d'au plus
+            // PlanesOperationBudget (50 000) opérations, plus un plan ; un échantillon par tâche.
+            var sliced = new PlaneVolumes(new PlaneVoxelizer()) { OperationBudget = 50_000 };
+            var slicedGrid = new OccupancyGrid();
+            int tasks = 0;
+            Result slice = bench.Run(
+                group,
+                "calcul complet étalé : une tâche (budget de 50 000 opérations)",
+                samples,
+                k =>
+                {
+                    if (sliced.Complete)
+                    {
+                        slicedGrid.ReplaceAll(null);
+                        sliced.Clear();
+                        tasks = 0;
+                    }
+
+                    sliced.Update(vertical, horizontal, camera, slicedGrid, out _);
+                    tasks++;
+                },
+                reset: k =>
+                {
+                    slicedGrid.ReplaceAll(null);
+                    sliced.Clear();
+                });
+            sliced.Clear();
+            slicedGrid.ReplaceAll(null);
+            tasks = 0;
+            do
+            {
+                sliced.Update(vertical, horizontal, camera, slicedGrid, out _);
+                tasks++;
+            }
+            while (!sliced.Complete);
+
+            slice.Note = $"{tasks} tâches par calcul complet";
 
             // Contours neufs préparés d'avance : leur allocation est celle de PlaneSource, pas de la grille.
             var grownV = new VerticalPlane[4][];
