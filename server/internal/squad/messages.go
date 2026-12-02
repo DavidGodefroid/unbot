@@ -161,21 +161,10 @@ func (s *Squad) robotFire(userID string, intent *matchpb.RobotFireIntent, now ti
 	default:
 		s.shotOrder++
 		s.shots[shotKey{userID, intent.GetRobotId(), intent.GetShotSeq()}] = robotShot{target: target.userID, muzzle: intent.GetMuzzle(), at: now, order: s.shotOrder}
-		s.fired(r, target.seat)
+		r.firedSeat = target.seat
 		intent.TargetSeat, intent.TargetUserId = target.seat, ""
 		s.send(matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, intent, nil, userID)
 	}
-}
-
-// fired retient que r vient de tirer sur le siège seat : sa pose, relayée et rendue par
-// HostMigration.last_snapshot, passe en Tir, visée à zéro. Un nouvel hôte qui reprend r
-// (RobotSystem.Resume) finit alors la rafale et compte sa pause pleine avant de viser à
-// nouveau, au lieu de reprendre une visée déjà tirée. La pose de base des variations de
-// l'hôte (hostPose) ne change pas : il les calcule depuis ce qu'il a envoyé.
-func (s *Squad) fired(r *robot, seat uint32) {
-	pose := proto.CloneOf(r.pose)
-	pose.State, pose.AimProgress, pose.TargetSeat = matchpb.RobotState_FIRING, 0, seat
-	r.pose = pose
 }
 
 // pendingShot rend la clé du plus ancien tir en attente du robot robotID, numéroté seq,

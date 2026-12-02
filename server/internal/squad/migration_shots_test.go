@@ -45,27 +45,34 @@ func (h *harness) migratedPose(robot uint32) *matchpb.RobotPose {
 	return nil
 }
 
-// Issue #20 : un tir accepté après le dernier instantané de l'hôte (« Visée à 0,95 ») met
-// le robot en Tir, visée à zéro, cible du tir. Le nouvel hôte qui le reprend attend la fin
-// de rafale et la pause : son tir est accepté au moment où il le fait, jamais FIRE_RATE.
+// aimAt fait envoyer par l'hôte une pose absolue de robot : en Visée à 0,95, à 5 m.
+func (h *harness) aimAt(robot, seat uint32) {
+	h.send("host", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{Tick: 7, Robots: []*matchpb.CompactRobotPose{{
+		RobotId: robot, Position: &matchpb.CompactVec3{ZCm: 500}, State: matchpb.RobotState_AIMING, TargetSeat: seat, AimProgress: 242,
+	}}})
+}
+
+// Issue #20 : un tir accepté après la dernière pose de l'hôte (« Visée à 0,95 ») met le
+// robot en Tir, visée à zéro, cible du tir, dans HostMigration.last_snapshot. Le nouvel
+// hôte qui le reprend attend la fin de rafale et la pause : son tir est accepté au moment
+// où il le fait, jamais FIRE_RATE. Les trames relaient la pose de l'hôte, inchangée.
 func TestRobotFiredAfterSnapshotResumesAfterPause(t *testing.T) {
 	for _, kind := range []string{"SCOUT", "SOLDIER"} {
 		t.Run(kind, func(t *testing.T) {
 			h := combat(t)
 			robot := h.robotOf(kind)
 			h.advance(500 * time.Millisecond)
-			h.send("host", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{Tick: 7, Robots: []*matchpb.CompactRobotPose{{
-				RobotId: robot, Position: &matchpb.CompactVec3{ZCm: 500}, State: matchpb.RobotState_AIMING, TargetSeat: 2, AimProgress: 242,
-			}}})
+			h.aimAt(robot, 2)
 			h.advance(time.Second / TickRate)
 			h.drain()
 			if codes := h.robotFire("host", robot, 9, vec(0, 1, 5)); len(codes) != 0 {
 				t.Fatalf("tir de l'ancien hôte : %v", codes)
 			}
 			h.advance(time.Second / TickRate)
-			deltas := frames(h, "p3", h.drain())
-			if len(deltas) != 1 || len(deltas[0].GetRobots().GetDeltas()) != 1 || deltas[0].Robots.Deltas[0].GetState() != matchpb.RobotState_FIRING {
-				t.Errorf("tir relayé dans les trames : %v", deltas)
+			for _, f := range frames(h, "p3", h.drain()) {
+				if len(f.GetRobots().GetDeltas())+len(f.GetRobots().GetRobots()) != 0 {
+					t.Errorf("pose de l'hôte changée par le tir : %v", f.Robots)
+				}
 			}
 			pose := h.migratedPose(robot)
 			if pose.State != matchpb.RobotState_FIRING || pose.AimProgress != 0 || pose.TargetSeat != 3 || pose.Position.GetZ() != 5 {
@@ -80,14 +87,13 @@ func TestRobotFiredAfterSnapshotResumesAfterPause(t *testing.T) {
 	}
 }
 
-// Témoin : sans tir après l'instantané, la reprise continue la visée et tire tôt, accepté.
-func TestRobotAimingResumesAiming(t *testing.T) {
+// Témoins : sans tir après la pose de l'hôte, la reprise continue la visée et tire tôt,
+// accepté ; une pose de l'hôte reçue après le tir fait foi ; un robot détruit le reste.
+func TestRobotSnapshotPoseAfterFire(t *testing.T) {
 	h := combat(t)
 	robot := h.robotOf("SCOUT")
 	h.advance(500 * time.Millisecond)
-	h.send("host", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{Tick: 7, Robots: []*matchpb.CompactRobotPose{{
-		RobotId: robot, Position: &matchpb.CompactVec3{ZCm: 500}, State: matchpb.RobotState_AIMING, TargetSeat: 3, AimProgress: 242,
-	}}})
+	h.aimAt(robot, 3)
 	pose := h.migratedPose(robot)
 	if pose.State != matchpb.RobotState_AIMING || pose.AimProgress < 0.9 {
 		t.Fatalf("last_snapshot sans tir : %v", pose)
@@ -95,6 +101,27 @@ func TestRobotAimingResumesAiming(t *testing.T) {
 	h.advance(h.resumedFireDelay("SCOUT", pose))
 	if codes := h.robotFire("p2", robot, 1, vec(0, 1, 5)); len(codes) != 0 {
 		t.Errorf("tir du nouvel hôte : %v", codes)
+	}
+
+	h = combat(t)
+	robot = h.robotOf("SCOUT")
+	h.advance(500 * time.Millisecond)
+	h.aimAt(robot, 2)
+	h.robotFire("host", robot, 1, vec(0, 1, 5))
+	repositioning := matchpb.RobotState_REPOSITIONING
+	h.send("host", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{Tick: 8, Deltas: []*matchpb.RobotDelta{{RobotId: robot, DxCm: 10, State: &repositioning}}})
+	if pose := h.migratedPose(robot); pose.State != repositioning || pose.TargetSeat != 2 || pose.AimProgress < 0.9 {
+		t.Errorf("pose de l'hôte après le tir : %v", pose)
+	}
+
+	h = combat(t)
+	robot = h.robotOf("SCOUT")
+	h.advance(500 * time.Millisecond)
+	h.aimAt(robot, 2)
+	h.robotFire("host", robot, 1, vec(0, 1, 5))
+	h.s.kill(h.s.members["p2"], h.s.robots[robot], h.now)
+	if pose := h.migratedPose(robot); pose.State != matchpb.RobotState_DESTROYED {
+		t.Errorf("robot détruit après son tir : %v", pose)
 	}
 }
 

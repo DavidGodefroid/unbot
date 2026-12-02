@@ -32,6 +32,9 @@ type robot struct {
 	// Cadence des tirs (robotMayFire) : début et balles de la rafale en cours, dernier tir.
 	burstStart, lastShot time.Time
 	burstShots           int
+	// firedSeat : siège visé par le dernier tir accepté de r que l'hôte n'a pas encore suivi
+	// d'une pose de r ; 0 : aucun. Voir lastSnapshot.
+	firedSeat uint32
 }
 
 type pickup struct {
