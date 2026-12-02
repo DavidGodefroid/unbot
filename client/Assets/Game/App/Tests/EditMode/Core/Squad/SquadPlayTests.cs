@@ -86,8 +86,62 @@ namespace Game.App.Tests
 
             Assert.IsTrue(safety.Hud.BreakReminder);
             Assert.AreEqual(SessionRig.Balance.Safety.BreakReminderMinutes, safety.Hud.BreakReminderMinutes);
-            Assert.AreEqual(GameState.Scanning, safety.Simulation.Phase, "simulation de sécurité : jamais de combat");
-            Assert.IsEmpty(safety.Simulation.Robots);
+            Assert.AreEqual(HudScreen.Combat, safety.Hud.Screen, "un rappel, pas une pause");
+            safety.Tick(SessionRig.Balance.Safety.BreakReminderMinutes * 60.0 * 0.5, 60f);
+            Assert.IsFalse(safety.Hud.BreakReminder, "affiché un temps seulement");
+        }
+
+        [Test]
+        public void Resume_is_refused_while_still_rolling_and_the_hud_says_why()
+        {
+            var (safety, pose) = Safety();
+            pose.Velocity = new Vector3(5f, 0, 0); // 18 km/h
+            for (int i = 0; i < 4 * 60; i++)
+            {
+                safety.Tick(Frame, 60f);
+            }
+
+            Assert.AreEqual(TextKey.PauseSpeed, safety.Hud.PauseReasonKey);
+            pose.Velocity = Vector3.Zero;
+            safety.Tick(0.5, 60f);
+            Assert.IsFalse(safety.Hud.CanResume, "moins d'une seconde sous le seuil");
+            Assert.AreEqual(TextKey.PauseSpeedStillFast, safety.Hud.ResumeHintKey);
+            safety.Resume();
+            safety.Tick(Frame, 60f);
+            Assert.IsTrue(safety.Paused, "on ne reprend pas en roulant");
+            safety.Tick(1.0, 60f);
+            Assert.IsTrue(safety.Paused, "un appui refusé n'est pas gardé");
+            Assert.IsTrue(safety.Hud.CanResume);
+            Assert.IsNull(safety.Hud.ResumeHintKey);
+            safety.Resume();
+            safety.Tick(Frame, 60f);
+            Assert.IsFalse(safety.Paused);
+        }
+
+        [Test]
+        public void During_the_player_pause_safety_causes_are_frozen_but_the_time_below_the_speed_limit_counts()
+        {
+            var (safety, pose) = Safety();
+            safety.TogglePause();
+            pose.Velocity = new Vector3(5f, 0, 0);
+            pose.IsTracking = false;
+            for (int i = 0; i < 4 * 60; i++)
+            {
+                safety.Tick(Frame, 60f);
+            }
+
+            Assert.AreEqual(PauseReason.None, safety.Reason, "causes gelées pendant la pause du joueur, comme en solo");
+            Assert.AreEqual(TextKey.PauseManual, safety.Hud.PauseReasonKey);
+            Assert.IsFalse(safety.Hud.CanResume);
+            (pose.Velocity, pose.IsTracking) = (Vector3.Zero, true);
+            safety.Tick(0.6, 60f);
+            Assert.IsFalse(safety.Hud.CanResume, "l'hystérésis compte pendant la pause du joueur");
+            safety.Tick(0.6, 60f);
+            Assert.IsTrue(safety.Hud.CanResume);
+            safety.Resume();
+            safety.Tick(Frame, 60f);
+            Assert.IsFalse(safety.Paused);
+            Assert.AreEqual(HudScreen.Combat, safety.Hud.Screen);
         }
 
         [Test]

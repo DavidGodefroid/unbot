@@ -36,6 +36,7 @@ namespace Game.Presentation
         private readonly BalanceConfig _config;
         private readonly PresentationSettings _settings;
         private readonly GameSimulation _simulation;
+        private readonly SafetySession _safety;
         private readonly IWorldGeometry _geometry;
         private readonly IPlayerPose _pose;
         private float _breakReminderLeft;
@@ -53,6 +54,24 @@ namespace Game.Presentation
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _simulation = simulation ?? throw new ArgumentNullException(nameof(simulation));
+            _geometry = geometry ?? throw new ArgumentNullException(nameof(geometry));
+            _pose = pose ?? throw new ArgumentNullException(nameof(pose));
+            Refresh(false, 60f);
+        }
+
+        /// <summary>HUD d'escouade : pauses, reprise et rappel lus sur <paramref name="safety"/> (section 7),
+        /// combat sur <see cref="Squad"/> ; aucune simulation solo. Mis à jour par
+        /// <see cref="Update(SafetyEvents, float, float)"/>.</summary>
+        public HudModel(
+            BalanceConfig config,
+            PresentationSettings settings,
+            SafetySession safety,
+            IWorldGeometry geometry,
+            IPlayerPose pose)
+        {
+            _config = config ?? throw new ArgumentNullException(nameof(config));
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _safety = safety ?? throw new ArgumentNullException(nameof(safety));
             _geometry = geometry ?? throw new ArgumentNullException(nameof(geometry));
             _pose = pose ?? throw new ArgumentNullException(nameof(pose));
             Refresh(false, 60f);
@@ -185,6 +204,20 @@ namespace Game.Presentation
             Refresh(userPaused, verticalFovDegrees);
         }
 
+        /// <summary>Escouade : met le modèle à jour après <c>SafetySession.Update</c>, dont
+        /// <paramref name="events"/> est le résultat (rappel de pause).</summary>
+        public void Update(SafetyEvents events, float deltaSeconds, float verticalFovDegrees)
+        {
+            _breakReminderLeft = MathF.Max(0f, _breakReminderLeft - (deltaSeconds > 0f ? deltaSeconds : 0f));
+            if ((events & SafetyEvents.BreakReminder) != 0 && _safety != null)
+            {
+                _breakReminderLeft = _settings.BreakReminderSeconds;
+                BreakReminderMinutes = _safety.BreakReminderMinutes;
+            }
+
+            Refresh(false, verticalFovDegrees);
+        }
+
         /// <summary>« 12 / ∞ » ou « 30 / 90 ».</summary>
         public string AmmoText(TextTable texts)
         {
@@ -216,6 +249,22 @@ namespace Game.Presentation
 
         private void Refresh(bool userPaused, float verticalFovDegrees)
         {
+            if (_safety != null)
+            {
+                // Escouade : tout ce qui touche la sécurité vient de SafetySession (pause du joueur comprise).
+                bool squadPaused = _safety.IsPaused;
+                PauseReasonKey = squadPaused ? PauseKeyOf(_safety.Reason) : null;
+                CanResume = _safety.CanResume;
+                ResumeHintKey = _safety.StillFast ? TextKey.PauseSpeedStillFast : null;
+                Screen = squadPaused ? HudScreen.Pause : HudScreen.Combat;
+                if (Squad != null)
+                {
+                    RefreshSquad(squadPaused, verticalFovDegrees);
+                }
+
+                return;
+            }
+
             GameSimulation sim = _simulation;
             SpawnConfig spawn = _config.Spawn;
             bool paused = userPaused || sim.State == GameState.Paused;

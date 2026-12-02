@@ -100,10 +100,6 @@ namespace Game.App
         /// <summary>HUD de combat (armes, groupe, entracte, objets) lu sur la session ; nul hors escouade.</summary>
         public CombatHud Combat { get; private set; }
 
-        /// <summary>Fil de la série du HUD : celui de la simulation de sécurité, qui n'émet aucun événement
-        /// de combat (messages brefs et meilleurs kills du solo absents en escouade).</summary>
-        public StreakFeed Streak { get; private set; }
-
         /// <summary>Un lien est arrivé : ouvrir l'écran Escouade. Remis à faux par l'appelant.</summary>
         public bool OpenRequested { get; set; }
 
@@ -273,7 +269,6 @@ namespace Game.App
             var hud = new SquadHudSource(_config, Session);
             Safety.Hud.Squad = hud;
             Combat = new CombatHud(_config, _settings, hud);
-            Streak = new StreakFeed(_settings, Safety.Simulation);
             _threats = new ThreatIndicators(_settings);
             _feedback = Feedback == null ? null : new SquadFeedback(_config, Session, _threats, Feedback);
             Robots = new RobotViewModel(_config.Robots);
@@ -351,7 +346,7 @@ namespace Game.App
         private void TearDown()
         {
             Session?.Detach();
-            (Session, Safety, Robots, _frame, Combat, Streak, _feedback) = (null, null, null, null, null, null, null);
+            (Session, Safety, Robots, _frame, Combat, _feedback) = (null, null, null, null, null, null);
             _qr?.Dispose();
             _tracker?.Dispose();
             _accelerometer?.Dispose();
