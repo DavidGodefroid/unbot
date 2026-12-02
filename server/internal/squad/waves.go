@@ -27,6 +27,8 @@ type robot struct {
 	placedAt  time.Time // zéro : pas encore placé par l'hôte
 	pos       *matchpb.Vec3
 	destroyed bool
+	pose      *matchpb.CompactRobotPose // dernière pose de l'hôte, relayée dans ServerFrame
+	changed   bool                      // pose changée depuis la trame précédente
 }
 
 type pickup struct {
@@ -55,7 +57,6 @@ type waveLog struct {
 type encounterState struct {
 	robots     map[uint32]*robot
 	pickups    map[uint32]*pickup
-	snapshot   *matchpb.RobotSnapshot
 	shots      map[shotKey]robotShot
 	log        *waveLog
 	phaseEnds  time.Time

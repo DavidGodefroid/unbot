@@ -80,6 +80,12 @@ type member struct {
 	warned        time.Time // dernier MatchError RATE_LIMITED envoyé
 	lastScore     time.Time // dernier ScoreUpdate de régénération
 	shownHealth   int32
+	// ServerFrame (ADR 0008, point 9) : siège stable, dernier PlayerState reçu et changé
+	// depuis la trame précédente, trame complète à envoyer.
+	seat         uint32
+	state        *matchpb.PlayerState
+	stateChanged bool
+	needFull     bool
 	// departed : place libérée pendant une mise à terre ; la mise à terre se résout quand
 	// même, relève ou mort (ADR 0008, point 7), puis le joueur est retiré.
 	departed bool
@@ -103,6 +109,9 @@ type Squad struct {
 	// pending garde les événements survenus hors d'un groupe (mort pendant l'entracte) :
 	// ils sont réglés avec le groupe suivant, ou seuls à la fermeture du match.
 	pending map[string][]encounter.SquadEvent
+	// ServerFrame : rang de la trame, dernier tick de l'hôte, échéances.
+	frame, hostTick     uint32
+	nextFrame, nextFull time.Time
 	*encounterState
 }
 
@@ -117,7 +126,7 @@ func New(deps Deps, id, creator, cell string, now time.Time) *Squad {
 }
 
 func (s *Squad) seat(userID string, now time.Time) {
-	s.members[userID] = &member{userID: userID, seatedAt: now, tokens: msgBurst, refilled: now}
+	s.members[userID] = &member{userID: userID, seatedAt: now, tokens: msgBurst, refilled: now, seat: s.freeSeat()}
 	s.order = append(s.order, userID)
 }
 
@@ -202,7 +211,10 @@ func (s *Squad) signal(in signal, now time.Time) SignalReply {
 		case s.seats() >= s.deps.Config.Player.Squad.MaxPlayers:
 			return SignalReply{Error: "SQUAD_FULL"}
 		}
-		if m := s.members[in.UserID]; m != nil { // parti à terre : il reprend sa place
+		if m := s.members[in.UserID]; m != nil { // parti à terre : il reprend une place
+			if s.userAt(m.seat) != "" {
+				m.seat = s.freeSeat()
+			}
 			m.departed, m.leftAt = false, now
 			return SignalReply{}
 		}
@@ -248,7 +260,7 @@ func (s *Squad) Connect(userID string, now time.Time) {
 	if !m.everConnected {
 		s.load(m)
 	}
-	m.connected, m.everConnected = true, true
+	m.connected, m.everConnected, m.needFull = true, true, true
 	m.lastShotSeq, m.shot = 0, false
 	s.emptySince = time.Time{}
 	s.electHost()
@@ -334,16 +346,15 @@ func (s *Squad) passHost() {
 	}
 }
 
-// setHost désigne l'hôte ; un changement d'hôte est annoncé par HostMigration, avec le
-// dernier RobotSnapshot.
+// setHost désigne l'hôte ; un changement d'hôte est annoncé par HostMigration, avec les
+// dernières poses des robots, et suivi de trames complètes.
 func (s *Squad) setHost(id string) {
 	s.host = id
 	if s.hosted {
-		snapshot := s.snapshot
-		if snapshot == nil {
-			snapshot = &matchpb.RobotSnapshot{}
+		s.broadcast(matchpb.OpCode_OP_CODE_HOST_MIGRATION, &matchpb.HostMigration{NewHostUserId: s.host, LastSnapshot: s.lastSnapshot()})
+		for _, m := range s.members {
+			m.needFull = true
 		}
-		s.broadcast(matchpb.OpCode_OP_CODE_HOST_MIGRATION, &matchpb.HostMigration{NewHostUserId: s.host, LastSnapshot: snapshot})
 	}
 	s.hosted = true
 }
@@ -385,6 +396,7 @@ func (s *Squad) Step(now time.Time) bool {
 			delete(s.tokens, token)
 		}
 	}
+	s.stepFrames(now)
 	if !s.emptySince.IsZero() && now.Sub(s.emptySince) >= emptyClose {
 		s.Close(now)
 		return false

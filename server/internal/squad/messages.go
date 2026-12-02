@@ -24,7 +24,7 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 		return
 	}
 	var msg proto.Message
-	if op < 0 || op > int64(matchpb.OpCode_OP_CODE_MATCH_ERROR) {
+	if op < 0 || op > int64(matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT) {
 		op = 0
 	}
 	switch matchpb.OpCode(op) {
@@ -32,6 +32,8 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 		msg = &matchpb.PlayerState{}
 	case matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT:
 		msg = &matchpb.RobotSnapshot{}
+	case matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT:
+		msg = &matchpb.CompactRobotSnapshot{}
 	case matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT:
 		msg = &matchpb.RobotFireIntent{}
 	case matchpb.OpCode_OP_CODE_DAMAGE_REPORT:
@@ -55,8 +57,14 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 	switch msg := msg.(type) {
 	case *matchpb.PlayerState:
 		s.playerState(m, msg)
-	case *matchpb.RobotSnapshot:
-		s.robotSnapshot(userID, msg, now)
+	case *matchpb.RobotSnapshot, *matchpb.CompactRobotSnapshot:
+		if userID != s.host {
+			s.fail(userID, ErrNotHost, "seul l'hôte déplace les robots")
+		} else if legacy, ok := msg.(*matchpb.RobotSnapshot); ok {
+			s.robotSnapshot(legacy, now)
+		} else {
+			s.compactSnapshot(msg.(*matchpb.CompactRobotSnapshot), now)
+		}
 	case *matchpb.RobotFireIntent:
 		s.robotFire(userID, msg, now)
 	case *matchpb.DamageReport:
@@ -75,7 +83,8 @@ func (s *Squad) Handle(userID string, op int64, data []byte, now time.Time) {
 
 // playerState garde la pose et l'arme du joueur, et relaie son état aux autres avec le
 // statut tenu par le serveur : un client ne se déclare pas en vie quand il est à terre.
-// Il peut seulement se mettre en pause.
+// Il peut seulement se mettre en pause. Le dernier PlayerState part dans les ServerFrame,
+// avec le siège du joueur (ADR 0008, point 9).
 func (s *Squad) playerState(m *member, state *matchpb.PlayerState) {
 	if finite(state.GetPosition()) {
 		m.pos = state.GetPosition()
@@ -83,32 +92,8 @@ func (s *Squad) playerState(m *member, state *matchpb.PlayerState) {
 	m.weapon = state.GetWeapon().String()
 	m.life.paused = state.GetStatus() == matchpb.PlayerStatus_PAUSED
 	m.life.cover = state.GetInCover()
-	state.Status = m.life.shownStatus()
-	s.send(matchpb.OpCode_OP_CODE_PLAYER_STATE, state, nil, m.userID)
-}
-
-// robotSnapshot garde le dernier instantané de l'hôte (pour une migration) et les
-// positions des robots, et le relaie aux autres. L'état « détruit » est celui du serveur.
-func (s *Squad) robotSnapshot(userID string, snapshot *matchpb.RobotSnapshot, now time.Time) {
-	if userID != s.host {
-		s.fail(userID, ErrNotHost, "seul l'hôte déplace les robots")
-		return
-	}
-	for _, pose := range snapshot.GetRobots() {
-		r := s.robots[pose.GetRobotId()]
-		switch {
-		case r == nil:
-		case r.destroyed:
-			pose.State = matchpb.RobotState_DESTROYED
-		case finite(pose.GetPosition()):
-			if r.placedAt.IsZero() {
-				r.placedAt = now
-			}
-			r.pos = pose.GetPosition()
-		}
-	}
-	s.snapshot = snapshot
-	s.send(matchpb.OpCode_OP_CODE_ROBOT_SNAPSHOT, snapshot, nil, userID)
+	state.Status, state.Seat = m.life.shownStatus(), m.seat
+	m.state, m.stateChanged = state, true
 }
 
 // robotFire retient le tir d'un robot de l'hôte en attendant le DamageReport de sa

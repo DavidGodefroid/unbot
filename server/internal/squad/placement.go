@@ -4,6 +4,8 @@ import (
 	"math"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/davidgodefroid/unbot/server/gen/matchpb"
 )
 
@@ -25,10 +27,12 @@ func (s *Squad) placement(userID string, report *matchpb.PlacementReport, now ti
 	case s.phase == matchpb.MatchPhase_ENCOUNTER:
 		for _, placed := range report.GetRobots() {
 			if r := s.robots[placed.GetRobotId()]; r != nil && !r.destroyed && finite(placed.GetPosition()) {
-				if r.placedAt.IsZero() {
-					r.placedAt = now
+				pose := &matchpb.CompactRobotPose{RobotId: r.id} // ARRIVING
+				if r.pose != nil {
+					pose = proto.CloneOf(r.pose)
 				}
-				r.pos = placed.GetPosition()
+				pose.Position = compactVec(placed.GetPosition())
+				s.moveRobot(r, pose, now)
 			}
 		}
 		if s.placePickups(userID, report.GetPickups(), now) {

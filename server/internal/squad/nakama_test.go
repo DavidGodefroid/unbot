@@ -107,17 +107,20 @@ func TestNakamaAdapter(t *testing.T) {
 	if state = m.MatchLoop(ctx, nil, nil, nil, d, 1, state, messages); state == nil {
 		t.Fatal("match fermé")
 	}
-	relayed := 0
+	frames := 0
 	for _, s := range d.sent {
-		if s.op == int64(matchpb.OpCode_OP_CODE_PLAYER_STATE) {
-			relayed++
-			if s.reliable || len(s.to) != 1 || s.to[0] != "host/s1" {
-				t.Errorf("PlayerState relayé : %+v", s)
+		switch s.op {
+		case int64(matchpb.OpCode_OP_CODE_PLAYER_STATE):
+			t.Errorf("PlayerState relayé un par un : %+v", s)
+		case int64(matchpb.OpCode_OP_CODE_SERVER_FRAME):
+			frames++
+			if !s.reliable || len(s.to) != 1 {
+				t.Errorf("ServerFrame : %+v", s)
 			}
 		}
 	}
-	if relayed != 1 {
-		t.Errorf("%d PlayerState relayés", relayed)
+	if frames != 2 {
+		t.Errorf("%d ServerFrame, un par joueur attendu", frames)
 	}
 	// Départ d'une ancienne session : sans effet ; de la session courante : déconnexion.
 	m.MatchLeave(ctx, nil, nil, nil, d, 2, state, []runtime.Presence{presence{"p2", "s2"}})

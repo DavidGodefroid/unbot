@@ -60,10 +60,12 @@ func TestRobotFireDownedAndRevive(t *testing.T) {
 	if p3 := h.s.members["p3"].life; !p3.canPlay() || p3.points() != 50 {
 		t.Fatalf("relève : %v, vie %d", p3.status, p3.points())
 	}
-	// PlayerState relayé avec le statut du serveur.
+	// PlayerState transmis dans ServerFrame avec le statut du serveur et le siège.
+	h.drain()
 	h.send("p3", matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Position: vec(0, 1.5, 3), Status: matchpb.PlayerStatus_DOWNED})
-	if relayed := find(h, matchpb.OpCode_OP_CODE_PLAYER_STATE, "host", h.drain(), func() *matchpb.PlayerState { return &matchpb.PlayerState{} }); len(relayed) != 1 || relayed[0].Status != matchpb.PlayerStatus_ALIVE {
-		t.Errorf("PlayerState relayé : %v", relayed)
+	h.advance(100 * time.Millisecond)
+	if f := frames(h, "host", h.drain()); len(f) != 1 || len(f[0].Players) != 1 || f[0].Players[0].Status != matchpb.PlayerStatus_ALIVE || f[0].Players[0].Seat != 3 {
+		t.Errorf("PlayerState transmis : %v", f)
 	}
 }
 

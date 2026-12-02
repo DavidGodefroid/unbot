@@ -79,6 +79,9 @@ func (s *Squad) plausible(m *member, r *robot, claim *matchpb.ShotClaim) bool {
 // à chaque autre joueur connecté et en jeu (Game.Core : un joueur hors jeu ne reçoit rien).
 func (s *Squad) kill(shooter *member, r *robot, now time.Time) {
 	r.destroyed = true
+	if r.pose != nil {
+		r.pose.State, r.changed = matchpb.RobotState_DESTROYED, true
+	}
 	points := shooter.streak.RegisterKill(s.deps.Rules, r.kind)
 	s.addXP(shooter, points)
 	s.record(shooter.userID, encounter.SquadEvent{Kind: encounter.SquadKill, RobotType: r.kind})
