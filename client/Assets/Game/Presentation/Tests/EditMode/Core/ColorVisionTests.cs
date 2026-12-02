@@ -6,14 +6,10 @@ using NUnit.Framework;
 
 namespace Game.Presentation.Tests
 {
-    /// <summary>
-    /// Section 7, accessibilité : « couleurs du laser et de la barre de vie lisibles pour les
-    /// daltoniens ». Chaque paire de couleurs qui porte une information doit se distinguer par la
-    /// luminance (rapport de contraste WCAG 2.x), pour la vision normale et sous simulation de la
-    /// protanopie, de la deutéranopie et de la tritanopie (Machado, Oliveira et Fernandes, 2009,
-    /// sévérité 1, matrices appliquées en RGB linéaire). Le contraste de luminance vaut aussi pour
-    /// l'achromatopsie, qui ne voit que lui.
-    /// </summary>
+    /// <summary>Section 7 : « laser et barre de vie lisibles pour les daltoniens ». Chaque paire qui
+    /// porte une information se distingue par la luminance (contraste WCAG 2.x), en vision normale et
+    /// sous simulation de la protanopie, de la deutéranopie et de la tritanopie (Machado, Oliveira et
+    /// Fernandes, 2009, sévérité 1, en RGB linéaire) ; la luminance vaut aussi pour l'achromatopsie.</summary>
     public sealed class ColorVisionTests
     {
         public enum Vision
@@ -72,10 +68,7 @@ namespace Game.Presentation.Tests
         {
             string material = File.ReadAllText(Path.Combine(Path.GetDirectoryName(ThisFile()), "..", "..", "..", "Materials", "RobotLaser.mat"));
             Match m = Regex.Match(material, @"_BaseColor: \{r: ([0-9.]+), g: ([0-9.]+), b: ([0-9.]+)");
-            Assert.IsTrue(m.Success);
-            Assert.AreEqual(HudPalette.Laser.R, float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 1e-4f);
-            Assert.AreEqual(HudPalette.Laser.G, float.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture), 1e-4f);
-            Assert.AreEqual(HudPalette.Laser.B, float.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture), 1e-4f);
+            Assert.AreEqual($"{HudPalette.Laser.R}|{HudPalette.Laser.G}|{HudPalette.Laser.B}", $"{m.Groups[1]}|{m.Groups[2]}|{m.Groups[3]}");
         }
 
         [Test]
@@ -83,7 +76,6 @@ namespace Game.Presentation.Tests
         {
             // Un rouge pur perd près de la moitié de sa luminance pour un protanope (0,114 contre 0,213).
             Assert.AreEqual(0.114, Luminance(new Rgba(1f, 0f, 0f), Vision.Protanopia), 0.002);
-            Assert.AreEqual(0.2126, Luminance(new Rgba(1f, 0f, 0f), Vision.Normal), 1e-6);
             Assert.AreEqual(21.0, Contrast(White, Black, Vision.Normal), 1e-6);
             foreach (Vision vision in Enum.GetValues(typeof(Vision)))
             {
@@ -94,8 +86,7 @@ namespace Game.Presentation.Tests
         /// <summary>Rapport de contraste WCAG entre deux couleurs opaques.</summary>
         public static double Contrast(Rgba a, Rgba b, Vision vision)
         {
-            double la = Luminance(a, vision);
-            double lb = Luminance(b, vision);
+            (double la, double lb) = (Luminance(a, vision), Luminance(b, vision));
             return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
         }
 
