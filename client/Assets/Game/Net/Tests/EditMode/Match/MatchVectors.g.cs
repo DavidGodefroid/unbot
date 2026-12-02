@@ -71,6 +71,33 @@ namespace Game.Net.Tests.Match
         /// <summary>{"tick":90,"players":[{"tick":4,"position":{"y":1.5},"rotation":{"w":1},"inCover":true,"seat":2}],"robots":{"tick":31,"robots":[{"robotId":1,"position":{"xCm":1}}]}}</summary>
         public const string ServerFrame = "085a121408041205150000c03f1a05250000803f300138021a0a081f1206080112020802";
 
+        /// <summary>{"tick":5400,"weapon":"ASSAULT_RIFLE","inCover":true,"positionCm":{"xCm":-150,"yCm":160,"zCm":325},"yawCdeg":-9000,"pitchCdeg":1250}</summary>
+        public const string PlayerStateCompact = "08982a20013001420908ab0210c002188a0548cf8c0150c413";
+
+        /// <summary>{"robotId":7,"muzzle":{"y":1},"shotSeq":3,"targetSeat":2}</summary>
+        public const string RobotFireIntentSeat = "08071a05150000803f20032802";
+
+        /// <summary>{"robotId":5,"health":30,"bySeat":4}</summary>
+        public const string RobotDamagedSeat = "0805101e2004";
+
+        /// <summary>{"robotId":5,"points":150,"bySeat":1,"assistSeats":[2,4]}</summary>
+        public const string KillConfirmedSeats = "0805189601280132020204";
+
+        /// <summary>{"streakScore":"310","multiplier":1.4,"health":60,"seat":3}</summary>
+        public const string ScoreUpdateSeat = "10b6021d3333b33f203c2803";
+
+        /// <summary>{"pickupId":2,"seat":2}</summary>
+        public const string PickupGrantedSeat = "08021802";
+
+        /// <summary>{"remainingMs":9000,"reviveProgress":0.5,"seat":2,"reviverSeat":1}</summary>
+        public const string DownedStateSeats = "10a846250000003f28023001";
+
+        /// <summary>{"newHostUserId":"u-3","newHostSeat":3}</summary>
+        public const string HostMigrationSeat = "0a03752d331803";
+
+        /// <summary>{"seats":[{"seat":1,"userId":"u-1","connected":true},{"seat":2,"userId":"u-2"}],"hostSeat":1}</summary>
+        public const string SquadRoster = "0a0908011203752d3118010a0708021203752d321001";
+
         /// <summary>{"code":"NOT_HOST","detail":"seul l'hôte déplace les robots"}</summary>
         public const string MatchError = "0a084e4f545f484f535412207365756c206c2768c3b474652064c3a9706c616365206c657320726f626f7473";
 

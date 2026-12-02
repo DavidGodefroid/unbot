@@ -74,6 +74,23 @@ namespace Game.Net.Match
             }
         }
 
+        /// <summary>Entiers répétés, en forme compacte (« packed ») comme Go en proto3 ; rien si la liste est vide.</summary>
+        public void PackedUInts(int field, System.Collections.Generic.IReadOnlyList<uint> values)
+        {
+            if (values == null || values.Count == 0)
+            {
+                return;
+            }
+
+            var inner = new ProtoWriter();
+            foreach (uint v in values)
+            {
+                inner.Varint(v);
+            }
+
+            Bytes(field, inner.ToArray());
+        }
+
         /// <summary>Champ <c>bytes</c> : non écrit s'il est vide, comme en proto3.</summary>
         public void Bytes(int field, byte[] value)
         {

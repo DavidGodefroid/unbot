@@ -102,6 +102,23 @@ namespace Game.Net.Tests.Match
                 Players = new[] { new PlayerStateMessage { Tick = 4, Position = new Vector3(0, 1.5f, 0), InCover = true, Seat = 2 } },
                 Robots = new CompactRobotSnapshotMessage { Tick = 31, Robots = new[] { new CompactRobotPoseData { RobotId = 1, XCm = 1 } } },
             },
+            [nameof(MatchVectors.PlayerStateCompact)] = new PlayerStateMessage
+            {
+                Tick = 5400, Weapon = WeaponId.AssaultRifle, InCover = true, PositionCm = new CompactVec3Data { XCm = -150, YCm = 160, ZCm = 325 },
+                YawCdeg = -9000, PitchCdeg = 1250,
+            },
+            [nameof(MatchVectors.RobotFireIntentSeat)] = new RobotFireIntentMessage { RobotId = 7, Muzzle = Vector3.UnitY, ShotSeq = 3, TargetSeat = 2 },
+            [nameof(MatchVectors.RobotDamagedSeat)] = new RobotDamagedMessage { RobotId = 5, Health = 30, BySeat = 4 },
+            [nameof(MatchVectors.KillConfirmedSeats)] = new KillConfirmedMessage { RobotId = 5, Points = 150, BySeat = 1, AssistSeats = new uint[] { 2, 4 } },
+            [nameof(MatchVectors.ScoreUpdateSeat)] = new ScoreUpdateMessage { StreakScore = 310, Multiplier = 1.4f, Health = 60, Seat = 3 },
+            [nameof(MatchVectors.PickupGrantedSeat)] = new PickupGrantedMessage { PickupId = 2, Seat = 2 },
+            [nameof(MatchVectors.DownedStateSeats)] = new DownedStateMessage { RemainingMs = 9000, ReviveProgress = 0.5f, Seat = 2, ReviverSeat = 1 },
+            [nameof(MatchVectors.HostMigrationSeat)] = new HostMigrationMessage { NewHostUserId = "u-3", NewHostSeat = 3 },
+            [nameof(MatchVectors.SquadRoster)] = new SquadRosterMessage
+            {
+                Seats = new[] { new SeatAssignmentData { Seat = 1, UserId = "u-1", Connected = true }, new SeatAssignmentData { Seat = 2, UserId = "u-2" } },
+                HostSeat = 1,
+            },
             [nameof(MatchVectors.MatchError)] = new MatchErrorMessage { Code = "NOT_HOST", Detail = "seul l'hôte déplace les robots" },
         };
 
@@ -118,8 +135,7 @@ namespace Game.Net.Tests.Match
                 covered.Add(message.OpCode);
             }
 
-            // Tous les codes de MatchOpCode sauf Unspecified, et sauf 19 et 20 (ADR 0010) que ce codec ne connaît pas encore.
-            covered.Add(MatchOpCode.SquadRoster);
+            // Tous les codes de MatchOpCode sauf Unspecified, et sauf 20 (ADR 0010) que ce codec ne connaît pas encore.
             covered.Add(MatchOpCode.ClientFrame);
             Assert.AreEqual(Enum.GetValues(typeof(MatchOpCode)).Length - 1, covered.Count, "un vecteur par code d'opération");
         }

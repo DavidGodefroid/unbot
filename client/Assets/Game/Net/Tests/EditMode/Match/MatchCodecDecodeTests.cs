@@ -31,6 +31,25 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
+        public void Adr0010SeatsAndCompactPoseAreRead()
+        {
+            MatchCodec.TryDecode(1, Bytes(nameof(MatchVectors.PlayerStateCompact)), out IMatchMessage m);
+            var state = (PlayerStateMessage)m;
+            Assert.AreEqual((-150, 160, 325), (state.PositionCm.XCm, state.PositionCm.YCm, state.PositionCm.ZCm));
+            Assert.AreEqual((-9000, 1250), (state.YawCdeg, state.PitchCdeg));
+            Assert.AreEqual(Vector3.Zero, state.Position, "position flottante absente");
+
+            Assert.IsTrue(MatchCodec.TryDecode(7, HexBytes.FromHex("0805" + "3002" + "3004" + "3201" + "03"), out m), "assist_seats non compact puis compact");
+            CollectionAssert.AreEqual(new uint[] { 2, 4, 3 }, ((KillConfirmedMessage)m).AssistSeats);
+            Assert.IsFalse(MatchCodec.TryDecode(7, HexBytes.FromHex("320280"), out _), "varint tronqué dans la forme compacte");
+
+            MatchCodec.TryDecode(19, Bytes(nameof(MatchVectors.SquadRoster)), out m);
+            var roster = (SquadRosterMessage)m;
+            Assert.AreEqual(1u, roster.HostSeat);
+            Assert.AreEqual(("u-2", false), (roster.Seats[1].UserId, roster.Seats[1].Connected));
+        }
+
+        [Test]
         public void DecodedValuesAreTheContractValues()
         {
             MatchCodec.TryDecode(1, Bytes(nameof(MatchVectors.PlayerState)), out IMatchMessage m);

@@ -36,6 +36,15 @@ vectors=(
   'SeatedPlayerState|PlayerState|{"tick":5,"position":{"x":1},"rotation":{"w":1},"inCover":true,"seat":3}'
   'CompactRobotSnapshot|CompactRobotSnapshot|{"tick":31,"robots":[{"robotId":2,"position":{"xCm":-150,"zCm":325},"yawCdeg":-9000,"state":"AIMING","targetSeat":2,"aimProgress":255},{"robotId":3,"position":{}}],"full":true}'
   'ServerFrame|ServerFrame|{"tick":90,"players":[{"tick":4,"position":{"y":1.5},"rotation":{"w":1},"inCover":true,"seat":2}],"robots":{"tick":31,"robots":[{"robotId":1,"position":{"xCm":1}}]}}'
+  'PlayerStateCompact|PlayerState|{"tick":5400,"weapon":"ASSAULT_RIFLE","inCover":true,"positionCm":{"xCm":-150,"yCm":160,"zCm":325},"yawCdeg":-9000,"pitchCdeg":1250}'
+  'RobotFireIntentSeat|RobotFireIntent|{"robotId":7,"muzzle":{"y":1},"shotSeq":3,"targetSeat":2}'
+  'RobotDamagedSeat|RobotDamaged|{"robotId":5,"health":30,"bySeat":4}'
+  'KillConfirmedSeats|KillConfirmed|{"robotId":5,"points":150,"bySeat":1,"assistSeats":[2,4]}'
+  'ScoreUpdateSeat|ScoreUpdate|{"streakScore":"310","multiplier":1.4,"health":60,"seat":3}'
+  'PickupGrantedSeat|PickupGranted|{"pickupId":2,"seat":2}'
+  'DownedStateSeats|DownedState|{"remainingMs":9000,"reviveProgress":0.5,"seat":2,"reviverSeat":1}'
+  'HostMigrationSeat|HostMigration|{"newHostUserId":"u-3","newHostSeat":3}'
+  'SquadRoster|SquadRoster|{"seats":[{"seat":1,"userId":"u-1","connected":true},{"seat":2,"userId":"u-2"}],"hostSeat":1}'
   'MatchError|MatchError|{"code":"NOT_HOST","detail":"seul l'"'"'hôte déplace les robots"}'
 )
 

@@ -58,10 +58,7 @@ namespace Game.Net.Match
                     WriteSnapshot(w, m);
                     break;
                 case RobotFireIntentMessage m:
-                    w.UInt(1, m.RobotId);
-                    w.String(2, m.TargetUserId);
-                    w.Message(3, m.Muzzle, WriteVec3);
-                    w.UInt(4, m.ShotSeq);
+                    WriteFireIntent(w, m);
                     break;
                 case DamageReportMessage m:
                     w.UInt(1, m.RobotId);
@@ -78,25 +75,13 @@ namespace Game.Net.Match
                     w.Float(7, m.Distance);
                     break;
                 case RobotDamagedMessage m:
-                    w.UInt(1, m.RobotId);
-                    w.Int(2, m.Health);
-                    w.String(3, m.ByUserId);
+                    WriteRobotDamaged(w, m);
                     break;
                 case KillConfirmedMessage m:
-                    w.UInt(1, m.RobotId);
-                    w.String(2, m.ByUserId);
-                    w.Int(3, m.Points);
-                    foreach (string id in m.AssistUserIds)
-                    {
-                        w.String(4, id);
-                    }
-
+                    WriteKill(w, m);
                     break;
                 case ScoreUpdateMessage m:
-                    w.String(1, m.UserId);
-                    w.Int(2, m.StreakScore);
-                    w.Float(3, m.Multiplier);
-                    w.Int(4, m.Health);
+                    WriteScore(w, m);
                     break;
                 case WaveStateMessage m:
                     w.UInt(1, (ulong)m.Phase);
@@ -141,12 +126,10 @@ namespace Game.Net.Match
                 case PickupGrantedMessage m:
                     w.UInt(1, m.PickupId);
                     w.String(2, m.UserId);
+                    w.UInt(3, m.Seat);
                     break;
                 case DownedStateMessage m:
-                    w.String(1, m.UserId);
-                    w.UInt(2, m.RemainingMs);
-                    w.String(3, m.ReviverUserId);
-                    w.Float(4, m.ReviveProgress);
+                    WriteDowned(w, m);
                     break;
                 case HostMigrationMessage m:
                     w.String(1, m.NewHostUserId);
@@ -155,6 +138,7 @@ namespace Game.Net.Match
                         w.Message(2, m.LastSnapshot, WriteSnapshot);
                     }
 
+                    w.UInt(3, m.NewHostSeat);
                     break;
                 case ColocSampleMessage m:
                     w.String(1, m.FromUserId);
@@ -166,6 +150,19 @@ namespace Game.Net.Match
                 case MatchErrorMessage m:
                     w.String(1, m.Code);
                     w.String(2, m.Detail);
+                    break;
+                case SquadRosterMessage m:
+                    foreach (SeatAssignmentData seat in m.Seats)
+                    {
+                        w.Message(1, seat, (sw, a) =>
+                        {
+                            sw.UInt(1, a.Seat);
+                            sw.String(2, a.UserId);
+                            sw.Bool(3, a.Connected);
+                        });
+                    }
+
+                    w.UInt(2, m.HostSeat);
                     break;
                 default:
                     throw new ArgumentException("message hors de proto/match.proto : " + (message?.GetType().Name ?? "null"), nameof(message));
@@ -191,15 +188,85 @@ namespace Game.Net.Match
             w.Float(4, q.W);
         }
 
+        /// <summary>Forme compacte (ADR 0010) quand <c>PositionCm</c> est rempli : <c>position</c> et
+        /// <c>rotation</c> sont alors absentes, comme des messages nuls en Go.</summary>
         private static void WritePlayerState(ProtoWriter w, PlayerStateMessage m)
         {
             w.UInt(1, m.Tick);
-            w.Message(2, m.Position, WriteVec3);
-            w.Message(3, m.Rotation, WriteQuat);
+            if (m.PositionCm == null)
+            {
+                w.Message(2, m.Position, WriteVec3);
+                w.Message(3, m.Rotation, WriteQuat);
+            }
+
             w.UInt(4, (ulong)m.Weapon);
             w.UInt(5, (ulong)m.Status);
             w.Bool(6, m.InCover);
             w.UInt(7, m.Seat);
+            if (m.PositionCm != null)
+            {
+                w.Message(8, m.PositionCm, WriteCompactVec3);
+            }
+
+            w.SInt(9, m.YawCdeg);
+            w.SInt(10, m.PitchCdeg);
+        }
+
+        private static void WriteCompactVec3(ProtoWriter w, CompactVec3Data v)
+        {
+            w.SInt(1, v.XCm);
+            w.SInt(2, v.YCm);
+            w.SInt(3, v.ZCm);
+        }
+
+        private static void WriteFireIntent(ProtoWriter w, RobotFireIntentMessage m)
+        {
+            w.UInt(1, m.RobotId);
+            w.String(2, m.TargetUserId);
+            w.Message(3, m.Muzzle, WriteVec3);
+            w.UInt(4, m.ShotSeq);
+            w.UInt(5, m.TargetSeat);
+        }
+
+        private static void WriteRobotDamaged(ProtoWriter w, RobotDamagedMessage m)
+        {
+            w.UInt(1, m.RobotId);
+            w.Int(2, m.Health);
+            w.String(3, m.ByUserId);
+            w.UInt(4, m.BySeat);
+        }
+
+        private static void WriteKill(ProtoWriter w, KillConfirmedMessage m)
+        {
+            w.UInt(1, m.RobotId);
+            w.String(2, m.ByUserId);
+            w.Int(3, m.Points);
+            foreach (string id in m.AssistUserIds)
+            {
+                w.String(4, id);
+            }
+
+            w.UInt(5, m.BySeat);
+            w.PackedUInts(6, m.AssistSeats);
+        }
+
+        private static void WriteScore(ProtoWriter w, ScoreUpdateMessage m)
+        {
+            w.String(1, m.UserId);
+            w.Int(2, m.StreakScore);
+            w.Float(3, m.Multiplier);
+            w.Int(4, m.Health);
+            w.UInt(5, m.Seat);
+        }
+
+        private static void WriteDowned(ProtoWriter w, DownedStateMessage m)
+        {
+            w.String(1, m.UserId);
+            w.UInt(2, m.RemainingMs);
+            w.String(3, m.ReviverUserId);
+            w.Float(4, m.ReviveProgress);
+            w.UInt(5, m.Seat);
+            w.UInt(6, m.ReviverSeat);
         }
 
         private static void WriteCompactSnapshot(ProtoWriter w, CompactRobotSnapshotMessage m)
