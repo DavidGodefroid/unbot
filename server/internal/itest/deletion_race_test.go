@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/uber/h3-go/v4"
 )
 
 // Course sur 200 comptes : chacun lance sa complétion et deux demandes de rencontre, et
@@ -18,7 +20,13 @@ import (
 func TestDeletionRacingRequestsAndCompletionsEndToEnd(t *testing.T) {
 	members := crowd(t, "course-200", 200)
 	each(members, 16, func(_ int, m *member) { rpcBody(m.session, "rpc_get_profile", "") })
-	askAll(t, members, encounterCell(t, 1))
+	// Une cellule à elle (anneau 2 de l'exemple) : les kills crédités ici ne se mêlent pas
+	// à ceux que comptent les autres tests (encounterCell).
+	ring, err := h3.CellFromString(sampleCell).GridDisk(2)
+	if err != nil || len(ring) != 19 {
+		t.Fatalf("GridDisk : %v, %v", ring, err)
+	}
+	askAll(t, members, ring[len(ring)-1].String())
 	pgLogged, nakamaLogged := len(pg.Logs()), len(nakama.Logs())
 	var mu sync.Mutex
 	outcomes := map[string]int{}
