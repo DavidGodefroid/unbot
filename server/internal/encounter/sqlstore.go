@@ -49,9 +49,15 @@ type sqlTx struct {
 }
 
 // Account implémente Tx. FOR KEY SHARE est le verrou de ligne le plus faible qui retienne
-// un DELETE : les mises à jour de Nakama sur le compte (pseudonyme, date de mise à jour)
-// passent, la suppression attend la validation. En READ COMMITTED, une ligne supprimée
-// pendant l'attente du verrou n'est pas rendue.
+// un DELETE. Il retient aussi toute mise à jour qui change une colonne d'un index unique
+// de users : pseudonyme, e-mail, custom_id, identifiants des comptes liés (Apple, Google,
+// etc.). Celles-là attendent la validation, comme la suppression ; les autres (nom
+// affiché, métadonnées, date de mise à jour) passent. L'attente est le reste de la
+// transaction du module : mesurée à 2 ms au plus sur 40 changements de pseudonyme lancés
+// pendant une demande de rencontre (TestAccountLockHoldsTheDeletionOnPostgres) ; quand la
+// base est lente, bornée par settleTimeout (7 s) pour la transaction d'un RPC, et par le
+// délai de la tâche pour celle de l'expiration (Sweep). En READ COMMITTED, une ligne
+// supprimée pendant l'attente du verrou n'est pas rendue.
 func (t sqlTx) Account(userID string) (bool, error) {
 	if !t.accounts {
 		return true, nil
