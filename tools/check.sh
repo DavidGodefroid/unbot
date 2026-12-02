@@ -311,7 +311,9 @@ check_pure() {
     note "NON TESTÉ : pas de dossier Tests/EditMode/ pour ${untested[*]}."
 
   step "$zone : build sans avertissement et tests NUnit hors Unity ($tests fichier(s) de test : ${tested[*]})"
-  clean_env dotnet test "$project" --nologo "-p:UnbotRoot=$ROOT" "-p:$out_property=$TMP/$zone/" "${EXTRA_PROPS[@]}"
+  # UNBOT_ROOT : l'hôte de test démarre dans le dossier de sortie, d'où les tests qui lisent
+  # balance/ (Presentation, App) ne la retrouveraient pas.
+  clean_env env "UNBOT_ROOT=$ROOT" dotnet test "$project" --nologo "-p:UnbotRoot=$ROOT" "-p:$out_property=$TMP/$zone/" "${EXTRA_PROPS[@]}"
   note "NON VÉRIFIÉ ICI : $unverified (CI client.yml)."
 }
 

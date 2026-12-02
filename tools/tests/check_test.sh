@@ -380,7 +380,7 @@ pure_core_source() { # <dossier Game/X> <espace de noms> <extra>
   printf 'namespace %s\n{\n    public static class Calc2\n    {\n        public static int Twice(int a) => Game.Core.Calc.Add(a, a);\n%s    }\n}\n' "$2" "$3" >"$1/Core/Calc2.cs"
 }
 pure_core_test() { # <dossier Game/X> <espace de noms> <attendu>
-  printf 'using NUnit.Framework;\n\nnamespace %s.Tests\n{\n    public class Calc2Tests\n    {\n        [Test]\n        public void Doubles() => Assert.AreEqual(%s, Calc2.Twice(2));\n    }\n}\n' "$2" "$3" >"$1/Tests/EditMode/Core/Calc2Tests.cs"
+  printf 'using NUnit.Framework;\n\nnamespace %s.Tests\n{\n    public class Calc2Tests\n    {\n        [Test]\n        public void Doubles() => Assert.AreEqual(%s, Calc2.Twice(2));\n\n        // Les tests qui lisent balance/ retrouvent le dépôt par UNBOT_ROOT.\n        [Test]\n        public void Root_is_known() => Assert.IsTrue(System.IO.File.Exists(System.IO.Path.Combine(System.Environment.GetEnvironmentVariable("UNBOT_ROOT") ?? "/nonexistent", "README.md")));\n    }\n}\n' "$2" "$3" >"$1/Tests/EditMode/Core/Calc2Tests.cs"
 }
 pure_core_cases() { # <zone> <dossier Game/X> <espace de noms>
   local zone="$1" dir="$2" ns="$3"
