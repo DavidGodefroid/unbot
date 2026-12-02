@@ -24,9 +24,9 @@ namespace Game.AR.Tiers
     /// perdent un plan ; un voxel qui n'en a plus est noté « en attente » et reste plein dans la
     /// grille), puis, seulement quand la mise à jour est complète, les voxels encore en attente
     /// sont vidés. Le rendu se découpe volume par volume sur plusieurs mises à jour sans rien
-    /// retirer de la grille ; il passe avant les plans à calculer, dont les volumes reprennent les
-    /// listes rendues (la meilleure taille d'abord) : rien n'est alloué une fois les réserves à
-    /// leur taille, mise à jour forcée comprise.</para>
+    /// retirer de la grille. Sans budget (mise à jour forcée comprise), il passe avant les plans,
+    /// dont les volumes reprennent les listes rendues, la mieux ajustée d'abord : rien n'est
+    /// alloué une fois les réserves à la taille de la scène.</para>
     /// Sans Unity ; un seul thread à la fois, celui de la grille.
     /// </summary>
     public sealed class PlaneVolumes
@@ -34,8 +34,7 @@ namespace Game.AR.Tiers
         /// <summary>Au-delà de ce nombre de mises à jour incomplètes de suite, la suivante (la
         /// 9ᵉ) va au bout sans budget : les volumes remplacés ne s'accumulent pas. Son coût n'est
         /// pas borné par le budget (docs/device-tests/M3.md, « mise à jour forcée ») : les plans
-        /// restants, plus les anciens volumes pas encore rendus, que chaque mise à jour à budget
-        /// rend d'abord dans la moitié de son budget.</summary>
+        /// restants et les anciens volumes pas encore rendus.</summary>
         public const int MaxIncompleteUpdates = 8;
 
         /// <summary>Nombre de plans d'un voxel sans plan mais encore plein dans la grille.</summary>
@@ -75,14 +74,13 @@ namespace Game.AR.Tiers
         /// mise à jour suivante, qui commence par eux : le calcul est étalé sur plusieurs images.
         /// Tant qu'une mise à jour est incomplète, aucun volume n'est retiré : un mur remplacé reste
         /// dans la grille jusqu'à ce que tous les plans aient leur volume. Le retrait des anciens
-        /// volumes compte aussi : s'il ne tient pas dans ce qui reste du budget après les plans
-        /// calculés, il attend la mise à jour suivante, dont il est alors la première opération.
-        /// Ni un plan ni le retrait ne sont coupés : une mise à jour dépasse le budget d'au plus
-        /// une de ces deux unités, sauf la mise à jour forcée (<see cref="MaxIncompleteUpdates"/>).
-        /// Le retrait est découpé (issue #531) : les anciens volumes sont rendus un à un, avant les
-        /// plans dans la moitié du budget (ceux qui y tiennent), puis dans ce qui reste après eux ;
-        /// seuls les voxels restés sans plan sont vidés, une fois tout calculé et tout rendu, dans
-        /// ce qui reste du budget ou en ouverture de la mise à jour suivante.</summary>
+        /// volumes compte aussi, volume par volume : ceux qui tiennent dans ce qui reste du budget
+        /// après les plans calculés sont rendus, les autres le sont tous ensemble par la mise à
+        /// jour suivante qui n'a plus de plan à calculer. Les voxels restés sans plan sont vidés
+        /// une fois tout calculé et tout rendu, dans ce qui reste du budget, sinon par la mise à
+        /// jour suivante. Un plan n'est jamais coupé : une mise à jour dépasse le budget d'au plus
+        /// un plan, sauf celle qui rend le reste des anciens volumes et la mise à jour forcée
+        /// (<see cref="MaxIncompleteUpdates"/>).</summary>
         public long OperationBudget { get; set; }
 
         /// <summary>Faux si la dernière mise à jour a laissé des plans à calculer : il faut en
