@@ -126,6 +126,10 @@ namespace Game.Core.Simulation
 
         /// <summary>Vrai si le résumé de cette rencontre déclare la mort du joueur.</summary>
         public bool Died { get; }
+
+        /// <summary>Même enjeu, dont l'expérience prédite est déjà comprise dans un total confirmé
+        /// par une récompense plus récente.</summary>
+        public EncounterStake Settled() => new EncounterStake(0, Streak, Points, RecordedScore, Kills, Sequence, Died);
     }
 
     /// <summary>Résumé de rencontre envoyé, en attente de sa récompense.</summary>
@@ -146,5 +150,7 @@ namespace Game.Core.Simulation
         public int WaitedSteps { get; }
 
         public PendingReward AfterOneMoreStep() => new PendingReward(Call, Stake, WaitedSteps + 1);
+
+        public PendingReward Settled() => new PendingReward(Call, Stake.Settled(), WaitedSteps);
     }
 }
