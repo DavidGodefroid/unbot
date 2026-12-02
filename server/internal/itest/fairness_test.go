@@ -50,9 +50,22 @@ func (p fairPlayers) members(points func(n int) int) []*member {
 	return out
 }
 
-// seed crée les comptes, leur état et une première rencontre terminée.
+// seed crée les comptes, leur état et une première rencontre terminée. À la fin du test,
+// tout est retiré : les classements sont partagés avec les tests suivants, qui lisent
+// leurs premières pages.
 func (p fairPlayers) seed(t *testing.T) {
 	t.Helper()
+	t.Cleanup(func() {
+		ids := p.ids()
+		if _, err := pg.SQL(`DELETE FROM leaderboard_record WHERE owner_id IN (` + ids + `);
+			DELETE FROM storage WHERE user_id IN (` + ids + `);
+			DELETE FROM derived_pending WHERE user_id IN (` + ids + `);
+			DELETE FROM encounters WHERE user_id IN (` + ids + `);
+			DELETE FROM player_state WHERE user_id IN (` + ids + `);
+			DELETE FROM users WHERE id IN (` + ids + `)`); err != nil {
+			t.Errorf("nettoyage des joueurs %s : %v", p.prefix, err)
+		}
+	})
 	sqlExec(t, `INSERT INTO users (id, username) SELECT `+p.uuid()+`, 'file-`+p.prefix+`-' || n FROM `+p.series()+`;
 		INSERT INTO player_state (user_id, xp, best_streak) SELECT `+p.uuid()+`, `+firstPointsSQL+`, `+firstPointsSQL+` FROM `+p.series()+`;
 		`+p.play(firstPointsSQL))
