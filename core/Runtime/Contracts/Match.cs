@@ -238,6 +238,9 @@ namespace Game.Core.Contracts
         public IReadOnlyList<PickupData> Pickups { get; set; } = Array.Empty<PickupData>();
 
         public uint NextWaveInMs { get; set; }
+
+        /// <summary>Niveau de menace de la composition, 1 à 5 (ADR 0014).</summary>
+        public uint ThreatLevel { get; set; }
     }
 
     public sealed class RobotPlacementData

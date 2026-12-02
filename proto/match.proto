@@ -125,6 +125,7 @@ message RobotSnapshot {
 message RobotPose {
   uint32 robot_id = 1;
   Vec3 position = 2;
+  // Lacet autour de Y, en radians (ADR 0014).
   float yaw = 3;
   RobotState state = 4;
   string target_user_id = 5;
@@ -199,6 +200,9 @@ message WaveState {
   repeated RobotSpawn spawns = 4;
   repeated Pickup pickups = 5;
   uint32 next_wave_in_ms = 6;
+  // ADR 0014 : niveau de menace (1 a 5) avec lequel le serveur a tire la
+  // composition ; l'hote s'en sert pour les jetons d'attaque des robots.
+  uint32 threat_level = 7;
 }
 
 message RobotSpawn {
