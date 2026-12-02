@@ -17,7 +17,7 @@ func TestCheckAcceptsAndNormalizes(t *testing.T) {
 		"Conan":                "Conan", // « =con » : mot entier seulement
 		"Computer":             "Computer",
 		"Scunthorpe":           "Scunthorpe",
-		"Niger":                "Niger", // « !nigger » : doublées gardées
+		"Niger":                "Niger",     // « !nigger » : doublées gardées
 		"Badminton":            "Badminton", // « admin » au milieu d'un mot
 		"Ladministration":      "Ladministration",
 		"Œdipe":                "Œdipe",
