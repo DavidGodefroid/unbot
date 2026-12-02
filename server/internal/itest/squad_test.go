@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/davidgodefroid/unbot/server/gen/matchpb"
 )
@@ -29,17 +30,32 @@ func (p *squadPlayer) send(t *testing.T, matchID string, op matchpb.OpCode, msg 
 	}
 }
 
-// received décode les messages d'un code reçus par le joueur.
+// received décode les messages d'un code reçus par le joueur. Les événements du pas (3, 6,
+// 7, 8, 13) arrivent dans les ServerFrame (ADR 0010, point 5) : ils y sont lus.
 func received[T proto.Message](t *testing.T, p *squadPlayer, op matchpb.OpCode, factory func() T) []T {
 	t.Helper()
 	var out []T
+	events := map[matchpb.OpCode]bool{3: true, 6: true, 7: true, 8: true, 13: true}
+	want := factory().ProtoReflect().Descriptor().FullName()
 	for _, data := range p.rt.Received() {
-		if data.GetOpCode() == int64(op) {
+		switch {
+		case data.GetOpCode() == int64(op):
 			msg := factory()
 			if err := proto.Unmarshal(data.GetData(), msg); err != nil {
 				t.Fatal(err)
 			}
 			out = append(out, msg)
+		case data.GetOpCode() == int64(matchpb.OpCode_OP_CODE_SERVER_FRAME) && events[op]:
+			frame := &matchpb.ServerFrame{}
+			if err := proto.Unmarshal(data.GetData(), frame); err != nil {
+				t.Fatal(err)
+			}
+			frame.ProtoReflect().Range(func(field protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+				for i := 0; field.IsList() && field.Message().FullName() == want && i < v.List().Len(); i++ {
+					out = append(out, v.List().Get(i).Message().Interface().(T)) //nolint:forcetypeassert // type de la liste vérifié
+				}
+				return true
+			})
 		}
 	}
 	return out

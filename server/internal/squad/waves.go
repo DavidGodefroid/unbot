@@ -28,7 +28,6 @@ type robot struct {
 	pos       *matchpb.Vec3
 	destroyed bool
 	pose      *matchpb.CompactRobotPose // dernière pose de l'hôte, relayée dans ServerFrame
-	changed   bool                      // pose changée depuis la trame précédente
 	// Cadence des tirs (robotMayFire) : début et balles de la rafale en cours, dernier tir.
 	burstStart, lastShot time.Time
 	burstShots           int
@@ -167,6 +166,9 @@ func (s *Squad) enterScanning(now time.Time) {
 	s.phase, s.wave = matchpb.MatchPhase_SCANNING, s.wave+1
 	s.encounterState = newEncounterState()
 	s.phaseStarted = now
+	for _, m := range s.members { // nouveaux robots, mêmes identifiants : poses absolues d'abord
+		m.sentRobots = map[uint32]*matchpb.CompactRobotPose{}
+	}
 	s.broadcast(matchpb.OpCode_OP_CODE_WAVE_STATE, s.waveState(now))
 	// La menace change toutes les 30 min : relue hors de la boucle, prête pour la composition.
 	go func() { s.threat.Store(int64(s.deps.Threat(s.cell))) }()

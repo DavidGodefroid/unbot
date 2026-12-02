@@ -77,7 +77,7 @@ func (s *Squad) plausible(m *member, r *robot, claim *matchpb.ShotClaim) bool {
 func (s *Squad) kill(shooter *member, r *robot, now time.Time) {
 	r.destroyed = true
 	if r.pose != nil {
-		r.pose.State, r.changed = matchpb.RobotState_DESTROYED, true
+		r.pose.State = matchpb.RobotState_DESTROYED
 	}
 	points := shooter.streak.RegisterKill(s.deps.Rules, r.kind)
 	s.addXP(shooter, points)

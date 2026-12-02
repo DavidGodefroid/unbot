@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/davidgodefroid/unbot/server/gen/matchpb"
 	"github.com/davidgodefroid/unbot/server/internal/encounter"
@@ -113,19 +114,45 @@ func (h *harness) drain() []Outgoing {
 }
 
 // find décode les messages d'un code envoyés à userID ("" : peu importe le destinataire).
+// Les événements du pas (3, 6, 7, 8, 13) sont lus dans les ServerFrame de userID.
 func find[T proto.Message](h *harness, op matchpb.OpCode, userID string, out []Outgoing, factory func() T) []T {
 	var found []T
 	for _, o := range out {
-		if o.Op != op || (userID != "" && (o.Except == userID || (o.To != nil && !contains(o.To, userID)))) {
+		inFrame := o.Op == matchpb.OpCode_OP_CODE_SERVER_FRAME && frameEventOps[op]
+		if (o.Op != op && !inFrame) || (userID != "" && (o.Except == userID || (o.To != nil && !contains(o.To, userID)))) {
 			continue
 		}
-		msg := factory()
-		if err := proto.Unmarshal(o.Data, msg); err != nil {
+		if !inFrame {
+			msg := factory()
+			if err := proto.Unmarshal(o.Data, msg); err != nil {
+				h.t.Fatal(err)
+			}
+			found = append(found, msg)
+			continue
+		}
+		if userID == "" {
+			h.t.Fatalf("événement %v cherché sans destinataire", op)
+		}
+		frame := &matchpb.ServerFrame{}
+		if err := proto.Unmarshal(o.Data, frame); err != nil {
 			h.t.Fatal(err)
 		}
-		found = append(found, msg)
+		found = append(found, frameEvents(frame, factory)...)
 	}
 	return found
+}
+
+// frameEvents rend les événements d'une trame du type que rend factory.
+func frameEvents[T proto.Message](frame *matchpb.ServerFrame, factory func() T) []T {
+	var out []T
+	want := factory().ProtoReflect().Descriptor().FullName()
+	frame.ProtoReflect().Range(func(field protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		for i := 0; field.IsList() && field.Message().FullName() == want && i < v.List().Len(); i++ {
+			out = append(out, v.List().Get(i).Message().Interface().(T)) //nolint:forcetypeassert // type de la liste vérifié
+		}
+		return true
+	})
+	return out
 }
 
 func contains(list []string, value string) bool {

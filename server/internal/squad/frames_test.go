@@ -11,52 +11,112 @@ func frames(h *harness, userID string, out []Outgoing) []*matchpb.ServerFrame {
 	return find(h, matchpb.OpCode_OP_CODE_SERVER_FRAME, userID, out, func() *matchpb.ServerFrame { return &matchpb.ServerFrame{} })
 }
 
-// ADR 0008, point 9 : un ServerFrame par joueur à 10 Hz, avec les PlayerState des autres
-// (siège rempli) et les robots changés ; tout chaque seconde et après une entrée.
-func TestServerFrameCadenceAndDeltas(t *testing.T) {
+// ADR 0010, points 5 et 6 : une trame à chaque pas du match qui a du nouveau pour son
+// destinataire, avec les seuls PlayerState reçus depuis la trame précédente et les robots
+// changés ; tous les robots toutes les 5 s et après une reprise ou une migration ; l'hôte
+// ne reçoit pas les robots.
+func TestServerFrameEveryStep(t *testing.T) {
 	h := combat(t)
 	ids := sortedKeys(h.s.robots)
 	h.advance(time.Second)
 	h.drain()
-	moving := ids[0]
-	for i := 0; i < 10; i++ { // 1 s : l'hôte déplace un robot et vise p2 à chaque pas
-		h.send("host", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{Tick: uint32(i), Robots: []*matchpb.CompactRobotPose{
-			{RobotId: moving, Position: &matchpb.CompactVec3{XCm: int32(i), ZCm: 500}, State: matchpb.RobotState_AIMING, TargetSeat: 2, AimProgress: 128},
-		}})
-		h.stand("p2", 3, 0)
-		h.advance(100 * time.Millisecond)
+	var out []Outgoing
+	quietFull := 0
+	for i := 0; i < 150; i++ { // 10 s à 15 Hz ; p2 et l'hôte envoient 10 fois par seconde
+		if i%3 != 2 {
+			h.send("p2", matchpb.OpCode_OP_CODE_PLAYER_STATE, &matchpb.PlayerState{Tick: uint32(3 * i), Position: vec(3, 1.5, float32(i)/100)})                   //nolint:gosec // petit entier
+			h.send("host", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{Tick: uint32(2 * i), Robots: []*matchpb.CompactRobotPose{ //nolint:gosec // petit entier
+				{RobotId: ids[0], Position: &matchpb.CompactVec3{XCm: int32(i), ZCm: 500}, State: matchpb.RobotState_AIMING, TargetSeat: 2}, //nolint:gosec // petit entier
+			}})
+		}
+		h.advance(time.Second / TickRate)
+		step := h.drain()
+		out = append(out, step...)
+		got := frames(h, "p3", step)
+		quiet := i%3 == 2 // rien de reçu à ce pas : seul un envoi complet part
+		if len(got) > 1 || (!quiet && len(got) != 1) || (quiet && len(got) == 1 && !got[0].Robots.GetFull()) {
+			t.Fatalf("pas %d : %v", i, got)
+		}
+		if quiet && len(got) == 1 {
+			quietFull++
+		}
 	}
-	out := h.drain()
 	got := frames(h, "p3", out)
-	if len(got) != 10 || len(find(h, matchpb.OpCode_OP_CODE_PLAYER_STATE, "", out, func() *matchpb.PlayerState { return &matchpb.PlayerState{} })) != 0 {
-		t.Fatalf("%d ServerFrame en 1 s, attendu 10, sans PlayerState relayé", len(got))
-	}
 	full := 0
-	for _, f := range got {
+	for k, f := range got {
+		if k > 0 && f.Tick <= got[k-1].Tick {
+			t.Fatalf("numéros de pas : %d après %d", f.Tick, got[k-1].Tick)
+		}
 		if f.Robots.GetFull() {
 			full++
-			if len(f.Robots.Robots) != len(ids) || len(f.Players) != 2 {
-				t.Errorf("trame complète : %d robots, %d joueurs", len(f.Robots.Robots), len(f.Players))
+			if len(f.Robots.Robots) != len(ids) {
+				t.Errorf("trame complète : %d robots", len(f.Robots.Robots))
 			}
 			continue
 		}
-		if len(f.Players) != 1 || f.Players[0].Seat != 2 || len(f.Robots.GetRobots()) != 1 || f.Robots.Robots[0].RobotId != moving || f.Robots.Tick == 0 {
-			t.Errorf("trame de différences : %v", f)
+		if len(f.Players) != 1 || f.Players[0].Seat != 2 || len(f.Robots.GetRobots()) != 1 || f.Robots.Robots[0].RobotId != ids[0] {
+			t.Fatalf("trame : %v", f)
 		}
 	}
-	if full != 1 {
-		t.Errorf("%d trames complètes en 1 s", full)
+	if len(got)-quietFull != 100 || full != 2 {
+		t.Errorf("%d trames en 150 pas (100 plus les envois complets des pas sans nouveau), %d complètes (2 attendues)", len(got), full)
 	}
-	// Reconnexion : trame complète au premier pas de 10 Hz, pour ce seul joueur.
+	for _, f := range frames(h, "host", out) {
+		if f.Robots != nil {
+			t.Fatalf("robots envoyés à l'hôte : %v", f)
+		}
+	}
+	if relayed := find(h, matchpb.OpCode_OP_CODE_PLAYER_STATE, "", out, func() *matchpb.PlayerState { return &matchpb.PlayerState{} }); len(relayed) != 0 {
+		t.Errorf("%d PlayerState relayés un par un", len(relayed))
+	}
+	// Reprise : le dernier PlayerState de chacun et tous les robots, au seul joueur revenu.
 	h.s.Disconnect("p3", h.now)
 	h.s.Connect("p3", h.now)
-	if !h.s.members["p3"].needFull || h.s.members["p2"].needFull {
-		t.Error("trame complète demandée pour le seul joueur reconnecté")
+	h.advance(time.Second / TickRate)
+	out = h.drain()
+	if f := frames(h, "p3", out); len(f) != 1 || !f[0].Robots.GetFull() || len(f[0].Players) != 2 {
+		t.Errorf("après la reprise : %v", f)
 	}
+	if f := frames(h, "p2", out); len(f) != 1 || f[0].Robots != nil || len(f[0].Players) != 0 || len(f[0].Scores) != 1 {
+		t.Errorf("p2 ne reçoit que le score du joueur revenu : %v", f)
+	}
+	h.s.Disconnect("host", h.now)
+	h.advance(time.Second / TickRate)
+	if f := frames(h, "p3", h.drain()); len(f) != 1 || !f[0].Robots.GetFull() {
+		t.Errorf("après la migration : %v", f)
+	}
+}
+
+// ADR 0010, point 5 : les événements du pas partent dans la trame de leurs destinataires,
+// plus jamais seuls.
+func TestEventsInFrames(t *testing.T) {
+	h := combat(t)
+	soldier := h.robotOf("SOLDIER")
+	h.advance(3 * time.Second)
 	h.drain()
-	h.advance(100 * time.Millisecond)
-	if f := frames(h, "p3", h.drain()); len(f) != 1 || !f[0].Robots.GetFull() || len(f[0].Players) != 2 {
-		t.Errorf("après reconnexion : %v", f)
+	h.send("host", matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, &matchpb.RobotFireIntent{RobotId: soldier, TargetUserId: "p3", Muzzle: vec(0, 1.3, 5), ShotSeq: 1})
+	h.send("p3", matchpb.OpCode_OP_CODE_DAMAGE_REPORT, &matchpb.DamageReport{RobotId: soldier, ShotSeq: 1})
+	h.shoot("host", soldier)
+	out := h.s.Drain() // avant la fin du pas
+	h.out = append(h.out, out...)
+	for _, o := range out {
+		if frameEventOps[o.Op] || o.Op == matchpb.OpCode_OP_CODE_SERVER_FRAME {
+			t.Errorf("message %v envoyé avant la fin du pas", o.Op)
+		}
+	}
+	h.advance(time.Second / TickRate)
+	f := frames(h, "p3", h.drain())
+	if len(f) != 1 || len(f[0].FireIntents) != 1 || len(f[0].RobotsDamaged) != 1 || len(f[0].Scores) != 1 || f[0].Scores[0].UserId != "p3" {
+		t.Fatalf("trame de p3 : %v", f)
+	}
+	h.join("p4") // le nouveau venu reçoit le score de chacun, les autres le sien
+	h.advance(time.Second / TickRate)
+	out = h.drain()
+	if scores := find(h, matchpb.OpCode_OP_CODE_SCORE_UPDATE, "p4", out, func() *matchpb.ScoreUpdate { return &matchpb.ScoreUpdate{} }); len(scores) != 4 {
+		t.Errorf("scores reçus par l'entrant : %v", scores)
+	}
+	if scores := find(h, matchpb.OpCode_OP_CODE_SCORE_UPDATE, "p2", out, func() *matchpb.ScoreUpdate { return &matchpb.ScoreUpdate{} }); len(scores) != 1 || scores[0].UserId != "p4" {
+		t.Errorf("scores reçus par p2 : %v", scores)
 	}
 }
 
@@ -75,8 +135,8 @@ func TestLegacySnapshotAndMigration(t *testing.T) {
 	}
 	h.s.kill(h.s.members["host"], h.s.robots[ids[0]], h.now)
 	h.drain()
-	h.advance(100 * time.Millisecond)
-	if f := frames(h, "p2", h.drain()); len(f) != 1 || f[0].Robots.Robots[0].State != matchpb.RobotState_DESTROYED {
+	h.advance(time.Second / TickRate)
+	if f := frames(h, "p2", h.drain()); len(f) != 1 || f[0].Robots.Robots[0].GetState() != matchpb.RobotState_DESTROYED {
 		t.Errorf("robot détruit : %v", f)
 	}
 	h.s.Disconnect("host", h.now)
@@ -88,10 +148,6 @@ func TestLegacySnapshotAndMigration(t *testing.T) {
 	first := migrations[0].LastSnapshot.Robots[0]
 	if first.TargetUserId != "p3" || first.TargetSeat != 3 || first.Yaw != 10.5 || first.State != matchpb.RobotState_DESTROYED {
 		t.Errorf("pose rendue : %v", first)
-	}
-	h.advance(100 * time.Millisecond)
-	if f := frames(h, "p2", h.drain()); len(f) != 1 || !f[0].Robots.GetFull() {
-		t.Errorf("trame complète après la migration : %v", f)
 	}
 	h.send("p3", matchpb.OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT, &matchpb.CompactRobotSnapshot{})
 	if codes := errorsTo(h, "p3", h.drain()); len(codes) != 1 || codes[0] != ErrNotHost {
