@@ -105,7 +105,6 @@ namespace Game.Presentation
         public const string BootRetry = "boot.retry";
         public const string BootUpdate = "boot.update.store";
         public const string MenuBack = "menu.back";
-        public const string SquadComingSoon = "squad.coming_soon";
         public const string SquadJoinHint = "squad.join_hint";
         public const string SquadCreating = "squad.creating";
         public const string SquadHoldStill = "squad.hold_still";
@@ -117,6 +116,16 @@ namespace Game.Presentation
         public const string SquadLinkInvalid = "squad.link_invalid";
         public const string SquadServerUnreachable = "squad.server_unreachable";
         public const string SquadEntryFailed = "squad.entry_failed";
+        public const string SquadCreate = "squad.create";
+        public const string SquadEnterLink = "squad.enter_link";
+        public const string SquadJoinLink = "squad.join_link";
+        public const string SquadResync = "squad.resync";
+        public const string SquadNextPlayerCode = "squad.next_player_code";
+        public const string SquadLeave = "squad.leave";
+        public const string SquadSeat = "squad.seat";
+        public const string SquadSeatYou = "squad.seat.you";
+        public const string SquadSeatHost = "squad.seat.host";
+        public const string SquadSeatAway = "squad.seat.away";
         public const string SquadJoining = "squad.joining";
         public const string SquadAlignAim = "squad.align.aim";
         public const string SquadAlignHostMoving = "squad.align.host_moving";

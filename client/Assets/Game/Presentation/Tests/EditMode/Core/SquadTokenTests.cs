@@ -16,8 +16,14 @@ namespace Game.Presentation.Tests
             Assert.AreEqual(1, backend.Calls.Count);
 
             screen.SetSeats(new[] { SquadScreenTests.Seat(1, true, true), SquadScreenTests.Seat(2, false, false) });
-            Assert.AreEqual(string.Empty, screen.QrToken, "le code affiché a servi : plus de QR");
-            Assert.AreEqual(string.Empty, screen.QrMatchId);
+            Assert.AreEqual(string.Empty, screen.QrToken, "le code affiché a servi");
+            Assert.IsTrue(screen.ShowsResyncCode, "l'entrant s'aligne sur le code de resynchronisation");
+            Assert.AreEqual(SquadScreenTests.Match, screen.QrMatchId);
+            Assert.AreEqual(TextKey.SquadNextPlayerCode, screen.HostCodeButtonKey);
+            int shown = screen.Version;
+            screen.Resync();
+            Assert.AreNotEqual(shown, screen.Version, "l'écran est refait");
+            Assert.AreEqual(string.Empty, screen.QrMatchId, "code du joueur suivant pas encore reçu : pas de QR");
             screen.Update(true, false, SquadScreenTests.T0);
             Assert.AreEqual(TextKey.SquadNewCode, screen.StatusKey);
             Assert.AreEqual("create ", backend.Calls[1], "même RPC, même match (ADR 0008, point 8)");
@@ -26,6 +32,8 @@ namespace Game.Presentation.Tests
             backend.Reply(SquadScreenTests.Ticket("tok2"));
             Assert.AreEqual("tok2", screen.QrToken);
             Assert.AreEqual(SquadScreenTests.Match, screen.QrMatchId);
+            Assert.AreEqual(TextKey.SquadShowCode, screen.StatusKey);
+            Assert.AreEqual(TextKey.SquadResync, screen.HostCodeButtonKey);
         }
 
         [Test]

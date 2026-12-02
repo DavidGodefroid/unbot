@@ -93,8 +93,29 @@ namespace Game.Presentation
         /// <summary>Match du QR ; vide si aucun QR n'est à afficher.</summary>
         public string QrMatchId => Phase == SquadPhase.Hosting && (ShowsResyncCode || QrToken.Length > 0) ? MatchId : string.Empty;
 
-        /// <summary>L'hôte affiche le QR de resynchronisation au lieu de celui d'entrée.</summary>
+        /// <summary>L'hôte affiche le QR de resynchronisation au lieu de celui d'entrée : après chaque
+        /// entrée (l'entrant s'aligne dessus) et sur « resynchroniser ».</summary>
         public bool ShowsResyncCode { get; private set; }
+
+        /// <summary>Bouton de l'hôte qui bascule entre les deux codes.</summary>
+        public string HostCodeButtonKey => ShowsResyncCode ? TextKey.SquadNextPlayerCode : TextKey.SquadResync;
+
+        /// <summary>Change quand l'affichage de l'écran doit être refait.</summary>
+        public int Version
+        {
+            get
+            {
+                int hash = ((int)Phase * 31) + (Connected ? 1 : 0) + (ShowsResyncCode ? 2 : 0) + (AskToHoldStill ? 4 : 0) + (EnteringLink ? 8 : 0);
+                hash = (hash * 31) + StatusKey.GetHashCode() + (MessageKey.GetHashCode() * 7) + QrToken.GetHashCode();
+                for (int i = 0; i < _seats.Count; i++)
+                {
+                    SquadSeatRow seat = _seats[i];
+                    hash = (hash * 31) + (int)seat.Seat + (seat.Connected ? 16 : 0) + (seat.IsHost ? 32 : 0) + (seat.IsLocal ? 64 : 0);
+                }
+
+                return hash;
+            }
+        }
 
         /// <summary>« Ne bougez pas » : QR affiché et hôte en mouvement.</summary>
         public bool AskToHoldStill { get; private set; }

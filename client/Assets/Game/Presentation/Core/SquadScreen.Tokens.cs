@@ -37,8 +37,10 @@ namespace Game.Presentation
             _occupied = occupied;
             if (grew && Phase == SquadPhase.Hosting && occupied > 1)
             {
-                // Le jeton affiché a servi : plus de QR jusqu'au suivant, demandé au prochain Update.
-                (QrToken, _retryAt) = (string.Empty, DateTimeOffset.MinValue);
+                // Le jeton affiché a servi ; le suivant est demandé au prochain Update. L'entrant s'aligne
+                // sur le code de resynchronisation, le seul qu'il sache régénérer (ADR 0011, points 1 et 6) :
+                // il est affiché jusqu'à ce que l'hôte demande le code du joueur suivant.
+                (QrToken, _retryAt, ShowsResyncCode) = (string.Empty, DateTimeOffset.MinValue, true);
             }
         }
 
