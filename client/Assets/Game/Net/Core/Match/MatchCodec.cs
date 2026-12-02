@@ -148,6 +148,7 @@ namespace Game.Net.Match
                     w.Message(3, m.QrPosition, WriteVec3);
                     w.Message(4, m.QrRotation, WriteQuat);
                     w.Bool(5, m.Still);
+                    w.Float(6, m.QrSideM);
                     break;
                 case MatchErrorMessage m:
                     w.String(1, m.Code);
