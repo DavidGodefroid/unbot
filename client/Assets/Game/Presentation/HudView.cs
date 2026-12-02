@@ -18,7 +18,7 @@ namespace Game.Presentation
         private readonly List<VisualElement> _arrows = new List<VisualElement>();
         private TextTable _texts;
         private VisualElement _root, _combat, _reticle, _healthFill, _cover, _warning, _permission, _denied, _scan, _pause, _recovery;
-        private Label _ammo, _score, _unrecorded, _reloading, _message, _scanText, _pauseText, _recoveryText;
+        private Label _ammo, _score, _unrecorded, _reloading, _message, _scanText, _pauseText, _recoveryText, _tierNotice;
         private Button _resume;
 
         // Dernières valeurs recopiées : une chaîne n'est refaite que si elles changent.
@@ -64,6 +64,9 @@ namespace Game.Presentation
             Show(_denied, denied);
             Show(_combat, !warning && !permission && !denied);
         }
+
+        /// <summary>Message du niveau C sur l'écran de scan (au premier lancement sur cet appareil).</summary>
+        public void ShowTierNotice(bool shown) => Show(_tierNotice, shown);
 
         /// <summary>Consentement donné, monde AR pas encore prêt : l'écran de scan et sa consigne
         /// (pas de pourcentage : aucun sol n'est encore mesuré). Sans allocation après le premier appel.</summary>
@@ -239,6 +242,9 @@ namespace Game.Presentation
             _scan.style.backgroundColor = Color.clear;
             _scan.pickingMode = PickingMode.Ignore;
             _scan.style.justifyContent = Justify.FlexEnd;
+            _tierNotice = Text(_scan, TextKey.TierLimited);
+            _tierNotice.style.unityTextAlign = TextAnchor.MiddleCenter;
+            Show(_tierNotice, false);
             _pause = Modal(root, out _pauseText);
             _resume = new Button(() => ResumeRequested?.Invoke()) { text = _texts.Get(TextKey.PauseResume) };
             _pause.Add(_resume);

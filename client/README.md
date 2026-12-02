@@ -330,6 +330,22 @@ Choix à valider par l'humain :
 7. Compte : l'export affiche les données et **Copier les données** les met dans le presse-papiers ; **Supprimer mon compte** ouvre la confirmation, **Supprimer définitivement** supprime le compte, arrête le jeu et n'affiche plus que **Recommencer avec un nouveau compte**, qui relance l'application.
 8. Le texte reste lisible (taille, contraste blanc sur fond sombre) sur un petit écran ; la police Inter n'est pas encore là.
 
+### Sécurité des joueurs (M3, issue #15)
+
+Ce que la section 7 demande au client, où c'est fait et quel test le tient. La logique est en C# pur (`tools/check.sh presentation` et `app`) ; les vues (`HudView.cs`, `AppBootstrap.cs`) sont **écrites sans éditeur, non compilées**.
+
+| Exigence (section 7) | Où | Tests |
+|---|---|---|
+| Avertissement au premier lancement et après chaque mise à jour, quatre règles | `Presentation/Core/SafetyWarning.cs` (texte de l'écran, ordre de la section 7, mention « BROUILLON »), `App/Core/AppFlow.cs` (version de l'application ET version du contenu `SafetyWarning.Version` mémorisées) | `SafetyWarningTests` (règles, ordre, brouillon, empreinte des textes liée à la version), `AppFlowTests` |
+| Pause au-dessus de 15 km/h pendant 3 s, reprise manuelle | Détection : `Game.Core` (`SafetyMonitor`). Client : « Reprendre » désactivé tant que le joueur dépasse encore le seuil, consigne « Arrêtez-vous pour reprendre » (`HudModel.CanResume`, `ResumeHintKey`) ; un appui fait trop tôt n'est pas gardé (`GameSession.Resume`) | `SafetyPauseTests`, `HudStateTests` |
+| Pause si le suivi AR est perdu ou si la lumière manque | `ArPlayerPose` (`ARSession.state`, `LightGate`), `HudModel` | `SafetyPauseTests` (entrée, appui ignoré, aucune reprise d'elle-même, un appui pour sortir) |
+| Aucune reprise involontaire | Le bouton pause ne lève jamais une pause de sécurité (`GameSession.TogglePause`) ; l'arrière-plan (`OnApplicationPause`) met en pause du joueur (`GameSession.Suspend`) | `SafetyPauseTests` |
+| Rappel de pause après 30 min de jeu | Émis par `Game.Core`, affiché 8 s par `HudModel` | `SafetyPauseTests.The_break_reminder_is_shown_after_thirty_minutes_of_play` |
+| Volume des tirs réduit sur haut-parleur | `FeedbackRouter` (ADR 0009), facteur de `balance/safety.json` | `FeedbackRouterTests` |
+| Niveau C : message au premier lancement | `App/Core/TierNotice.cs` : sur l'écran de scan de la première session de niveau C, retenu comme lu au début du combat | `TierNoticeTests` |
+
+Hors de ce lot : sortir de la zone jouable n'est pas une pause de la spec ; les objets à 50 m au plus sur le sol détecté relèvent de `Game.Core` et de `ArWorldGeometry`.
+
 ### Robots (M3)
 
 Les quatre robots de la section 2, leurs animations, leurs effets et leurs sons (issue #13). **Aucun asset binaire** : maillages, animations et sons sont calculés par du C# pur dans `Presentation/Core/Robots/` et `Presentation/Core/Audio/`, testé hors Unity (`tools/check.sh presentation`) ; les vues Unity ne font que recopier le résultat et sont **écrites sans éditeur, jamais compilées par Unity** (compilées seulement contre des bouchons de `UnityEngine` dans un prototype jetable).

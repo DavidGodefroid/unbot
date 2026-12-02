@@ -50,6 +50,7 @@ namespace Game.App
         private NakamaRpcTransport _transport;
         private Func<System.Numerics.Vector3, System.Numerics.Vector3> _toScene;
         private int _cameraAnswer;
+        private TierNotice _tierNotice;
 
         /// <summary>Rig AR ; nul avant le consentement.</summary>
         public ArRig Rig { get; private set; }
@@ -128,6 +129,8 @@ namespace Game.App
             session.Tick(Time.unscaledDeltaTime, _hud.Input.Read(), frustum);
             _hud.Apply(session.Hud, session.Threats);
             _hud.ApplyCombat(session.Combat, session.Streak);
+            _tierNotice.Update(session.Hud.Screen);
+            _hud.ShowTierNotice(_tierNotice.Visible);
             // Animation au temps du jeu : figée en pause (du joueur ou de sécurité).
             _views.Apply(session.Robots.Robots, session.Pickups, session.Alpha, session.AnimationSeconds, _toScene);
         }
@@ -285,6 +288,7 @@ namespace Game.App
             session.AddListener(new SilentFeedback());
             session.Feedback = new FeedbackRouter(_balance.Robots, _balance.Safety, _player, _sounds);
             _views.Feedback = session.Feedback;
+            _tierNotice = new TierNotice(_store, world.Tier);
             _models.Leaderboards = new LeaderboardScreen(backend);
 
             _models.Zone = () => ZoneInfo.From(session.Simulation, consent.LocationGranted, _balance.Spawn.ThreatDefaultWithoutLocation);

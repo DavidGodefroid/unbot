@@ -142,6 +142,7 @@ namespace Game.Presentation
             [TextKey.PrivacyLocation] = "La localisation, approximative, est convertie sur le téléphone en une zone d'environ 150 m. Seule cette zone est envoyée, jamais vos coordonnées.",
             [TextKey.PrivacyServer] = "Le serveur garde l'identifiant de l'appareil, votre pseudonyme, votre progression et vos scores. La zone d'une partie est effacée après 24 heures.",
             [TextKey.PrivacyNoTracking] = "Aucune publicité, aucun outil d'analyse tiers.",
+            [TextKey.TierLimited] = "Ce téléphone ne mesure pas la profondeur : seuls les murs et les grands meubles vous protègent des tirs, et les robots ne sont pas cachés par les objets réels.",
             [TextKey.PauseSpeedStillFast] = "Arrêtez-vous pour reprendre.",
             [TextKey.PrivacyRights] = "Vous pouvez exporter vos données ou supprimer votre compte depuis Réglages > Compte.",
         };
