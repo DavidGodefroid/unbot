@@ -18,6 +18,9 @@ import (
 //     reprise ou une migration d'hôte. L'hôte, qui les déplace, ne les reçoit pas ;
 //   - les événements du pas qui lui sont destinés (messages 3, 6, 7, 8 et 13), dans l'ordre
 //     où le serveur les a produits.
+//
+// Les WaveState du pas partent après ses trames (Drain) : à la fin d'un groupe, chacun
+// reçoit le dernier KillConfirmed et l'état DESTROYED de chaque robot avant l'entracte.
 
 // frameEvent est un événement du pas, envoyé dans les ServerFrame de ses destinataires :
 // to nil désigne tous les joueurs connectés, sauf except.

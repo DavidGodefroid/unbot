@@ -4,7 +4,6 @@ package itest
 
 import (
 	"math"
-	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -260,7 +259,23 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 		msg *matchpb.DamageReport
 	}
 	var pending []pendingReport
-	alive := func() bool { return slices.ContainsFunc(robots, func(r *hostRobot) bool { return r.health > 0 }) }
+	// Fin du profil : le dernier KillConfirmed reçu par l'hôte, et non la vie que les
+	// clients décomptent : un tir refusé par le serveur la fausserait (issue #20).
+	killed, read := map[uint32]bool{}, 0
+	alive := func() bool {
+		data := host.rt.Received()
+		for _, d := range data[read:] {
+			f := &matchpb.ServerFrame{}
+			if d.GetOpCode() == int64(matchpb.OpCode_OP_CODE_SERVER_FRAME) && proto.Unmarshal(d.GetData(), f) == nil {
+				for _, k := range f.Kills {
+					killed[k.RobotId] = true
+				}
+			}
+		}
+		read = len(data)
+		return len(killed) < len(robots)
+	}
+	hits := make([]int, len(players)) // tirs de robots visant chaque joueur
 	end := start.Add(60 * time.Second)
 	for now := time.Now(); now.Before(end) && alive(); now = time.Now() {
 		at := clock()
@@ -344,7 +359,11 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 				host.send(t, matchID, matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, &matchpb.RobotFireIntent{
 					RobotId: shooter.spawn.RobotId, TargetSeat: seats[players[victim].id()], Muzzle: muzzle, ShotSeq: robotSeq,
 				})
-				blocked := !profile.unblocked || robotSeq%2 == 0 || (shooter.spawn.Type != matchpb.RobotType_SCOUT && shooter.spawn.Type != matchpb.RobotType_SOLDIER)
+				// Un tir sur deux non bloqué pour chaque cible. Compté sur robotSeq, qui avance
+				// avec la cible, il mettait tous les tirs non bloqués sur les joueurs 0 et 2,
+				// mis à terre avant la fin du profil (tirs refusés, NOT_ALIVE).
+				hits[victim]++
+				blocked := !profile.unblocked || hits[victim]%2 == 0 || (shooter.spawn.Type != matchpb.RobotType_SCOUT && shooter.spawn.Type != matchpb.RobotType_SOLDIER)
 				pending = append(pending, pendingReport{at: now.Add(200 * time.Millisecond), to: players[victim], msg: &matchpb.DamageReport{RobotId: shooter.spawn.RobotId, ShotSeq: robotSeq, Blocked: blocked}})
 			}
 		}
@@ -365,7 +384,7 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 		worst = max(worst, received, sent)
 		v := &view{seats: map[uint32]*matchpb.PlayerState{}, robots: map[uint32]*matchpb.CompactRobotPose{}}
 		streams := map[uint32][]sample{} // par siège ; 0 : robots
-		frames, separate, damaged, kills := 0, 0, 0, 0
+		frames, separate, damaged, kills, allKills, intermission := 0, 0, 0, 0, 0, false
 		parts := map[string]int{} // octets de charge des trames, par partie
 		data, arrivals := p.rt.ReceivedAt()
 		for k, d := range data {
@@ -376,6 +395,9 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 					t.Fatal(err)
 				}
 				v.apply(t, f)
+				if !intermission {
+					allKills += len(f.Kills)
+				}
 				if arrivals[k].Before(start) {
 					continue
 				}
@@ -395,9 +417,30 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 				if f.Robots != nil {
 					streams[0] = append(streams[0], sample{float64(f.Robots.Tick) / stepTicks, arrived})
 				}
+			case matchpb.OpCode_OP_CODE_WAVE_STATE:
+				w := &matchpb.WaveState{}
+				if err := proto.Unmarshal(d.GetData(), w); err != nil {
+					t.Fatal(err)
+				}
+				if w.Phase != matchpb.MatchPhase_INTERMISSION || intermission {
+					continue
+				}
+				// Issue #20 : avant l'entracte, le dernier kill et l'état final de chaque robot.
+				intermission = true
+				for _, r := range robots {
+					if got := v.robots[r.spawn.RobotId]; p.id() != hostID && got.GetState() != matchpb.RobotState_DESTROYED {
+						t.Errorf("joueur %d : robot %d %v à l'entracte", i, r.spawn.RobotId, got)
+					}
+				}
+				if allKills != len(robots) {
+					t.Errorf("joueur %d : %d KillConfirmed avant l'entracte, %d robots", i, allKills, len(robots))
+				}
 			case 1, 2, 3, 6, 7, 8, 13, 18:
 				separate++
 			}
+		}
+		if intermission != (len(killed) == len(robots)) {
+			t.Errorf("joueur %d : entracte annoncé %v, %d robots détruits selon l'hôte", i, intermission, len(killed))
 		}
 		worstLate := 0.0
 		for _, s := range streams {
@@ -418,7 +461,7 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 		}
 		for _, r := range robots {
 			want := proto.CloneOf(hostSent[r.spawn.RobotId])
-			if r.health <= 0 { // l'état « détruit » est celui du serveur
+			if killed[r.spawn.RobotId] { // l'état « détruit » est celui du serveur
 				want.State = matchpb.RobotState_DESTROYED
 			}
 			if id := r.spawn.RobotId; p.id() != hostID && !proto.Equal(v.robots[id], want) {
@@ -430,6 +473,9 @@ func measureBandwidth(t *testing.T, profile eventProfile) {
 		}
 	}
 	t.Logf("profil %s : %v mesurées (au plus 60 s, jusqu'au dernier robot détruit ; au moins %v)", profile.name, elapsed.Round(time.Second), profile.minDuration)
+	if profile.unblocked && len(killed) < len(robots) { // le profil soutenu va jusqu'au dernier robot
+		t.Errorf("profil %s : %d robots détruits en %v, %d attendus", profile.name, len(killed), elapsed, len(robots))
+	}
 	if elapsed < profile.minDuration {
 		t.Errorf("profil %s : %v de mesure, au moins %v demandées", profile.name, elapsed, profile.minDuration)
 	}

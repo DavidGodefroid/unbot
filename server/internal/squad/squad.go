@@ -116,6 +116,9 @@ type Squad struct {
 	emptySince time.Time
 	lastStep   time.Time
 	out        []Outgoing
+	// waves garde les WaveState jusqu'à Drain : ils partent après les ServerFrame du pas,
+	// qui portent ses derniers événements et les dernières poses des robots (issue #20).
+	waves []Outgoing
 	// pending garde les événements survenus hors d'un groupe (mort pendant l'entracte) :
 	// ils sont réglés avec le groupe suivant, ou seuls à la fermeture du match.
 	pending map[string][]encounter.SquadEvent
@@ -164,13 +167,13 @@ func (s *Squad) Drain() []Outgoing {
 		s.rosterDirty = false
 		s.broadcast(matchpb.OpCode_OP_CODE_SQUAD_ROSTER, s.roster())
 	}
-	out := s.out
-	s.out = nil
+	out := slices.Concat(s.out, s.waves)
+	s.out, s.waves = nil, nil
 	return out
 }
 
 // send envoie msg à to (nil : tous les joueurs connectés sauf except). Les événements du
-// pas partent dans les ServerFrame (ADR 0010, point 5).
+// pas partent dans les ServerFrame (ADR 0010, point 5), les WaveState après eux.
 func (s *Squad) send(op matchpb.OpCode, msg proto.Message, to []string, except string) {
 	if frameEventOps[op] {
 		s.events = append(s.events, frameEvent{msg: msg, to: to, except: except})
@@ -179,6 +182,10 @@ func (s *Squad) send(op matchpb.OpCode, msg proto.Message, to []string, except s
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		s.deps.Warn("match %s : message %v non sérialisable : %v", s.id, op, err)
+		return
+	}
+	if op == matchpb.OpCode_OP_CODE_WAVE_STATE {
+		s.waves = append(s.waves, Outgoing{Op: op, Data: data, To: to, Except: except})
 		return
 	}
 	s.out = append(s.out, Outgoing{Op: op, Data: data, To: to, Except: except})
