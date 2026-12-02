@@ -166,7 +166,7 @@ namespace Game.Core.Simulation
                 {
                     _rewardCalls.RemoveAt(i--);
                     BackendResult<EncounterReward> reward = BackendCalls.Unwrap(pending.Call);
-                    if (reward.IsSuccess && !ResponseValidation.IsWellFormed(reward.Value, _player.Progression.MaxLevel))
+                    if (reward.IsSuccess && !ResponseValidation.IsWellFormed(reward.Value, _player.Progression.MaxLevel, _config.Player.StreakMaxMultiplier))
                     {
                         // Valeurs aberrantes : ignorée, comme une réponse absente ; la prédiction reste non confirmée.
                         Emit(new GameEvent(GameEventKind.InvalidBackendResponse, _step, detail: 1));

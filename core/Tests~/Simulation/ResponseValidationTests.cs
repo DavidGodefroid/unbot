@@ -17,6 +17,9 @@ namespace Game.Core.Tests.GameLoop
     {
         private const int MaxLevel = 30;
 
+        // Section 5 et balance/player.json : multiplicateur de série plafonné à 3,0.
+        private const float MaxMultiplier = 3.0f;
+
         private static Encounter Valid() => new Encounter
         {
             EncounterId = "e",
@@ -64,6 +67,15 @@ namespace Game.Core.Tests.GameLoop
             yield return new object[] { "score de série négatif", (Func<EncounterReward?>)(() => WithReward(r => r.StreakScore = -1)) };
             yield return new object[] { "points négatifs", (Func<EncounterReward?>)(() => WithReward(r => r.Points = -1)) };
             yield return new object[] { "déblocages null", (Func<EncounterReward?>)(() => WithReward(r => r.Unlocked = null!)) };
+            yield return new object[] { "multiplicateur sous 1", (Func<EncounterReward?>)(() => WithReward(r => r.Multiplier = 0.99f)) };
+            yield return new object[] { "multiplicateur au-delà de 3,0", (Func<EncounterReward?>)(() => WithReward(r => r.Multiplier = 3.01f)) };
+            yield return new object[] { "expérience à long.MaxValue", (Func<EncounterReward?>)(() => WithReward(r => r.XpTotal = long.MaxValue)) };
+            yield return new object[] { "expérience au-delà de 2^53 - 1", (Func<EncounterReward?>)(() => WithReward(r => r.XpTotal = 1L << 53)) };
+            yield return new object[] { "score de série à long.MaxValue", (Func<EncounterReward?>)(() => WithReward(r => r.StreakScore = long.MaxValue)) };
+            yield return new object[] { "score de série au-delà de 2^53 - 1", (Func<EncounterReward?>)(() => WithReward(r => r.StreakScore = 1L << 53)) };
+            yield return new object[] { "points au-delà du score de série", (Func<EncounterReward?>)(() => WithReward(r => r.StreakScore = r.Points - 1)) };
+            yield return new object[] { "arme débloquée inconnue", (Func<EncounterReward?>)(() => WithReward(r => r.Unlocked = new[] { (WeaponId)3 })) };
+            yield return new object[] { "arme débloquée négative", (Func<EncounterReward?>)(() => WithReward(r => r.Unlocked = new[] { WeaponId.Pistol, (WeaponId)(-1) })) };
         }
 
         private static Encounter With(Action<Encounter> change)
@@ -85,9 +97,14 @@ namespace Game.Core.Tests.GameLoop
         {
             Assert.True(ResponseValidation.IsWellFormed(Valid()));
             Assert.True(ResponseValidation.IsWellFormed(With(e => e.Pickups = Array.Empty<EncounterPickup>())));
-            Assert.True(ResponseValidation.IsWellFormed(ValidReward(), MaxLevel));
-            Assert.True(ResponseValidation.IsWellFormed(WithReward(r => r.Level = MaxLevel), MaxLevel));
-            Assert.True(ResponseValidation.IsWellFormed(WithReward(r => r.XpTotal = 0), MaxLevel));
+            Assert.True(ResponseValidation.IsWellFormed(ValidReward(), MaxLevel, MaxMultiplier));
+            Assert.True(ResponseValidation.IsWellFormed(WithReward(r => r.Level = MaxLevel), MaxLevel, MaxMultiplier));
+            Assert.True(ResponseValidation.IsWellFormed(WithReward(r => r.XpTotal = 0), MaxLevel, MaxMultiplier));
+            Assert.True(ResponseValidation.IsWellFormed(WithReward(r => r.Multiplier = 1f), MaxLevel, MaxMultiplier));
+            Assert.True(ResponseValidation.IsWellFormed(WithReward(r => r.Multiplier = MaxMultiplier), MaxLevel, MaxMultiplier));
+            Assert.True(ResponseValidation.IsWellFormed(WithReward(r => r.XpTotal = ResponseValidation.MaxExactTotal), MaxLevel, MaxMultiplier));
+            Assert.True(ResponseValidation.IsWellFormed(WithReward(r => r.StreakScore = ResponseValidation.MaxExactTotal), MaxLevel, MaxMultiplier));
+            Assert.True(ResponseValidation.IsWellFormed(WithReward(r => r.Unlocked = new[] { WeaponId.Pistol, WeaponId.SniperRifle }), MaxLevel, MaxMultiplier));
         }
 
         [Theory]
@@ -101,7 +118,7 @@ namespace Game.Core.Tests.GameLoop
         [MemberData(nameof(AberrantRewards))]
         public void An_aberrant_reward_is_rejected(string name, Func<EncounterReward?> make)
         {
-            Assert.False(ResponseValidation.IsWellFormed(make(), MaxLevel), name);
+            Assert.False(ResponseValidation.IsWellFormed(make(), MaxLevel, MaxMultiplier), name);
         }
 
         [Theory]

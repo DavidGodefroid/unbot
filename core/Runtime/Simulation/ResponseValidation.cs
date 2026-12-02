@@ -48,20 +48,49 @@ namespace Game.Core.Simulation
             return true;
         }
 
+        /// <summary>Plus grand entier qu'un nombre JSON représente exactement (2^53 - 1). Borne technique,
+        /// pas un réglage : aucun total d'expérience ni score de série réel n'en approche, et toute
+        /// somme de deux valeurs bornées ainsi tient dans un <c>long</c>.</summary>
+        internal const long MaxExactTotal = (1L << 53) - 1;
+
+        /// <summary>Précision des taux (dix-millièmes), la même que <c>StreakScore</c>.</summary>
+        private const float RateTolerance = 1e-4f;
+
         /// <summary>Vrai si la récompense est vraisemblable : points, expérience et score de série
-        /// positifs ou nuls, niveau entre 1 et <paramref name="maxLevel"/>, multiplicateur fini et
-        /// strictement positif, liste des déblocages présente.</summary>
-        public static bool IsWellFormed(EncounterReward? reward, int maxLevel)
+        /// positifs ou nuls et au plus <see cref="MaxExactTotal"/>, points de la rencontre compris dans
+        /// le score de série, niveau entre 1 et <paramref name="maxLevel"/>, multiplicateur entre 1 et
+        /// <paramref name="maxMultiplier"/>, liste des déblocages présente et faite d'armes connues.</summary>
+        /// <param name="reward">Récompense rendue par le backend.</param>
+        /// <param name="maxLevel">Niveau maximal (<c>balance/progression.json</c>).</param>
+        /// <param name="maxMultiplier">Multiplicateur maximal de série (<c>balance/player.json</c>).</param>
+        public static bool IsWellFormed(EncounterReward? reward, int maxLevel, float maxMultiplier)
         {
-            return reward != null
-                && reward.Points >= 0
-                && reward.XpTotal >= 0
-                && reward.StreakScore >= 0
-                && reward.Level >= 1
-                && reward.Level <= maxLevel
-                && float.IsFinite(reward.Multiplier)
-                && reward.Multiplier > 0f
-                && reward.Unlocked != null;
+            if (reward == null
+                || reward.Points < 0
+                || reward.XpTotal < 0
+                || reward.XpTotal > MaxExactTotal
+                || reward.StreakScore < reward.Points
+                || reward.StreakScore > MaxExactTotal
+                || reward.Level < 1
+                || reward.Level > maxLevel
+                || !float.IsFinite(reward.Multiplier)
+                || reward.Multiplier < 1f - RateTolerance
+                || reward.Multiplier > maxMultiplier + RateTolerance
+                || reward.Unlocked == null)
+            {
+                return false;
+            }
+
+            IReadOnlyList<WeaponId> unlocked = reward.Unlocked;
+            for (int i = 0; i < unlocked.Count; i++)
+            {
+                if (unlocked[i] < WeaponId.Pistol || unlocked[i] > WeaponId.SniperRifle)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
     }
 }
