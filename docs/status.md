@@ -6,11 +6,11 @@ Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-01.
 
 | Jalon | État | Critère automatique | Test humain |
 |---|---|---|---|
-| M0 Fondations | En cours | — | En attente |
-| M1 Cœur de combat | Non démarré | — | Aucun |
-| M2 AR solo, prototype | Non démarré | — | En attente |
+| M0 Fondations | Écrit, en attente | CI verte sur `main` (`core`, `proto`, `server`, `repo`, `tools`, `ar`, `net`, `presentation`, `app`). **Builds iOS et Android non produits** : licence Unity absente | En attente (build installable impossible sans licence ni comptes) |
+| M1 Cœur de combat | **Tenu** (2026-12-03) | Tenu : un joueur simulé termine une rencontre dans les trois pièces, en ligne et hors ligne ; même graine et mêmes entrées donnent le même résultat ; 1 278 tests, 98,8 % de lignes. Confirmé par trois relectures indépendantes | Aucun (la spec n'en demande pas) |
+| M2 AR solo, prototype | En cours | — | En attente : check-list `docs/device-tests/M2.md` à écrire |
 | M3 Solo complet | Non démarré | — | En attente |
-| M4 Monde permanent | Non démarré | — | En attente |
+| M4 Monde permanent | En cours | Serveur : tests d'intégration contre Nakama, résumés falsifiés rejetés (relu trois fois) ; fusion de la pile en attente d'un dernier correctif | En attente |
 | M5 Escouade | Non démarré | — | En attente |
 | M6 Bêta | Non démarré | — | En attente |
 
@@ -36,12 +36,13 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M1 | Directeur d'apparition, objets | #8 | Fait (PR #48 à #58) |
 | M1 | Machine à états des robots, jetons | #7 | Fait (PR #85 à #94). Relu : quatre défauts trouvés par simulation et corrigés ; invariants vérifiés sur 144 simulations de 120 s. La version corrigée n'a pas eu de seconde relecture indépendante : la boucle de simulation (#9) sert de contre-épreuve |
 | M1 | Boucle de simulation, joueur simulé, reproductibilité | #9 | Fait (PR #135 à #156) |
-| M1 | Clôture : robots figés, serveur muet, score hors connexion, défauts d'assemblage | #9 | Fait (PR #163 à #200) : 1 019 tests. Relu sur 1 594 parties simulées de 10 minutes sans violation. Reste une réserve : mort hors connexion effacée au retour en ligne, corrigée par l'ADR 0006 (agent en cours) |
+| M1 | Clôture : robots figés, serveur muet, score hors connexion, défauts d'assemblage | #9 | Fait (PR #163 à #200) |
+| M1 | Mort hors connexion (ADR 0006, 0007), récompenses ordonnées et validées | #9 | Fait (PR #215 à #245, et #229 pour `Game.Net`). Relu : deux cas de série gonflée par un client non modifié trouvés et corrigés ; 120 parties sur 120 sans écart |
 | M2 | Grille d'occupation | #10 | Fait (PR #64 à #71) |
-| M2 | Sol, navigation, `IWorldGeometry`, pose, occlusion | #11 | PR #119 à #132 et #158 à #162 relues. Règle d'intégration changée (ADR 0004) : les murs longés ne sont plus troués. Trois défauts à corriger (vitesse nulle au-delà de 54 km/h, tir traversant le pied des obstacles, cohérence), agent en cours (`client/11-monde-20`). Adaptateurs Unity **non compilés** |
-| M2 | Boucle de jeu minimale (présentation) | #12 | À lancer après la clôture de M1 et la fusion de #11 |
+| M2 | Sol, navigation, `IWorldGeometry`, pose, occlusion | #11 | PR #119 à #236 : deux tours de relecture et de correction. Seconde relecture des dernières corrections en cours. Adaptateurs Unity **non compilés** |
+| M2 | Boucle de jeu minimale (présentation) | #12 | PR #210 à #240 : relue, corrections faites (rien ne démarre avant le consentement, matériaux inclus dans le build, mode test « un Soldat », reprise en un appui). À fusionner après #11. Vues Unity **non compilées** |
 | M4 | Module Go, profil, cellules, menace | #17 | Fait (PR #72 à #81, #95) |
-| M4 | Rencontres, vraisemblance, classements | #18 | PR #102 à #118, #133 à #155 : deux relectures. Vraisemblance validée (600 000 combats honnêtes sans rejet, falsifications rejetées). Règlement refait en une transaction SQL (ADR 0005, PR #192 à #194) : troisième relecture sans invariant violé sur dix scénarios d'attaque. Reste la suppression de compte et `rpc_export_data`, agent en cours (`server/18-reglement-4`) |
+| M4 | Rencontres, vraisemblance, classements, suppression de compte, export | #18 | PR #102 à #241 : quatre relectures. Règlement en une transaction SQL (ADR 0005), suppression de compte et `rpc_export_data` faits, équité de la file des projections corrigée. Dernier correctif en cours : un compte supprimé ne doit jamais recréer de données, et ADR 0007 côté serveur |
 | M4 | Client Nakama, hors connexion, cellule H3 | #19 | Fait (PR #173 à #187, retouches #201 à #205, zone `check.sh net` #197). Partie réelle jouée par le joueur simulé à travers le client contre Nakama en conteneur. Adaptateur Unity **non compilé** ; DLL H3 à déposer avec leurs licences |
 
 La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR sont fusionnées en un seul squash depuis leur sommet ; les PR inférieures sont fermées avec un renvoi. Avant chaque fusion, l'orchestrateur relance `tools/check.sh` sur `main` fusionné avec la branche, plus un sabotage.
@@ -82,6 +83,8 @@ La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR s
 | Protection de la branche `main` et approbation obligatoire sur l'environnement GitHub `release` | Sécurité de la chaîne de release | `release.yml` refusera un tag hors de `main` (en cours) |
 | Satori, client d'analyse embarqué par le paquet Unity de Nakama : accepter ce code mort ou le retirer du paquet | Publication (règle « aucun SDK d'analyse ») | Jamais instancié ; `check.sh client` échoue si le code du jeu le référence |
 | Déposer les DLL `pocketken.H3` 4.5.0.1 et `NetTopologySuite` 2.6.0 dans `client/Assets/Plugins/H3/` avec leurs lignes de licence, puis build IL2CPP | Cellule géographique côté client | Sans elles le client envoie une cellule vide : menace fixe de 2 |
+| Apparence du Soldat (point faible imposé près du sommet du corps par `balance/robots.json`) et couleur du laser de visée (jaune `#FFD400`) | Rien | Choix de l'agent de présentation, à valider |
+| Textes de l'avertissement de sécurité et des permissions | Publication | Brouillon fr/en |
 | Licence Unity pour la CI (secrets GitHub) | Tests et builds Unity en CI | Code client écrit et relu sans compilation |
 | Comptes Apple Developer et Google Play Console, certificats | Builds installables, tests sur téléphone | Les lots continuent |
 | Téléphones de test, un par niveau A, B, C | Fermeture de M0, M2, M3, M4, M5, M6 | Check-lists préparées dans `docs/device-tests/` |
