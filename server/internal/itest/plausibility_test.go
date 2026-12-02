@@ -196,15 +196,19 @@ func TestThreeFailuresExcludeFromLeaderboardsEndToEnd(t *testing.T) {
 	}
 }
 
-// Deux rpc_complete_encounter simultanés pour la même rencontre : un seul crédit.
+// Dix rpc_complete_encounter simultanés pour la même rencontre, de dix résumés honnêtes
+// différents : un seul est crédité, les neuf autres reçoivent ALREADY_COMPLETED. (Les
+// rejeux simultanés du même résumé sont dans TestSimultaneousCallsCreditOnceEndToEnd.)
 func TestConcurrentCompletionEndToEnd(t *testing.T) {
 	session := login(t, "simultane")
 	e := request(t, session, "")
 	s, points := honest(e, 0)
-	payload, _ := json.Marshal(s)
 	bodies := make([]string, 10)
 	var wg sync.WaitGroup
 	for i := range bodies {
+		different := s
+		different.DamageTaken = i
+		payload, _ := json.Marshal(different)
 		wg.Go(func() {
 			status, body, err := nakama.RPC(session, "rpc_complete_encounter", string(payload))
 			bodies[i] = fmt.Sprintf("%d %v %s", status, err, body)

@@ -63,10 +63,15 @@ func run(m *testing.M) int {
 	}
 	// Rencontres posées avant le démarrage, pour la tâche de rétention lancée au chargement :
 	// 25 h (expirée, cellule effacée), 2 h (expirée, cellule gardée), 30 min (intacte).
-	// Leur joueur existe : une rencontre échue se règle d'abord dans son profil.
-	if _, err := pg.SQL(`INSERT INTO users (id, username) VALUES ('00000000-0000-4000-8000-0000000000aa', 'retention');
+	// Un joueur par rencontre (une seule « issued » à la fois), chacun en pleine série :
+	// l'échéance est un abandon, qui termine la série.
+	// Leurs comptes existent : la copie du profil dans le stockage Nakama en dépend.
+	if _, err := pg.SQL(`INSERT INTO users (id, username)
+		SELECT ('00000000-0000-4000-8000-0000000000a' || n)::uuid, 'retention-' || n FROM generate_series(1, 3) AS n;
+		INSERT INTO player_state (user_id, xp, streak_kills, streak_score, streak_groups, loaned_weapons, best_streak)
+		SELECT ('00000000-0000-4000-8000-0000000000a' || n)::uuid, 700, 9, 300, 2, '["SNIPER_RIFLE"]', 300 FROM generate_series(1, 3) AS n;
 		INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at)
-		SELECT ('00000000-0000-4000-8000-00000000000' || n)::uuid, '00000000-0000-4000-8000-0000000000aa', '` + sampleCell + `',
+		SELECT ('00000000-0000-4000-8000-00000000000' || n)::uuid, ('00000000-0000-4000-8000-0000000000a' || n)::uuid, '` + sampleCell + `',
 			1, 1, '{}', now() - age, now() - age + interval '1 hour'
 		FROM (VALUES (1, interval '25 hours'), (2, interval '2 hours'), (3, interval '30 minutes')) AS v(n, age)`); err != nil {
 		return fail(err)
@@ -133,9 +138,15 @@ func TestModuleLoadedAndPurgedAtStartup(t *testing.T) {
 	}
 	// Rétention des rencontres au chargement : expiration après une heure, cellule effacée après 24 h.
 	swept := func() error {
-		rows, err := pg.SQL(`SELECT right(id::text, 1), status, cell IS NULL FROM encounters
-			WHERE user_id = '00000000-0000-4000-8000-0000000000aa' ORDER BY id`)
-		if want := "1|expired|t\n2|expired|f\n3|issued|f"; err == nil && rows != want {
+		// Échéance constatée par la tâche : rencontre « expired », série et armes prêtées à
+		// zéro, expérience et record gardés, copie du profil à jour. La troisième est intacte.
+		rows, err := pg.SQL(`SELECT right(e.id::text, 1), e.status, e.cell IS NULL, p.xp, p.streak_kills, p.streak_groups, p.loaned_weapons, p.best_streak,
+				s.value->'streak'->>'kills'
+			FROM encounters e JOIN player_state p ON p.user_id = e.user_id
+			LEFT JOIN storage s ON s.user_id = e.user_id AND s.collection = 'profile'
+			WHERE e.user_id::text LIKE '00000000-0000-4000-8000-0000000000a_' ORDER BY e.id`)
+		want := "1|expired|t|700|0|0|[]|300|0\n2|expired|f|700|0|0|[]|300|0\n3|issued|f|700|9|2|[\"SNIPER_RIFLE\"]|300|"
+		if err == nil && rows != want {
 			err = fmt.Errorf("rencontres posées avant le démarrage : %q, attendu %q", rows, want)
 		}
 		return err

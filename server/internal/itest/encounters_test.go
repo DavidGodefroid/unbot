@@ -173,8 +173,15 @@ func TestRequestEncounterEndToEnd(t *testing.T) {
 		t.Errorf("expires_at dans %s, attendu une heure", delta)
 	}
 	// Localisation refusée : menace 2, aucune cellule enregistrée ni créée dans cell_state.
+	// La rencontre en cours est redélivrée telle quelle : même corps, quelle que soit l'entrée.
+	for _, payload := range []string{`{"cell":"` + cell + `","playable_area_m2":34.5,"device_tier":"B"}`, `{"playable_area_m2":12,"device_tier":"A"}`} {
+		if _, again, err := nakama.RPC(session, "rpc_request_encounter", payload); err != nil || again != body {
+			t.Errorf("redemande %s : %s (%v)\nattendu la rencontre d'origine : %s", payload, again, err, body)
+		}
+	}
 	before := sqlExec(t, `SELECT count(*) FROM cell_state`)
-	noCell := request(t, session, "")
+	nowhere := login(t, "demande-sans-cellule")
+	noCell := request(t, nowhere, "")
 	if noCell.out["threat_level"] != 2.0 || sqlExec(t, `SELECT cell IS NULL FROM encounters WHERE id = '`+noCell.id+`'`) != "t" ||
 		sqlExec(t, `SELECT count(*) FROM cell_state`) != before {
 		t.Errorf("sans cellule : %v", noCell.out)
@@ -189,22 +196,32 @@ func TestRequestEncounterEndToEnd(t *testing.T) {
 			t.Errorf("entrée %s : code %q", payload, code)
 		}
 	}
-	if count := sqlExec(t, `SELECT count(*) FROM encounters WHERE user_id = '`+session.UserID+`'`); count != "2" {
-		t.Errorf("%s rencontres enregistrées pour ce joueur, attendu 2", count)
+	if count := sqlExec(t, `SELECT count(*) FROM encounters WHERE user_id IN ('`+session.UserID+`', '`+nowhere.UserID+`')`); count != "2" {
+		t.Errorf("%s rencontres enregistrées pour ces deux joueurs, attendu une chacun", count)
 	}
 }
 
-// 30 demandes par heure et par compte : la 31e est refusée.
+// 30 rencontres par heure et par compte : la 31e est refusée. Redemander la rencontre en
+// cours ne compte pas : chaque rencontre est demandée trois fois, puis terminée.
 func TestRequestEncounterRateLimitedEndToEnd(t *testing.T) {
 	session, other := login(t, "limite"), login(t, "limite-autre")
 	const payload = `{"playable_area_m2":12,"device_tier":"C"}`
 	for i := range 30 {
-		if out := call(t, session, "rpc_request_encounter", payload); errorCode(out) != "" {
-			t.Fatalf("demande n° %d : %v", i+1, out)
+		ids := map[any]bool{}
+		for range 3 {
+			out := call(t, session, "rpc_request_encounter", payload)
+			if errorCode(out) != "" {
+				t.Fatalf("demande n° %d : %v", i+1, out)
+			}
+			ids[out["encounter_id"]] = true
 		}
+		if len(ids) != 1 {
+			t.Fatalf("rencontre n° %d : trois demandes ont rendu %d rencontres", i+1, len(ids))
+		}
+		sqlExec(t, `UPDATE encounters SET status = 'completed' WHERE user_id = '`+session.UserID+`' AND status = 'issued'`)
 	}
 	if code := errorCode(call(t, session, "rpc_request_encounter", payload)); code != "RATE_LIMITED" {
-		t.Errorf("31e demande : code %q, attendu RATE_LIMITED", code)
+		t.Errorf("31e rencontre : code %q, attendu RATE_LIMITED", code)
 	}
 	if code := errorCode(call(t, other, "rpc_request_encounter", payload)); code != "" {
 		t.Errorf("autre compte : code %q", code)
@@ -233,9 +250,15 @@ func TestCompleteEncounterEndToEnd(t *testing.T) {
 	if kills := sqlExec(t, `SELECT sum(kills_in_period) FROM cell_state WHERE cell = '`+cell+`'`); kills != strconv.Itoa(len(first.robots)) {
 		t.Errorf("kills crédités à la cellule : %s, attendu %d", kills, len(first.robots))
 	}
-	// Double complétion : refusée, sans second crédit.
-	if code := errorCode(complete(t, session, s)); code != "ALREADY_COMPLETED" {
-		t.Errorf("double complétion : code %q", code)
+	// Rejeu du même résumé : la sortie d'origine, sans second crédit. Un autre résumé de la
+	// même rencontre : refusé.
+	if again := complete(t, session, s); fmt.Sprint(again) != fmt.Sprint(want) {
+		t.Errorf("rejeu du même résumé : %v\nattendu la sortie d'origine %v", again, want)
+	}
+	changed := s
+	changed.DamageTaken++
+	if code := errorCode(complete(t, session, changed)); code != "ALREADY_COMPLETED" {
+		t.Errorf("autre résumé de la même rencontre : code %q", code)
 	}
 	profile := call(t, session, "rpc_get_profile", "")
 	if profile["xp"] != float64(points) || profile["total_kills"] != float64(len(first.robots)) || profile["best_streak"] != float64(points) {
@@ -248,7 +271,7 @@ func TestCompleteEncounterEndToEnd(t *testing.T) {
 	if second.out["wave"] != 2.0 || out["points"] != float64(points2) || out["streak_score"] != float64(points+points2) {
 		t.Errorf("deuxième groupe : vague %v, réponse %v ; attendu %d points", second.out["wave"], out, points2)
 	}
-	// Classements : la semaine additionne, la meilleure série garde le plus haut.
+	// Classements : la semaine vaut la somme, la meilleure série le plus haut score atteint.
 	total := float64(points + points2)
 	for _, kind := range []string{"WEEKLY", "BEST_STREAK"} {
 		board := call(t, session, "rpc_get_leaderboard", `{"kind":"`+kind+`","cursor":""}`)
