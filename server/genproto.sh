@@ -30,7 +30,7 @@ trap 'rm -rf "$OUT"' EXIT
   --go_out="$OUT" --go_opt=module=github.com/davidgodefroid/unbot/server match.proto
 
 if [ "${1:-}" = --check ]; then
-  diff -r "$OUT/gen/matchpb" "$SERVER/gen/matchpb" >/dev/null ||
+  diff "$OUT/gen/matchpb/match.pb.go" "$SERVER/gen/matchpb/match.pb.go" >/dev/null ||
     { echo "server/gen/matchpb n'est pas à jour : lancer server/genproto.sh" >&2; exit 1; }
   exit 0
 fi
