@@ -149,6 +149,25 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
+        public void A_lost_answer_still_opens_the_encounter_and_a_garbled_reward_is_still_credited()
+        {
+            var backend = new FakeBackend(Config, 1) { RedeliversOpenEncounter = true, LosesEncounterResponses = 1, GarblesRewards = 1 };
+
+            BackendResult<Encounter> lost = Now(backend.RequestEncounterAsync(Request(), CancellationToken.None));
+            Assert.Equal(BackendErrorCode.Offline, lost.Error);
+            Assert.Equal(0, backend.LosesEncounterResponses);
+            Encounter open = Assert.Single(backend.Delivered);
+            Assert.Same(open, Deliver(backend));
+
+            BackendResult<EncounterReward> garbled = Complete(backend, Summary(open));
+            Assert.Equal(BackendErrorCode.Unknown, garbled.Error);
+            Assert.Equal(0, backend.GarblesRewards);
+            Assert.True(backend.StreakScore > 0);
+            Assert.Equal(open.Robots.Count, backend.TotalKills);
+            Assert.NotEqual(open.EncounterId, Deliver(backend).EncounterId);
+        }
+
+        [Fact]
         public void An_expired_encounter_ends_the_streak_and_refuses_its_summary()
         {
             var backend = new FakeBackend(Config, 1) { RedeliversOpenEncounter = true };

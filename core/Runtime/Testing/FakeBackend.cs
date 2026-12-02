@@ -121,6 +121,18 @@ namespace Game.Core.Testing
         /// <summary>Résumés retenus par <see cref="HoldsSummaries"/>.</summary>
         public int HeldSummaries => _held.Count;
 
+        /// <summary>
+        /// Nombre de prochaines demandes de rencontre dont la réponse se perd : le serveur simulé ouvre
+        /// la rencontre (il la redélivrera), le client reçoit <c>Offline</c>. Décompté à chaque perte.
+        /// </summary>
+        public int LosesEncounterResponses { get; set; }
+
+        /// <summary>
+        /// Nombre de prochains résumés dont la réponse est illisible : le serveur simulé les juge et les
+        /// crédite, le client reçoit <c>Unknown</c>. Décompté à chaque réponse perdue ainsi.
+        /// </summary>
+        public int GarblesRewards { get; set; }
+
         /// <summary>Nombre d'appels à <see cref="AdvanceStep"/> avant qu'une réponse soit disponible.</summary>
         public int LatencySteps { get; set; }
 
@@ -251,6 +263,12 @@ namespace Game.Core.Testing
             _requests.Add(request);
             result = BackendResult<Encounter>.Failure(BackendErrorCode.Unknown, "rencontres non simulées");
             Compose(request, ref result);
+            if (result.IsSuccess && LosesEncounterResponses > 0)
+            {
+                LosesEncounterResponses--;
+                result = BackendResult<Encounter>.Failure(BackendErrorCode.Offline, "réponse perdue");
+            }
+
             return Deliver(result);
         }
 
@@ -311,6 +329,12 @@ namespace Game.Core.Testing
             _summaries.Add(summary);
             BackendResult<EncounterReward> result = BackendResult<EncounterReward>.Failure(BackendErrorCode.Unknown, "rencontres non simulées");
             Judge(summary, ref result);
+            if (GarblesRewards > 0)
+            {
+                GarblesRewards--;
+                result = BackendResult<EncounterReward>.Failure(BackendErrorCode.Unknown, "réponse illisible");
+            }
+
             return result;
         }
 
