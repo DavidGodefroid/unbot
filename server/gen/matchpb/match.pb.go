@@ -756,13 +756,14 @@ func (x *RobotSnapshot) GetRobots() []*RobotPose {
 }
 
 type RobotPose struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	RobotId      uint32                 `protobuf:"varint,1,opt,name=robot_id,json=robotId,proto3" json:"robot_id,omitempty"`
-	Position     *Vec3                  `protobuf:"bytes,2,opt,name=position,proto3" json:"position,omitempty"`
-	Yaw          float32                `protobuf:"fixed32,3,opt,name=yaw,proto3" json:"yaw,omitempty"`
-	State        RobotState             `protobuf:"varint,4,opt,name=state,proto3,enum=unbot.match.v1.RobotState" json:"state,omitempty"`
-	TargetUserId string                 `protobuf:"bytes,5,opt,name=target_user_id,json=targetUserId,proto3" json:"target_user_id,omitempty"`
-	AimProgress  float32                `protobuf:"fixed32,6,opt,name=aim_progress,json=aimProgress,proto3" json:"aim_progress,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	RobotId  uint32                 `protobuf:"varint,1,opt,name=robot_id,json=robotId,proto3" json:"robot_id,omitempty"`
+	Position *Vec3                  `protobuf:"bytes,2,opt,name=position,proto3" json:"position,omitempty"`
+	// Lacet autour de Y, en radians (ADR 0014).
+	Yaw          float32    `protobuf:"fixed32,3,opt,name=yaw,proto3" json:"yaw,omitempty"`
+	State        RobotState `protobuf:"varint,4,opt,name=state,proto3,enum=unbot.match.v1.RobotState" json:"state,omitempty"`
+	TargetUserId string     `protobuf:"bytes,5,opt,name=target_user_id,json=targetUserId,proto3" json:"target_user_id,omitempty"`
+	AimProgress  float32    `protobuf:"fixed32,6,opt,name=aim_progress,json=aimProgress,proto3" json:"aim_progress,omitempty"`
 	// ADR 0008 : siege du joueur vise (0 = aucun), a la place de target_user_id.
 	TargetSeat    uint32 `protobuf:"varint,7,opt,name=target_seat,json=targetSeat,proto3" json:"target_seat,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1316,13 +1317,16 @@ func (x *ScoreUpdate) GetSeat() uint32 {
 
 // 9  serveur -> tous
 type WaveState struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Phase         MatchPhase             `protobuf:"varint,1,opt,name=phase,proto3,enum=unbot.match.v1.MatchPhase" json:"phase,omitempty"`
-	Wave          uint32                 `protobuf:"varint,2,opt,name=wave,proto3" json:"wave,omitempty"`
-	Seed          uint64                 `protobuf:"varint,3,opt,name=seed,proto3" json:"seed,omitempty"`
-	Spawns        []*RobotSpawn          `protobuf:"bytes,4,rep,name=spawns,proto3" json:"spawns,omitempty"`
-	Pickups       []*Pickup              `protobuf:"bytes,5,rep,name=pickups,proto3" json:"pickups,omitempty"`
-	NextWaveInMs  uint32                 `protobuf:"varint,6,opt,name=next_wave_in_ms,json=nextWaveInMs,proto3" json:"next_wave_in_ms,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Phase        MatchPhase             `protobuf:"varint,1,opt,name=phase,proto3,enum=unbot.match.v1.MatchPhase" json:"phase,omitempty"`
+	Wave         uint32                 `protobuf:"varint,2,opt,name=wave,proto3" json:"wave,omitempty"`
+	Seed         uint64                 `protobuf:"varint,3,opt,name=seed,proto3" json:"seed,omitempty"`
+	Spawns       []*RobotSpawn          `protobuf:"bytes,4,rep,name=spawns,proto3" json:"spawns,omitempty"`
+	Pickups      []*Pickup              `protobuf:"bytes,5,rep,name=pickups,proto3" json:"pickups,omitempty"`
+	NextWaveInMs uint32                 `protobuf:"varint,6,opt,name=next_wave_in_ms,json=nextWaveInMs,proto3" json:"next_wave_in_ms,omitempty"`
+	// ADR 0014 : niveau de menace (1 a 5) avec lequel le serveur a tire la
+	// composition ; l'hote s'en sert pour les jetons d'attaque des robots.
+	ThreatLevel   uint32 `protobuf:"varint,7,opt,name=threat_level,json=threatLevel,proto3" json:"threat_level,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1395,6 +1399,13 @@ func (x *WaveState) GetPickups() []*Pickup {
 func (x *WaveState) GetNextWaveInMs() uint32 {
 	if x != nil {
 		return x.NextWaveInMs
+	}
+	return 0
+}
+
+func (x *WaveState) GetThreatLevel() uint32 {
+	if x != nil {
+		return x.ThreatLevel
 	}
 	return 0
 }
@@ -2846,14 +2857,15 @@ const file_match_proto_rawDesc = "" +
 	"multiplier\x18\x03 \x01(\x02R\n" +
 	"multiplier\x12\x16\n" +
 	"\x06health\x18\x04 \x01(\x05R\x06health\x12\x12\n" +
-	"\x04seat\x18\x05 \x01(\rR\x04seat\"\xf2\x01\n" +
+	"\x04seat\x18\x05 \x01(\rR\x04seat\"\x95\x02\n" +
 	"\tWaveState\x120\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\x1a.unbot.match.v1.MatchPhaseR\x05phase\x12\x12\n" +
 	"\x04wave\x18\x02 \x01(\rR\x04wave\x12\x12\n" +
 	"\x04seed\x18\x03 \x01(\x04R\x04seed\x122\n" +
 	"\x06spawns\x18\x04 \x03(\v2\x1a.unbot.match.v1.RobotSpawnR\x06spawns\x120\n" +
 	"\apickups\x18\x05 \x03(\v2\x16.unbot.match.v1.PickupR\apickups\x12%\n" +
-	"\x0fnext_wave_in_ms\x18\x06 \x01(\rR\fnextWaveInMs\"V\n" +
+	"\x0fnext_wave_in_ms\x18\x06 \x01(\rR\fnextWaveInMs\x12!\n" +
+	"\fthreat_level\x18\a \x01(\rR\vthreatLevel\"V\n" +
 	"\n" +
 	"RobotSpawn\x12\x19\n" +
 	"\brobot_id\x18\x01 \x01(\rR\arobotId\x12-\n" +
