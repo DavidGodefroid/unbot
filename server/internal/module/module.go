@@ -110,8 +110,8 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	}
 	// L'état du joueur qui fait foi est en SQL (player_state), tenu par les rencontres.
 	profiles.States = encounters
-	squads := &squad.Service{Matches: nk, Resolution: cfg.Spawn.Cell.H3Resolution}
-	if err := reg.RegisterMatch(squad.ModuleName, squad.NewMatch(squadDeps(ctx, logger, cfg, table, cells, encounters))); err != nil {
+	squads := &squad.Service{Matches: nk, Resolution: cfg.Spawn.Cell.H3Resolution, LoadState: encounters.LoadState}
+	if err := reg.RegisterMatch(squad.ModuleName, squad.NewMatch(squadDeps(ctx, logger, cfg, table, cells, encounters, squads.Forget))); err != nil {
 		return fmt.Errorf("module: enregistrement du match d'escouade : %w", err)
 	}
 	handlers := []struct {
@@ -247,8 +247,8 @@ func every(ctx context.Context, interval time.Duration, task func()) {
 	}
 }
 
-// squadTimeout borne une lecture faite depuis la boucle d'un match (menace, état d'un
-// joueur) ; settleSquadTimeout, le règlement d'un groupe, fait hors de la boucle.
+// squadTimeout borne la lecture de la menace d'une cellule pour un match (hors de sa
+// boucle) ; settleSquadTimeout, le règlement d'un groupe, fait hors de la boucle.
 const (
 	squadTimeout       = 2 * time.Second
 	settleSquadTimeout = 30 * time.Second
@@ -257,7 +257,7 @@ const (
 
 // squadDeps relie le match d'escouade aux services du module.
 func squadDeps(ctx context.Context, logger runtime.Logger, cfg *balance.Config, table *progression.Table,
-	cells *cell.Service, encounters *encounter.Service,
+	cells *cell.Service, encounters *encounter.Service, left func(matchID, userID string),
 ) squad.Deps {
 	return squad.Deps{
 		Config: cfg, Table: table, Rules: score.NewRules(cfg),
@@ -274,11 +274,7 @@ func squadDeps(ctx context.Context, logger runtime.Logger, cfg *balance.Config, 
 			}
 			return level
 		},
-		LoadState: func(userID string) (*profile.State, error) {
-			ctx, cancel := context.WithTimeout(ctx, squadTimeout)
-			defer cancel()
-			return encounters.LoadState(ctx, userID)
-		},
+		Left: left,
 		// Le règlement passe par la base : il ne retient pas la boucle du match. Rejouable,
 		// il est retenté ; un échec persistant est journalisé.
 		Settle: func(wave encounter.SquadWave) {

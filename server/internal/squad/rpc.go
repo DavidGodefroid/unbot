@@ -10,6 +10,7 @@ import (
 	"github.com/heroiclabs/nakama-common/runtime"
 
 	"github.com/davidgodefroid/unbot/server/internal/cell"
+	"github.com/davidgodefroid/unbot/server/internal/profile"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 )
 
@@ -27,11 +28,32 @@ type Service struct {
 	Matches Matches
 	// Resolution est la résolution H3 attendue pour une cellule (spawn.json).
 	Resolution int
+	// LoadState lit l'état qui fait foi d'un joueur (player_state), avant son entrée dans
+	// un match : jamais dans la boucle du match.
+	LoadState func(ctx context.Context, userID string) (*profile.State, error)
 
 	mu sync.Mutex
-	// created retient le dernier match créé par chaque joueur. Ce n'est qu'un raccourci :
-	// le match lui-même dit si le joueur en est encore membre.
-	created map[string]string
+	// seats retient le match où chaque joueur a une place (ADR 0008, point 8). Le match
+	// l'efface quand la place se libère (Forget) ; le match lui-même fait foi.
+	seats map[string]string
+}
+
+// Forget oublie la place de userID dans matchID : appelé par le match qui la libère.
+func (s *Service) Forget(matchID, userID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seats[userID] == matchID {
+		delete(s.seats, userID)
+	}
+}
+
+func (s *Service) remember(matchID, userID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seats == nil {
+		s.seats = map[string]string{}
+	}
+	s.seats[userID] = matchID
 }
 
 // Created est la sortie de rpc_create_squad, sans « api_version ».
@@ -47,8 +69,9 @@ type Joined struct {
 }
 
 // HandleCreateSquad crée un match d'escouade dont l'appelant est l'hôte, et rend un jeton
-// d'entrée de 2 minutes. Rappelé par un membre d'un match encore ouvert qu'il a créé, il
-// rend un nouveau jeton du même match (la cellule de ce nouvel appel est alors ignorée).
+// d'entrée de 2 minutes. Rappelé par tout membre d'un match encore ouvert, l'hôte courant
+// compris, il rend un nouveau jeton de ce match (ADR 0008, point 8 ; la cellule de ce
+// nouvel appel est alors ignorée).
 func (s *Service) HandleCreateSquad(ctx context.Context, userID string, payload []byte) (any, error) {
 	var input struct {
 		Cell string `json:"cell"`
@@ -62,7 +85,7 @@ func (s *Service) HandleCreateSquad(ctx context.Context, userID string, payload 
 		}
 	}
 	s.mu.Lock()
-	matchID := s.created[userID]
+	matchID := s.seats[userID]
 	s.mu.Unlock()
 	if matchID != "" {
 		reply, err := s.signal(ctx, matchID, signal{Op: "token", UserID: userID})
@@ -72,17 +95,18 @@ func (s *Service) HandleCreateSquad(ctx context.Context, userID string, payload 
 		if err != nil && !notFound(err) {
 			return nil, err
 		}
+		s.Forget(matchID, userID) // match fermé ou place perdue
 	}
-	matchID, err := s.Matches.MatchCreate(ctx, ModuleName, map[string]any{"creator": userID, "cell": input.Cell})
+	state, err := s.LoadState(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("squad: état du joueur : %w", err) // pas d'entrée avec un état vierge
+	}
+	encoded, _ := json.Marshal(state)
+	matchID, err = s.Matches.MatchCreate(ctx, ModuleName, map[string]any{"creator": userID, "cell": input.Cell, "state": string(encoded)})
 	if err != nil {
 		return nil, fmt.Errorf("squad: création du match : %w", err)
 	}
-	s.mu.Lock()
-	if s.created == nil {
-		s.created = map[string]string{}
-	}
-	s.created[userID] = matchID
-	s.mu.Unlock()
+	s.remember(matchID, userID)
 	reply, err := s.signal(ctx, matchID, signal{Op: "token", UserID: userID})
 	if err != nil || reply.Error != "" {
 		return nil, fmt.Errorf("squad: jeton du match créé : %w (%s)", err, reply.Error)
@@ -106,13 +130,18 @@ func (s *Service) HandleJoinSquad(ctx context.Context, userID string, payload []
 	if matchID == "" {
 		return nil, rpc.Errorf(rpc.NotFound, "jeton inconnu")
 	}
-	reply, err := s.signal(ctx, matchID, signal{Op: "join", UserID: userID, Token: input.JoinToken})
+	state, err := s.LoadState(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("squad: état du joueur : %w", err) // pas d'entrée avec un état vierge
+	}
+	reply, err := s.signal(ctx, matchID, signal{Op: "join", UserID: userID, Token: input.JoinToken, State: state})
 	switch {
 	case notFound(err):
 		return nil, rpc.Errorf(rpc.NotFound, "escouade fermée")
 	case err != nil:
 		return nil, err
 	case reply.Error == "":
+		s.remember(matchID, userID)
 		return Joined{MatchID: matchID}, nil
 	case reply.Error == string(rpc.NotFound), reply.Error == string(rpc.Expired), reply.Error == string(rpc.SquadFull):
 		return nil, rpc.Errorf(rpc.Code(reply.Error), "entrée refusée par l'escouade")

@@ -3,9 +3,12 @@ package squad
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/heroiclabs/nakama-common/runtime"
+
+	"github.com/davidgodefroid/unbot/server/internal/profile"
 )
 
 // matchLabel est le libellé du match dans Nakama : rien de personnel, il est listable.
@@ -35,7 +38,12 @@ func (m *match) MatchInit(ctx context.Context, _ runtime.Logger, _ *sql.DB, _ ru
 	id, _ := ctx.Value(runtime.RUNTIME_CTX_MATCH_ID).(string)
 	creator, _ := params["creator"].(string)
 	cellID, _ := params["cell"].(string)
-	return &matchState{squad: New(m.deps, id, creator, cellID, m.now()), presences: map[string]runtime.Presence{}, queues: map[string][]Outgoing{}}, TickRate, matchLabel
+	encoded, _ := params["state"].(string)
+	var state profile.State
+	if err := json.Unmarshal([]byte(encoded), &state); err != nil || state.UserID != creator || creator == "" {
+		return nil, 0, "" // Nakama refuse la création : rpc_create_squad échoue
+	}
+	return &matchState{squad: New(m.deps, id, creator, &state, cellID, m.now()), presences: map[string]runtime.Presence{}, queues: map[string][]Outgoing{}}, TickRate, matchLabel
 }
 
 func (m *match) MatchJoinAttempt(_ context.Context, _ runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, _ runtime.MatchDispatcher, _ int64, state any, presence runtime.Presence, _ map[string]string) (any, bool, string) {

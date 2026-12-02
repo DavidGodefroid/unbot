@@ -26,6 +26,7 @@ type harness struct {
 	s       *Squad
 	now     time.Time
 	settled []encounter.SquadWave
+	left    []string // joueurs dont la place s'est libérée (Deps.Left)
 	states  map[string]*profile.State
 	seq     map[string]uint32
 	random  uint64
@@ -43,23 +44,26 @@ func newHarness(t *testing.T) *harness {
 	deps := Deps{
 		Config: cfg, Table: progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlocks), Rules: score.NewRules(cfg),
 		Threat: func(string) int { return 2 },
-		LoadState: func(userID string) (*profile.State, error) {
-			if state := h.states[userID]; state != nil {
-				return state, nil
-			}
-			return &profile.State{UserID: userID}, nil
-		},
+		Left:   func(_, userID string) { h.left = append(h.left, userID) },
 		Settle: func(wave encounter.SquadWave) { h.settled = append(h.settled, wave) },
 		Random: func() uint64 { h.random += 0x9e3779b97f4a7c15; return h.random ^ h.random>>29 },
 		Warn:   func(format string, args ...any) { t.Logf(format, args...) },
 	}
-	h.s = New(deps, matchID, "host", "", h.now)
+	h.s = New(deps, matchID, "host", h.state("host"), "", h.now)
 	return h
+}
+
+// state rend l'état qui fait foi de userID, tel que les RPC le lisent.
+func (h *harness) state(userID string) *profile.State {
+	if state := h.states[userID]; state != nil {
+		return state
+	}
+	return &profile.State{UserID: userID}
 }
 
 // signal envoie un signal au match et décode sa réponse.
 func (h *harness) signal(op, userID, token string) SignalReply {
-	data, _ := json.Marshal(signal{Op: op, UserID: userID, Token: token})
+	data, _ := json.Marshal(signal{Op: op, UserID: userID, Token: token, State: h.state(userID)})
 	var reply SignalReply
 	if err := json.Unmarshal([]byte(h.s.Signal(string(data), h.now)), &reply); err != nil {
 		h.t.Fatal(err)

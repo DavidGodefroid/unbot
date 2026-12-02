@@ -168,6 +168,8 @@ func (s *Squad) enterScanning(now time.Time) {
 	s.encounterState = newEncounterState()
 	s.phaseStarted = now
 	s.broadcast(matchpb.OpCode_OP_CODE_WAVE_STATE, s.waveState(now))
+	// La menace change toutes les 30 min : relue hors de la boucle, prête pour la composition.
+	go func() { s.threat.Store(int64(s.deps.Threat(s.cell))) }()
 }
 
 // compose tire le groupe avec la fonction du solo (spawn.Generate) : niveau du joueur
@@ -184,7 +186,7 @@ func (s *Squad) compose(area float32, now time.Time) error {
 		groups = 0
 	}
 	seed := s.deps.Random() & math.MaxInt64
-	group, err := spawn.Generate(s.deps.Config, seed, area, s.deps.Threat(s.cell), level, groups, max(1, players), s.deps.Table.UnlockedWeapons(level))
+	group, err := spawn.Generate(s.deps.Config, seed, area, int(s.threat.Load()), level, groups, max(1, players), s.deps.Table.UnlockedWeapons(level))
 	if err != nil {
 		return err
 	}
@@ -253,6 +255,9 @@ func (s *Squad) Close(now time.Time) {
 		s.pending = map[string][]encounter.SquadEvent{}
 	}
 	s.settle(now, false)
+	for _, id := range s.order {
+		s.deps.Left(s.id, id)
+	}
 }
 
 // record note un événement dans le groupe en cours ; hors d'un groupe, il attend le suivant.

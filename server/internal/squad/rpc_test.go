@@ -3,14 +3,25 @@ package squad
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/heroiclabs/nakama-common/runtime"
 
+	"github.com/davidgodefroid/unbot/server/internal/profile"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 )
+
+// loadState lit l'état des joueurs du harnais, comme encounter.Service.LoadState.
+func (h *harness) loadState(_ context.Context, userID string) (*profile.State, error) {
+	if userID == "broken" {
+		return nil, errors.New("base injoignable")
+	}
+	return h.state(userID), nil
+}
 
 // fakeMatches fait tourner les matchs en mémoire, comme le registre de Nakama.
 type fakeMatches struct {
@@ -23,7 +34,11 @@ type fakeMatches struct {
 func (f *fakeMatches) MatchCreate(_ context.Context, module string, params map[string]any) (string, error) {
 	id := strings.Repeat("a", 8) + "-0000-4000-8000-00000000000" + string(rune('0'+f.created)) + ".unbot"
 	f.params, f.created = params, f.created+1
-	f.matches[id] = New(f.h.s.deps, id, params["creator"].(string), params["cell"].(string), f.h.now)
+	var state profile.State
+	if err := json.Unmarshal([]byte(params["state"].(string)), &state); err != nil {
+		return "", err
+	}
+	f.matches[id] = New(f.h.s.deps, id, params["creator"].(string), &state, params["cell"].(string), f.h.now)
 	if module != ModuleName {
 		panic(module)
 	}
@@ -60,7 +75,7 @@ func errorCode(out map[string]any) string {
 func TestCreateAndJoinSquad(t *testing.T) {
 	h := newHarness(t)
 	matches := &fakeMatches{h: h, matches: map[string]*Squad{}}
-	service := &Service{Matches: matches, Resolution: 9}
+	service := &Service{Matches: matches, Resolution: 9, LoadState: h.loadState}
 
 	if got := errorCode(callRPC(t, service.HandleCreateSquad, "host", `{"cell":"bad"}`)); got != "INVALID_ARGUMENT" {
 		t.Errorf("cellule invalide : %q", got)
@@ -103,5 +118,76 @@ func TestCreateAndJoinSquad(t *testing.T) {
 	}
 	if out := callRPC(t, service.HandleCreateSquad, "host", `{}`); out["match_id"] == matchID || len(matches.matches) != 1 {
 		t.Errorf("recréation : %v", out)
+	}
+}
+
+// ADR 0008, point 8 : tout membre d'un match ouvert, l'hôte courant compris, obtient un
+// jeton de ce match ; la place est oubliée (Forget) à sa libération et à la fermeture.
+func TestTokenForAnyMember(t *testing.T) {
+	h := newHarness(t)
+	matches := &fakeMatches{h: h, matches: map[string]*Squad{}}
+	service := &Service{Matches: matches, Resolution: 9, LoadState: h.loadState}
+	h.s.deps.Left = service.Forget
+	created := callRPC(t, service.HandleCreateSquad, "host", `{}`)
+	matchID := created["match_id"].(string)
+	callRPC(t, service.HandleJoinSquad, "p2", `{"join_token":"`+created["join_token"].(string)+`"}`)
+	squad := matches.matches[matchID]
+	squad.Connect("host", h.now)
+	squad.Connect("p2", h.now)
+	if out := callRPC(t, service.HandleCreateSquad, "p2", `{}`); out["match_id"] != matchID || len(matches.matches) != 1 {
+		t.Fatalf("jeton d'un membre qui n'a pas créé : %v", out)
+	}
+	squad.Disconnect("host", h.now)
+	squad.Step(h.now.Add(31 * time.Second)) // place de l'hôte libérée : oubliée
+	if out := callRPC(t, service.HandleCreateSquad, "p2", `{}`); out["match_id"] != matchID || service.seats["host"] != "" {
+		t.Fatalf("jeton après le départ du créateur : %v, places %v", out, service.seats)
+	}
+	squad.Close(h.now)
+	if len(service.seats) != 0 {
+		t.Errorf("places après la fermeture : %v", service.seats)
+	}
+}
+
+// Relecture, N8 : l'état du joueur est lu par le RPC, hors de la boucle du match ; un
+// échec refuse l'entrée au lieu de partir d'un état vierge.
+func TestStateReadOutsideTheLoop(t *testing.T) {
+	h := newHarness(t)
+	matches := &fakeMatches{h: h, matches: map[string]*Squad{}}
+	service := &Service{Matches: matches, Resolution: 9, LoadState: h.loadState}
+	if _, err := rpc.Call(context.Background(), service.HandleCreateSquad, "broken", `{}`); err == nil || len(matches.matches) != 0 {
+		t.Errorf("création sans état lisible : %v", err)
+	}
+	h.states["p2"] = &profile.State{UserID: "p2", XP: 8400}
+	created := callRPC(t, service.HandleCreateSquad, "host", `{}`)
+	token := created["join_token"].(string)
+	if _, err := rpc.Call(context.Background(), service.HandleJoinSquad, "broken", `{"join_token":"`+token+`"}`); err == nil {
+		t.Error("entrée sans état lisible acceptée")
+	}
+	callRPC(t, service.HandleJoinSquad, "p2", `{"join_token":"`+token+`"}`)
+	squad := matches.matches[created["match_id"].(string)]
+	squad.Connect("p2", h.now)
+	if squad.level(squad.members["p2"]) != 8 || squad.CanJoin("broken") {
+		t.Errorf("état lu par le RPC : niveau %d", squad.level(squad.members["p2"]))
+	}
+	if reply := squad.Signal(`{"op":"join","user_id":"p3","token":"`+token+`"}`, h.now); !strings.Contains(reply, "INVALID_ARGUMENT") {
+		t.Errorf("place sans état : %s", reply)
+	}
+}
+
+// Relecture, N9 : une place réservée sans connexion est libérée à l'échéance du jeton
+// qui l'a obtenue.
+func TestReservedSeatFreedAtTokenExpiry(t *testing.T) {
+	h := newHarness(t)
+	h.s.Connect("host", h.now)
+	token := h.signal("token", "host", "").Token
+	h.advance(100 * time.Second)
+	h.signal("join", "p2", token)
+	h.advance(19 * time.Second)
+	if !h.s.CanJoin("p2") {
+		t.Fatal("place libérée avant l'échéance du jeton")
+	}
+	h.advance(2 * time.Second)
+	if h.s.CanJoin("p2") || !slices.Contains(h.left, "p2") {
+		t.Errorf("place gardée après l'échéance du jeton : %v", h.left)
 	}
 }

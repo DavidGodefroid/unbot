@@ -72,7 +72,10 @@ func TestNakamaAdapter(t *testing.T) {
 	clock := h.now
 	m := &match{deps: h.s.deps, now: func() time.Time { return clock }}
 	ctx := context.WithValue(context.Background(), runtime.RUNTIME_CTX_MATCH_ID, matchID) //nolint:revive,staticcheck // clé imposée par Nakama
-	state, rate, label := m.MatchInit(ctx, nil, nil, nil, map[string]any{"creator": "host", "cell": ""})
+	if state, _, _ := m.MatchInit(ctx, nil, nil, nil, map[string]any{"creator": "host", "cell": ""}); state != nil {
+		t.Error("match créé sans l'état du créateur")
+	}
+	state, rate, label := m.MatchInit(ctx, nil, nil, nil, map[string]any{"creator": "host", "cell": "", "state": `{"UserID":"host"}`})
 	if rate != TickRate || label != matchLabel {
 		t.Fatalf("init : %d, %q", rate, label)
 	}
@@ -90,7 +93,7 @@ func TestNakamaAdapter(t *testing.T) {
 	if err := json.Unmarshal([]byte(reply), &token); err != nil || MatchIDOfToken(token.Token) != matchID {
 		t.Fatalf("jeton : %s", reply)
 	}
-	if got := h.s.Signal(`{"op":"join","user_id":"p2","token":"`+token.Token+`"}`, clock); got != "{}" {
+	if got := h.s.Signal(`{"op":"join","user_id":"p2","token":"`+token.Token+`","state":{"UserID":"p2"}}`, clock); got != "{}" {
 		t.Fatalf("entrée : %s", got)
 	}
 	state = m.MatchJoin(ctx, nil, nil, nil, d, 0, state, []runtime.Presence{presence{"p2", "s2"}, presence{"p2", "s3"}})

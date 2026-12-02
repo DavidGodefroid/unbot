@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -40,10 +41,12 @@ type Deps struct {
 	Config *balance.Config
 	Table  *progression.Table
 	Rules  score.Rules
-	// Threat rend le niveau de menace de la cellule ("" : localisation refusée).
+	// Threat rend le niveau de menace de la cellule ("" : localisation refusée). Jamais
+	// appelé dans la boucle du match : à sa création (MatchInit, appelé par le RPC), puis
+	// en tâche de fond à chaque entrée en SCANNING. L'état des joueurs vient des RPC.
 	Threat func(cell string) int
-	// LoadState rend l'état du joueur qui fait foi (player_state), à sa première connexion.
-	LoadState func(userID string) (*profile.State, error)
+	// Left signale qu'un joueur n'a plus de place dans le match matchID (Service.Forget).
+	Left func(matchID, userID string)
 	// Settle règle un groupe terminé (encounter.Service.SettleSquad). Appelé dans la boucle
 	// du match : il ne doit pas la bloquer.
 	Settle func(encounter.SquadWave)
@@ -64,7 +67,8 @@ type Outgoing struct {
 // member est un joueur qui a une place dans l'escouade, connecté ou non.
 type member struct {
 	userID        string
-	seatedAt      time.Time
+	reservedUntil time.Time      // place libérée à cette date sans connexion : échéance du jeton
+	initial       *profile.State // état qui fait foi, lu par le RPC avant l'entrée
 	connected     bool
 	everConnected bool
 	leftAt        time.Time
@@ -115,21 +119,25 @@ type Squad struct {
 	// ServerFrame : rang de la trame, dernier tick de l'hôte, échéances.
 	frame, hostTick     uint32
 	nextFrame, nextFull time.Time
+	threat              atomic.Int64 // menace de la cellule, relue hors de la boucle
 	*encounterState
 }
 
-// New crée le match id, ouvert par creator dans cell, en LOBBY.
-func New(deps Deps, id, creator, cell string, now time.Time) *Squad {
+// New crée le match id, ouvert par creator, d'état state, dans cell, en LOBBY. Appelé hors
+// de la boucle du match (MatchInit), il lit la menace de la cellule.
+func New(deps Deps, id, creator string, state *profile.State, cell string, now time.Time) *Squad {
 	s := &Squad{
 		deps: deps, id: id, cell: cell, members: map[string]*member{}, tokens: map[string]time.Time{},
 		emptySince: now, lastStep: now, encounterState: newEncounterState(), pending: map[string][]encounter.SquadEvent{},
 	}
-	s.seat(creator, now)
+	s.threat.Store(int64(deps.Threat(cell)))
+	s.seat(creator, state, now, now.Add(JoinTokenTTL))
 	return s
 }
 
-func (s *Squad) seat(userID string, now time.Time) {
-	s.members[userID] = &member{userID: userID, seatedAt: now, tokens: msgBurst, refilled: now, seat: s.freeSeat()}
+// seat donne une place à userID, gardée jusqu'à reservedUntil s'il ne se connecte pas.
+func (s *Squad) seat(userID string, state *profile.State, now, reservedUntil time.Time) {
+	s.members[userID] = &member{userID: userID, initial: state, reservedUntil: reservedUntil, tokens: msgBurst, refilled: now, seat: s.freeSeat()}
 	s.order = append(s.order, userID)
 }
 
@@ -169,6 +177,8 @@ type signal struct {
 	Op     string `json:"op"` // "token" : jeton d'un membre ; "join" : place réservée par un jeton
 	UserID string `json:"user_id"`
 	Token  string `json:"token"`
+	// State : état qui fait foi du joueur, lu par rpc_join_squad hors de la boucle du match.
+	State *profile.State `json:"state,omitempty"`
 }
 
 // SignalReply est la réponse de Signal. Error porte un code de docs/rpc.md.
@@ -213,6 +223,8 @@ func (s *Squad) signal(in signal, now time.Time) SignalReply {
 			return SignalReply{} // déjà membre : rejouer l'appel ne coûte rien
 		case s.seats() >= s.deps.Config.Player.Squad.MaxPlayers:
 			return SignalReply{Error: "SQUAD_FULL"}
+		case in.State == nil || in.State.UserID != in.UserID:
+			return SignalReply{Error: "INVALID_ARGUMENT"}
 		}
 		if m := s.members[in.UserID]; m != nil { // parti à terre : il reprend une place
 			if s.userAt(m.seat) != "" {
@@ -221,7 +233,7 @@ func (s *Squad) signal(in signal, now time.Time) SignalReply {
 			m.departed, m.leftAt = false, now
 			return SignalReply{}
 		}
-		s.seat(in.UserID, now)
+		s.seat(in.UserID, in.State, now, expires) // place libérée à l'échéance du jeton
 		return SignalReply{}
 	}
 	return SignalReply{Error: "INVALID_ARGUMENT"}
@@ -277,14 +289,10 @@ func (s *Squad) Connect(userID string, now time.Time) {
 	s.send(matchpb.OpCode_OP_CODE_SCORE_UPDATE, s.scoreOf(m), nil, userID)
 }
 
-// load lit l'état qui fait foi du joueur : expérience, série, armes prêtées.
+// load applique l'état qui fait foi du joueur, lu par le RPC : expérience, série, armes
+// prêtées.
 func (s *Squad) load(m *member) {
-	cfg := s.deps.Config
-	state, err := s.deps.LoadState(m.userID)
-	if err != nil {
-		s.deps.Warn("match %s : état de %s illisible, partie avec un état vierge : %v", s.id, m.userID, err)
-		state = &profile.State{UserID: m.userID}
-	}
+	cfg, state := s.deps.Config, m.initial
 	m.life, m.xp, m.streak = newLife(cfg.Player), state.XP, state.Streak
 	m.arsenal = newArsenal(cfg.Weapons, s.deps.Table.UnlockedWeapons(s.level(m)))
 	for _, weapon := range state.LoanedWeapons {
@@ -383,7 +391,7 @@ func (s *Squad) Step(now time.Time) bool {
 	for _, id := range slices.Clone(s.order) {
 		m := s.members[id]
 		gone := m.everConnected && !m.connected && now.Sub(m.leftAt) >= seatHold
-		unclaimed := !m.everConnected && now.Sub(m.seatedAt) >= JoinTokenTTL
+		unclaimed := !m.everConnected && !now.Before(m.reservedUntil)
 		if m.departed || (!gone && !unclaimed) {
 			continue
 		}
@@ -409,6 +417,7 @@ func (s *Squad) Step(now time.Time) bool {
 
 // remove retire un joueur de l'escouade.
 func (s *Squad) remove(id string) {
+	s.deps.Left(s.id, id)
 	delete(s.members, id)
 	s.order = slices.DeleteFunc(s.order, func(other string) bool { return other == id })
 }

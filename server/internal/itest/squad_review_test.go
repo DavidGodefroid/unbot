@@ -392,3 +392,33 @@ func TestSquadWeaponSwitchCadenceEndToEnd(t *testing.T) {
 		t.Errorf("%d tirs admis en %v en alternant les armes, au plus %d ; erreurs %v", admitted, elapsed, most, errorCodes(t, p))
 	}
 }
+
+// N6 : tout membre d'un match ouvert obtient un jeton de ce match, même quand le créateur
+// est parti (ADR 0008, point 8).
+func TestSquadTokenForAnyMemberEndToEnd(t *testing.T) {
+	t.Parallel()
+	host, guest, third := login(t, "member-token-host"), login(t, "member-token-guest"), login(t, "member-token-third")
+	created := call(t, host, "rpc_create_squad", `{"cell":"`+sampleCell+`"}`)
+	matchID := created["match_id"].(string)
+	if out := call(t, guest, "rpc_join_squad", `{"join_token":"`+created["join_token"].(string)+`"}`); out["match_id"] != matchID {
+		t.Fatalf("rpc_join_squad : %v", out)
+	}
+	sockets := map[*Session]*Realtime{}
+	for _, s := range []*Session{host, guest} {
+		rt, err := nakama.Connect(s)
+		if err != nil || rt.Join(matchID) != nil {
+			t.Fatalf("entrée de %s : %v", s.UserID, err)
+		}
+		t.Cleanup(rt.Close)
+		sockets[s] = rt
+	}
+	again := call(t, guest, "rpc_create_squad", `{"cell":"`+sampleCell+`"}`)
+	if again["match_id"] != matchID {
+		t.Fatalf("jeton d'un membre qui n'a pas créé l'escouade : %v, attendu le match %s", again, matchID)
+	}
+	sockets[host].Close()
+	again = call(t, guest, "rpc_create_squad", `{"cell":"`+sampleCell+`"}`)
+	if again["match_id"] != matchID || call(t, third, "rpc_join_squad", `{"join_token":"`+again["join_token"].(string)+`"}`)["match_id"] != matchID {
+		t.Fatalf("jeton après le départ du créateur : %v", again)
+	}
+}
