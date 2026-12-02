@@ -39,6 +39,9 @@ namespace Game.Presentation
 
         /// <summary>Repli à couvert, de 0 (debout) à 1 (replié) : suit l'état sur <see cref="CrouchSeconds"/>.</summary>
         private float _cover;
+
+        /// <summary>Pattes (cuisses) du modèle, comptées une fois.</summary>
+        private int _legs;
         private Vector3 _lastPosition;
         private bool _hasPosition;
         private float _distance;
@@ -73,6 +76,7 @@ namespace Game.Presentation
             Array.Fill(_shinOf, -1);
             for (int s = 0; s < count; s++)
             {
+                _legs += Model.Segments[s].Kind == SegmentKind.Leg ? 1 : 0;
                 ModelSegment shin = Model.Segments[s];
                 if (shin.Kind != SegmentKind.Shin)
                 {
@@ -133,12 +137,8 @@ namespace Game.Presentation
                 return;
             }
 
-            int legs = 0;
-            foreach (ModelSegment segment in Model.Segments)
-            {
-                legs += segment.Kind == SegmentKind.Leg ? 1 : 0;
-            }
-
+            // Boucles indexées seulement : un foreach sur IReadOnlyList alloue son énumérateur.
+            int legs = _legs;
             for (int i = 0; i < _offset.Length; i++)
             {
                 ModelSegment segment = Model.Segments[i];
