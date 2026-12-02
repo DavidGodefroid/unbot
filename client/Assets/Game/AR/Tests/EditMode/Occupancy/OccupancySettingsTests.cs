@@ -55,6 +55,33 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void SurfaceAwareThresholdsAreSettingsWithTheirFormerValues()
+        {
+            OccupancySettings s = new OccupancySettings().ValidatedCopy();
+            Assert.AreEqual(0.03f, s.SameSurfaceTolerance);
+            Assert.AreEqual(2f, s.JumpRatio);
+            Assert.AreEqual(1f, s.MinJumpInVoxels);
+            Assert.AreEqual(4, s.NoisyHitRatio);
+
+            var tuned = new OccupancySettings { SameSurfaceTolerance = 0f, JumpRatio = 1f, MinJumpInVoxels = 0.5f, NoisyHitRatio = 1 }.ValidatedCopy();
+            Assert.AreEqual(0f, tuned.SameSurfaceTolerance);
+            Assert.AreEqual(1f, tuned.JumpRatio);
+            Assert.AreEqual(0.5f, tuned.MinJumpInVoxels);
+            Assert.AreEqual(1, tuned.NoisyHitRatio);
+            Assert.AreEqual(65536, new OccupancySettings { NoisyHitRatio = 65536 }.ValidatedCopy().NoisyHitRatio);
+
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { SameSurfaceTolerance = -0.01f }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { SameSurfaceTolerance = float.NaN }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { SameSurfaceTolerance = float.PositiveInfinity }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { JumpRatio = 0.99f }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { JumpRatio = float.NaN }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { MinJumpInVoxels = 0f }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { MinJumpInVoxels = float.PositiveInfinity }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { NoisyHitRatio = 0 }.ValidatedCopy());
+            Assert.Throws<ArgumentException>(() => new OccupancySettings { NoisyHitRatio = 65537 }.ValidatedCopy(), "débordement de hits × rapport");
+        }
+
+        [Test]
         public void NonFiniteValuesAreRejected()
         {
             float nan = float.NaN;

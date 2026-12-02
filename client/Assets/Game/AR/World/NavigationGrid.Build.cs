@@ -10,9 +10,11 @@ namespace Game.AR.World
     {
         /// <summary>
         /// Recalcule toute la grille. Une case porte un obstacle si le centre d'un voxel plein
-        /// tombe dedans et dans la tranche de navigation (un voxel qui ne fait que mordre sur
-        /// la tranche ne compte pas : comme pour la référence, un objet de moins de 20 cm ne
-        /// bloque pas la case). Elle est sur le sol détecté si elle est
+        /// tombe dedans et que ce voxel mord sur la tranche de navigation, même d'un
+        /// millimètre (annexe E : « aucun voxel plein entre 0,2 m et 1,8 m » ; ADR 0004
+        /// amendée). Avec des voxels de 10 cm, un objet de plus de 20 cm bloque donc toujours
+        /// sa case ; un objet de 11 à 20 cm peut la bloquer à tort, selon la hauteur du sol
+        /// dans ses voxels. Elle est sur le sol détecté si elle est
         /// entièrement couverte par un plan à la hauteur du sol, ou, avec
         /// <see cref="WorldSettings.VoxelFloorSupport"/>, si elle est sans obstacle et qu'un
         /// voxel plein y est mesuré à la hauteur du sol. Rien n'est sur le sol à plus de
@@ -32,7 +34,7 @@ namespace Game.AR.World
             SourceVersion = snapshot.Version;
             _floorCells = 0;
             _voxels.Clear();
-            int obstacles = snapshot.CopyFullVoxelCenters(floorHeight + _settings.NavSliceMin, floorHeight + _settings.NavSliceMax, _voxels);
+            int obstacles = snapshot.CopyFullVoxels(floorHeight + _settings.NavSliceMin, floorHeight + _settings.NavSliceMax, _voxels);
             if (_settings.VoxelFloorSupport)
             {
                 float band = _settings.VoxelFloorBand;

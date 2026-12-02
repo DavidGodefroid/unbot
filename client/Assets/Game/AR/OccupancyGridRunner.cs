@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Game.AR.Occupancy;
+using Game.AR.World;
 using UnityEngine;
 using UnityEngine.XR.ARFoundation;
 
@@ -14,6 +15,10 @@ namespace Game.AR
     /// threads à la fois, et les requêtes sur <see cref="Snapshot"/> ne prennent aucun verrou.
     /// Une image de profondeur déjà lue n'est pas intégrée une seconde fois
     /// (<see cref="DepthFrameGate"/>, sur l'horodatage de l'image).
+    /// <para>Une intégration en échec est journalisée une fois par cause entre deux succès
+    /// (<see cref="RetryBackoff"/>), pas à chaque image ; la grille de travail repart alors de
+    /// l'instantané (<see cref="OccupancyGrid.ResetToSnapshot"/>), si bien qu'un échec au milieu
+    /// de <see cref="OccupancyGrid.Commit"/> ne publie jamais de compteurs à moitié modifiés.</para>
     /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. La spec demande un job Burst ; ce lot utilise un
     /// <see cref="Task"/>, à remplacer si le budget de 4 ms n'est pas tenu sur appareil. Le
     /// délégué est créé une fois ; il reste l'objet <see cref="Task"/> alloué par intégration.</para>
@@ -23,6 +28,7 @@ namespace Game.AR
         readonly DepthFrameSource _source;
         readonly OccupancyGrid _grid;
         readonly Action _integrate;
+        readonly RetryBackoff _failures = new RetryBackoff(1f, 1f);
         DepthFrame _frame;
         Task _integration;
         bool _disposed;
@@ -64,14 +70,20 @@ namespace Game.AR
 
                 if (_integration.IsFaulted)
                 {
-                    // Une intégration interrompue laisse des mesures en attente : elles sont
-                    // jetées, et l'instantané garde l'état de la dernière image complète.
-                    Debug.LogException(_integration.Exception);
-                    _grid.DiscardPending();
+                    // Une intégration interrompue, peut-être au milieu de Commit, laisse la grille
+                    // de travail incohérente : elle repart de l'instantané, qui garde l'état de
+                    // la dernière image complète. Seul le délai de RetryBackoff est inutilisé.
+                    if (_failures.Failed(_integration.Exception))
+                    {
+                        Debug.LogException(_integration.Exception);
+                    }
+
+                    _grid.ResetToSnapshot();
                 }
                 else
                 {
                     _grid.Publish();
+                    _failures.Succeeded();
                 }
 
                 _integration = null;
