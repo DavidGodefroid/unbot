@@ -9,14 +9,14 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-// Codes d'opération de l'annexe D de docs/spec.md et de l'ADR 0008 : le numéro en
+// Codes d'opération de l'annexe D de docs/spec.md et des ADR 0008 et 0010 : le numéro en
 // commentaire de chaque message.
 func TestOpCodesMatchAnnexD(t *testing.T) {
 	want := map[OpCode]string{
 		1: "PlayerState", 2: "RobotSnapshot", 3: "RobotFireIntent", 4: "DamageReport", 5: "ShotClaim",
 		6: "RobotDamaged", 7: "KillConfirmed", 8: "ScoreUpdate", 9: "WaveState", 10: "PlacementReport",
 		11: "PickupClaim", 12: "PickupGranted", 13: "DownedState", 14: "HostMigration", 15: "ColocSample", 16: "MatchError",
-		17: "ServerFrame", 18: "CompactRobotSnapshot",
+		17: "ServerFrame", 18: "CompactRobotSnapshot", 19: "SquadRoster", 20: "ClientFrame",
 	}
 	for code, name := range want {
 		if _, err := protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName("unbot.match.v1." + name)); err != nil {
@@ -41,28 +41,37 @@ func fill(m protoreflect.Message) {
 			item := m.Mutable(f).List().NewElement()
 			fill(item.Message())
 			m.Mutable(f).List().Append(item)
-		case f.IsList() && f.Kind() == protoreflect.StringKind:
-			m.Mutable(f).List().Append(protoreflect.ValueOfString("x"))
+		case f.IsList():
+			m.Mutable(f).List().Append(scalar(f))
 		case f.Message() != nil:
 			fill(m.Mutable(f).Message())
-		case f.Kind() == protoreflect.StringKind:
-			m.Set(f, protoreflect.ValueOfString("x"))
-		case f.Kind() == protoreflect.BoolKind:
-			m.Set(f, protoreflect.ValueOfBool(true))
-		case f.Kind() == protoreflect.FloatKind:
-			m.Set(f, protoreflect.ValueOfFloat32(1.5))
-		case f.Kind() == protoreflect.EnumKind:
-			m.Set(f, protoreflect.ValueOfEnum(1))
-		case f.Kind() == protoreflect.Uint32Kind:
-			m.Set(f, protoreflect.ValueOfUint32(7))
-		case f.Kind() == protoreflect.Uint64Kind:
-			m.Set(f, protoreflect.ValueOfUint64(7))
-		case f.Kind() == protoreflect.Int32Kind, f.Kind() == protoreflect.Sint32Kind:
-			m.Set(f, protoreflect.ValueOfInt32(-7))
-		case f.Kind() == protoreflect.Int64Kind:
-			m.Set(f, protoreflect.ValueOfInt64(-7))
+		default:
+			m.Set(f, scalar(f))
 		}
 	}
+}
+
+// scalar rend une valeur non nulle du type d'un champ scalaire.
+func scalar(f protoreflect.FieldDescriptor) protoreflect.Value {
+	switch f.Kind() {
+	case protoreflect.StringKind:
+		return protoreflect.ValueOfString("x")
+	case protoreflect.BoolKind:
+		return protoreflect.ValueOfBool(true)
+	case protoreflect.FloatKind:
+		return protoreflect.ValueOfFloat32(1.5)
+	case protoreflect.EnumKind:
+		return protoreflect.ValueOfEnum(1)
+	case protoreflect.Uint32Kind:
+		return protoreflect.ValueOfUint32(7)
+	case protoreflect.Uint64Kind:
+		return protoreflect.ValueOfUint64(7)
+	case protoreflect.Int32Kind, protoreflect.Sint32Kind:
+		return protoreflect.ValueOfInt32(-7)
+	case protoreflect.Int64Kind:
+		return protoreflect.ValueOfInt64(-7)
+	}
+	panic("type de champ non prévu : " + f.Kind().String())
 }
 
 // Chaque message survit à l'aller-retour binaire, et ses accesseurs répondent, rempli ou nil.
