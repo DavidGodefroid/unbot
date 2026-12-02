@@ -10,13 +10,16 @@ namespace Game.AR
     /// Côté nouveau joueur : enregistre le QR code de l'hôte dans une bibliothèque d'images de
     /// référence mutable et rend la pose du code suivi (section 5, étape 4). Le nouveau joueur
     /// connaît déjà le contenu du code (identifiant de match et jeton, voir le README) : il
-    /// régénère le même motif. Aucune image caméra n'est lue, copiée ni transmise : AR
-    /// Foundation ne rend que la pose et la taille de l'image suivie.
+    /// régénère le même motif (<c>QrPayload.TryCreateCode</c>, masque 0, ADR 0011). Aucune
+    /// image caméra n'est lue, copiée ni transmise : AR Foundation ne rend que la pose et la
+    /// taille de l'image suivie.
     /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. Lu dans les sources d'AR Foundation 6.3.5 :
     /// <c>ARTrackedImageManager</c> se désactive s'il est activé sans bibliothèque
     /// (<c>OnBeforeStart</c>), d'où l'ordre « bibliothèque puis activation » ;
     /// <c>CreateRuntimeLibrary()</c> sans argument rend une bibliothèque vide, mutable si la
-    /// plateforme le permet (ARKit et ARCore : oui) ; <c>ScheduleAddImageWithValidationJob</c>
+    /// plateforme le permet (ARKit et ARCore : oui), et lève <c>NotSupportedException</c> sans
+    /// sous-système de suivi d'images (<c>ARTrackedImageManager.cs</c>, lignes 93 à 101) ;
+    /// <c>ScheduleAddImageWithValidationJob</c>
     /// exige <c>ARSession.state</c> au moins <c>Ready</c> et une texture lisible, copie ses
     /// octets, et prend la largeur physique en mètres (exigée par ARKit, facultative pour
     /// ARCore) ; <c>ARTrackedImage.pose</c> est relative à l'origine XR (le repère de la
@@ -50,22 +53,36 @@ namespace Game.AR
         public bool HasFailed => _texture != null && _job.status.IsError();
 
         /// <summary>
-        /// Enregistre le code. Faux s'il faut réessayer plus tard (session AR pas prête) ou si
-        /// la plateforme n'a pas de bibliothèque mutable.
+        /// Enregistre le code. Faux s'il faut réessayer plus tard (session AR pas prête, taille
+        /// encore inconnue) ou si la plateforme n'a pas de suivi d'images ou pas de bibliothèque
+        /// mutable ; l'état activé du gestionnaire est alors rendu tel quel.
         /// </summary>
         /// <param name="code">Code à suivre, le même que celui qu'affiche l'hôte.</param>
-        /// <param name="widthMetres">Côté physique du code affiché, zone blanche comprise.</param>
+        /// <param name="widthMetres">Côté physique du code affiché, zone blanche comprise :
+        /// <c>ColocalizationSession.QrSideMetres</c>, connu au premier échantillon de l'hôte
+        /// (ADR 0011, point 3). À réenregistrer s'il change.</param>
         public bool TryRegister(QrCode code, float widthMetres)
         {
-            if (ARSession.state < ARSessionState.Ready || !(widthMetres > 0f))
+            if (code == null || ARSession.state < ARSessionState.Ready || !(widthMetres > 0f) || float.IsInfinity(widthMetres))
             {
                 return false;
             }
 
+            bool wasEnabled = _manager.enabled;
             _manager.enabled = false;
-            RuntimeReferenceImageLibrary library = _manager.CreateRuntimeLibrary();
+            RuntimeReferenceImageLibrary library;
+            try
+            {
+                library = _manager.CreateRuntimeLibrary();
+            }
+            catch (NotSupportedException)
+            {
+                library = null;
+            }
+
             if (!(library is MutableRuntimeReferenceImageLibrary mutable))
             {
+                _manager.enabled = wasEnabled;
                 return false;
             }
 

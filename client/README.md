@@ -161,46 +161,63 @@ Limites :
 
 ### Colocalisation par QR code
 
-Section 5 et annexe E. Le repère de l'escouade est le repère du jeu de l'hôte (y = 0 à son sol détecté) ; chaque nouveau joueur calcule la transformation de son repère du jeu vers celui-là.
+Section 5, annexe E et ADR 0011. Le repère de l'escouade est le repère du jeu de l'hôte (y = 0 à son sol détecté) ; chaque nouveau joueur calcule la transformation de son repère du jeu vers celui-là.
 
 | Chemin | Rôle | État |
 |---|---|---|
-| `Assets/Game/AR/Coloc/` | `YawTransform` (T = P_H × inverse(P_J) réduite au lacet), `AlignmentEstimator` (moyenne sur 10 images, rejet au-delà de 3 cm ou 2°), `CodeOnScreen` (pose du code depuis la caméra de l'hôte), `QrPhysicalSize`, `DeviceOffsetTable`, `StillnessDetector`, `QrPayload`, `QrEncoder` (avec `QrMatrix`, `QrReedSolomon`, `QrPenalty`), `ColocalizationSession : IColocalizationProvider` (nouveau joueur), `HostColocalization : IColocalizationProvider` (hôte, identité), `IColocalizationLink`, `ColocalizationSettings` | C# pur. Compilé et testé hors Unity (`tools/check.sh ar`), pas encore par Unity. |
-| `Assets/Game/AR/QrTexture.cs`, `QrImageTracker.cs`, `HostQrDisplay.cs`, `AccelerometerFeed.cs`, `DeviceOffsetsLoader.cs`, `DeviceOffsets.json` | Texture du code, suivi du code par une bibliothèque d'images mutable, affichage plein écran, accéléromètre, table des appareils | Écrits sans éditeur, non compilés, branchés nulle part : la composition (`Game.App`), le transport (`IColocalizationLink` sur `ColocSample`, `Game.Net`) et l'écran Escouade (`Game.Presentation`) sont d'autres lots. |
+| `Assets/Game/AR/Coloc/` | `YawTransform` (T = P_H × inverse(P_J) réduite au lacet), `AlignmentEstimator` (moyenne sur 10 paires, rejet au-delà de 3 cm ou 2° d'écart, ou de 1° d'inclinaison moyenne), `CodeOnScreen` (pose du code depuis la caméra de l'hôte), `QrPhysicalSize`, `DeviceOffsetTable`, `StillnessDetector` (accéléromètre), `PoseStillnessDetector` (pose AR), `QrPayload`, `QrEncoder` (avec `QrMatrix`, `QrReedSolomon`, `QrPenalty`), `ColocalizationSession : IColocalizationProvider` (nouveau joueur), `HostColocalization : IColocalizationProvider` (hôte, identité), `IColocalizationLink`, `IServerClock`, `ISquadHost`, `ColocalizationSettings` | C# pur. Compilé et testé hors Unity (`tools/check.sh ar`), pas encore par Unity. |
+| `Assets/Game/AR/QrTexture.cs`, `QrImageTracker.cs`, `HostQrDisplay.cs`, `AccelerometerFeed.cs`, `DeviceOffsetsLoader.cs`, `DeviceOffsets.json` | Texture du code, suivi du code par une bibliothèque d'images mutable, affichage plein écran, accéléromètre, table des appareils | Écrits sans éditeur, non compilés, branchés nulle part : la composition (`Game.App`), le transport (`IColocalizationLink`, `IServerClock` et `ISquadHost` dans `Game.Net`) et l'écran Escouade (`Game.Presentation`) sont d'autres lots. |
 
-Déroulé, côté hôte : `HostQrDisplay.TryShow` affiche le code (rien si la densité de l'écran est inconnue ou hors de 100 à 1000 points par pouce) ; `AccelerometerFeed` nourrit `StillnessDetector` ; `HostColocalization.Tick` publie à 10 Hz la pose du code, avec « immobile » ou non, et `AskToHoldStill` dit quand afficher « ne bougez pas ». Côté nouveau joueur : `QrImageTracker.TryRegister` enregistre le même code, `TryTakeObservation` rend sa pose (repère de la session, à passer par `ArWorld.Frame.ToGame`) ; `ColocalizationSession.Tick` l'apparie au dernier échantillon de l'hôte, immobile et reçu depuis moins de 0,5 s. « Resynchroniser » appelle `Start` : la transformation précédente sert jusqu'à la nouvelle, et reste après un échec par délai (30 s).
+Déroulé, côté hôte : `HostQrDisplay.TryShow` affiche le code (rien si la densité de l'écran est inconnue ou hors de 100 à 1000 points par pouce), puis `HostColocalization.ShowCode(display.WidthMetres)` ; `AccelerometerFeed` nourrit `StillnessDetector` ; `HostColocalization.Tick` nourrit `PoseStillnessDetector` avec la pose de la caméra et publie à 10 Hz la pose du code, son côté (`qr_side_m`), la date de l'image à l'horloge du serveur et « immobile » (accéléromètre ET pose : moins de 5 mm et 0,3° sur 0,5 s) ; `AskToHoldStill` dit quand afficher « ne bougez pas ».
 
-#### Comment le nouveau joueur obtient l'identifiant et le jeton (décision à acter par ADR)
+Côté nouveau joueur : `ColocalizationSession.Start`, puis à chaque image `Tick(now, vu, pose, date de l'image)`. `QrSideMetres` vaut 0 jusqu'au premier échantillon de l'hôte ; ensuite seulement `QrImageTracker.TryRegister(code, session.QrSideMetres)` enregistre le code (ADR 0011, point 3). `TryTakeObservation` rend la pose du code (repère de la session, à passer par `ArWorld.Frame.ToGame`). Chaque échantillon de l'hôte est apparié une seule fois à l'image la plus proche en date, à 150 ms près, une fois toutes les images candidates arrivées ; un échantillon « en mouvement » vide la fenêtre. Sont jetés et comptés : un émetteur autre que `ISquadHost.HostUserId` (rien n'est accepté tant que l'hôte est inconnu), une pose non finie, un quaternion nul, un côté absent, une date dans le futur (`InvalidSamples`) ; un échantillon sans image à moins de 150 ms ne sert pas (`UnpairedSamples`). « Resynchroniser » appelle `Start` : la transformation précédente sert jusqu'à la nouvelle, et reste après un échec par délai (30 s) ; `Start` avec un temps non fini expire au premier `Tick`.
 
-Le suivi d'images d'AR Foundation ne lit pas le contenu d'un code : il ne reconnaît qu'une image déjà enregistrée. Le nouveau joueur doit donc connaître le contenu avant de suivre le code. Voie proposée, sans service tiers ni décodeur dans l'appli :
+#### Raccord avec Game.Net et Game.App
 
-1. Le code contient un lien `unbot://squad/1/<match>/<jeton>` (`QrPayload`, au plus 213 octets, version 10 au plus).
-2. Le nouveau joueur le vise avec l'appareil photo du système, qui propose d'ouvrir Unbot. `Game.App` reçoit le lien (`Application.deepLinkActivated`, à brancher, avec le schéma `unbot` déclaré dans les réglages iOS et Android), le lit par `QrPayload.TryDecode` et appelle `rpc_join_squad`.
-3. Dans l'appli, il régénère le même code (`QrEncoder`) et l'enregistre dans la bibliothèque mutable : le suivi d'images donne la pose.
-4. Resynchroniser un membre déjà entré : l'hôte affiche `unbot://squad/1/<match>/resync`, contenu que tout membre connaît ; ce n'est pas un jeton valide, donc sans risque s'il est lu par un inconnu.
+- `IServerClock` (estimation d'horloge du transport, dans les deux sens), `ISquadHost` (hôte courant d'après `SquadRoster`, ADR 0010) et `IColocalizationLink` (sur `ColocSample`, code 15 ; `from_user_id` rempli à la réception, les échantillons rendus un par un dans l'ordre d'arrivée) sont à implémenter par `Game.Net`.
+- `Game.App` ne passe au cœur qu'UN fournisseur de colocalisation : le `SquadFrameColocalization` de `Game.Net` sur un `FixedSquadFrame`. À chaque `ColocalizationSession.TransformChanged`, il appelle `frame.Set(new SquadTransform(session.Transform.Yaw, session.Transform.Translation))` : même sens de lacet (`CreateFromAxisAngle(UnitY, lacet)`) et même composition (rotation puis translation). `Version` augmente comme `ISquadFrame.Version`. L'hôte et le jeu solo gardent `IdentitySquadFrame`.
+- Le lien profond : `QrPayload.TryDecode` ; `Kind == Join` seulement appelle `rpc_join_squad` avec `JoinToken` ; `Kind == Resync` ne l'appelle jamais et n'est accepté que d'un membre déjà connecté à ce match. Le code à suivre se régénère par `TryCreateCode` (masque 0).
 
-Écartées : un décodeur QR dans l'appli (il faudrait lire l'image de la caméra sur le processeur, plusieurs centaines de lignes de plus) ; la transmission par le serveur (il faut déjà le jeton pour entrer dans le match) ; la saisie du jeton à la main (jeton opaque). Limites de la voie proposée : l'appareil photo de certains Android ne lit pas les QR codes ou passe par une autre appli ; l'hôte doit garder le même code affiché tant que le nouveau joueur n'est pas aligné (un jeton renouvelé change le motif).
+#### Contenu du code (ADR 0011)
+
+Le code contient `unbot://squad/1/<match_id>/<join_token>` ou `unbot://squad/1/<match_id>/resync`. `match_id` : UUID canonique, point, nom de nœud de 1 à 16 caractères (limite de Nakama 3.42.0, `server/config.go`), restreint ici à `A-Z a-z 0-9 . _ ~ -`. `join_token` : base64url sans remplissage, 1 à 43 caractères, autre que `resync`. Toute valeur admise s'écrit sans échappement en 113 caractères au plus (version 7 au niveau M) : `TryEncode` ne rend faux que pour une valeur hors de cette forme. Le nouveau joueur lit le lien avec l'appareil photo du système, qui ouvre Unbot ; l'appli ne lit aucune image de la caméra.
 
 #### Mesures hors Unity
 
-Transformation retrouvée à moins de 1 mm et 0,1° entre deux repères décalés d'une transformation connue (37° de lacet, `YawTransformTests`). Écart à 5 m du code (16 directions, trois hauteurs, 400 essais), bruit indépendant d'une image à l'autre sur la pose du code vue par le nouveau joueur (`AlignmentNoiseTests`) :
+Transformation retrouvée à moins de 1 mm et 0,1° entre deux repères décalés d'une transformation connue (37° de lacet, `YawTransformTests`). Écart à 5 m du code (16 directions, trois hauteurs, 400 essais), bruit indépendant d'une paire à l'autre sur la pose du code vue par le nouveau joueur (`AlignmentNoiseTests`) :
 
-| Images moyennées | 1 | 3 | 5 | 10 | 20 | 30 |
+| Paires moyennées | 1 | 3 | 5 | 10 | 20 | 30 |
 |---|---|---|---|---|---|---|
 | Bruit borné (1 cm, 1°) : écart moyen / pire | 2,5 / 9,2 cm | 1,4 / 4,8 cm | 1,1 / 4,9 cm | 0,8 / 3,6 cm | 0,6 / 2,3 cm | 0,4 / 1,6 cm |
-| Bruit gaussien (1 cm et 1° d'écart type par axe) : écart moyen / pire des fenêtres acceptées | 7,3 / 30,1 cm | 4,3 / 14,3 cm | 3,1 / 17,7 cm | 2,3 / 8,1 cm | 1,7 / 5,4 cm | 1,3 / 3,4 cm |
-| Bruit gaussien : fenêtres rejetées par les seuils de 3 cm et 2° | 0 % | 7 % | 15 % | 39 % | 72 % | 87 % |
+| Bruit gaussien (1 cm et 1° d'écart type par axe) : écart moyen / pire des fenêtres acceptées | 7,3 / 25,4 cm | 4,3 / 14,3 cm | 3,1 / 17,7 cm | 2,3 / 8,1 cm | 1,7 / 5,4 cm | 1,3 / 3,4 cm |
+| Bruit gaussien : fenêtres rejetées (écart de 3 cm ou 2°, inclinaison moyenne de 1°) | 59 % | 27 % | 20 % | 40 % | 72 % | 87 % |
 
-Les 10 images de l'annexe E tiennent la cible de 10 cm à 5 m dans les deux cas ; sous le bruit gaussien, 4 fenêtres sur 10 sont rejetées et recommencées. Au-delà de 10 images, l'écart baisse peu et les rejets montent : les seuils de rejet ne grandissent pas avec la fenêtre. Ces chiffres sont optimistes : un bruit corrélé d'une image à l'autre ne se moyenne pas, et le décalage caméra vers écran (valeur générique, 2 à 3 cm d'erreur sur les modèles absents de la table) s'ajoute à la translation sans se moyenner.
+Ces chiffres ne tiennent la cible de 10 cm à 5 m que sans biais. Un biais constant ne se moyenne pas (`AlignmentBiasTests`, fenêtres de 10 paires sous bruit borné, 3 200 essais) :
+
+| Biais | Écart moyen | Pire écart |
+|---|---|---|
+| aucun | 0,8 cm | 3,7 cm |
+| 1 cm sur la position vue par le nouveau joueur | 1,2 cm | 4,6 cm |
+| ±5 mm par axe sur le décalage caméra vers écran de l'hôte | 1,2 cm | 4,4 cm |
+| 1° de lacet sur la pose vue par le nouveau joueur | 8,7 cm | 12,4 cm |
+| les trois | 8,8 cm | 14,1 cm |
+
+Un biais de lacet de 1° (5 m × tan 1° = 8,7 cm) suffit à manquer la cible au pire point : c'est le test sur deux téléphones qui dira si le suivi d'un écran en a un. Le bruit corrélé d'une image à l'autre ne se moyenne pas non plus.
+
+Appariement (`ColocalizationPairingTests`) : un hôte qui tourne en se disant immobile, images décalées de 13 ms, écart à 5 m apparié par la date contre apparié à la réception : 5 °/s et 50 ms, 0,6 contre 3,0 cm ; 5 °/s et 200 ms, 0,6 contre 10,2 cm ; 10 °/s et 50 ms, 1,2 contre 6,0 cm ; 10 °/s et 200 ms, 1,2 contre 20,4 cm. Avec ses deux détecteurs, l'hôte qui tourne de 5 ou 10 °/s n'est de toute façon jamais « immobile » (`HostColocalizationTests`). Une paire par échantillon de l'hôte au lieu de trois images sur le même échantillon : écart moyen 0,88 cm au lieu de 1,01 cm, pire 3,4 au lieu de 3,8 cm (bruit de l'hôte supposé 5 mm et 0,5°), au prix d'une fenêtre d'une seconde au lieu d'un tiers.
+
+Inclinaison (`AlignmentEstimatorTests`, 200 fenêtres de 10 paires sous bruit borné) : repère penché de 0° rejeté 0 %, 0,9° 12 %, 1,1° 79 %, 4,9° 100 %. Une colocalisation qui n'aboutit jamais avec ce motif de rejet trahit des repères non alignés sur la gravité ou des axes d'image mal supposés.
 
 #### Hypothèses à confirmer sur appareil
 
-- **Gravité.** La réduction au lacet suppose que les deux sessions ont l'axe Y sur la gravité. ARKit XR Plug-in 6.3.5 expose `requestedWorldAlignment` (dont `GravityAndHeading`) ; sa valeur par défaut est native et n'a pas été lue, ni la convention d'ARCore (documentation Google injoignable). L'inclinaison relative est mesurée à chaque image : au-delà de 5°, l'image est ignorée ; une colocalisation qui n'aboutit jamais avec ce motif trahirait des repères non alignés.
+- **Gravité.** La réduction au lacet suppose que les deux sessions ont l'axe Y sur la gravité. ARKit XR Plug-in 6.3.5 expose `requestedWorldAlignment` (dont `GravityAndHeading`) ; sa valeur par défaut est native et n'a pas été lue, ni la convention d'ARCore (documentation Google injoignable). Au-delà de 1° d'inclinaison relative moyenne, la fenêtre est rejetée.
 - **Axes de l'image suivie.** Supposés : centre de l'image, X vers sa droite, Z vers son haut, Y normal côté spectateur (`CodeOnScreen.CameraToImage`). Non lus dans les sources. Une erreur donne un quart ou un demi-tour d'écart, pas quelques centimètres.
 - **Taille affichée.** Une unité du panneau UI Toolkit en pixels constants à l'échelle 1 est supposée valoir un pixel de l'écran ; `Screen.dpi` est supposé juste, sauf correction par `DeviceOffsets.json` (vide aujourd'hui).
-- **Suivi d'un écran.** Un écran brille et reflète ; un QR code a peu de points saillants. ARCore recommande des images de référence d'au moins 300 pixels de côté (le code enregistré en fait au moins 320) ; ni la note de qualité d'ARCore ni la détection sur un écran n'ont été essayées.
-- **Accéléromètre.** Seuil de 5 % de la gravité sur 0,5 s, échantillonné à chaque image : à régler sur la main d'un joueur réel.
+- **Suivi d'un écran.** Un écran brille et reflète ; un QR code a peu de points saillants. ARCore recommande des images de référence d'au moins 300 pixels de côté (le code enregistré en fait au moins 320) ; ni la note de qualité d'ARCore ni la détection sur un écran n'ont été essayées. Un biais de lacet du suivi est le premier risque pour la cible de 10 cm.
+- **Immobilité.** Accéléromètre : 5 % de la gravité sur 0,5 s, échantillonné à chaque image. Pose : 5 mm et 0,3° sur 0,5 s (ADR 0011). À régler sur la main d'un joueur réel.
+- **Horloge.** L'appariement à 150 ms suppose que l'estimation d'horloge du transport est juste à quelques dizaines de millisecondes près et que la date passée à `Tick` est celle de l'image AR.
 - **Sol.** La transformation relie les repères du jeu ; si l'estimation du sol d'un des deux téléphones bouge ensuite de plus de 2 cm, l'écart vertical bouge d'autant jusqu'à la prochaine resynchronisation.
+- **Sans suivi d'images.** `QrImageTracker.TryRegister` rend faux (sans lever) si la plateforme n'a pas de sous-système de suivi d'images ; non essayé.
 
 ### Game.Net
 
