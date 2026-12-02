@@ -8,6 +8,9 @@
 # Classement : ruptures (« type! : » ou « BREAKING CHANGE: » dans le corps), nouveautés
 # (feat), corrections (fix), performances (perf), autres types connus, puis les messages
 # hors convention, listés tels quels pour ne rien perdre.
+# Le texte des commits est neutralisé avant d'entrer dans le Markdown (release GitHub,
+# résumé d'exécution) : « @ » suivi d'une espace de largeur nulle (aucune mention, donc
+# aucune notification), « < » et « & » en entités HTML (aucune balise interprétée).
 
 set -euo pipefail
 
@@ -45,7 +48,7 @@ while IFS= read -r -d $'\x1e' record; do
   [ -n "$record" ] || continue
   sha="${record%%$'\x1f'*}"
   rest="${record#*$'\x1f'}"
-  subject="${rest%%$'\x1f'*}"
+  subject="$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/@/@\&#8203;/g' <<<"${rest%%$'\x1f'*}")"
   body="${rest#*$'\x1f'}"
   count=$((count + 1))
   if [[ "$subject" =~ ^($TYPES)(\(([^\)]+)\))?(!)?:[[:space:]]+(.+)$ ]]; then

@@ -12,7 +12,8 @@
 # Refuse (code 1, message ::error::) :
 # - un tag qui n'est pas exactement vX.Y.Z ;
 # - un tag dont la version diffère de bundleVersion dans client/ProjectSettings ;
-# - un tag qui n'est pas strictement plus grand que les tags vX.Y.Z plus anciens ;
+# - un tag qui n'est pas strictement plus grand que TOUS les autres tags vX.Y.Z du dépôt
+#   (ancêtres ou non : le workflow extrait avec « fetch-depth: 0 », donc tous les tags) ;
 # - un numéro de build qui n'est pas un entier entre 1 et 2100000000 (borne de Play).
 # Hors tag, la version est celle du projet : rien à comparer.
 
@@ -44,14 +45,15 @@ if [ "$ref_type" = tag ]; then
     error "le tag $ref_name ne correspond pas à bundleVersion $project du projet : mettre à jour client/ProjectSettings/ProjectSettings.asset par une PR, puis poser le tag sur ce commit."
   git -C "$ROOT" rev-parse --verify --quiet "$ref_name^{commit}" >/dev/null ||
     error "tag $ref_name introuvable dans le dépôt local : extraire avec « fetch-depth: 0 »."
-  # Tags vX.Y.Z antérieurs au commit du tag : la nouvelle version doit les dépasser.
-  previous="$(git -C "$ROOT" tag --merged "$ref_name^{commit}" --list 'v*' |
+  # TOUS les tags vX.Y.Z du dépôt, ancêtres ou non : un tag posé sur un commit plus ancien
+  # (retour en arrière) ou sur une autre branche ne doit pas passer sous un tag existant.
+  previous="$(git -C "$ROOT" tag --list 'v*' |
     grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
     grep -vxF -- "$ref_name" | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 || true)"
   if [ -n "$previous" ]; then
     highest="$(printf '%s\n%s\n' "$previous" "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)"
     if [ "$highest" != "$version" ] || [ "$previous" = "$version" ]; then
-      error "le tag $ref_name n'est pas plus grand que le tag précédent v$previous."
+      error "le tag $ref_name n'est pas plus grand que le plus grand tag du dépôt, v$previous."
     fi
   fi
   tag="$ref_name"

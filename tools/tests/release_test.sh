@@ -63,7 +63,7 @@ git -C "$F" tag v1.10.0
 CASE="1.10.0 après 1.2.0 (tri numérique)" expect 0 '^version=1\.10\.0$' "" version tag v1.10.0 9
 set_version 1.9.0
 git -C "$F" tag v1.9.0
-CASE="tag plus petit que le précédent" expect 1 'plus grand que le tag précédent v1\.10\.0' "" \
+CASE="tag plus petit que le précédent" expect 1 'plus grand tag du dépôt, v1\.10\.0' "" \
   version tag v1.9.0 10
 set_version 1.11.0
 CASE="tag absent du dépôt local" expect 1 'introuvable' "" version tag v1.11.0 11
@@ -72,6 +72,16 @@ CASE="bundleVersion mal formée" expect 1 "n'est pas X\.Y\.Z" "" version branch 
 rm "$F/client/ProjectSettings/ProjectSettings.asset"
 CASE="ProjectSettings absent" expect 1 'introuvable' "" version branch main 11
 git -C "$F" checkout -q -- .
+# Retour en arrière : v2.0.0 posé, puis v1.9.9 sur un commit PLUS ANCIEN (non descendant).
+set_version 1.9.9
+old="$(git -C "$F" rev-parse HEAD)"
+set_version 2.0.0
+git -C "$F" tag v2.0.0
+git -C "$F" tag v1.9.9 "$old"
+git -C "$F" checkout -q "$old"
+CASE="retour en arrière refusé" expect 1 'plus grand tag du dépôt, v2\.0\.0' "" version tag v1.9.9 12
+git -C "$F" checkout -q main
+CASE="plus grand tag accepté" expect 0 '^tag=v2\.0\.0$' "" version tag v2.0.0 13
 
 # --- changelog.sh
 G="$F/changelog"
@@ -86,9 +96,12 @@ git -C "$G" commit -q --allow-empty -m "ci(tools)!: check.sh exige gitleaks"
 git -C "$G" commit -q --allow-empty -m "refactor(client): découpe" -m "BREAKING CHANGE: Game.Net renommé"
 git -C "$G" commit -q --allow-empty -m "docs: guide"
 git -C "$G" commit -q --allow-empty -m "Mise à jour sans convention"
+git -C "$G" commit -q --allow-empty -m "fix(net): <img src=x> & merci @octocat"
 git -C "$G" tag v0.2.0
 CASE="changelog : titre" expect 0 '^## v0\.2\.0$' "" changelog v0.2.0
-CASE="changelog : depuis le tag précédent" expect 0 '^Depuis v0\.1\.0 : 7 commit' "ancienne arme" changelog v0.2.0
+CASE="changelog : depuis le tag précédent" expect 0 '^Depuis v0\.1\.0 : 8 commit' "ancienne arme" changelog v0.2.0
+CASE="changelog : @ et < neutralisés" expect 0 '^- \*\*net\*\* : &lt;img src=x> &amp; merci @&#8203;octocat' \
+  '@octocat|<img' changelog v0.2.0
 CASE="changelog : nouveauté avec portée" expect 0 '^- \*\*server\*\* : nouvelle RPC \([0-9a-f]{7}\)$' "" changelog v0.2.0
 CASE="changelog : correction" expect 0 '^### Corrections$' "" changelog v0.2.0
 CASE="changelog : performance" expect 0 '^- \*\*core\*\* : grille plus rapide' "" changelog v0.2.0
