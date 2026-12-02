@@ -87,6 +87,9 @@ enum OpCode {
   OP_CODE_HOST_MIGRATION = 14;
   OP_CODE_COLOC_SAMPLE = 15;
   OP_CODE_MATCH_ERROR = 16;
+  // ADR 0008
+  OP_CODE_SERVER_FRAME = 17;
+  OP_CODE_COMPACT_ROBOT_SNAPSHOT = 18;
 }
 
 // 1  client -> serveur -> tous, 10 Hz
@@ -96,6 +99,10 @@ message PlayerState {
   Quat rotation = 3;
   WeaponId weapon = 4;
   PlayerStatus status = 5;
+  // ADR 0008 : vrai si la regle de couverture de la section 4 protege le joueur.
+  bool in_cover = 6;
+  // ADR 0008 : siege 1 a 4, rempli par le serveur dans ServerFrame ; 0 en entree.
+  uint32 seat = 7;
 }
 
 // 2  hote -> serveur -> tous, 10 Hz
@@ -111,6 +118,8 @@ message RobotPose {
   RobotState state = 4;
   string target_user_id = 5;
   float aim_progress = 6;
+  // ADR 0008 : siege du joueur vise (0 = aucun), a la place de target_user_id.
+  uint32 target_seat = 7;
 }
 
 // 3  hote -> serveur -> tous
@@ -230,8 +239,42 @@ message ColocSample {
   bool still = 5;
 }
 
-// 16 serveur -> un client
+// 16 serveur -> un client. Codes : docs/rpc.md, section « Erreurs de match ».
 message MatchError {
   string code = 1;
   string detail = 2;
+}
+
+// ADR 0008. Position en centimetres entiers.
+message CompactVec3 {
+  sint32 x_cm = 1;
+  sint32 y_cm = 2;
+  sint32 z_cm = 3;
+}
+
+// ADR 0008. Lacet en centiemes de degre, progression de visee de 0 a 255,
+// cible designee par son siege (0 = aucune).
+message CompactRobotPose {
+  uint32 robot_id = 1;
+  CompactVec3 position = 2;
+  sint32 yaw_cdeg = 3;
+  RobotState state = 4;
+  uint32 target_seat = 5;
+  uint32 aim_progress = 6;
+}
+
+// 18 hote -> serveur, 10 Hz : robots changes depuis le pas precedent,
+// tous les robots une fois par seconde (full = true).
+message CompactRobotSnapshot {
+  uint32 tick = 1;
+  repeated CompactRobotPose robots = 2;
+  bool full = 3;
+}
+
+// 17 serveur -> chaque client, 10 Hz : dernier PlayerState de chaque autre
+// membre (seat rempli) et robots compacts, selon la meme regle que 18.
+message ServerFrame {
+  uint32 tick = 1;
+  repeated PlayerState players = 2;
+  CompactRobotSnapshot robots = 3;
 }
