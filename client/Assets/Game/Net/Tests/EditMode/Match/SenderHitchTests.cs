@@ -47,6 +47,53 @@ namespace Game.Net.Tests.Match
             Assert.LessOrEqual(freeze, hitch + ExtraFreeze, "gel le plus long");
         }
 
+        [TestCase(-9)]
+        [TestCase(9)]
+        [TestCase(-60)]
+        public void HostMigrationKeepsRobotsInPlaceThenFollowsTheNewHost(int newHostTicksAhead)
+        {
+            // L'hôte change à t = 10 s ; le nouvel hôte compte ses pas autrement que l'ancien
+            // (±0,3 s : moins que SnapSeconds, l'horloge ne le verrait pas d'elle-même ; −2 s).
+            var entities = new RemoteEntities();
+            var views = new List<RobotView>();
+            var sent = Emit(0, 9000).Select(m => m.Arrive - Latency < 10 ? m : (m.Arrive, (uint)(m.Tick + newHostTicksAhead), m.X)).ToList();
+            bool migrated = false;
+            Run(sent, (m, local) =>
+            {
+                if (!migrated && m.Arrive - Latency >= 10)
+                {
+                    migrated = true;
+                    entities.Receive(new HostMigrationMessage { NewHostUserId = "b" }, local);
+                }
+
+                entities.Receive(new ServerFrameMessage { Tick = 1, Robots = Snapshot(m.Tick, m.X) }, local);
+            }, local =>
+            {
+                int count = entities.Robots.Sample(local, views);
+                Assert.IsTrue(count == 1 || local < 0.5, "le robot ne disparaît jamais (t = " + local + ")");
+                if (local > 11)
+                {
+                    Assert.AreEqual(local - Latency - Interpolation.DelaySeconds, views[0].Position.X, 0.05, "retard normal peu après la migration (t = " + local + ")");
+                }
+
+                return count == 1 ? views[0].Position.X : float.NaN;
+            }, out float last, out double freeze);
+
+            Assert.IsTrue(migrated);
+            Assert.AreEqual(Seconds - Latency - Interpolation.DelaySeconds, last, 0.1, "position finale");
+            Assert.LessOrEqual(freeze, 0.5, "gel le plus long");
+        }
+
+        [Test]
+        public void ServerFrameFeedsTeammatesBySeat()
+        {
+            var entities = new RemoteEntities();
+            entities.Receive(new ServerFrameMessage { Players = new[] { Seated(3, 1) } }, 0);
+            entities.Receive(new PickupClaimMessage(), 0);
+            CollectionAssert.AreEquivalent(new uint[] { 2 }, entities.Teammates.Seats);
+            Assert.AreEqual(0, entities.Robots.Count, "trame sans robots");
+        }
+
         [Test]
         public void ClockRebasesQuicklyWhenEverySampleIsLate()
         {

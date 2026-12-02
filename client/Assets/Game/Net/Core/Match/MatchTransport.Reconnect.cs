@@ -21,10 +21,13 @@ namespace Game.Net.Match
     /// repasse en solo proprement.
     /// <list type="bullet">
     /// <item>Essais espacés de 1, 2 puis 4 s au plus ; un seul à la fois.</item>
-    /// <item>À la reprise : <c>shot_seq</c> repart de 1 et les robots partent complets (ADR 0008).
-    /// Si le joueur local était l'hôte, le serveur a pu en désigner un autre pendant la coupure
-    /// sans que ce client reçoive <c>HostMigration</c> : l'hôte devient inconnu (<see cref="HostChanged"/>
-    /// avec un identifiant vide) jusqu'au prochain <c>HostMigration</c> (voir client/README.md).</item>
+    /// <item>À la reprise : <c>shot_seq</c> repart de 1 et les robots partent complets (ADR 0008),
+    /// avant le passage à Connected. Le serveur a pu changer d'hôte pendant la coupure sans que
+    /// ce client reçoive <c>HostMigration</c>, et il n'annonce pas l'hôte à qui revient : l'hôte
+    /// devient inconnu (<see cref="HostChanged"/> avec un identifiant vide) jusqu'au prochain
+    /// <c>HostMigration</c> (voir client/README.md).</item>
+    /// <item>Un essai dont le socket se ferme avant la fin échoue ; un essai qui réussit trop
+    /// tard (place perdue, match quitté) quitte aussitôt le match : pas de joueur fantôme.</item>
     /// <item>Les messages envoyés pendant la coupure sont perdus : ce sont des états que le suivant remplace,
     /// ou des tirs que le serveur n'aurait pas acceptés d'un joueur absent.</item>
     /// </list>
@@ -73,6 +76,7 @@ namespace Game.Net.Match
         private void UpdateReconnection(double now)
         {
             int attempt;
+            int closes = 0;
             string matchId;
             lock (_gate)
             {
@@ -97,6 +101,7 @@ namespace Game.Net.Match
                     _retryDelay = Math.Min(MaxRetrySeconds, _retryDelay * 2);
                     attempt = _attempt;
                     matchId = _matchId;
+                    closes = _closes;
                 }
             }
 
@@ -107,10 +112,10 @@ namespace Game.Net.Match
                 return;
             }
 
-            _ = RejoinAsync(attempt, matchId);
+            _ = RejoinAsync(attempt, matchId, closes);
         }
 
-        private async Task RejoinAsync(int attempt, string matchId)
+        private async Task RejoinAsync(int attempt, string matchId, int closes)
         {
             MatchSocketJoin join = null;
             try
@@ -125,40 +130,56 @@ namespace Game.Net.Match
                 join = null;
             }
 
-            bool lostHost;
+            bool hostForgotten;
             lock (_gate)
             {
                 if (attempt != _attempt || State != MatchConnectionState.Reconnecting)
                 {
-                    return; // quitté, ou délai dépassé, pendant l'essai
-                }
+                    // Quitté, ou délai dépassé, pendant l'essai : une entrée réussie quand même
+                    // laisserait le socket inscrit au match (joueur fantôme, élu hôte possible).
+                    if (join != null && !(State != MatchConnectionState.Disconnected && _matchId == matchId))
+                    {
+                        _ = LeaveLateJoinAsync(matchId);
+                    }
 
-                _attemptRunning = false;
-                if (join == null)
-                {
                     return;
                 }
 
-                lostHost = HostUserId.Length > 0 && HostUserId == LocalUserId;
-                if (lostHost)
+                _attemptRunning = false;
+                if (join == null || closes != _closes || !_socket.IsConnected)
                 {
-                    HostUserId = string.Empty;
+                    return; // échec, ou socket fermé pendant l'essai : l'essai suivant est prévu
                 }
 
+                hostForgotten = HostUserId.Length > 0;
+                HostUserId = string.Empty;
                 _members.Clear();
                 _members.Add(LocalUserId);
                 _members.UnionWith(join.PresentUserIds);
                 Array.Clear(_pending, 0, _pending.Length);
+                NewConnection(); // avant Connected : aucun tir ne part avec l'ancien numéro
                 State = MatchConnectionState.Connected;
             }
 
-            NewConnection();
-            if (lostHost)
+            if (hostForgotten)
             {
                 HostChanged?.Invoke(string.Empty, false);
             }
 
             Reconnected?.Invoke();
+        }
+
+        private async Task LeaveLateJoinAsync(string matchId)
+        {
+            try
+            {
+                await _socket.LeaveMatchAsync(matchId, CancellationToken.None).ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // socket déjà fermé : le serveur a déjà vu le départ
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+            }
         }
     }
 }

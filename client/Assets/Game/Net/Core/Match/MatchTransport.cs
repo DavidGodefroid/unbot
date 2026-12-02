@@ -46,6 +46,7 @@ namespace Game.Net.Match
         private readonly double[] _due = new double[Throttled.Length];
         private string _matchId = string.Empty;
         private int _rejected;
+        private int _closes; // fermetures du socket vues, y compris pendant une entrée ou une reprise
 
         public MatchTransport(IMatchSocket socket, IClock clock)
         {
@@ -92,6 +93,7 @@ namespace Game.Net.Match
                 throw new ArgumentException("identifiant de match vide", nameof(matchId));
             }
 
+            int closes;
             lock (_gate)
             {
                 if (State != MatchConnectionState.Disconnected)
@@ -101,6 +103,7 @@ namespace Game.Net.Match
 
                 State = MatchConnectionState.Connecting;
                 _matchId = matchId;
+                closes = _closes;
             }
 
             MatchSocketJoin join;
@@ -115,6 +118,7 @@ namespace Game.Net.Match
                 throw;
             }
 
+            bool lost;
             lock (_gate)
             {
                 LocalUserId = join.LocalUserId;
@@ -124,10 +128,16 @@ namespace Game.Net.Match
                 HostUserId = localCreatedMatch ? join.LocalUserId : string.Empty;
                 Array.Clear(_pending, 0, _pending.Length);
                 Array.Clear(_due, 0, _due.Length);
-                State = MatchConnectionState.Connected;
+                NewConnection(); // avant Connected : aucun tir ne part avec l'ancien numéro
+                // Socket fermé pendant l'entrée : son Closed a été vu hors de Connected.
+                lost = closes != _closes || !_socket.IsConnected;
+                State = lost ? MatchConnectionState.Reconnecting : MatchConnectionState.Connected;
             }
 
-            NewConnection();
+            if (lost)
+            {
+                ConnectionLost(_clock.ElapsedSeconds);
+            }
         }
 
         public async Task LeaveAsync(CancellationToken cancellationToken)
@@ -279,9 +289,10 @@ namespace Game.Net.Match
         {
             lock (_gate)
             {
+                _closes++;
                 if (State != MatchConnectionState.Connected)
                 {
-                    return;
+                    return; // une entrée ou une reprise en cours le verra par _closes
                 }
 
                 State = MatchConnectionState.Reconnecting;

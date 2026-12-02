@@ -124,10 +124,77 @@ namespace Game.Net.Tests.Match
             _transport.LeaveAsync(CancellationToken.None).GetAwaiter().GetResult();
 
             _socket.HeldJoin.SetResult(true);
-            Thread.Sleep(50);
+            SpinWait.SpinUntil(() => _socket.Leaves.Count == 2, 1000);
             Assert.AreEqual(MatchConnectionState.Disconnected, _transport.State);
             Assert.AreEqual(0, _reconnected);
             Assert.IsEmpty(_ended, "le joueur est parti de lui-même");
+            CollectionAssert.AreEqual(new[] { "m1", "m1" }, _socket.Leaves, "l'entrée réussie trop tard est quittée : pas de joueur fantôme");
+        }
+
+        [Test]
+        public void AttemptThatSucceedsAfterTheSeatIsLostLeavesTheMatch()
+        {
+            Join(false);
+            _socket.Drop();
+            _socket.HeldJoin = new TaskCompletionSource<bool>();
+            _transport.Update();
+            _clock.Advance(MatchProtocol.SeatHoldSeconds);
+            _transport.Update();
+            Assert.AreEqual(MatchConnectionState.Disconnected, _transport.State);
+            CollectionAssert.AreEqual(new[] { MatchEndReason.ReconnectionTimedOut }, _ended);
+
+            _socket.HeldJoin.SetResult(true);
+            SpinWait.SpinUntil(() => _socket.Leaves.Count == 1, 1000);
+            CollectionAssert.AreEqual(new[] { "m1" }, _socket.Leaves, "le socket ne reste pas inscrit au match");
+            Assert.AreEqual(MatchConnectionState.Disconnected, _transport.State);
+            Assert.AreEqual(0, _reconnected);
+        }
+
+        [Test]
+        public void DropDuringAnAttemptMakesItFail()
+        {
+            Join(false);
+            _socket.Drop();
+            _socket.HeldJoin = new TaskCompletionSource<bool>();
+            _transport.Update();
+            _socket.Drop(); // le socket rouvert meurt avant la fin de l'entrée
+            _socket.HeldJoin.SetResult(true);
+            Assert.AreEqual(MatchConnectionState.Reconnecting, _transport.State, "pas de Connected sur un socket mort");
+
+            _socket.HeldJoin = null;
+            _clock.Advance(1);
+            _transport.Update();
+            Assert.AreEqual(MatchConnectionState.Connected, _transport.State, "l'essai suivant réussit");
+        }
+
+        [Test]
+        public void DropDuringTheFirstJoinStartsTheReconnection()
+        {
+            _socket.HeldJoin = new TaskCompletionSource<bool>();
+            Task join = _transport.JoinAsync("m1", CancellationToken.None);
+            _socket.Drop();
+            _socket.HeldJoin.SetResult(true);
+            join.GetAwaiter().GetResult();
+            Assert.AreEqual(MatchConnectionState.Reconnecting, _transport.State);
+
+            _socket.HeldJoin = null;
+            _transport.Update();
+            Assert.AreEqual(MatchConnectionState.Connected, _transport.State);
+        }
+
+        [Test]
+        public void HostIsUnknownAfterTheReconnectionOfAMember()
+        {
+            Join(false);
+            _socket.Receive(new HostMigrationMessage { NewHostUserId = "autre" });
+            var changes = new List<(string, bool)>();
+            _transport.HostChanged += (host, local) => changes.Add((host, local));
+            _socket.Drop();
+            _transport.Update();
+
+            Assert.AreEqual(MatchConnectionState.Connected, _transport.State);
+            Assert.AreEqual(string.Empty, _transport.HostUserId, "l'hôte a pu changer pendant la coupure sans qu'on le sache");
+            CollectionAssert.AreEqual(new[] { (string.Empty, false) }, changes);
         }
 
         [Test]

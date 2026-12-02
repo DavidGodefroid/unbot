@@ -128,7 +128,29 @@ namespace Game.Net.Match
             }
         }
 
-        /// <summary>Oublie tout : nouvel hôte, nouvelle horloge (migration d'hôte).</summary>
+        /// <summary>
+        /// Migration d'hôte (<c>HostMigration</c>) : l'horloge du nouvel hôte n'a rien à voir avec
+        /// celle de l'ancien. Chaque robot reste à la pose rendue à <paramref name="localSeconds"/>
+        /// jusqu'à la première trame du nouvel hôte, puis repart de là.
+        /// </summary>
+        public void HostChanged(double localSeconds)
+        {
+            if (Clock.HasEstimate)
+            {
+                double time = Clock.ToRemote(localSeconds) - Interpolation.DelaySeconds;
+                foreach (PoseTrack<CompactRobotPose> track in _tracks.Values)
+                {
+                    if (track.TrySample(time, out TrackPose<CompactRobotPose> pose))
+                    {
+                        track.Restart(time, pose);
+                    }
+                }
+            }
+
+            Clock.Reset();
+        }
+
+        /// <summary>Oublie tout, robots compris (fin du match).</summary>
         public void Reset()
         {
             _tracks.Clear();
@@ -144,7 +166,8 @@ namespace Game.Net.Match
             }
 
             results.Clear();
-            double time = Clock.ToRemote(localSeconds) - Interpolation.DelaySeconds;
+            // Sans horloge (juste après HostChanged) : la dernière pose de chaque robot.
+            double time = Clock.HasEstimate ? Clock.ToRemote(localSeconds) - Interpolation.DelaySeconds : double.PositiveInfinity;
             foreach (PoseTrack<CompactRobotPose> track in _tracks.Values)
             {
                 if (track.TrySample(time, out TrackPose<CompactRobotPose> pose))

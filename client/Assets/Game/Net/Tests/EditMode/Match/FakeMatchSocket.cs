@@ -15,6 +15,7 @@ namespace Game.Net.Tests.Match
     {
         private readonly object _gate = new object();
         private readonly List<(long OpCode, byte[] Payload)> _sent = new List<(long, byte[])>();
+        private readonly List<string> _leaves = new List<string>();
 
         public FakeMatchSocket(string localUserId = "moi", params string[] present)
         {
@@ -44,7 +45,17 @@ namespace Game.Net.Tests.Match
 
         public List<string> Joins { get; } = new List<string>();
 
-        public List<string> Leaves { get; } = new List<string>();
+        /// <summary>Matchs quittés ; lu par les tests pendant qu'un essai de reprise peut en ajouter.</summary>
+        public IReadOnlyList<string> Leaves
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _leaves.ToArray();
+                }
+            }
+        }
 
         public IReadOnlyList<(long OpCode, byte[] Payload)> Sent
         {
@@ -90,15 +101,20 @@ namespace Game.Net.Tests.Match
             }
 
             var join = new MatchSocketJoin(LocalUserId, Present.ToArray());
-            return HeldJoin == null ? Task.FromResult(join) : HeldJoin.Task.ContinueWith(_ => join, TaskScheduler.Default);
+            return HeldJoin == null ? Task.FromResult(join) : HeldJoin.Task.ContinueWith(_ => join, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
-        /// <summary>Non null : l'entrée dans le match attend que le test complète cette source.</summary>
+        /// <summary>Non null : l'entrée dans le match attend que le test complète cette source ; la suite de
+        /// l'essai s'exécute alors dans SetResult, sur le thread du test.</summary>
         public TaskCompletionSource<bool> HeldJoin { get; set; }
 
         public Task LeaveMatchAsync(string matchId, CancellationToken cancellationToken)
         {
-            Leaves.Add(matchId);
+            lock (_gate)
+            {
+                _leaves.Add(matchId);
+            }
+
             return Task.CompletedTask;
         }
 
