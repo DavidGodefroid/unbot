@@ -18,12 +18,15 @@ namespace Game.Net
             return End(Begin().Field("cell", cell ?? string.Empty));
         }
 
-        /// <summary><c>cell</c> est omise quand la localisation est refusée : menace fixe côté serveur.</summary>
+        /// <summary><c>cell</c> est omise quand la localisation est refusée : menace fixe côté serveur.
+        /// <c>streak_ended</c> n'est écrit que s'il est vrai (ADR 0006) : faux, l'entrée reste celle
+        /// qu'attend un serveur plus ancien.</summary>
         public static string Encode(EncounterRequest request)
         {
-            return End(Cell(Begin(), request.Cell)
+            JsonWriter writer = Cell(Begin(), request.Cell)
                 .Field("playable_area_m2", request.PlayableAreaM2)
-                .Field("device_tier", Name(request.DeviceTier)));
+                .Field("device_tier", Name(request.DeviceTier));
+            return End(request.StreakEnded ? writer.Field("streak_ended", true) : writer);
         }
 
         public static EncounterRequest DecodeEncounterRequest(JsonValue doc)
@@ -33,6 +36,7 @@ namespace Game.Net
                 Cell = OptionalString(doc, "cell"),
                 PlayableAreaM2 = (float)doc.Get("playable_area_m2").AsDouble(),
                 DeviceTier = (DeviceTier)IndexOf(Tiers, doc.Get("device_tier"), nameof(DeviceTier)),
+                StreakEnded = doc.TryGet("streak_ended", out JsonValue streakEnded) && streakEnded.AsBool(),
             };
         }
 

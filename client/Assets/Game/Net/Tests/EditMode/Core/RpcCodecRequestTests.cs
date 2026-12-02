@@ -31,6 +31,40 @@ namespace Game.Net.Tests
         }
 
         [Test]
+        public void EncounterRequestWithoutStreakEndedIsExactlyTheExampleOfTheContract()
+        {
+            // docs/rpc.md : entrée { "cell": ..., "playable_area_m2": 34.5, "device_tier": "A" }. Faux, le champ
+            // est omis : un serveur d'avant l'ADR 0006 reçoit exactement ce qu'il recevait.
+            var request = new EncounterRequest { Cell = "891f1d48a37ffff", PlayableAreaM2 = 34.5f, DeviceTier = DeviceTier.A, StreakEnded = false };
+
+            string json = RpcCodec.Encode(request);
+
+            Assert.AreEqual(V + ",\"cell\":\"891f1d48a37ffff\",\"playable_area_m2\":34.5,\"device_tier\":\"A\"}", json);
+            StringAssert.DoesNotContain("streak_ended", json);
+            Assert.IsFalse(RpcCodec.DecodeEncounterRequest(JsonValue.Parse(json)).StreakEnded);
+        }
+
+        [Test]
+        public void EncounterRequestCarriesStreakEndedWhenTrue()
+        {
+            // ADR 0006 : mort depuis la dernière rencontre réglée, sans que le serveur l'ait apprise.
+            var request = new EncounterRequest { Cell = "891f1d48a37ffff", PlayableAreaM2 = 34.5f, DeviceTier = DeviceTier.A, StreakEnded = true };
+
+            string json = RpcCodec.Encode(request);
+
+            Assert.AreEqual(V + ",\"cell\":\"891f1d48a37ffff\",\"playable_area_m2\":34.5,\"device_tier\":\"A\",\"streak_ended\":true}", json);
+            Assert.IsTrue(RpcCodec.DecodeEncounterRequest(JsonValue.Parse(json)).StreakEnded);
+        }
+
+        [Test]
+        public void EncounterRequestDecodesAnExplicitFalseStreakEnded()
+        {
+            string json = V + ",\"playable_area_m2\":12,\"device_tier\":\"C\",\"streak_ended\":false}";
+
+            Assert.IsFalse(RpcCodec.DecodeEncounterRequest(JsonValue.Parse(json)).StreakEnded);
+        }
+
+        [Test]
         public void EncounterRequestOmitsTheCellWhenLocationIsDenied()
         {
             var request = new EncounterRequest { Cell = string.Empty, PlayableAreaM2 = 12f, DeviceTier = DeviceTier.C };
@@ -51,6 +85,7 @@ namespace Game.Net.Tests
             Assert.AreEqual(request.Cell, back.Cell);
             Assert.AreEqual(request.PlayableAreaM2, back.PlayableAreaM2);
             Assert.AreEqual(request.DeviceTier, back.DeviceTier);
+            Assert.AreEqual(request.StreakEnded, back.StreakEnded);
         }
 
         [Test]
