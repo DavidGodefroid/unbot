@@ -24,5 +24,9 @@ namespace Game.Presentation
 
         /// <summary>Durée d'affichage d'un message bref (niveau, déblocage, objet ramassé), en secondes.</summary>
         public float ToastSeconds { get; set; } = 2.5f;
+
+        /// <summary>Délai sans réponse du serveur avant de proposer le mode hors connexion (annexe C,
+        /// écran Démarrage : 5 s).</summary>
+        public float OfflineOfferSeconds { get; set; } = 5f;
     }
 }

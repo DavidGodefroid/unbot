@@ -72,5 +72,9 @@ namespace Game.Presentation
         public const string ScreenLoading = "screen.loading";
         public const string ScreenOffline = "screen.offline";
         public const string ScreenFailed = "screen.failed";
+        public const string AppName = "app.name";
+        public const string BootConnecting = "boot.connecting";
+        public const string BootServerUnreachable = "boot.unreachable";
+        public const string BootUpdateRequired = "boot.update";
     }
 }

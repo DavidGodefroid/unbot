@@ -78,6 +78,10 @@ namespace Game.Presentation
             [TextKey.ScreenLoading] = "Loading…",
             [TextKey.ScreenOffline] = "Offline: values from this device, not confirmed.",
             [TextKey.ScreenFailed] = "Could not load. Try again later.",
+            [TextKey.AppName] = "Unbot",
+            [TextKey.BootConnecting] = "Connecting to the server…",
+            [TextKey.BootServerUnreachable] = "Server unreachable. You can play offline: your score will not be recorded.",
+            [TextKey.BootUpdateRequired] = "A new version of the app is needed to play online.",
         };
     }
 }

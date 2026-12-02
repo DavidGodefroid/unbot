@@ -80,6 +80,10 @@ namespace Game.Presentation
             [TextKey.ScreenLoading] = "Chargement…",
             [TextKey.ScreenOffline] = "Hors connexion : valeurs de cet appareil, non confirmées.",
             [TextKey.ScreenFailed] = "Chargement impossible. Réessayez plus tard.",
+            [TextKey.AppName] = "Unbot",
+            [TextKey.BootConnecting] = "Connexion au serveur…",
+            [TextKey.BootServerUnreachable] = "Serveur injoignable. Vous pouvez jouer hors connexion : le score ne sera pas enregistré.",
+            [TextKey.BootUpdateRequired] = "Une nouvelle version de l'application est nécessaire pour jouer en ligne.",
         };
     }
 }
