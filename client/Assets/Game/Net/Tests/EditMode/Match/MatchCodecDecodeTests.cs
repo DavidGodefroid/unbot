@@ -64,6 +64,9 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual((ulong)long.MaxValue, wave.Seed);
             Assert.AreEqual(RobotType.Marksman, wave.Spawns[1].Type);
             Assert.AreEqual(WeaponId.SniperRifle, wave.Pickups[0].Weapon);
+            Assert.AreEqual(0u, wave.ThreatLevel, "threat_level absent");
+            MatchCodec.TryDecode(9, Bytes(nameof(MatchVectors.WaveStateThreat)), out m);
+            Assert.AreEqual(5u, ((WaveStateMessage)m).ThreatLevel, "threat_level, ADR 0014");
 
             MatchCodec.TryDecode(14, Bytes(nameof(MatchVectors.HostMigration)), out m);
             var migration = (HostMigrationMessage)m;

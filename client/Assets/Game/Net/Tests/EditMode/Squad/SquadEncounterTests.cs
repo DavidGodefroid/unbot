@@ -56,9 +56,11 @@ namespace Game.Net.Tests.Squad
             using (SquadBench bench = SquadBench.Open())
             {
                 double cutAt = double.NaN;
+                uint back = 0, gone = 0;
                 Play(bench, 3, () =>
                 {
                     cutAt = bench.Now;
+                    (back, gone) = (bench.Phones[1].Seat, bench.Phones[2].Seat);
                     bench.Phones[1].Cut();
                     bench.Phones[2].Cut();
                 }, () =>
@@ -70,6 +72,12 @@ namespace Game.Net.Tests.Squad
                 }, () => bench.Phones[1].Reconnections > 0 && bench.Phones[2].ReturnedToSolo);
                 Assert.AreEqual(MatchConnectionState.Connected, bench.Phones[1].Transport.State, "reprise de la place après 10 s");
                 Assert.AreEqual(MatchConnectionState.Disconnected, bench.Phones[2].Transport.State, "place perdue au-delà de 30 s : retour au solo");
+                List<(uint Seat, bool Connected)> seen = bench.Phones[0].SeatChanges; // ADR 0014, vu par un coéquipier resté
+                int lost = seen.IndexOf((back, false));
+                Assert.GreaterOrEqual(lost, 0, "siège coupé annoncé non connecté : " + string.Join(" ", seen));
+                Assert.Greater(seen.IndexOf((back, true), lost), lost, "puis connecté à la reprise");
+                Assert.Contains((gone, false), seen);
+                Assert.IsFalse(bench.Phones[0].Transport.IsSeatConnected(gone));
             }
         }
 

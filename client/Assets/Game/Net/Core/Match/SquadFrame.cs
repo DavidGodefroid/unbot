@@ -142,19 +142,26 @@ namespace Game.Net.Match
     /// </summary>
     public static class SquadFrames
     {
-        public static PlayerStateMessage ToSquad(PlayerStateMessage local, SquadTransform localToSquad)
-        {
-            if (local == null)
-            {
-                throw new ArgumentNullException(nameof(local));
-            }
+        /// <summary>Pose du joueur vers le repère de l'escouade ; tous les champs suivent (couverture, siège).</summary>
+        public static PlayerStateMessage ToSquad(PlayerStateMessage local, SquadTransform localToSquad) =>
+            Transform(local ?? throw new ArgumentNullException(nameof(local)), localToSquad);
 
-            return new PlayerStateMessage
-            {
-                Tick = local.Tick, Position = localToSquad.Apply(local.Position), Rotation = localToSquad.Apply(local.Rotation),
-                Weapon = local.Weapon, Status = local.Status,
-            };
-        }
+        /// <summary>Pose d'un coéquipier reçue, vers le repère local : l'inverse de <see cref="ToSquad(PlayerStateMessage, SquadTransform)"/>.</summary>
+        public static PlayerStateMessage ToLocal(PlayerStateMessage squad, SquadTransform squadToLocal) =>
+            Transform(squad ?? throw new ArgumentNullException(nameof(squad)), squadToLocal);
+
+        /// <summary>
+        /// Copie transformée. La pose compacte (ADR 0010), quand elle est là, est celle que le
+        /// transport envoie : elle est transformée aussi, au centimètre et au centième de degré
+        /// près ; le tangage ne change pas, la transformation n'étant qu'un lacet.
+        /// </summary>
+        private static PlayerStateMessage Transform(PlayerStateMessage m, SquadTransform t) => new PlayerStateMessage
+        {
+            Tick = m.Tick, Position = t.Apply(m.Position), Rotation = t.Apply(m.Rotation), Weapon = m.Weapon, Status = m.Status,
+            InCover = m.InCover, Seat = m.Seat, PitchCdeg = m.PitchCdeg,
+            PositionCm = m.PositionCm == null ? null : Compact.ToCompact(t.Apply(Compact.ToMeters(m.PositionCm))),
+            YawCdeg = m.PositionCm == null ? m.YawCdeg : Compact.ToCentidegrees(Compact.FromCentidegrees(m.YawCdeg) + t.Yaw),
+        };
 
         public static ShotClaimMessage ToSquad(ShotClaimMessage local, SquadTransform localToSquad)
         {
@@ -180,7 +187,7 @@ namespace Game.Net.Match
 
             return new RobotFireIntentMessage
             {
-                RobotId = squad.RobotId, TargetUserId = squad.TargetUserId, ShotSeq = squad.ShotSeq, Muzzle = squadToLocal.Apply(squad.Muzzle),
+                RobotId = squad.RobotId, TargetUserId = squad.TargetUserId, ShotSeq = squad.ShotSeq, Muzzle = squadToLocal.Apply(squad.Muzzle), TargetSeat = squad.TargetSeat,
             };
         }
 
@@ -202,6 +209,7 @@ namespace Game.Net.Match
             return new WaveStateMessage
             {
                 Phase = squad.Phase, Wave = squad.Wave, Seed = squad.Seed, Spawns = squad.Spawns, Pickups = pickups, NextWaveInMs = squad.NextWaveInMs,
+                ThreatLevel = squad.ThreatLevel,
             };
         }
 

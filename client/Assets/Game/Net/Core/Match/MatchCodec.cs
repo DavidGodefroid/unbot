@@ -104,6 +104,7 @@ namespace Game.Net.Match
                     }
 
                     w.UInt(6, m.NextWaveInMs);
+                    w.UInt(7, m.ThreatLevel); // ADR 0014
                     break;
                 case PlacementReportMessage m:
                     foreach (RobotPlacementData robot in m.Robots)

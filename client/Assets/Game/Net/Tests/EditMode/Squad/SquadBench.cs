@@ -220,14 +220,13 @@ namespace Game.Net.Tests.Squad
                 .Select(v => new SeenRobot(v.Data.RobotId, types[v.Data.RobotId], v.Position, v.Data.State, v.Data.TargetSeat, Compact.FromAimByte(v.Data.AimProgress))).ToList();
         }
 
-        /// <summary>Caméras des coéquipiers présents dans le match, interpolées, par siège, dans le repère local.</summary>
+        /// <summary>Caméras des coéquipiers connectés d'après le roster, interpolées, par siège, dans le repère local.</summary>
         private static Dictionary<uint, Vector3> Mates(SquadPhone phone, SquadBot bot, double now)
         {
             var mates = new Dictionary<uint, Vector3>();
-            IReadOnlyCollection<string> present = phone.Transport.MemberUserIds; // un coéquipier déconnecté n'est pas visé
             foreach (uint seat in phone.Remote.Teammates.Seats.ToList())
             {
-                if (seat != phone.Seat && present.Contains(phone.Transport.UserOfSeat(seat)) && phone.Remote.Teammates.TrySample(seat, now, out TeammateView view))
+                if (seat != phone.Seat && phone.Transport.IsSeatConnected(seat) && phone.Remote.Teammates.TrySample(seat, now, out TeammateView view))
                 {
                     mates[seat] = SquadFrames.ToLocal(view, bot.ToLocal).Position;
                 }

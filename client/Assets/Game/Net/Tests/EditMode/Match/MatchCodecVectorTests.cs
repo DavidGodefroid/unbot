@@ -62,6 +62,10 @@ namespace Game.Net.Tests.Match
                 Spawns = new[] { new RobotSpawnData { RobotId = 1, Type = RobotType.Soldier }, new RobotSpawnData { RobotId = 2, Type = RobotType.Marksman } },
                 Pickups = new[] { new PickupData { PickupId = 1, Type = PickupType.WeaponCrate, Position = new Vector3(1, 0, 1), Weapon = WeaponId.SniperRifle } },
             },
+            [nameof(MatchVectors.WaveStateThreat)] = new WaveStateMessage
+            {
+                Phase = MatchPhase.Encounter, Wave = 2, Spawns = new[] { new RobotSpawnData { RobotId = 1, Type = RobotType.Soldier } }, ThreatLevel = 5,
+            },
             [nameof(MatchVectors.PlacementReport)] = new PlacementReportMessage
             {
                 Robots = new[] { new RobotPlacementData { RobotId = 1, Position = new Vector3(1, 0, 2) } },

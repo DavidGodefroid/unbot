@@ -38,6 +38,9 @@ namespace Game.Net.Tests.Match
         /// <summary>{"phase":"ENCOUNTER","wave":3,"seed":"9223372036854775807","spawns":[{"robotId":1,"type":"SOLDIER"},{"robotId":2,"type":"MARKSMAN"}],"pickups":[{"pickupId":1,"type":"WEAPON_CRATE","position":{"x":1,"z":1},"weapon":"SNIPER_RIFLE"}],"nextWaveInMs":30000}</summary>
         public const string WaveState = "0802100318ffffffffffffffff7f2204080110012204080210032a12080110021a0a0d0000803f1d0000803f200230b0ea01";
 
+        /// <summary>{"phase":"ENCOUNTER","wave":2,"spawns":[{"robotId":1,"type":"SOLDIER"}],"threatLevel":5}</summary>
+        public const string WaveStateThreat = "080210022204080110013805";
+
         /// <summary>{"robots":[{"robotId":1,"position":{"x":1,"z":2}}],"pickups":[{"pickupId":2,"position":{}}],"playableAreaM2":34.5}</summary>
         public const string PlacementReport = "0a0e0801120a0d0000803f1d00000040120408021a001d00000a42";
 

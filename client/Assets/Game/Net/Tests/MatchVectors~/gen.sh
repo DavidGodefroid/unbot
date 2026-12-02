@@ -25,6 +25,7 @@ vectors=(
   'KillConfirmed|KillConfirmed|{"robotId":5,"byUserId":"u-2","points":150,"assistUserIds":["u-1","u-3"]}'
   'ScoreUpdate|ScoreUpdate|{"userId":"u-2","streakScore":"9007199254740993","multiplier":1.5,"health":75}'
   'WaveState|WaveState|{"phase":"ENCOUNTER","wave":3,"seed":"9223372036854775807","spawns":[{"robotId":1,"type":"SOLDIER"},{"robotId":2,"type":"MARKSMAN"}],"pickups":[{"pickupId":1,"type":"WEAPON_CRATE","position":{"x":1,"z":1},"weapon":"SNIPER_RIFLE"}],"nextWaveInMs":30000}'
+  'WaveStateThreat|WaveState|{"phase":"ENCOUNTER","wave":2,"spawns":[{"robotId":1,"type":"SOLDIER"}],"threatLevel":5}'
   'PlacementReport|PlacementReport|{"robots":[{"robotId":1,"position":{"x":1,"z":2}}],"pickups":[{"pickupId":2,"position":{}}],"playableAreaM2":34.5}'
   'PickupClaim|PickupClaim|{"pickupId":2}'
   'PickupGranted|PickupGranted|{"pickupId":2,"userId":"u-1"}'

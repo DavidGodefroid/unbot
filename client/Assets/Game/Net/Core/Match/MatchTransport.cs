@@ -214,6 +214,8 @@ namespace Game.Net.Match
             {
                 HostChanged?.Invoke(change.Host, change.Local);
             }
+
+            RaiseSeatChanges();
         }
 
         /// <summary>Message suivant, dans l'ordre d'arrivée, sauf la fin de groupe (MatchTransport.WaveOrder.cs).</summary>
