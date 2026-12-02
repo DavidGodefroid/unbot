@@ -5,10 +5,10 @@ namespace Game.Presentation.Tests
     /// <summary>Avertissement de sécurité : contenu de la section 7, brouillon, versionnage.</summary>
     public sealed class SafetyWarningTests
     {
-        /// <summary>Empreinte des textes de la version <see cref="SafetyWarning.Version"/>. Si ce test
-        /// échoue, un texte de l'avertissement a changé : incrémenter <see cref="SafetyWarning.Version"/>
-        /// (l'écran sera remontré à tous les joueurs) puis recopier ici la nouvelle empreinte.</summary>
-        private const string Version1Hash = "93ac88a8b99cc3e6";
+        /// <summary>Empreinte des textes actuels. Si ce test échoue, un texte de l'avertissement a
+        /// changé : l'écran sera remontré à tous les joueurs (l'empreinte est la version du contenu,
+        /// <c>AppFlow</c>). Vérifier que c'est voulu, puis recopier ici la nouvelle empreinte.</summary>
+        private const string CurrentHash = "93ac88a8b99cc3e6";
 
         [TestCase(Language.French, "marchez", "conduisant", "inconnus", "propriété privée")]
         [TestCase(Language.English, "walk", "driving", "strangers", "private property")]
@@ -29,11 +29,10 @@ namespace Game.Presentation.Tests
         }
 
         [Test]
-        public void Changing_a_warning_text_requires_a_new_content_version()
+        public void Changing_a_warning_text_changes_its_content_version()
         {
-            Assert.AreEqual("1", SafetyWarning.Version);
-            Assert.AreEqual(Version1Hash, SafetyWarning.ContentHash(),
-                "texte de l'avertissement modifié : incrémenter SafetyWarning.Version et mettre à jour l'empreinte");
+            Assert.AreEqual(CurrentHash, SafetyWarning.ContentHash(),
+                "texte de l'avertissement modifié : il sera remontré à tous les joueurs ; mettre à jour l'empreinte si c'est voulu");
         }
     }
 }

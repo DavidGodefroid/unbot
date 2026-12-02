@@ -49,7 +49,8 @@ namespace Game.App
     /// Machine d'états pure : Démarrage → Avertissement → Permissions → Jeu. La version
     /// d'avertissement acceptée est mémorisée : l'écran revient quand la version de l'application
     /// change (section 7 : « après chaque mise à jour ») ou quand celle de son contenu change
-    /// (<c>SafetyWarning.Version</c> : un texte corrigé est relu même sans mise à jour). Le <see cref="Consent"/> n'existe qu'à l'étape <see cref="AppStage.Playing"/> ; c'est
+    /// (<c>SafetyWarning.ContentHash()</c>, empreinte des textes : un texte corrigé est relu même sans
+    /// mise à jour, sans version à changer à la main). Le <see cref="Consent"/> n'existe qu'à l'étape <see cref="AppStage.Playing"/> ; c'est
     /// <see cref="AppRuntime"/> qui, à cette étape seulement, crée le rig AR (dont la session
     /// demanderait sinon la caméra elle-même, par-dessus l'avertissement) et le backend (aucune
     /// authentification ni aucun appel réseau avant). Ce flux ne démarre rien lui-même.
@@ -68,10 +69,11 @@ namespace Game.App
 
         /// <param name="store">Stockage persistant.</param>
         /// <param name="appVersion">Version de l'application : une nouvelle version remontre l'avertissement.</param>
-        /// <param name="warningContentVersion">Version du contenu de l'avertissement ; par défaut <c>SafetyWarning.Version</c>.</param>
-        public AppFlow(IKeyValueStore store, string appVersion, string warningContentVersion = Game.Presentation.SafetyWarning.Version)
+        /// <param name="warningContentVersion">Version du contenu de l'avertissement ; par défaut (<c>null</c>)
+        /// l'empreinte de ses textes, <c>SafetyWarning.ContentHash()</c> : tout texte modifié le remontre.</param>
+        public AppFlow(IKeyValueStore store, string appVersion, string warningContentVersion = null)
         {
-            _content = warningContentVersion ?? string.Empty;
+            _content = warningContentVersion ?? Game.Presentation.SafetyWarning.ContentHash();
             _store = store ?? throw new ArgumentNullException(nameof(store));
             _version = string.IsNullOrEmpty(appVersion) ? throw new ArgumentException("Version vide.", nameof(appVersion)) : appVersion;
         }

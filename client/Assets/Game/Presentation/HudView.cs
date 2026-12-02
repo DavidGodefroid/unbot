@@ -174,11 +174,18 @@ namespace Game.Presentation
         {
             while (_arrows.Count < arrows.Count)
             {
+                // Contour noir opaque (HudPalette.ArrowOutline), puis le fond de l'élément (liseré
+                // blanc d'une flèche de visée), puis le remplissage, enfant inséré de la même épaisseur.
                 var arrow = Box(_combat, Color.white);
                 arrow.style.position = Position.Absolute;
                 arrow.style.width = 34f;
                 arrow.style.height = 12f;
                 arrow.pickingMode = PickingMode.Ignore;
+                Border(arrow, ToColor(HudPalette.ArrowOutline), HudPalette.ArrowOutlineWidth, 0f);
+                VisualElement fill = Box(arrow, Color.white);
+                fill.pickingMode = PickingMode.Ignore;
+                fill.style.position = Position.Absolute;
+                fill.style.left = fill.style.top = fill.style.right = fill.style.bottom = HudPalette.ArrowOutlineWidth;
                 _arrows.Add(arrow);
             }
 
@@ -195,10 +202,15 @@ namespace Game.Presentation
                     // Angle trigonométrique ; l'axe y de l'interface descend.
                     e.style.rotate = new Rotate(Angle.Degrees(-a.Arrow.AngleDegrees));
                     bool aiming = a.Kind != ThreatArrowKind.Damage;
-                    e.style.backgroundColor = aiming ? Red : Color.white;
-                    // Dans le cadre, le laser se voit : la marque du bord reste discrète.
-                    e.style.opacity = a.Kind == ThreatArrowKind.Aiming ? 0.5f + (0.5f * a.Strength)
-                        : a.Kind == ThreatArrowKind.AimingInView ? 0.3f + (0.4f * a.Strength) : a.Strength;
+                    e.style.backgroundColor = aiming ? ToColor(HudPalette.AimArrowInnerOutline) : Color.white;
+                    e[0].style.backgroundColor = aiming ? Red : Color.white;
+                    // Flèches de visée toujours opaques, contours compris (contrastes de ColorVisionTests) :
+                    // la force se lit à la taille. Dans le cadre, le laser se voit : la marque du bord
+                    // reste petite. Seule la flèche de dégât s'efface, avec le temps.
+                    float size = a.Kind == ThreatArrowKind.Aiming ? 0.75f + (0.25f * a.Strength)
+                        : a.Kind == ThreatArrowKind.AimingInView ? 0.6f + (0.2f * a.Strength) : 1f;
+                    e.style.scale = new Scale(new Vector2(size, size));
+                    e.style.opacity = aiming ? 1f : a.Strength;
                 }
             }
         }

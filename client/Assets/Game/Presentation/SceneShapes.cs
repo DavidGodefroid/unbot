@@ -25,8 +25,10 @@ namespace Game.Presentation
         private static readonly int EmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly Dictionary<PrimitiveType, Mesh> Meshes = new Dictionary<PrimitiveType, Mesh>();
         private static readonly Dictionary<(int, Color), Material> Tinted = new Dictionary<(int, Color), Material>();
+        private static readonly int ZWrite = Shader.PropertyToID("_ZWrite");
         private static PresentationAssets _assets;
         private static bool _loaded;
+        private static Material _laserHalo;
 
         /// <summary>Laser de visée : jaune vif, lisible pour les trois formes courantes de daltonisme
         /// (section 7). Sa couleur est celle de l'asset. Nul si l'asset manque (journalisé une fois).</summary>
@@ -36,6 +38,27 @@ namespace Game.Presentation
             {
                 PresentationAssets assets = Assets;
                 return assets != null ? assets.Laser : null;
+            }
+        }
+
+        /// <summary>Halo sombre du laser (<see cref="HudPalette.LaserHalo"/>) : copie du matériau du
+        /// laser (URP Unlit), dessinée juste avant les objets opaques (file 1999) sans écrire la
+        /// profondeur, donc toujours sous le laser et sous les robots, mais masquée par le décor
+        /// comme eux. Nul si l'asset manque.</summary>
+        public static Material LaserHalo
+        {
+            get
+            {
+                Material laser = Laser;
+                if (_laserHalo == null && laser != null)
+                {
+                    Rgba c = HudPalette.LaserHalo;
+                    _laserHalo = new Material(laser) { name = "Robot Laser Halo", renderQueue = 1999 };
+                    _laserHalo.SetColor(BaseColor, new Color(c.R, c.G, c.B, c.A));
+                    _laserHalo.SetFloat(ZWrite, 0f);
+                }
+
+                return _laserHalo;
             }
         }
 

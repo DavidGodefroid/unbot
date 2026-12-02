@@ -31,6 +31,7 @@ namespace Game.AR
     {
         AROcclusionManager _occlusion;
         ARCameraManager _camera;
+        ARPlaneManager _planeManager;
         PlaneOccluder _occluder;
         OccupancyGridRunner _runner;
         PlaneSource _planes;
@@ -99,6 +100,7 @@ namespace Game.AR
 
             _occlusion = occlusion;
             _camera = cameraManager;
+            _planeManager = planeManager;
             _runner = new OccupancyGridRunner(occlusion, cameraManager, occupancy);
             // Mêmes règles et réglages que la grille du niveau C (OccupancyGridRunner).
             _occluder = PlaneOccluder.Create(new PlaneVoxelizer(occupancy));
@@ -172,6 +174,14 @@ namespace Game.AR
         {
             bool planes = _tier.UsesPlanes;
             _runner.UsePlanes = planes;
+            if (_planeManager != null)
+            {
+                // Murs détectés seulement au niveau C, le seul qui les utilise.
+                _planeManager.requestedDetectionMode = planes
+                    ? PlaneDetectionMode.Horizontal | PlaneDetectionMode.Vertical
+                    : PlaneDetectionMode.Horizontal;
+            }
+
             if (_camera != null)
             {
                 _camera.requestedBackgroundRenderingMode = planes ? CameraBackgroundRenderingMode.BeforeOpaques : CameraBackgroundRenderingMode.Any;

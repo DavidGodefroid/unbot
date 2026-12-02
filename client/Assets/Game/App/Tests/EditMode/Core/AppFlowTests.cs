@@ -97,7 +97,26 @@ namespace Game.App.Tests
         internal static void AcceptedBefore(MemoryStore store, string appVersion)
         {
             store.Write(AppFlow.AcceptedWarningKey, appVersion);
-            store.Write(AppFlow.AcceptedWarningContentKey, Game.Presentation.SafetyWarning.Version);
+            store.Write(AppFlow.AcceptedWarningContentKey, Game.Presentation.SafetyWarning.ContentHash());
+        }
+
+        [Test]
+        public void The_warning_content_version_is_the_hash_of_its_texts()
+        {
+            // Relecture de la PR #445 : versionné à la main, un texte corrigé sans changer la
+            // version n'était pas remontré. L'empreinte des textes change d'elle-même.
+            var store = new MemoryStore();
+            var flow = new AppFlow(store, "1.0.0");
+            flow.Start(cameraAlreadyGranted: true);
+            flow.AcceptWarning(cameraAlreadyGranted: true);
+            Assert.AreEqual(Game.Presentation.SafetyWarning.ContentHash(), store.Values[AppFlow.AcceptedWarningContentKey]);
+
+            var accepted = new MemoryStore();
+            accepted.Write(AppFlow.AcceptedWarningKey, "1.0.0");
+            accepted.Write(AppFlow.AcceptedWarningContentKey, "1");
+            var again = new AppFlow(accepted, "1.0.0");
+            again.Start(cameraAlreadyGranted: true);
+            Assert.AreEqual(AppStage.Warning, again.Stage, "accepté sous une autre empreinte : relu");
         }
 
         [Test]

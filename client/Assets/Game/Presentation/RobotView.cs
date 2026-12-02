@@ -22,6 +22,7 @@ namespace Game.Presentation
         private Transform[] _segments;
         private MeshRenderer[] _renderers;
         private LineRenderer _laser;
+        private LineRenderer _halo;
         private Transform _flash;
         private Transform _blast;
         private MeshRenderer _impact;
@@ -68,12 +69,18 @@ namespace Game.Presentation
             }
 
             LaserEffect laser = _effects.Laser;
-            _laser.enabled = laser.Visible;
+            _laser.enabled = _halo.enabled = laser.Visible;
             if (laser.Visible)
             {
-                _laser.SetPosition(0, SceneShapes.ToUnity(toScene(laser.Start)));
-                _laser.SetPosition(1, SceneShapes.ToUnity(toScene(laser.End)));
+                Vector3 start = SceneShapes.ToUnity(toScene(laser.Start));
+                Vector3 end = SceneShapes.ToUnity(toScene(laser.End));
+                _laser.SetPosition(0, start);
+                _laser.SetPosition(1, end);
                 _laser.widthMultiplier = laser.Width;
+                // Halo sombre (section 7) : le jaune seul se perd sur un fond clair.
+                _halo.SetPosition(0, start);
+                _halo.SetPosition(1, end);
+                _halo.widthMultiplier = laser.Width * HudPalette.LaserHaloWidthScale;
             }
 
             Place(_flash, _effects.MuzzleFlash, toScene);
@@ -161,6 +168,15 @@ namespace Game.Presentation
             _laser.useWorldSpace = true;
             _laser.sharedMaterial = SceneShapes.Laser;
             _laser.enabled = false;
+            // Une seule LineRenderer par objet : le halo a le sien.
+            var halo = new GameObject("Laser Halo");
+            halo.transform.SetParent(transform, false);
+            _halo = halo.AddComponent<LineRenderer>();
+            _halo.positionCount = 2;
+            _halo.numCapVertices = 0;
+            _halo.useWorldSpace = true;
+            _halo.sharedMaterial = SceneShapes.LaserHalo;
+            _halo.enabled = false;
 
             _metal = materials[0];
             _accent = materials[2];

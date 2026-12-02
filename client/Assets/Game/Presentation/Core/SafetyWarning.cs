@@ -8,14 +8,12 @@ namespace Game.Presentation
     /// les quatre règles, dans l'ordre de la spec. BROUILLON : le texte est à valider par l'humain,
     /// et l'écran l'affiche (<see cref="TextKey.LegalDraft"/>).
     /// <para>Versionnage : l'écran revient après chaque mise à jour de l'application ET quand
-    /// <see cref="Version"/> change. Toute modification d'un texte de l'avertissement, en français
-    /// ou en anglais, impose de changer <see cref="Version"/> : un test compare l'empreinte des
-    /// textes à celle enregistrée pour la version courante.</para>
+    /// l'empreinte de ses textes (<see cref="ContentHash"/>), version de son contenu, change :
+    /// toute modification d'un texte, en français ou en anglais, le remontre, sans version à tenir
+    /// à la main.</para>
     /// </summary>
     public static class SafetyWarning
     {
-        /// <summary>Version du contenu de l'avertissement.</summary>
-        public const string Version = "1";
 
         /// <summary>Les règles, dans l'ordre de la section 7 : regarder où l'on marche, ni voiture
         /// ni vélo, ne pas viser des inconnus avec insistance, pas de propriété privée.</summary>
