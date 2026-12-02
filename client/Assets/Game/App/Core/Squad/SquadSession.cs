@@ -299,7 +299,7 @@ namespace Game.App
                 _targets.Add(ShotTarget.FromRobot(robot.Pose.RobotId, robot.Pose.Position, _config.Robots[robot.Type], targetable));
             }
 
-            if (!PlayerShot.Step(Arsenal, dt, alive ? new WeaponInput(input.TriggerHeld, input.TriggerPressed, input.Reload, input.SwitchTo) : default, camera, _shotRandom, _geometry, _targets, out FiredShot fired) || !alive)
+            if (!PlayerShot.Step(Arsenal, dt, alive ? input : default, camera, _shotRandom, _geometry, _targets, out FiredShot fired) || !alive)
             {
                 return;
             }
