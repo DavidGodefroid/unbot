@@ -3,6 +3,7 @@ package encounter
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -201,5 +202,133 @@ func TestProjectFailuresKeepTheQueue(t *testing.T) {
 	cancel()
 	if err := f.Project(ctx, player); !errors.Is(err, context.Canceled) {
 		t.Errorf("places prises et contexte terminé : %v", err)
+	}
+}
+
+// gateMirror retient l'écriture de la copie du profil des joueurs de held jusqu'à la
+// fermeture de open (ou la fin du contexte), comme une ligne de stockage verrouillée.
+type gateMirror struct {
+	*fakeMirror
+	mu        sync.Mutex
+	held      map[string]bool
+	open      chan struct{}
+	waiting   int
+	mostHeld  int // depuis la dernière remise à zéro
+	heldCalls int
+}
+
+func (g *gateMirror) WriteProfile(ctx context.Context, state *profile.State) error {
+	g.mu.Lock()
+	held := g.held[state.UserID]
+	if held {
+		g.waiting++
+		g.heldCalls++
+		g.mostHeld = max(g.mostHeld, g.waiting)
+	}
+	g.mu.Unlock()
+	if held {
+		defer func() { g.mu.Lock(); g.waiting--; g.mu.Unlock() }()
+		select {
+		case <-g.open:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return g.fakeMirror.WriteProfile(ctx, state)
+}
+
+func (g *gateMirror) counts() (waiting, most, calls int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.waiting, g.mostHeld, g.heldCalls
+}
+
+// Ordre de service du rattrapage. Des joueurs dont l'écriture est retenue (échec lent)
+// ne retardent pas ceux dont la projection n'a jamais échoué :
+//
+//   - jamais tentés, plus anciens : les plus récents passent devant ;
+//   - déjà en échec : au plus failedWorkers à la fois, et un joueur noté pendant la passe
+//     est servi par le travailleur resté libre, sans attendre la fin des autres.
+func TestDrainServesNeverFailedPlayersFirst(t *testing.T) {
+	f := newFixture(t)
+	gate := &gateMirror{fakeMirror: f.mirror, held: map[string]bool{}, open: make(chan struct{})}
+	f.Mirror = gate
+	id := func(group string, i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%s%010d", group, i) }
+	enqueue := func(userID string, attempts int) {
+		f.store.mu.Lock()
+		defer f.store.mu.Unlock()
+		f.store.players[userID] = &profile.State{UserID: userID, XP: 1}
+		f.store.pending = append(f.store.pending, pendingRow{userID: userID, kind: KindProfile, attempts: attempts, next: f.now.Add(-time.Minute)})
+	}
+	applied := func(userIDs ...string) bool {
+		f.mirror.mu.Lock()
+		defer f.mirror.mu.Unlock()
+		for _, userID := range userIDs {
+			if _, ok := f.mirror.objects[userID]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	within := func(d time.Duration, cond func() bool) bool {
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if cond() {
+				return true
+			}
+		}
+		return cond()
+	}
+	drain := func() <-chan int {
+		out := make(chan int, 1)
+		go func() {
+			done, err := f.Drain(context.Background())
+			if err != nil {
+				t.Errorf("rattrapage : %v", err)
+			}
+			out <- done
+		}()
+		return out
+	}
+
+	// 1. Six joueurs jamais tentés, plus anciens, retenus ; deux joueurs plus récents.
+	for i := range 6 {
+		gate.held[id("a1", i)] = true
+		enqueue(id("a1", i), 0)
+	}
+	enqueue(id("a2", 0), 0)
+	enqueue(id("a2", 1), 0)
+	result := drain()
+	if !within(time.Second, func() bool { return applied(id("a2", 0), id("a2", 1)) }) {
+		t.Fatal("les deux joueurs récents ne sont pas servis pendant que les anciens sont retenus")
+	}
+	close(gate.open)
+	if done := <-result; done != 8 || len(f.store.pending) != 0 {
+		t.Fatalf("première passe : %d joueur(s) appliqué(s), file %v", done, f.store.pending)
+	}
+
+	// 2. Huit joueurs déjà en échec, retenus. Pendant qu'ils occupent les travailleurs,
+	// un joueur qui n'a jamais échoué est noté : il est servi tout de suite.
+	gate.open, gate.mostHeld, gate.heldCalls = make(chan struct{}), 0, 0
+	for i := range 8 {
+		gate.held[id("b1", i)] = true
+		enqueue(id("b1", i), 2)
+	}
+	result = drain()
+	if !within(time.Second, func() bool { waiting, _, _ := gate.counts(); return waiting == failedWorkers }) {
+		t.Fatal("les joueurs en échec n'occupent pas leurs travailleurs")
+	}
+	time.Sleep(3 * drainPoll)
+	start := time.Now()
+	enqueue(id("b2", 0), 0)
+	if !within(time.Second, func() bool { return applied(id("b2", 0)) }) {
+		t.Fatal("joueur noté pendant la passe : pas servi pendant que les joueurs en échec sont retenus")
+	}
+	t.Logf("joueur noté pendant la passe servi en %v", time.Since(start).Round(time.Millisecond))
+	if _, most, _ := gate.counts(); most != failedWorkers {
+		t.Errorf("%d joueurs en échec servis à la fois, attendu %d", most, failedWorkers)
+	}
+	close(gate.open)
+	if done := <-result; done != 9 || len(f.store.pending) != 0 {
+		t.Fatalf("seconde passe : %d joueur(s) appliqué(s), file %v", done, f.store.pending)
 	}
 }
