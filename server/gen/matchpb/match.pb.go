@@ -1896,7 +1896,10 @@ type ColocSample struct {
 	QrRotation   *Quat                  `protobuf:"bytes,4,opt,name=qr_rotation,json=qrRotation,proto3" json:"qr_rotation,omitempty"`
 	Still        bool                   `protobuf:"varint,5,opt,name=still,proto3" json:"still,omitempty"`
 	// ADR 0011 : cote du QR affiche par l'hote, en metres.
-	QrSideM       float32 `protobuf:"fixed32,6,opt,name=qr_side_m,json=qrSideM,proto3" json:"qr_side_m,omitempty"`
+	QrSideM float32 `protobuf:"fixed32,6,opt,name=qr_side_m,json=qrSideM,proto3" json:"qr_side_m,omitempty"`
+	// ADR 0012 : instant de la capture dans l'horloge du match (secondes), estime
+	// par l'emetteur ; le serveur le recopie.
+	MatchTimeS    float64 `protobuf:"fixed64,7,opt,name=match_time_s,json=matchTimeS,proto3" json:"match_time_s,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1969,6 +1972,13 @@ func (x *ColocSample) GetStill() bool {
 func (x *ColocSample) GetQrSideM() float32 {
 	if x != nil {
 		return x.QrSideM
+	}
+	return 0
+}
+
+func (x *ColocSample) GetMatchTimeS() float64 {
+	if x != nil {
+		return x.MatchTimeS
 	}
 	return 0
 }
@@ -2876,7 +2886,7 @@ const file_match_proto_rawDesc = "" +
 	"\rHostMigration\x12'\n" +
 	"\x10new_host_user_id\x18\x01 \x01(\tR\rnewHostUserId\x12B\n" +
 	"\rlast_snapshot\x18\x02 \x01(\v2\x1d.unbot.match.v1.RobotSnapshotR\flastSnapshot\x12\"\n" +
-	"\rnew_host_seat\x18\x03 \x01(\rR\vnewHostSeat\"\xf5\x01\n" +
+	"\rnew_host_seat\x18\x03 \x01(\rR\vnewHostSeat\"\x97\x02\n" +
 	"\vColocSample\x12 \n" +
 	"\ffrom_user_id\x18\x01 \x01(\tR\n" +
 	"fromUserId\x12$\n" +
@@ -2886,7 +2896,9 @@ const file_match_proto_rawDesc = "" +
 	"\vqr_rotation\x18\x04 \x01(\v2\x14.unbot.match.v1.QuatR\n" +
 	"qrRotation\x12\x14\n" +
 	"\x05still\x18\x05 \x01(\bR\x05still\x12\x1a\n" +
-	"\tqr_side_m\x18\x06 \x01(\x02R\aqrSideM\"8\n" +
+	"\tqr_side_m\x18\x06 \x01(\x02R\aqrSideM\x12 \n" +
+	"\fmatch_time_s\x18\a \x01(\x01R\n" +
+	"matchTimeS\"8\n" +
 	"\n" +
 	"MatchError\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x16\n" +
