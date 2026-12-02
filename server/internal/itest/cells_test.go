@@ -72,7 +72,7 @@ func TestEnterCell(t *testing.T) {
 	start := awayFromBoundary()
 	want := map[string]any{
 		"api_version": "1.0", "cell": sampleCell,
-		"threat_level":   float64(threat.Base(sampleCell, start, 1, 5)),
+		"threat_level":   float64(threat.Base(threatSalt, sampleCell, start, 1, 5)),
 		"period_ends_at": start.Add(period).Format(time.RFC3339),
 	}
 	for _, session := range []*Session{first, second, first} { // deux joueurs, même menace
@@ -121,7 +121,7 @@ func TestEnterCellConcurrentAndBonus(t *testing.T) {
 		}
 	}
 	for cell, kills := range cells {
-		want := threat.Base(cell, start, 1, 5)
+		want := threat.Base(threatSalt, cell, start, 1, 5)
 		if kills > 50 {
 			want = min(want+1, 5)
 		}

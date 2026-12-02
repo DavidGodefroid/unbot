@@ -150,7 +150,7 @@ func TestServiceOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{Store: SQLStore{DB: db}, Now: func() time.Time { return now }, Config: ConfigFrom(loaded)}
+	s := &Service{Store: SQLStore{DB: db}, Now: func() time.Time { return now }, Config: ConfigFrom(loaded, testSalt)}
 	cells := map[string]int{"891f1d48a37ffff": 50, "891f1d48a33ffff": 51}
 	for cell, kills := range cells {
 		if err := s.RecordKills(ctx, cell, kills, now); err != nil {
@@ -159,7 +159,7 @@ func TestServiceOnPostgres(t *testing.T) {
 	}
 	now = now.Add(30 * time.Minute)
 	for cell, kills := range cells {
-		want := threat.Base(cell, threat.PeriodStart(now, 30*time.Minute), 1, 5)
+		want := threat.Base(testSalt, cell, threat.PeriodStart(now, 30*time.Minute), 1, 5)
 		if kills > 50 {
 			want = min(want+1, 5)
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/heroiclabs/nakama-common/runtime"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/davidgodefroid/unbot/server/internal/balance"
 	"github.com/davidgodefroid/unbot/server/internal/encounter"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 )
@@ -81,7 +82,9 @@ func TestInitRegistersAccountCleanup(t *testing.T) {
 		t.Errorf("nettoyage périodique non lancé : %q", f.logger.lines)
 	}
 	reg := &fakeRegistrar{rpcs: map[string]RPCFunc{}, failAccount: errors.New("refus")}
-	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, reg, func(string) string { return "../../../balance" })
+	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, reg, func(key string) string {
+		return map[string]string{balance.DirEnv: "../../../balance", EnvMode: "development"}[key]
+	})
 	if err == nil || !strings.Contains(err.Error(), "suppression d'un compte") || len(reg.rpcs) != 0 {
 		t.Errorf("hook refusé : %v, %d RPC enregistrés malgré tout", err, len(reg.rpcs))
 	}

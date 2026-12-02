@@ -19,6 +19,10 @@ var (
 	nakama *Nakama
 )
 
+// threatSalt est le sel de la menace du serveur de test : la valeur de développement de
+// docker-compose.yml, que StartNakama lui passe (ADR 0013).
+var threatSalt string
+
 func TestMain(m *testing.M) {
 	if !Enabled() {
 		fmt.Println("SAUTÉ : tests de bout en bout contre Nakama (UNBOT_INTEGRATION=1 pour les lancer)")
@@ -40,6 +44,9 @@ func run(m *testing.M) int {
 		return fail(err)
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
+	if threatSalt, err = ComposeDefault("UNBOT_THREAT_SALT"); err != nil {
+		return fail(err)
+	}
 	modules, err := BuildModule(workDir)
 	if err != nil {
 		return fail(err)

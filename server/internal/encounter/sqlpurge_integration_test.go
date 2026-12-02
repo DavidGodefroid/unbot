@@ -575,7 +575,7 @@ func TestClearedCellCannotBeJoinedOnPostgres(t *testing.T) {
 	if after := cellStateRows(t); after != before {
 		t.Errorf("ClearCells a réécrit cell_state :\navant %s\naprès %s", before, after)
 	}
-	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: func() time.Time { return now }, Config: cell.ConfigFrom(f.Balance)}
+	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: func() time.Time { return now }, Config: cell.ConfigFrom(f.Balance, "sel-de-test")}
 	if _, err := cells.Purge(ctx); err != nil {
 		t.Fatal(err)
 	}

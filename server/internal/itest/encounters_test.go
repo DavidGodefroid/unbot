@@ -161,7 +161,7 @@ func TestRequestEncounterEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &out); err != nil {
 		t.Fatalf("corps %s : %v", body, err)
 	}
-	wantThreat := threat.Base(cell, start, 1, 5)
+	wantThreat := threat.Base(threatSalt, cell, start, 1, 5)
 	if out.APIVersion != "1.0" || out.ThreatLevel != wantThreat || out.Wave != 1 || out.Seed >= 1<<63 ||
 		!regexp.MustCompile(`"seed":\d+,`).MatchString(body) || !strings.Contains(body, `"pickups":[]`) {
 		t.Errorf("réponse %s : attendu menace %d, vague 1, graine entière sur 63 bits, aucun objet au niveau 1", body, wantThreat)

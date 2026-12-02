@@ -1,10 +1,13 @@
 // Package threat calcule le niveau de menace d'une cellule pour une période
-// (docs/spec.md, section 6). Fonctions pures et stables : deux joueurs, deux serveurs ou
-// deux versions du module obtiennent la même valeur pour la même cellule et la même période.
+// (docs/spec.md, section 6). Fonctions pures et stables : pour un même sel, deux joueurs,
+// deux serveurs ou deux versions du module obtiennent la même valeur pour la même cellule
+// et la même période.
 package threat
 
 import (
-	"hash/fnv"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/binary"
 	"strconv"
 	"time"
 )
@@ -18,30 +21,25 @@ func PeriodStart(t time.Time, period time.Duration) time.Time {
 	return time.Unix(unix-((unix%seconds)+seconds)%seconds, 0).UTC()
 }
 
-// Hash rend le hachage de (cellule, période) dont dérive la menace. Il ne doit jamais
-// changer, sous peine de modifier la menace de toutes les cellules. Définition :
+// Hash rend le hachage de (sel, cellule, période) dont dérive la menace (ADR 0013) : les
+// 8 premiers octets, lus en gros-boutiste, de HMAC-SHA256 de clé salt sur les octets de
+// « <cell>|<début de période en secondes Unix, décimal> », par exemple
+// « 891f1d48a37ffff|1796126400 ».
 //
-//  1. FNV-1a 64 bits des octets de « <cell>|<début de période en secondes Unix, décimal> »,
-//     par exemple « 891f1d48a37ffff|1796126400 » ;
-//  2. finaliseur 64 bits de MurmurHash3 (fmix64), qui répartit les bits de poids faible :
-//     les index H3 voisins ne diffèrent que de quelques chiffres.
-func Hash(cell string, periodStart time.Time) uint64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(cell + "|" + strconv.FormatInt(periodStart.Unix(), 10)))
-	x := h.Sum64()
-	x ^= x >> 33
-	x *= 0xff51afd7ed558ccd
-	x ^= x >> 33
-	x *= 0xc4ceb9fe1a85ec53
-	x ^= x >> 33
-	return x
+// Le sel est un secret du serveur : sans lui, la graine, la vague et les points d'une
+// rencontre ne désignent plus la cellule par sa menace. Pour un sel donné, le hachage ne
+// doit jamais changer ; changer le sel change la menace de toutes les cellules.
+func Hash(salt, cell string, periodStart time.Time) uint64 {
+	mac := hmac.New(sha256.New, []byte(salt))
+	_, _ = mac.Write([]byte(cell + "|" + strconv.FormatInt(periodStart.Unix(), 10)))
+	return binary.BigEndian.Uint64(mac.Sum(nil))
 }
 
 // Base rend le tirage déterministe de la menace dans [minLevel, maxLevel] :
-// minLevel + Hash(cell, periodStart) mod (maxLevel − minLevel + 1).
-func Base(cell string, periodStart time.Time, minLevel, maxLevel int) int {
-	span := uint64(maxLevel - minLevel + 1)             //nolint:gosec // bornes validées au chargement de balance/
-	return minLevel + int(Hash(cell, periodStart)%span) //nolint:gosec // reste inférieur à span
+// minLevel + Hash(salt, cell, periodStart) mod (maxLevel − minLevel + 1).
+func Base(salt, cell string, periodStart time.Time, minLevel, maxLevel int) int {
+	span := uint64(maxLevel - minLevel + 1)                   //nolint:gosec // bornes validées au chargement de balance/
+	return minLevel + int(Hash(salt, cell, periodStart)%span) //nolint:gosec // reste inférieur à span
 }
 
 // WithBonus ajoute 1 à base, sans dépasser maxLevel, quand strictement plus de threshold

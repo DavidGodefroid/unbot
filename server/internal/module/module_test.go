@@ -118,7 +118,7 @@ func initModule(t *testing.T, dir string) (fixture, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	getenv := func(key string) string { return map[string]string{balance.DirEnv: dir}[key] }
+	getenv := func(key string) string { return map[string]string{balance.DirEnv: dir, EnvMode: "development"}[key] }
 	return f, Init(ctx, f.logger, sql.OpenDB(brokenDB{}), f.nk, f.reg, getenv)
 }
 
@@ -251,7 +251,9 @@ func TestInitFailures(t *testing.T) {
 		t.Errorf("dossier de réglages vide : %v", err)
 	}
 	f := fixture{reg: &fakeRegistrar{rpcs: map[string]RPCFunc{}, failWith: errors.New("refus")}, logger: &fakeLogger{}}
-	getenv := func(string) string { return "../../../balance" }
+	getenv := func(key string) string {
+		return map[string]string{balance.DirEnv: "../../../balance", EnvMode: "development"}[key]
+	}
 	err := Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, f.reg, getenv)
 	if err == nil || !strings.Contains(err.Error(), "rpc_get_profile") {
 		t.Errorf("enregistrement refusé : %v", err)

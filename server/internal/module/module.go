@@ -91,6 +91,10 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	if err != nil {
 		return err
 	}
+	salt, err := threatSalt(getenv)
+	if err != nil {
+		return fmt.Errorf("module: sel de la menace : %w", err)
+	}
 	unlockLevels := make(map[string]int, len(cfg.Weapons.Weapons))
 	for name, weapon := range cfg.Weapons.Weapons {
 		unlockLevels[name] = weapon.UnlockLevel
@@ -106,7 +110,7 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	if err := createLeaderboards(ctx, nk, cfg.Progression.Leaderboards.WeeklyResetCronUTC); err != nil {
 		return fmt.Errorf("module: %w", err)
 	}
-	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg)}
+	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg, salt)}
 	store := encounter.SQLStore{DB: db}
 	encounters := &encounter.Service{
 		Store: store, Cells: cells, Boards: boards{nk}, Mirror: profiles, Accounts: accounts{nk}, Warn: warn,

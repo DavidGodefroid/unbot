@@ -84,14 +84,32 @@ func newService(now string) (*Service, *memStore, *time.Time) {
 	if err != nil {
 		panic(err)
 	}
-	return &Service{Store: store, Config: ConfigFrom(loaded), Now: func() time.Time { return clock }}, store, &clock
+	return &Service{Store: store, Config: ConfigFrom(loaded, testSalt), Now: func() time.Time { return clock }}, store, &clock
+}
+
+// testSalt est le sel de la menace des tests : elle reste déterministe pour un sel donné.
+const testSalt = "sel-de-test" // celui de threat.TestHashIsStable
+
+// La menace servie est celle du sel du service (ADR 0013), pour chaque cellule.
+func TestThreatUsesTheSalt(t *testing.T) {
+	s, _, clock := newService("2026-12-01T12:10:00Z")
+	cells, err := h3.CellFromString(sampleCell).GridDisk(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cells {
+		level, _, err := s.Threat(context.Background(), c.String())
+		if want := threat.Base(testSalt, c.String(), threat.PeriodStart(*clock, 30*time.Minute), 1, 5); err != nil || level != want {
+			t.Errorf("%s : menace %d (%v), attendu %d", c, level, err, want)
+		}
+	}
 }
 
 // Les réglages viennent de balance/ ; les valeurs attendues restent en clair ici.
 func TestConfigFromBalance(t *testing.T) {
 	s, _, _ := newService("2026-12-01T12:00:00Z")
 	want := Config{MinThreat: 1, MaxThreat: 5, Period: 30 * time.Minute, KillsBonusThreshold: 50,
-		H3Resolution: 9, Retention: time.Hour} // ADR 0013 : une heure, deux périodes
+		H3Resolution: 9, Retention: time.Hour, Salt: testSalt} // ADR 0013 : une heure, deux périodes
 	if s.Config != want {
 		t.Errorf("réglages = %+v, attendu %+v", s.Config, want)
 	}
@@ -108,14 +126,14 @@ func enter(t *testing.T, s *Service, userID, payload string) string {
 
 func TestEnterCellNominal(t *testing.T) {
 	s, store, clock := newService("2026-12-01T12:10:00+00:00")
-	// Menace 1 : valeur figée par threat.TestHashIsStable pour cette cellule et cette période.
-	want := `{"api_version":"1.0","cell":"891f1d48a37ffff","threat_level":1,"period_ends_at":"2026-12-01T12:30:00Z"}`
+	// Menace 3 : valeur figée par threat.TestHashIsStable pour cette cellule et cette période.
+	want := `{"api_version":"1.0","cell":"891f1d48a37ffff","threat_level":3,"period_ends_at":"2026-12-01T12:30:00Z"}`
 	for _, userID := range []string{"u1", "u2", "u1"} { // deux joueurs, même menace
 		if got := enter(t, s, userID, `{"cell":"891f1d48a37ffff","lat":48.85,"inconnu":1}`); got != want {
 			t.Fatalf("corps = %s\nattendu %s", got, want)
 		}
 	}
-	if len(store.rows) != 1 || store.rows[sampleCell+"@2026-12-01T12:00:00Z"] != (row{threat: 1}) {
+	if len(store.rows) != 1 || store.rows[sampleCell+"@2026-12-01T12:00:00Z"] != (row{threat: 3}) {
 		t.Errorf("cell_state = %v, attendu une seule ligne pour la période de 12:00", store.rows)
 	}
 	*clock = clock.Add(20 * time.Minute) // 12:30:00 pile : période suivante
@@ -177,7 +195,7 @@ func TestBonusFromPreviousPeriodKills(t *testing.T) {
 		// On cherche une période dont le tirage de base vaut 3 puis 5 (plafond).
 		for _, base := range []int{3, 5} {
 			s, _, clock := newService("2026-12-01T12:00:00Z")
-			for threat.Base(sampleCell, clock.Add(30*time.Minute), 1, 5) != base {
+			for threat.Base(testSalt, sampleCell, clock.Add(30*time.Minute), 1, 5) != base {
 				*clock = clock.Add(30 * time.Minute)
 			}
 			if err := s.RecordKills(context.Background(), sampleCell, tc.kills, s.Now()); err != nil {
@@ -195,7 +213,7 @@ func TestBonusFromPreviousPeriodKills(t *testing.T) {
 			// Les kills d'il y a deux périodes ne comptent plus.
 			*clock = clock.Add(30 * time.Minute)
 			level, _, _ = s.Threat(context.Background(), sampleCell)
-			if want := threat.Base(sampleCell, *clock, 1, 5); level != want {
+			if want := threat.Base(testSalt, sampleCell, *clock, 1, 5); level != want {
 				t.Errorf("deux périodes après %d kills : menace %d, attendu le tirage %d", tc.kills, level, want)
 			}
 		}
@@ -239,7 +257,7 @@ func TestRecordKillsCreditsThePeriodOfTheKill(t *testing.T) {
 	if before.kills != 60 || current.kills != 0 || len(store.rows) != 2 {
 		t.Errorf("kills : %d à 12:00 et %d à 12:30, attendu 60 et 0 (%v)", before.kills, current.kills, store.rows)
 	}
-	if level, _, _ := s.Threat(ctx, sampleCell); level != frozen || frozen != threat.Base(sampleCell, *clock, 1, 5) {
+	if level, _, _ := s.Threat(ctx, sampleCell); level != frozen || frozen != threat.Base(testSalt, sampleCell, threat.PeriodStart(*clock, 30*time.Minute), 1, 5) {
 		t.Errorf("menace de 12:30 passée de %d à %d : la valeur figée à la création fait foi", frozen, level)
 	}
 	// Un instant futur (horloge du client en avance) est ramené à l'heure du serveur.
@@ -267,8 +285,8 @@ func TestConcurrentCallsAgree(t *testing.T) {
 	wg.Wait()
 	close(levels)
 	for level := range levels {
-		if level != 1 {
-			t.Fatalf("un appel simultané a reçu %d, attendu 1 pour tous", level)
+		if level != 3 {
+			t.Fatalf("un appel simultané a reçu %d, attendu 3 pour tous", level)
 		}
 	}
 }

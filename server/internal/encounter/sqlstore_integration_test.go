@@ -76,7 +76,7 @@ func onPostgres(t *testing.T) (*fixture, SQLStore) {
 	store := SQLStore{DB: db}
 	f.Entropy = rand.Reader // identifiants uniques dans la base partagée, tirages simultanés
 	f.Store = store
-	f.Cells = &cell.Service{Store: cell.SQLStore{DB: db}, Now: f.Now, Config: cell.ConfigFrom(f.Balance)}
+	f.Cells = &cell.Service{Store: cell.SQLStore{DB: db}, Now: f.Now, Config: cell.ConfigFrom(f.Balance, "sel-de-test")}
 	return f, store
 }
 

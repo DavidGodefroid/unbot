@@ -99,6 +99,10 @@ services:
       <<: *database-env
       # Dossier des fichiers de réglage lus par le module Go (server/internal/balance).
       UNBOT_BALANCE_DIR: /nakama/data/balance
+      # « development » : seule valeur qui admet le sel de développement ci-dessous. Hors
+      # de la machine locale, UNBOT_ENV=production (ou staging) et un sel secret (ADR 0013).
+      UNBOT_ENV: ${UNBOT_ENV:-development}
+      UNBOT_THREAT_SALT: ${UNBOT_THREAT_SALT:-dev-only-threat-salt}
       NAKAMA_SERVER_KEY: ${NAKAMA_SERVER_KEY:-dev-only-server-key}
       NAKAMA_HTTP_KEY: ${NAKAMA_HTTP_KEY:-dev-only-http-key}
       NAKAMA_SESSION_KEY: ${NAKAMA_SESSION_KEY:-dev-only-session-key}
