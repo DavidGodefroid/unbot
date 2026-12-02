@@ -33,3 +33,5 @@ jobs:
         run: git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck
       - name: tools/tests/check_test.sh
         run: bash tools/tests/check_test.sh
+      - name: tools/tests/release_test.sh
+        run: bash tools/tests/release_test.sh

@@ -104,7 +104,7 @@ namespace Game.Net.Tests
         private static IEnumerable<ProviderCall> Calls(string source)
         {
             string code = StripComments(source);
-            foreach (Match match in Call.Matches(code))
+            foreach (System.Text.RegularExpressions.Match match in Call.Matches(code))
             {
                 int open = match.Index + match.Length - 1;
                 int close = MatchingParenthesis(code, open);
