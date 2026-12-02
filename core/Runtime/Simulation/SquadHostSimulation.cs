@@ -14,7 +14,7 @@ namespace Game.Core.Simulation
     /// placés (<c>ENCOUNTER</c>), vie recopiée du serveur, un pas de <see cref="RobotSystem"/> au niveau de
     /// menace du groupe, puis <see cref="Poses"/>, <see cref="FireIntents"/> et <see cref="Placement"/>.
     /// Seuls les joueurs connectés sont vus par les robots, et seuls ceux en vie sont visés. Après une
-    /// migration, <c>Resume</c> reprend les robots de <c>HostMigration.last_snapshot</c>.
+    /// migration, <see cref="Resume"/> reprend les robots de <c>HostMigration.last_snapshot</c>.
     /// Déterministe : même graine et mêmes entrées, mêmes sorties.
     /// </summary>
     public sealed partial class SquadHostSimulation
