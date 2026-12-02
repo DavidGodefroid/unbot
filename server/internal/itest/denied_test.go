@@ -65,7 +65,6 @@ func TestStandardAPIsDeniedEndToEnd(t *testing.T) {
 		{"AuthenticateSteam", http.MethodPost, "/v2/account/authenticate/steam"},
 		{"Link", http.MethodPost, "/v2/account/link"},
 		{"LinkCustom", http.MethodPost, "/v2/account/link/custom"},
-		{"LinkDevice", http.MethodPost, "/v2/account/link/device"},
 		{"LinkEmail", http.MethodPost, "/v2/account/link/email"},
 		{"LinkFacebook", http.MethodPost, "/v2/account/link/facebook"},
 		{"LinkFacebookInstantGame", http.MethodPost, "/v2/account/link/facebookinstantgame"},
@@ -89,6 +88,11 @@ func TestStandardAPIsDeniedEndToEnd(t *testing.T) {
 		{"ValidateSubscriptionGoogle", http.MethodPost, "/v2/iap/subscription/google"},
 		{"ListSubscriptions", http.MethodPost, "/v2/iap/subscription"},
 		{"GetSubscription", http.MethodGet, "/v2/iap/subscription/produit"},
+		// ADR 0013 : le stockage, entre joueurs comme pour soi.
+		{"ReadStorageObjects", http.MethodPost, "/v2/storage"},
+		{"ListStorageObjects", http.MethodGet, "/v2/storage/notes?user_id=" + other.UserID},
+		{"WriteStorageObjects", http.MethodPut, "/v2/storage"},
+		{"DeleteStorageObjects", http.MethodPut, "/v2/storage/delete"},
 	}
 	for _, route := range routes {
 		auth := session.bearer
@@ -104,9 +108,10 @@ func TestStandardAPIsDeniedEndToEnd(t *testing.T) {
 			t.Errorf("%s (%s %s) : statut %d, %v, %s ; attendu 403 API_DISABLED", route.name, route.method, route.path, status, err, data)
 		}
 	}
-	// Rien n'a été écrit : ni ami, ni groupe, ni compte par un autre moyen.
-	if rows := sqlExec(t, `SELECT (SELECT count(*) FROM user_edge WHERE source_id = '`+session.UserID+`') + (SELECT count(*) FROM groups)`); rows != "0" {
-		t.Errorf("%s ligne(s) d'amis ou de groupes écrites", rows)
+	// Rien n'a été écrit : ni ami, ni groupe, ni objet de stockage.
+	if rows := sqlExec(t, `SELECT (SELECT count(*) FROM user_edge WHERE source_id = '`+session.UserID+`') + (SELECT count(*) FROM groups)
+		+ (SELECT count(*) FROM storage WHERE user_id = '`+session.UserID+`')`); rows != "0" {
+		t.Errorf("%s ligne(s) d'amis, de groupes ou de stockage écrites", rows)
 	}
 	// Ce que le jeu utilise reste ouvert.
 	if status, data, err := nakama.Do(http.MethodGet, "/v2/account", session.bearer, nil); err != nil || status != http.StatusOK {

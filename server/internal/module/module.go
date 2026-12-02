@@ -62,7 +62,6 @@ type RPCFunc = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk r
 
 // Registrar est la partie de runtime.Initializer dont le module a besoin.
 type Registrar interface {
-	StorageHooks
 	AccountHooks
 	AccountGuardHooks
 	ProviderHooks
@@ -98,10 +97,6 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	table := progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlockLevels)
 	warn := func(format string, args ...any) { logger.Warn(format, args...) }
 	profiles := &profile.Service{Store: profileStore{nk}, Accounts: accounts{nk}, Table: table, Warn: warn}
-	// Avant tout RPC : aucun client ne doit pouvoir écrire un profil à la place du serveur.
-	if err := registerStorageGuards(reg); err != nil {
-		return fmt.Errorf("module: protection du stockage : %w", err)
-	}
 	// Avant tout RPC : le pseudonyme affiché aux classements est filtré.
 	if err := registerAccountGuards(reg); err != nil {
 		return fmt.Errorf("module: filtre du compte : %w", err)

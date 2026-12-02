@@ -21,18 +21,13 @@ import (
 )
 
 type (
-	writeHook   = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.WriteStorageObjectsRequest) (*api.WriteStorageObjectsRequest, error)
-	deleteHook  = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule, *api.DeleteStorageObjectsRequest) (*api.DeleteStorageObjectsRequest, error)
 	accountHook = func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule) error
 )
 
 type fakeRegistrar struct {
 	rpcs         map[string]RPCFunc
-	beforeWrite  writeHook
-	beforeDelete deleteHook
 	afterAccount accountHook
 	failWith     error
-	failHooks    error
 	failAccount  error
 	matches      []string
 	failMatch    error
@@ -74,16 +69,6 @@ func (f *fakeRegistrar) RegisterMatch(name string, fn MatchFactory) error {
 func (f *fakeRegistrar) RegisterShutdown(fn func(context.Context, runtime.Logger, *sql.DB, runtime.NakamaModule)) error {
 	f.shutdown = fn
 	return nil
-}
-
-func (f *fakeRegistrar) RegisterBeforeWriteStorageObjects(fn writeHook) error {
-	f.beforeWrite = fn
-	return f.failHooks
-}
-
-func (f *fakeRegistrar) RegisterBeforeDeleteStorageObjects(fn deleteHook) error {
-	f.beforeDelete = fn
-	return f.failHooks
 }
 
 // fakeLogger garde les lignes journalisées, préfixées par leur niveau.
@@ -159,7 +144,7 @@ func TestInitRegistersRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.reg.rpcs) != 8 || len(f.reg.matches) != 1 || f.reg.beforeWrite == nil || f.reg.beforeDelete == nil || f.reg.shutdown == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
+	if len(f.reg.rpcs) != 8 || len(f.reg.matches) != 1 || f.reg.shutdown == nil || !f.logger.contains("INFO module Unbot chargé : API 1.0") {
 		t.Errorf("%d RPC enregistrés, journal %q", len(f.reg.rpcs), f.logger.lines)
 	}
 
@@ -274,11 +259,6 @@ func TestInitFailures(t *testing.T) {
 	err := Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, f.reg, getenv)
 	if err == nil || !strings.Contains(err.Error(), "rpc_get_profile") {
 		t.Errorf("enregistrement refusé : %v", err)
-	}
-	f.reg = &fakeRegistrar{rpcs: map[string]RPCFunc{}, failHooks: errors.New("refus")}
-	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{}, f.reg, getenv)
-	if err == nil || !strings.Contains(err.Error(), "protection du stockage") || len(f.reg.rpcs) != 0 {
-		t.Errorf("hooks refusés : %v, %d RPC enregistrés malgré tout", err, len(f.reg.rpcs))
 	}
 	f.reg = &fakeRegistrar{rpcs: map[string]RPCFunc{}}
 	err = Init(context.Background(), f.logger, sql.OpenDB(brokenDB{}), &fakeNakama{failBoards: errors.New("refus")}, f.reg, getenv)

@@ -11,12 +11,16 @@ import (
 // pas : HTTP 403 (PermissionDenied), ou erreur de socket sans fermer la connexion.
 const errDisabled = "API_DISABLED"
 
+// codePermissionDenied est le code gRPC « PermissionDenied » (HTTP 403).
+const codePermissionDenied = 7
+
 // deniedAPIs sont les API HTTP (et gRPC) standard de Nakama 3.42.0 fermées aux clients
 // (issue #276), par le nom de leur hook « avant » (RegisterBefore<nom>). Le client du jeu
 // (client/Assets/Game/Net/) n'appelle que : connexion par appareil, rafraîchissement de
 // session, RPC, lecture, mise à jour et suppression du compte, liaison Apple et Google ;
 // la connexion Apple ou Google (retrouver sa progression sur un autre téléphone,
-// section 6) et la déliaison restent ouvertes. Sont fermés :
+// section 6), la liaison d'un appareil et la déliaison restent ouvertes (docs/rpc.md,
+// « API standard de Nakama »). Sont fermés :
 //
 //   - utilisateurs (GET /v2/user) : nom, pseudonyme, langue, métadonnées, dates, présence
 //     et identifiants Apple ou Google de n'importe quel joueur ;
@@ -26,13 +30,13 @@ const errDisabled = "API_DISABLED"
 //   - liste des matchs, matchmaker, groupes de jeu (parties), messages de canaux,
 //     notifications : le jeu n'a que ses matchs d'escouade, rejoints par jeton ;
 //   - connexions et liaisons par d'autres moyens (adresse électronique et mot de passe,
-//     identifiant libre, Facebook, Game Center, Steam, fournisseur générique) et liaison
-//     d'un autre appareil : elles enregistreraient des données que la section 7 exclut,
-//     hors des hooks du compte (pseudonyme, adresse) ;
-//   - achats et abonnements : aucun en v1.
-//
-// Le stockage reste ouvert : les écritures dans les collections du serveur sont déjà
-// refusées (registerStorageGuards).
+//     identifiant libre, Facebook, Game Center, Steam, fournisseur générique) : elles
+//     enregistreraient des données que la section 7 exclut, hors des hooks du compte
+//     (pseudonyme, adresse) ;
+//   - achats et abonnements : aucun en v1 ;
+//   - stockage, en lecture, liste, écriture et suppression (ADR 0013) : un client modifié
+//     y poserait des objets publics, lus par d'autres joueurs. Le profil est écrit par le
+//     serveur seul (nk.StorageWrite, qui ne passe pas par ces hooks).
 var deniedAPIs = []string{
 	"GetUsers",
 	"ListFriends", "ListFriendsOfFriends", "AddFriends", "DeleteFriends", "BlockFriends", "ImportFacebookFriends", "ImportSteamFriends",
@@ -42,10 +46,11 @@ var deniedAPIs = []string{
 	"ListTournaments", "JoinTournament", "ListTournamentRecords", "ListTournamentRecordsAroundOwner", "WriteTournamentRecord", "DeleteTournamentRecord",
 	"ListMatches", "GetMatchmakerStats", "ListParties", "ListChannelMessages", "ListNotifications", "DeleteNotifications",
 	"Authenticate", "AuthenticateCustom", "AuthenticateEmail", "AuthenticateFacebook", "AuthenticateFacebookInstantGame", "AuthenticateGameCenter", "AuthenticateSteam",
-	"Link", "LinkCustom", "LinkDevice", "LinkEmail", "LinkFacebook", "LinkFacebookInstantGame", "LinkGameCenter", "LinkSteam",
+	"Link", "LinkCustom", "LinkEmail", "LinkFacebook", "LinkFacebookInstantGame", "LinkGameCenter", "LinkSteam",
 	"Unlink", "UnlinkCustom", "UnlinkEmail", "UnlinkFacebook", "UnlinkFacebookInstantGame", "UnlinkGameCenter", "UnlinkSteam",
 	"ValidatePurchase", "ValidatePurchaseApple", "ValidatePurchaseGoogle", "ValidatePurchaseHuawei", "ValidatePurchaseFacebookInstant", "ValidatePurchaseSamsung",
 	"ValidateSubscription", "ValidateSubscriptionApple", "ValidateSubscriptionGoogle", "ListSubscriptions", "GetSubscription",
+	"ReadStorageObjects", "ListStorageObjects", "WriteStorageObjects", "DeleteStorageObjects",
 }
 
 // deniedRt sont les messages de socket fermés : canaux de discussion, matchs relayés,

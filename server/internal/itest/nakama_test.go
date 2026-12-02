@@ -180,11 +180,12 @@ func TestGetProfile(t *testing.T) {
 	if session.Username == "" {
 		t.Error("le compte n'a pas de nom d'utilisateur")
 	}
-	// Le profil stocké n'est pas lisible par le client, même par son propriétaire.
+	// Le profil stocké n'est pas lisible par le client, même par son propriétaire : l'API
+	// de stockage est fermée (ADR 0013).
 	ids := map[string]any{"object_ids": []map[string]string{{"collection": "profile", "key": "profile", "user_id": session.UserID}}}
 	status, body, err := nakama.Do(http.MethodPost, "/v2/storage", session.bearer, ids)
-	if err != nil || status != http.StatusOK || strings.Contains(string(body), "xp") {
-		t.Errorf("lecture directe du stockage : statut %d, %v, %s ; attendu aucun objet", status, err, body)
+	if err != nil || status != http.StatusForbidden || !strings.Contains(string(body), "API_DISABLED") {
+		t.Errorf("lecture directe du stockage : statut %d, %v, %s ; attendu 403 API_DISABLED", status, err, body)
 	}
 	row, err := pg.SQL(`SELECT read, write, value->>'level' FROM storage WHERE collection = 'profile' AND user_id = '` + session.UserID + `'`)
 	if err != nil || row != "0|0|1" {
@@ -216,8 +217,9 @@ func TestCommonErrors(t *testing.T) {
 	}
 }
 
-// Un client ne peut ni écrire ni supprimer son profil par l'API de stockage, avant comme
-// après sa création ; un objet posé hors du module n'est pas cru.
+// Le profil est écrit par le serveur seul : l'API de stockage est fermée aux clients (ADR
+// 0013), avant comme après la création du profil, et pour toute collection ; un objet posé
+// hors du module n'est pas cru.
 func TestProfileCannotBeForged(t *testing.T) {
 	session := login(t, "faussaire")
 	forged := map[string]any{"objects": []map[string]any{{
@@ -237,7 +239,7 @@ func TestProfileCannotBeForged(t *testing.T) {
 		t.Helper()
 		for label, request := range map[string][2]any{"écriture": {"/v2/storage", forged}, "suppression": {"/v2/storage/delete", remove}} {
 			status, body, err := nakama.Do(http.MethodPut, request[0].(string), session.bearer, request[1])
-			if err != nil || status != http.StatusForbidden || !strings.Contains(string(body), "collection réservée au serveur") {
+			if err != nil || status != http.StatusForbidden || !strings.Contains(string(body), "API_DISABLED") {
 				t.Errorf("%s client %s : statut %d, %v, %s ; attendu 403", label, when, status, err, body)
 			}
 		}
@@ -253,10 +255,13 @@ func TestProfileCannotBeForged(t *testing.T) {
 	if got := row(); got != "0|0|0" {
 		t.Errorf("objet de profil : %q, attendu 0|0|0 (permissions serveur, xp 0)", got)
 	}
-	// Les autres collections restent ouvertes au joueur.
-	notes := map[string]any{"objects": []map[string]any{{"collection": "notes", "key": "a", "value": `{"ok":true}`}}}
-	if status, body, err := nakama.Do(http.MethodPut, "/v2/storage", session.bearer, notes); err != nil || status != http.StatusOK {
-		t.Errorf("écriture dans une collection libre : statut %d, %v, %s", status, err, body)
+	// Aucune autre collection n'est ouverte : un objet public y serait lu par les autres.
+	notes := map[string]any{"objects": []map[string]any{{"collection": "notes", "key": "a", "value": `{"ok":true}`, "permission_read": 2}}}
+	if status, body, err := nakama.Do(http.MethodPut, "/v2/storage", session.bearer, notes); err != nil || status != http.StatusForbidden || !strings.Contains(string(body), "API_DISABLED") {
+		t.Errorf("écriture dans une collection libre : statut %d, %v, %s ; attendu 403 API_DISABLED", status, err, body)
+	}
+	if objects := sqlExec(t, `SELECT count(*) FROM storage WHERE user_id = '`+session.UserID+`' AND collection <> 'profile'`); objects != "0" {
+		t.Errorf("%s objet(s) écrit(s) par le client hors du profil", objects)
 	}
 
 	// Objet posé directement en base avec les permissions d'un client, comme avant les hooks.

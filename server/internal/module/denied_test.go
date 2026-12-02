@@ -85,10 +85,17 @@ func TestDeniedAPIsExistInNakamaCommon(t *testing.T) {
 			t.Errorf("RegisterBefore%s absent ou d'un autre type", name)
 		}
 	}
-	if len(deniedAPIs) != 70 || len(deniedRt) != 23 {
+	if len(deniedAPIs) != 73 || len(deniedRt) != 23 {
 		t.Errorf("%d API et %d messages fermés", len(deniedAPIs), len(deniedRt))
 	}
-	for _, open := range []string{"AuthenticateDevice", "AuthenticateApple", "AuthenticateGoogle", "LinkApple", "LinkGoogle", "UnlinkApple",
+	// ADR 0013 : le stockage est fermé, en lecture comme en écriture.
+	for _, storage := range []string{"ReadStorageObjects", "ListStorageObjects", "WriteStorageObjects", "DeleteStorageObjects"} {
+		if !slices.Contains(deniedAPIs, storage) {
+			t.Errorf("%s reste ouvert", storage)
+		}
+	}
+	// docs/rpc.md : liaison et déliaison Apple, Google et appareil restent ouvertes.
+	for _, open := range []string{"AuthenticateDevice", "AuthenticateApple", "AuthenticateGoogle", "LinkApple", "LinkGoogle", "LinkDevice", "UnlinkApple",
 		"UnlinkGoogle", "UnlinkDevice", "SessionRefresh", "SessionLogout", "GetAccount", "UpdateAccount", "DeleteAccount",
 		"MatchJoin", "MatchLeave", "MatchDataSend", "Ping", "Pong"} {
 		if slices.Contains(deniedAPIs, open) || slices.Contains(deniedRt, open) {
