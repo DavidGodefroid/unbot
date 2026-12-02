@@ -13,7 +13,7 @@ namespace Game.Perf
 {
     /// <summary>
     /// Banc de mesure hors Unity (issue #16). Usage :
-    /// <c>dotnet run -c Release --project tools/perf/Bench -- [--quick] [--out fichier.md]</c>.
+    /// <c>dotnet run -c Release --project tools/perf/Bench -- [--quick] [--only texte] [--out fichier.md]</c>.
     /// Les résultats sortent en Markdown sur la sortie standard (et dans le fichier de <c>--out</c>),
     /// la progression sur la sortie d'erreur.
     /// </summary>
@@ -22,6 +22,7 @@ namespace Game.Perf
         static int Main(string[] args)
         {
             double scale = 1.0;
+            string only = null;
             string output = null;
             for (int i = 0; i < args.Length; i++)
             {
@@ -30,11 +31,14 @@ namespace Game.Perf
                     case "--quick":
                         scale = 0.2;
                         break;
+                    case "--only" when i + 1 < args.Length:
+                        only = args[++i];
+                        break;
                     case "--out" when i + 1 < args.Length:
                         output = args[++i];
                         break;
                     default:
-                        Console.Error.WriteLine("Usage : dotnet run -c Release --project tools/perf/Bench -- [--quick] [--out fichier.md]");
+                        Console.Error.WriteLine("Usage : dotnet run -c Release --project tools/perf/Bench -- [--quick] [--only texte] [--out fichier.md]");
                         return 64;
                 }
             }
@@ -48,6 +52,22 @@ namespace Game.Perf
 
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             var bench = new Bench(scale);
+            Scene[] scenes = { Scene.Room(), Scene.Hall(), Scene.Outdoor() };
+            bool Wanted(string part) => only == null || part.Contains(only, StringComparison.OrdinalIgnoreCase);
+
+            foreach (Scene scene in scenes)
+            {
+                Console.Error.WriteLine($"== {scene.Name}");
+                if (Wanted("A"))
+                {
+                    GridBench.Depth(bench, scene, "A", 8f, 0.005f, 240);
+                }
+
+                if (Wanted("B"))
+                {
+                    GridBench.Depth(bench, scene, "B", 5f, 0.015f, 240);
+                }
+            }
 
             string report = Header(scale) + bench.Markdown();
             Console.WriteLine(report);
