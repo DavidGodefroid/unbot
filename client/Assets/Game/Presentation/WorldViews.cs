@@ -28,6 +28,19 @@ namespace Game.Presentation
             float deltaSeconds,
             Func<System.Numerics.Vector3, System.Numerics.Vector3> toScene)
         {
+            using (PresentationMarkers.WorldViews.Auto())
+            {
+                ApplyCore(robots, pickups, alpha, deltaSeconds, toScene);
+            }
+        }
+
+        private void ApplyCore(
+            IReadOnlyList<RobotDisplay> robots,
+            IReadOnlyList<PickupEvent> pickups,
+            float alpha,
+            float deltaSeconds,
+            Func<System.Numerics.Vector3, System.Numerics.Vector3> toScene)
+        {
             _seen.Clear();
             // Boucles indexées : un foreach sur IReadOnlyList alloue son énumérateur à chaque image.
             for (int i = 0; i < robots.Count; i++)

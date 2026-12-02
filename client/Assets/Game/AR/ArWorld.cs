@@ -107,11 +107,28 @@ namespace Game.AR
             _planes = new PlaneSource(planeManager);
             _geometry = new ArWorldGeometry(_runner.Snapshot, world);
             _pose = new ArPlayerPose(cameraManager, _geometry.Frame, pose);
-            _buildBack = _geometry.BuildBack;
+            _buildBack = BuildBack;
             _retry = new RetryBackoff(NavigationInterval, Mathf.Max(NavigationInterval, MaxRetryDelay));
         }
 
         void Update()
+        {
+            using (ArMarkers.World.Auto())
+            {
+                Step();
+            }
+        }
+
+        /// <summary>Tâche de reconstruction, marquée pour le profileur.</summary>
+        void BuildBack()
+        {
+            using (ArMarkers.Navigation.Auto())
+            {
+                _geometry.BuildBack();
+            }
+        }
+
+        void Step()
         {
             if (_runner == null)
             {
