@@ -23,7 +23,6 @@ namespace Game.Presentation.Tests
         private sealed class Recorder : IFeedbackOutput
         {
             public List<FeedbackCue> Cues { get; } = new List<FeedbackCue>();
-
             public void Play(in FeedbackCue cue) => Cues.Add(cue);
         }
 
@@ -39,8 +38,7 @@ namespace Game.Presentation.Tests
             var arrows = new ThreatIndicators(new PresentationSettings());
             var output = new Recorder();
             var router = new FeedbackRouter(SimRig.Balance.Robots, SimRig.Balance.Safety, new PlayerSettings { Volume = volume }, output);
-            int aimEvents = 0;
-            int checkedCues = 0;
+            int aimEvents = 0, checkedCues = 0;
             rig.AfterStep = events =>
             {
                 Robot soldier = rig.Robot(1);
