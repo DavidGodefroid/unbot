@@ -83,7 +83,10 @@ namespace Game.Core.Simulation
         /// robot n'a trouvé de point d'apparition valide (pièce trop petite, joueur mal placé). La
         /// même rencontre est gardée : rien n'est redemandé au serveur. Borne technique, pas un réglage de jeu.
         /// </summary>
-        public double SpawnRetrySeconds { get; set; } = 2.0;
+        public double SpawnRetrySeconds { get; set; } = DefaultSpawnRetrySeconds;
+
+        /// <summary>Valeur par défaut de <see cref="SpawnRetrySeconds"/>, reprise par l'hôte d'escouade.</summary>
+        public const double DefaultSpawnRetrySeconds = 2.0;
 
         /// <summary>
         /// Délai, en secondes de jeu, avant de redemander une rencontre quand le serveur a rendu celle

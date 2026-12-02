@@ -86,6 +86,21 @@ namespace Game.Core.Tests.Spawning
         }
 
         [Fact]
+        public void Robots_already_in_the_list_are_never_overlapped_and_stay_first()
+        {
+            // Un Soldat est déjà en x = 5 (placement progressif en escouade) : x = 5,1 le chevauche.
+            var present = new RobotPlacement(9, RobotType.Soldier, At(5f));
+            _placed.Add(present);
+            _geometry.SpawnPoints.AddRange(new[] { At(5f), At(5.1f), At(0f, 6f) });
+
+            Place(Group(RobotType.Soldier, RobotType.Soldier));
+
+            Assert.Equal(new[] { present.Position, At(0f, 6f) }, _placed.Select(p => p.Position));
+            Assert.Equal(new uint[] { 9, 1 }, _placed.Select(p => p.RobotId));
+            Assert.Equal(2u, Assert.Single(_unplaced).RobotId);
+        }
+
+        [Fact]
         public void Each_robot_gets_its_own_point()
         {
             _geometry.SpawnPoints.AddRange(new[] { At(5f), At(5f), At(5.1f), At(0f, 6f), At(-7f) });
