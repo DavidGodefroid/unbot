@@ -253,7 +253,8 @@ namespace Game.Presentation
             _scan.style.backgroundColor = Color.clear;
             _scan.pickingMode = PickingMode.Ignore;
             _scan.style.justifyContent = Justify.FlexEnd;
-            _tierNotice = Text(_scan, TextKey.TierLimited);
+            // Sur l'image de la caméra : sur une plaque, comme les autres messages.
+            _tierNotice = Plate(Text(_scan, TextKey.TierLimited));
             _tierNotice.style.unityTextAlign = TextAnchor.MiddleCenter;
             Show(_tierNotice, false);
             _pause = Modal(root, out _pauseText);

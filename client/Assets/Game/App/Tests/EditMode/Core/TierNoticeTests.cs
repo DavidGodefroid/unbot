@@ -49,5 +49,17 @@ namespace Game.App.Tests
             Assert.That(new TextTable(Language.French).Require(TextKey.TierLimited), Does.Contain("profondeur"));
             Assert.That(new TextTable(Language.English).Require(TextKey.TierLimited), Does.Contain("depth"));
         }
+
+        [Test]
+        public void The_notice_says_walls_and_large_furniture_hide_the_robots()
+        {
+            // Annexe E : au niveau C, le rendu masque les robots derrière les volumes faits des plans.
+            string french = new TextTable(Language.French).Require(TextKey.TierLimited);
+            string english = new TextTable(Language.English).Require(TextKey.TierLimited);
+            Assert.That(french, Does.Contain("cachent les robots"));
+            Assert.That(french, Does.Not.Contain("ne sont pas cachés"));
+            Assert.That(english, Does.Contain("hide the robots"));
+            Assert.That(english, Does.Not.Contain("do not hide"));
+        }
     }
 }

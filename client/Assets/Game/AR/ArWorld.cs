@@ -30,6 +30,8 @@ namespace Game.AR
     public sealed class ArWorld : MonoBehaviour
     {
         AROcclusionManager _occlusion;
+        ARCameraManager _camera;
+        PlaneOccluder _occluder;
         OccupancyGridRunner _runner;
         PlaneSource _planes;
         ArWorldGeometry _geometry;
@@ -96,7 +98,10 @@ namespace Game.AR
             }
 
             _occlusion = occlusion;
+            _camera = cameraManager;
             _runner = new OccupancyGridRunner(occlusion, cameraManager, occupancy);
+            // Mêmes règles et réglages que la grille du niveau C (OccupancyGridRunner).
+            _occluder = PlaneOccluder.Create(new PlaneVoxelizer(occupancy));
             _planes = new PlaneSource(planeManager);
             _geometry = new ArWorldGeometry(_runner.Snapshot, world);
             _pose = new ArPlayerPose(cameraManager, _geometry.Frame, pose);
@@ -146,6 +151,7 @@ namespace Game.AR
             }
 
             _runner.Tick(_planes, _pose.SessionPosition);
+            _occluder.Apply(_tier.UsesPlanes, _planes, _pose.SessionPosition);
             if (_retry.IsDue(Time.unscaledTime) && _geometry.IsStale(_planes.Version))
             {
                 _retry.Started(Time.unscaledTime);
@@ -154,14 +160,22 @@ namespace Game.AR
             }
         }
 
-        /// <summary>Niveau C : la grille vient des plans. Sur iOS, la segmentation des personnes
-        /// masque les robots derrière les passants (annexe E) ; demandée seulement là, où il n'y a
-        /// pas de profondeur d'environnement à préférer. NON VÉRIFIÉ : que
-        /// <c>ARCameraBackground</c> applique cette occlusion sans profondeur d'environnement.</summary>
+        /// <summary>Niveau C : la grille vient des plans, et leurs volumes masquent les robots au
+        /// rendu (<see cref="PlaneOccluder"/>, annexe E). Le fond caméra est alors demandé avant les
+        /// objets opaques (<c>CameraBackgroundRenderingMode.BeforeOpaques</c>, AR Foundation 6.3.5) :
+        /// dessiné après eux, il ne remplirait pas les pixels où l'occlusion a écrit sa profondeur.
+        /// Sur iOS, la segmentation des personnes masque les robots derrière les passants (annexe E) ;
+        /// demandée seulement là, où il n'y a pas de profondeur d'environnement à préférer. NON
+        /// VÉRIFIÉ : que <c>ARCameraBackground</c> applique cette occlusion sans profondeur
+        /// d'environnement.</summary>
         void OnTierChanged()
         {
             bool planes = _tier.UsesPlanes;
             _runner.UsePlanes = planes;
+            if (_camera != null)
+            {
+                _camera.requestedBackgroundRenderingMode = planes ? CameraBackgroundRenderingMode.BeforeOpaques : CameraBackgroundRenderingMode.Any;
+            }
             if (_occlusion != null)
             {
                 _occlusion.requestedHumanStencilMode = planes ? HumanSegmentationStencilMode.Fastest : HumanSegmentationStencilMode.Disabled;
@@ -183,6 +197,11 @@ namespace Game.AR
 
             _build = null;
             _runner?.Dispose();
+            if (_occluder != null)
+            {
+                Destroy(_occluder.gameObject);
+            }
+
             _planes?.Dispose();
             _pose?.Dispose();
             _runner = null;
