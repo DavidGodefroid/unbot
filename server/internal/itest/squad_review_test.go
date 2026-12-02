@@ -366,3 +366,26 @@ func TestSquadShotDirectionIsCheckedEndToEnd(t *testing.T) {
 	p.shootAt(t, matchID, spawns[0].RobotId, matchpb.WeaponId_PISTOL, robotTarget, toward(p.pos, robotTarget))
 	await(t, "tir vers le robot", func() bool { return damagedBy(t, p, p.id()) == 1 })
 }
+
+// N2 : alterner les armes ne cumule pas leurs cadences : un tir d'une autre arme moins de
+// switch_time_s après le précédent est refusé (ADR 0008, point 3).
+func TestSquadWeaponSwitchCadenceEndToEnd(t *testing.T) {
+	t.Parallel()
+	matchID, players := openSquadWith(t, "switch", func(i int, s *Session) {
+		if i == 1 {
+			seedState(t, s.UserID, 8400, 0, 0, 0) // niveau 8 : les trois armes
+		}
+	})
+	spawns := startEncounter(t, matchID, players[0])
+	p := players[1]
+	weapons := []matchpb.WeaponId{matchpb.WeaponId_PISTOL, matchpb.WeaponId_ASSAULT_RIFLE, matchpb.WeaponId_SNIPER_RIFLE}
+	for i := 0; i < 40; i++ { // 2 s, une arme différente toutes les 50 ms
+		p.shootAt(t, matchID, spawns[i%len(spawns)].RobotId, weapons[i%3], robotTarget, toward(p.pos, robotTarget))
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(time.Second)
+	// Chaque tir admis doit suivre le précédent d'au moins 0,5 s moins 0,3 s de gigue.
+	if admitted := damagedBy(t, p, p.id()); admitted > 11 || admitted == 0 {
+		t.Errorf("%d tirs admis en 2 s en alternant les armes ; erreurs %v", admitted, errorCodes(t, p))
+	}
+}

@@ -70,7 +70,7 @@ func TestArsenalCadenceAndAmmo(t *testing.T) {
 
 	// Fusil d'assaut débloqué : chargeur plein, réserve vide.
 	a.unlock([]string{"ASSAULT_RIFLE"})
-	ms := 0
+	ms := 6000 // après le dernier tir au pistolet : pas de changement d'arme en cours
 	for i := 0; i < 30; i++ {
 		ms += 112
 		if got := a.fire("ASSAULT_RIFLE", at(ms)); got != "" {
@@ -85,6 +85,34 @@ func TestArsenalCadenceAndAmmo(t *testing.T) {
 	}
 	if got := a.fire("ASSAULT_RIFLE", at(ms+10000)); got != "" || a.guns["ASSAULT_RIFLE"].reserve != 30 {
 		t.Errorf("après la caisse : %q, réserve %d", got, a.guns["ASSAULT_RIFLE"].reserve)
+	}
+}
+
+// ADR 0008, point 3 : un tir d'une autre arme moins de switch_time_s (0,5 s) moins la
+// tolérance réseau (0,3 s) après le dernier tir est refusé ; de même un tir de l'arme prise
+// en main, d'après PlayerState, moins de 0,2 s après le changement.
+func TestArsenalSwitchTime(t *testing.T) {
+	a := newArsenal(loadBalance(t).Weapons, []string{"PISTOL", "ASSAULT_RIFLE", "SNIPER_RIFLE"})
+	at := func(ms int) time.Time { return harnessStart.Add(time.Duration(ms) * time.Millisecond) }
+	a.switchTo("PISTOL", at(0)) // première arme déclarée : pas un changement
+	if a.fire("PISTOL", at(10)) != "" {
+		t.Fatal("premier tir")
+	}
+	if got := a.fire("ASSAULT_RIFLE", at(150)); got != ErrFireRate {
+		t.Errorf("autre arme 140 ms après : %q", got)
+	}
+	if a.fire("ASSAULT_RIFLE", at(220)) != "" || a.fire("ASSAULT_RIFLE", at(330)) != "" {
+		t.Error("autre arme 210 ms après, puis la même")
+	}
+	a.switchTo("SNIPER_RIFLE", at(1000))
+	if got := a.fire("SNIPER_RIFLE", at(1150)); got != ErrFireRate {
+		t.Errorf("arme prise en main 150 ms avant : %q", got)
+	}
+	if got := a.fire("ASSAULT_RIFLE", at(1150)); got != ErrFireRate {
+		t.Errorf("retour à l'ancienne arme pendant le changement : %q", got)
+	}
+	if a.fire("SNIPER_RIFLE", at(1210)) != "" {
+		t.Error("arme prise en main 210 ms avant")
 	}
 }
 

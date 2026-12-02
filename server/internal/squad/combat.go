@@ -83,9 +83,38 @@ type gun struct {
 // rechargé dès que l'arme est restée sans tirer pendant son temps de rechargement (moins
 // la tolérance réseau). Un client ne peut donc pas tirer plus d'un chargeur sans cette
 // pause, ni plus de balles que chargeur et réserve n'en contiennent.
+//
+// Changement d'arme (ADR 0008, point 3) : current est l'arme en main, déduite de
+// PlayerState.weapon et de ShotClaim.weapon ; un tir d'une autre arme moins de
+// switch_time_s (moins la tolérance réseau) après le dernier tir ou le dernier changement
+// est refusé, comme un tir de l'arme prise en main moins de switch_time_s après.
 type arsenal struct {
-	weapons balance.Weapons
-	guns    map[string]*gun
+	weapons    balance.Weapons
+	guns       map[string]*gun
+	current    string
+	switchedAt time.Time // dernier changement déclaré par PlayerState
+	lastShot   time.Time // dernier tir admis, toutes armes
+}
+
+// switchTo note l'arme en main déclarée par un PlayerState. La première ne compte pas
+// comme un changement.
+func (a *arsenal) switchTo(weapon string, now time.Time) {
+	if weapon != a.current && a.guns[weapon] != nil {
+		if a.current != "" {
+			a.switchedAt = now
+		}
+		a.current = weapon
+	}
+}
+
+// switching dit si un tir de weapon à now tombe pendant un changement d'arme.
+func (a *arsenal) switching(weapon string, now time.Time) bool {
+	switchS, _ := a.weapons.SwitchTimeS.MustRat().Float64()
+	since := a.switchedAt // arme en main : seul un changement déclaré la retient
+	if weapon != a.current && a.current != "" && a.lastShot.After(since) {
+		since = a.lastShot // autre arme : le changement commence après le dernier tir
+	}
+	return !since.IsZero() && now.Sub(since).Seconds() < switchS-jitterS
 }
 
 func newArsenal(weapons balance.Weapons, unlocked []string) *arsenal {
@@ -119,6 +148,9 @@ func (a *arsenal) fire(weapon string, now time.Time) string {
 	if g == nil {
 		return ErrWeaponLocked
 	}
+	if a.switching(weapon, now) {
+		return ErrFireRate
+	}
 	rate, _ := g.cfg.FireRatePerS.MustRat().Float64()
 	if !g.refilled.IsZero() {
 		g.tokens = min(bucketSize(g.cfg), g.tokens+now.Sub(g.refilled).Seconds()*rate)
@@ -135,7 +167,10 @@ func (a *arsenal) fire(weapon string, now time.Time) string {
 	}
 	g.tokens--
 	g.magazine--
-	g.lastShot = now
+	g.lastShot, a.lastShot = now, now
+	if weapon != a.current {
+		a.current, a.switchedAt = weapon, time.Time{}
+	}
 	return ""
 }
 

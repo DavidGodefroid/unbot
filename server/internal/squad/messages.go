@@ -105,6 +105,7 @@ func (s *Squad) failOnce(m *member, last *time.Time, code, detail string, now ti
 func (s *Squad) playerState(m *member, state *matchpb.PlayerState, now time.Time) {
 	m.moveTo(state.GetPosition(), now)
 	m.weapon = state.GetWeapon().String()
+	m.arsenal.switchTo(m.weapon, now)
 	m.life.paused = state.GetStatus() == matchpb.PlayerStatus_PAUSED
 	m.life.cover = state.GetInCover()
 	state.Status, state.Seat = m.life.shownStatus(), m.seat
