@@ -119,6 +119,37 @@ namespace Game.Net.Tests.Match
                 Seats = new[] { new SeatAssignmentData { Seat = 1, UserId = "u-1", Connected = true }, new SeatAssignmentData { Seat = 2, UserId = "u-2" } },
                 HostSeat = 1,
             },
+            [nameof(MatchVectors.CompactRobotSnapshotDeltas)] = new CompactRobotSnapshotMessage
+            {
+                Tick = 93,
+                Deltas = new[]
+                {
+                    new RobotDeltaData { RobotId = 2, DxCm = -7, DzCm = 3, DyawCdeg = 150 },
+                    new RobotDeltaData { RobotId = 3, State = RobotState.Arriving, TargetSeat = 0, AimProgress = 0 },
+                    new RobotDeltaData { RobotId = 4, State = RobotState.Firing, TargetSeat = 3, AimProgress = 255 },
+                },
+            },
+            [nameof(MatchVectors.ServerFrameEvents)] = new ServerFrameMessage
+            {
+                Tick = 91,
+                Robots = new CompactRobotSnapshotMessage { Tick = 93, Deltas = new[] { new RobotDeltaData { RobotId = 2, DxCm = 1 } } },
+                FireIntents = new[] { new RobotFireIntentMessage { RobotId = 2, Muzzle = Vector3.UnitY, ShotSeq = 4, TargetSeat = 1 } },
+                RobotsDamaged = new[] { new RobotDamagedMessage { RobotId = 5, Health = 10, BySeat = 2 } },
+                Kills = new[] { new KillConfirmedMessage { RobotId = 5, Points = 100, BySeat = 2, AssistSeats = new uint[] { 1 } } },
+                Scores = new[] { new ScoreUpdateMessage { StreakScore = 100, Multiplier = 1.1f, Health = 80, Seat = 2 } },
+                Downed = new[] { new DownedStateMessage { RemainingMs = 5000, Seat = 3 } },
+                PlayerDeltas = new[]
+                {
+                    new PlayerDeltaData { Seat = 2, Dtick = 3, DxCm = 4, DyCm = -1, DzCm = 2, DyawCdeg = -350, DpitchCdeg = 20 },
+                    new PlayerDeltaData { Seat = 3, Dtick = 3, Weapon = WeaponId.Pistol, Status = PlayerStatus.Downed, InCover = false },
+                },
+            },
+            [nameof(MatchVectors.ClientFrame)] = new ClientFrameMessage
+            {
+                State = new PlayerStateMessage { Tick = 12, PositionCm = new CompactVec3Data { XCm = 10 }, YawCdeg = 100 },
+                Robots = new CompactRobotSnapshotMessage { Tick = 12, Robots = new[] { new CompactRobotPoseData { RobotId = 1, XCm = 5 } }, Full = true },
+            },
+            [nameof(MatchVectors.ClientFramePoseOnly)] = new ClientFrameMessage { State = new PlayerStateMessage { Tick = 13, PositionCm = new CompactVec3Data() } },
             [nameof(MatchVectors.MatchError)] = new MatchErrorMessage { Code = "NOT_HOST", Detail = "seul l'hôte déplace les robots" },
         };
 
@@ -135,8 +166,7 @@ namespace Game.Net.Tests.Match
                 covered.Add(message.OpCode);
             }
 
-            // Tous les codes de MatchOpCode sauf Unspecified, et sauf 20 (ADR 0010) que ce codec ne connaît pas encore.
-            covered.Add(MatchOpCode.ClientFrame);
+            // Tous les codes de MatchOpCode sauf Unspecified.
             Assert.AreEqual(Enum.GetValues(typeof(MatchOpCode)).Length - 1, covered.Count, "un vecteur par code d'opération");
         }
 

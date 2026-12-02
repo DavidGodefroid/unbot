@@ -42,15 +42,17 @@ namespace Game.Net.Match
                     WriteCompactSnapshot(w, m);
                     break;
                 case ServerFrameMessage m:
-                    w.UInt(1, m.Tick);
-                    foreach (PlayerStateMessage player in m.Players)
+                    WriteServerFrame(w, m);
+                    break;
+                case ClientFrameMessage m:
+                    if (m.State != null)
                     {
-                        w.Message(2, player, WritePlayerState);
+                        w.Message(1, m.State, WritePlayerState);
                     }
 
                     if (m.Robots != null)
                     {
-                        w.Message(3, m.Robots, WriteCompactSnapshot);
+                        w.Message(2, m.Robots, WriteCompactSnapshot);
                     }
 
                     break;
@@ -291,6 +293,74 @@ namespace Game.Net.Match
             }
 
             w.Bool(3, m.Full);
+            foreach (RobotDeltaData d in m.Deltas)
+            {
+                w.Message(4, d, WriteRobotDelta);
+            }
+        }
+
+        /// <summary>Un champ <c>optional</c> non nul part même à zéro : absent = inchangé.</summary>
+        private static void WriteRobotDelta(ProtoWriter w, RobotDeltaData d)
+        {
+            w.UInt(1, d.RobotId);
+            w.SInt(2, d.DxCm);
+            w.SInt(3, d.DyCm);
+            w.SInt(4, d.DzCm);
+            w.SInt(5, d.DyawCdeg);
+            Optional(w, 6, (ulong?)d.State);
+            Optional(w, 7, d.TargetSeat);
+            Optional(w, 8, d.AimProgress);
+        }
+
+        private static void WritePlayerDelta(ProtoWriter w, PlayerDeltaData d)
+        {
+            w.UInt(1, d.Seat);
+            w.UInt(2, d.Dtick);
+            w.SInt(3, d.DxCm);
+            w.SInt(4, d.DyCm);
+            w.SInt(5, d.DzCm);
+            w.SInt(6, d.DyawCdeg);
+            w.SInt(7, d.DpitchCdeg);
+            Optional(w, 8, (ulong?)d.Weapon);
+            Optional(w, 9, (ulong?)d.Status);
+            Optional(w, 10, d.InCover.HasValue ? (d.InCover.Value ? 1UL : 0UL) : (ulong?)null);
+        }
+
+        private static void Optional(ProtoWriter w, int field, ulong? value)
+        {
+            if (value.HasValue)
+            {
+                w.Present(field, value.Value);
+            }
+        }
+
+        private static void WriteServerFrame(ProtoWriter w, ServerFrameMessage m)
+        {
+            w.UInt(1, m.Tick);
+            foreach (PlayerStateMessage player in m.Players)
+            {
+                w.Message(2, player, WritePlayerState);
+            }
+
+            if (m.Robots != null)
+            {
+                w.Message(3, m.Robots, WriteCompactSnapshot);
+            }
+
+            Repeated(w, 4, m.FireIntents, WriteFireIntent);
+            Repeated(w, 5, m.RobotsDamaged, WriteRobotDamaged);
+            Repeated(w, 6, m.Kills, WriteKill);
+            Repeated(w, 7, m.Scores, WriteScore);
+            Repeated(w, 8, m.Downed, WriteDowned);
+            Repeated(w, 9, m.PlayerDeltas, WritePlayerDelta);
+        }
+
+        private static void Repeated<T>(ProtoWriter w, int field, IReadOnlyList<T> items, Action<ProtoWriter, T> write)
+        {
+            foreach (T item in items)
+            {
+                w.Message(field, item, write);
+            }
         }
 
         private static void WritePickup(ProtoWriter w, PickupData p)

@@ -34,6 +34,13 @@ namespace Game.Net.Match
             return bytes;
         }
 
+        /// <summary>Champ <c>optional</c> présent : écrit même à zéro (ADR 0010).</summary>
+        public void Present(int field, ulong value)
+        {
+            Tag(field, WireType.Varint);
+            Varint(value);
+        }
+
         public void UInt(int field, ulong value)
         {
             if (value != 0)
