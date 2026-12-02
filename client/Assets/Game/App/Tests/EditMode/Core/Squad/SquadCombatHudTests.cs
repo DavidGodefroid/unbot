@@ -138,6 +138,30 @@ namespace Game.App.Tests
             Assert.IsTrue(rig.Session.Arsenal.IsLoaned(WeaponId.SniperRifle), "toujours en récupération : pas de seconde mort");
         }
 
+        /// <summary>Octets alloués par 200 images, après 300 d'échauffement, moins ceux d'un témoin sans travail
+        /// (le compteur alloue lui-même à ses premiers appels, et la compilation à plusieurs niveaux aussi).</summary>
+        internal static long AllocatedBy(Action frame)
+        {
+            long Measure(Action work)
+            {
+                for (int i = 0; i < 300; i++)
+                {
+                    work();
+                }
+
+                long start = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 200; i++)
+                {
+                    work();
+                }
+
+                return GC.GetAllocatedBytesForCurrentThread() - start;
+            }
+
+            long control = Measure(() => { });
+            return Measure(frame) - control;
+        }
+
         internal static (CombatHud Combat, SquadHudSource Hud) Hud(Rig rig)
         {
             var hud = new SquadHudSource(SessionRig.Balance, rig.Session);

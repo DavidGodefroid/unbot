@@ -62,7 +62,7 @@ namespace Game.App
 
         public int RobotsLeft => _session.RobotsLeft;
 
-        public IReadOnlyList<PickupEvent> Pickups => Array.Empty<PickupEvent>();
+        public IReadOnlyList<PickupEvent> Pickups => _session.Pickups;
 
         public WeaponAccess AccessOf(WeaponId weapon) => _session.Arsenal.IsLoaned(weapon) ? WeaponAccess.Loaned
             : _session.Arsenal.IsAvailable(weapon) ? WeaponAccess.Unlocked : WeaponAccess.Locked;

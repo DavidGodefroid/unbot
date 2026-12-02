@@ -284,8 +284,7 @@ namespace Game.App
             _hud.Apply(_squad.Safety.Hud, _squad.Threats);
             _hud.ApplyCombat(_squad.Combat, _squad.Streak);
             _hud.ApplySquadMarkers(_squad.Markers.Markers);
-            var none = Array.Empty<Game.Core.Spawning.PickupEvent>();
-            _views.Apply(_squad.Robots.Robots, none, _squad.Alpha, _squad.AnimationSeconds, _toScene);
+            _views.Apply(_squad.Robots.Robots, _squad.Session.Pickups, _squad.Alpha, _squad.AnimationSeconds, _toScene);
             return true;
         }
 

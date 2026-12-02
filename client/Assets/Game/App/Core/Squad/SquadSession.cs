@@ -195,6 +195,7 @@ namespace Game.App
 
             bool playing = Playing;
             AnswerFire(eye, playing);
+            TrackPickups(now, seat, eye, playing);
             if (playing)
             {
                 Shoot(dt, camera, input);

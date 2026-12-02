@@ -41,6 +41,13 @@ namespace Game.App
         /// <summary>Dernier <c>ScoreUpdate</c> de chaque siège : série et multiplicateur.</summary>
         public Dictionary<uint, ScoreUpdateMessage> Scores { get; } = new Dictionary<uint, ScoreUpdateMessage>();
 
+        /// <summary>Objets du groupe déjà donnés (<c>PickupGranted</c>) : le serveur les retire sans renvoyer
+        /// <c>WaveState</c>. Oubliés au groupe suivant.</summary>
+        public HashSet<uint> GrantedPickups { get; } = new HashSet<uint>();
+
+        /// <summary><c>PickupGranted</c> reçus, en attente de la session (effet sur l'arsenal, retour sonore).</summary>
+        public Queue<PickupGrantedMessage> NewGrants { get; } = new Queue<PickupGrantedMessage>();
+
         /// <summary>Pseudonyme du siège, vide s'il n'en a pas ou s'il est inconnu.</summary>
         public string NameOf(uint seat) => Names.TryGetValue(seat, out string name) ? name : string.Empty;
 
@@ -62,9 +69,14 @@ namespace Game.App
                     if (Wave == null || wave.Wave != Wave.Wave)
                     {
                         RobotHealth.Clear(); // nouveau groupe : mêmes identifiants de robots
+                        GrantedPickups.Clear(); // et d'objets
                     }
 
                     Wave = wave;
+                    break;
+                case PickupGrantedMessage granted:
+                    GrantedPickups.Add(granted.PickupId);
+                    NewGrants.Enqueue(granted);
                     break;
                 case HostMigrationMessage migration:
                     LastMigration = migration;
