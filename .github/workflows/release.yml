@@ -4,31 +4,23 @@ name: release
 # docs/release.md. ÉTAT : NON TESTÉ avec des secrets (ni licence Unity, ni comptes Apple et
 # Google, ni certificats) ; seul l'essai à blanc sans licence peut tourner aujourd'hui.
 #
-# Trois façons de lancer :
-# - tag vX.Y.Z poussé sur un commit de main : contrôles, builds SIGNÉS, empreintes SHA-256
-#   dans une release GitHub en BROUILLON. Aucun envoi vers un store.
-# - workflow_dispatch avec dry_run (défaut) : contrôles, changelog, builds non signés si une
-#   licence Unity existe (sautés sinon, en le disant). Ni signature, ni envoi, ni release.
-# - workflow_dispatch SUR LE TAG avec dry_run décoché et upload coché : comme un tag, puis
-#   envoi vers la piste interne Play (brouillon) et TestFlight (sans testeurs externes).
+# Deux façons de lancer :
+# - tag vX.Y.Z poussé sur un commit de main : SEULE release réelle. Contrôles, builds
+#   SIGNÉS dans l'environnement « release » (approbation humaine).
+# - workflow_dispatch (toute branche ou tout tag) : TOUJOURS un essai à blanc. Contrôles,
+#   changelog, builds non signés si une licence Unity existe (sautés sinon, en le disant).
+#   Ni signature, ni envoi, ni release. Aucune entrée : rien ne le transforme en release.
 #
-# Garde-fous : tag vX.Y.Z sur un commit de main, égal à bundleVersion du projet ; check.sh
-# all vert ; signature et envoi seulement dans l'environnement « release », dont les jobs
-# d'envoi vérifient qu'il exige une approbation (sinon refus) ; chaque secret est vérifié
-# avant usage (tools/release/require-env.sh) ; la release GitHub n'est jamais publiée ici.
+# Garde-fous : tag vX.Y.Z sur un commit de main, plus grand que tous les tags vX.Y.Z du
+# dépôt, égal à bundleVersion du projet ; check.sh all vert ; tout job qui lit un secret de
+# signature ou d'envoi commence par tools/release/require-approval.sh (relecteurs requis,
+# auto-approbation et contournement par les administrateurs interdits, tags v* seulement) ;
+# chaque secret est vérifié avant usage (tools/release/require-env.sh). Les binaires
+# signés sont des artefacts d'UN jour (dépôt public : voir docs/release.md).
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: "Essai à blanc : ni signature, ni envoi, ni release GitHub"
-        type: boolean
-        default: true
-      upload:
-        description: "Envoyer vers TestFlight et la piste interne Play (sur un tag, dry_run décoché, après approbation)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -55,7 +47,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       dry_run: ${{ steps.mode.outputs.dry_run }}
-      upload: ${{ steps.mode.outputs.upload }}
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
       tag: ${{ steps.version.outputs.tag }}
@@ -70,16 +61,12 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           FORK: ${{ github.event.repository.fork }}
-          DRY_RUN: ${{ github.event_name == 'push' && 'false' || inputs.dry_run }}
-          UPLOAD: ${{ github.event_name == 'push' && 'false' || inputs.upload }}
         run: |
-          [ "$DRY_RUN" = true ] || [ "$DRY_RUN" = false ] || { echo "::error::dry_run « $DRY_RUN » illisible."; exit 1; }
-          [ "$UPLOAD" = true ] || [ "$UPLOAD" = false ] || { echo "::error::upload « $UPLOAD » illisible."; exit 1; }
-          if [ "$UPLOAD" = true ] && [ "$DRY_RUN" = true ]; then
-            echo "::error::upload et dry_run sont incompatibles : un essai à blanc n'envoie rien."; exit 1
-          fi
+          # Release réelle : seulement un tag poussé. Tout lancement à la main est un essai.
+          DRY_RUN=true
+          if [ "$EVENT" = push ]; then DRY_RUN=false; fi
           if [ "$DRY_RUN" = false ] && [ "$REF_TYPE" != tag ]; then
-            echo "::error::une release réelle part d'un tag vX.Y.Z : relancer ce workflow sur le tag (docs/release.md)."; exit 1
+            echo "::error::une release réelle part d'un tag vX.Y.Z poussé (docs/release.md)."; exit 1
           fi
           if [ "$DRY_RUN" = false ] && [ "$FORK" = true ]; then
             echo "::error::release réelle refusée dans un fork : seul l'essai à blanc y a un sens."; exit 1
@@ -87,10 +74,10 @@ jobs:
           if [ "$REF_TYPE" = tag ] && ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::le commit $GITHUB_SHA du tag n'est pas un ancêtre de origin/main : release refusée."; exit 1
           fi
-          { echo "dry_run=$DRY_RUN"; echo "upload=$UPLOAD"; } >>"$GITHUB_OUTPUT"
+          echo "dry_run=$DRY_RUN" >>"$GITHUB_OUTPUT"
           {
             echo "## Release : $EVENT sur $REF_TYPE $GITHUB_REF_NAME"
-            echo "- essai à blanc : **$DRY_RUN** ; envoi vers les stores : **$UPLOAD**"
+            echo "- essai à blanc : **$DRY_RUN**"
             if [ "$DRY_RUN" = true ]; then echo "- ESSAI À BLANC : aucune signature, aucun envoi, aucune release GitHub."; fi
             if [ "$REF_TYPE" = tag ]; then echo "- commit $GITHUB_SHA présent dans origin/main."; fi
           } >>"$GITHUB_STEP_SUMMARY"
@@ -167,10 +154,18 @@ jobs:
     # à blanc : aucun environnement, donc aucun secret de signature lisible.
     # Attention : « a && '' || b » vaut toujours b (chaîne vide fausse), d'où cet ordre.
     environment: ${{ needs.gate.outputs.dry_run != 'true' && 'release' || '' }}
+    permissions:
+      contents: read
+      actions: read # lecture des règles de l'environnement par require-approval.sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Approbation de « release » garantie (avant tout secret)
+        if: needs.gate.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/require-approval.sh release
       - name: Secrets de signature Android
         if: needs.gate.outputs.dry_run != 'true'
         env:
@@ -213,12 +208,13 @@ jobs:
           (cd build/Android && sha256sum Unbot.aab | tee Unbot.aab.sha256) >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-aab${{ needs.gate.outputs.dry_run == 'true' && '-unsigned' || '' }}
+          # Dépôt public : un binaire signé ne reste qu'un jour, sous un nom neutre.
+          name: ${{ needs.gate.outputs.dry_run == 'true' && 'essai-android' || 'out-android' }}
           path: |
             build/Android/Unbot.aab
             build/Android/Unbot.aab.sha256
           if-no-files-found: error
-          retention-days: ${{ needs.gate.outputs.dry_run == 'true' && 7 || 90 }}
+          retention-days: ${{ needs.gate.outputs.dry_run == 'true' && 7 || 1 }}
 
   ios-xcode:
     name: iOS, projet Xcode
@@ -255,7 +251,7 @@ jobs:
           name: xcode-project
           path: ${{ runner.temp }}/xcode-project.tar
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ needs.gate.outputs.dry_run == 'true' && 7 || 1 }}
       - if: needs.gate.outputs.dry_run == 'true'
         run: |
           msg="essai à blanc : projet Xcode produit, ni compilé ni signé (la signature exige macOS et les certificats)."
@@ -269,10 +265,17 @@ jobs:
     runs-on: macos-26 # Xcode 26, exigé par client/README.md
     timeout-minutes: 90
     environment: release
+    permissions:
+      contents: read
+      actions: read # lecture des règles de l'environnement par require-approval.sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Approbation de « release » garantie (avant tout secret)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/require-approval.sh release
       - name: Secrets de signature iOS
         env:
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
@@ -314,9 +317,9 @@ jobs:
         run: rm -f "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/dist.mobileprovision"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ios-ipa
+          name: out-ios # nom neutre, un jour : voir l'artefact Android
           path: |
             build/ipa/Unbot.ipa
             build/ipa/Unbot.ipa.sha256
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 1
