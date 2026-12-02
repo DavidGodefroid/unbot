@@ -12,24 +12,30 @@ using Xunit;
 namespace Game.Core.Tests.GameLoop
 {
     /// <summary>
-    /// Défauts de raccord trouvés en assemblant les composants de <c>Game.Core</c>. Chaque test montre
-    /// le comportement actuel d'un composant et le contournement fait dans <c>Simulation/</c> ; si le
-    /// composant est corrigé, le test échoue et le contournement peut être retiré.
+    /// Défauts de raccord trouvés en assemblant les composants de <c>Game.Core</c>. Chaque défaut est
+    /// corrigé dans son composant d'origine et son contournement retiré de <c>Simulation/</c> : le test
+    /// correspondant devient un test de non-régression. Ceux qui montrent encore un « comportement
+    /// actuel » attendent leur tranche.
     /// </summary>
     public class AssemblyFindingsTests
     {
         private static readonly BalanceConfig Config = BalanceLoader.LoadFromDirectory(BalanceSpecTests.BalanceDirectory);
 
         [Fact]
-        public void Player_combat_state_always_credits_experience_so_the_simulation_keeps_its_own_ledger()
+        public void Player_combat_state_can_leave_experience_uncredited_so_the_simulation_keeps_no_ledger_of_its_own()
         {
-            // PlayerCombatState.RobotDestroyed crédite l'expérience à chaque robot détruit, sans moyen de
-            // dire « rencontre hors connexion » ni de recevoir le total du serveur.
+            // Corrigé dans Player/ : une rencontre non créditée ne rapporte aucune expérience, et le total
+            // confirmé par le serveur se pose sur la même Progression.
             var state = new PlayerCombatState(Config, inSquad: false);
-            state.RobotDestroyed(RobotType.Scout);
-            Assert.Equal(10, state.Progression.TotalXp);
+            Assert.Equal(10, state.RobotDestroyed(RobotType.Scout, credited: false));
+            Assert.Equal(0, state.Progression.TotalXp);
+            Assert.Equal(11, state.RobotDestroyed(RobotType.Scout));
+            Assert.Equal(11, state.Progression.TotalXp);
+            state.Progression.SetConfirmed(900, 3);
+            Assert.Equal(3, state.Progression.Level);
 
-            // La simulation ignore donc cette progression interne : hors connexion, rien n'est crédité.
+            // Le contournement (un second registre de progression dans Simulation/) a disparu.
+            Assert.Null(typeof(GameSimulation).Assembly.GetType("Game.Core.Simulation.ProgressionLedger"));
             var world = new SimWorld(SimWorld.OpenRoom(), mode: FakeBackendMode.Offline);
             world.StartFirstGroup();
             world.StepUntil(() => world.Count(GameEventKind.RobotArrived) > 0, 5);
