@@ -10,8 +10,12 @@ namespace Game.Core.Simulation
     /// <content>
     /// Cycle des groupes (section 2, « Monde permanent », et section 5, « Solo »). À la fin du scan :
     /// <c>EnterCellAsync</c> si une cellule est connue, puis <c>RequestEncounterAsync</c>. Toute
-    /// réponse qui n'est pas un succès (hors connexion, erreur du contrat, tâche en échec) donne un
-    /// groupe généré localement avec la menace par défaut, sans score ni progression crédités.
+    /// réponse qui n'est pas un succès (hors connexion, erreur du contrat, tâche en échec, appel qui
+    /// lève, appel sans réponse après le délai de garde) donne un groupe généré localement avec la
+    /// menace par défaut, sans score ni progression crédités. Le repli ne vaut que pour ce groupe :
+    /// le suivant est de nouveau demandé au serveur. Les réponses aux résumés envoyés sont lues
+    /// indépendamment les unes des autres, chacune avec son délai de garde ; au plus
+    /// <see cref="MaxPendingRewards"/> sont attendues à la fois, la plus ancienne étant abandonnée.
     /// Le hasard d'une rencontre (placement, IA des robots) vient de sa graine, sur un flux distinct
     /// de celui qui a servi à la composer. Quand tous les robots placés sont détruits :
     /// <c>CompleteEncounterAsync</c>, délai tiré dans <c>next_group_delay_s</c>, groupe suivant.
@@ -23,6 +27,10 @@ namespace Game.Core.Simulation
     {
         /// <summary>Flux du générateur d'une rencontre, distinct du flux par défaut qui la compose.</summary>
         private const ulong EncounterStream = 0x9E3779B97F4A7C15UL;
+
+        /// <summary>Borne technique de la file des récompenses attendues. Avec un groupe toutes les
+        /// 20 s au moins et un délai de garde de 10 s, elle n'en contient qu'une en pratique.</summary>
+        private const int MaxPendingRewards = 4;
 
         private readonly List<RobotEvent> _robotEvents = new List<RobotEvent>();
         private readonly List<PendingReward> _rewardCalls = new List<PendingReward>();
@@ -41,6 +49,8 @@ namespace Game.Core.Simulation
         private int _damageTaken;
         private long _predictedXp;
         private float _nextGroupSeconds;
+        private int _timeoutSteps;
+        private int _waitedSteps;
 
         public EncounterPhase EncounterPhase { get; private set; }
 
@@ -84,13 +94,15 @@ namespace Game.Core.Simulation
             _spawner = new GroupSpawner(_config);
             _robots = new RobotSystem(_config.Robots, _robotEvents, _options.Robots);
             _threat = _config.Spawn.ThreatDefaultWithoutLocation;
+            _timeoutSteps = (int)Math.Clamp(Math.Ceiling(_options.BackendTimeoutSeconds * StepsPerSecond), 1.0, int.MaxValue);
         }
 
         partial void OnScanCompleted()
         {
-            if (_backend.IsOnline && _options.Cell.Length > 0)
+            if (BackendCalls.IsOnline(_backend) && _options.Cell.Length > 0)
             {
-                _cellCall = _backend.EnterCellAsync(_options.Cell, _options.CancellationToken);
+                _cellCall = BackendCalls.EnterCell(_backend, _options.Cell, _options.CancellationToken);
+                _waitedSteps = 0;
                 EncounterPhase = EncounterPhase.EnteringCell;
             }
             else
@@ -101,14 +113,36 @@ namespace Game.Core.Simulation
 
         partial void PollBackend()
         {
-            while (_rewardCalls.Count > 0 && _rewardCalls[0].Call.IsCompleted)
+            for (int i = 0; i < _rewardCalls.Count; i++)
             {
-                PendingReward pending = _rewardCalls[0];
-                _rewardCalls.RemoveAt(0);
-                ApplyReward(BackendCalls.Unwrap(pending.Call), pending.PredictedXp);
+                PendingReward pending = _rewardCalls[i].AfterOneMoreStep();
+                if (pending.Call.IsCompleted)
+                {
+                    _rewardCalls.RemoveAt(i--);
+                    ApplyReward(BackendCalls.Unwrap(pending.Call), pending.PredictedXp);
+                }
+                else if (pending.WaitedSteps >= _timeoutSteps)
+                {
+                    // Sans réponse : rien n'est crédité, et la réponse tardive ne sera pas lue.
+                    _rewardCalls.RemoveAt(i--);
+                    ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), pending.PredictedXp);
+                }
+                else
+                {
+                    _rewardCalls[i] = pending;
+                }
             }
 
-            if (_cellCall != null && _cellCall.IsCompleted)
+            bool waiting = _cellCall != null || _encounterCall != null;
+            _waitedSteps += waiting ? 1 : 0;
+            if (waiting && !(_cellCall ?? (Task)_encounterCall!).IsCompleted && _waitedSteps >= _timeoutSteps)
+            {
+                // Le serveur ne répond pas : ce groupe sera local, la réponse tardive ignorée.
+                _cellCall = null;
+                _encounterCall = null;
+                StartLocalEncounter(BackendErrorCode.Offline);
+            }
+            else if (_cellCall != null && _cellCall.IsCompleted)
             {
                 BackendResult<CellInfo> cell = BackendCalls.Unwrap(_cellCall);
                 _cellCall = null;
@@ -189,7 +223,7 @@ namespace Game.Core.Simulation
 
         private void RequestEncounter()
         {
-            if (!_backend.IsOnline)
+            if (!BackendCalls.IsOnline(_backend))
             {
                 StartLocalEncounter(BackendErrorCode.Offline);
                 return;
@@ -201,7 +235,8 @@ namespace Game.Core.Simulation
                 PlayableAreaM2 = _geometry.PlayableArea,
                 DeviceTier = _options.DeviceTier,
             };
-            _encounterCall = _backend.RequestEncounterAsync(request, _options.CancellationToken);
+            _encounterCall = BackendCalls.RequestEncounter(_backend, request, _options.CancellationToken);
+            _waitedSteps = 0;
             EncounterPhase = EncounterPhase.Requesting;
         }
 
@@ -264,10 +299,17 @@ namespace Game.Core.Simulation
                 Died = died,
             };
             LastSummary = summary;
-            if (_credited && _backend.IsOnline)
+            if (_credited && BackendCalls.IsOnline(_backend))
             {
-                Task<BackendResult<EncounterReward>> call = _backend.CompleteEncounterAsync(summary, _options.CancellationToken);
-                _rewardCalls.Add(new PendingReward(call, _predictedXp));
+                if (_rewardCalls.Count >= MaxPendingRewards)
+                {
+                    PendingReward oldest = _rewardCalls[0];
+                    _rewardCalls.RemoveAt(0);
+                    ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), oldest.PredictedXp);
+                }
+
+                _rewardCalls.Add(new PendingReward(
+                    BackendCalls.CompleteEncounter(_backend, summary, _options.CancellationToken), _predictedXp));
             }
             else if (_credited)
             {

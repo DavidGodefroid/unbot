@@ -50,6 +50,8 @@ namespace Game.Core.Simulation
             hash.Add(_damageTaken);
             hash.Add(_kills.Count);
             hash.Add(_nextGroupSeconds);
+            hash.Add(_waitedSteps);
+            hash.Add(_rewardCalls.Count);
             hash.Add(PickupsCollected);
             AddRobots(ref hash);
             IReadOnlyList<PickupEvent> pickups = _pickups.Active;

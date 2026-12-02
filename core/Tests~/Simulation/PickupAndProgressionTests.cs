@@ -228,7 +228,7 @@ namespace Game.Core.Tests.GameLoop
             SimWorld world = World(backend: backend);
             world.StartFirstGroup();
             world.StepUntil(() => world.Count(GameEventKind.RobotArrived) == 1, 5);
-            backend.IsOnline = false;
+            backend.OnIsOnline = () => false;
 
             Assert.True(world.Kill(1));
 

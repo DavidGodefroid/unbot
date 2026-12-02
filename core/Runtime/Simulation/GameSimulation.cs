@@ -16,7 +16,10 @@ namespace Game.Core.Simulation
     /// rencontre ; la pose et la géométrie sont lues au début du pas. Les appels au backend rendent
     /// des tâches que la simulation n'attend jamais : elle ne regarde si une tâche est terminée
     /// qu'au début d'un pas hors pause, et applique alors son résultat. Une même graine, les mêmes
-    /// entrées et des réponses observées aux mêmes pas donnent donc le même état, pas à pas.</para>
+    /// entrées et des réponses observées aux mêmes pas donnent donc le même état, pas à pas.
+    /// Aucune exception du backend ne sort de <see cref="Step"/> ni d'<see cref="Advance"/>, et un
+    /// appel sans réponse est abandonné après <see cref="GameSimulationOptions.BackendTimeoutSeconds"/>
+    /// (compté en pas) : dans les deux cas le jeu continue en local.</para>
     /// <para>Ordre d'un pas : (1) pauses de sécurité ; en pause, rien n'avance sauf la minuterie de
     /// récupération (règle de <c>Game.Core.Player</c>), et le pas qui reprend ne simule rien ;
     /// (2) réponses du backend ; (3) selon l'état : scan, combat (ordre détaillé dans
@@ -81,6 +84,11 @@ namespace Game.Core.Simulation
             if (_options.MaxStepsPerAdvance < 1)
             {
                 throw new ArgumentOutOfRangeException(nameof(options), "Il faut au moins un pas par appel.");
+            }
+
+            if (!(_options.BackendTimeoutSeconds > 0.0) || double.IsPositiveInfinity(_options.BackendTimeoutSeconds))
+            {
+                throw new ArgumentOutOfRangeException(nameof(options), "Le délai de garde du backend doit être positif et fini.");
             }
 
             _safety = new SafetyMonitor(config.Safety);

@@ -64,6 +64,16 @@ namespace Game.Core.Simulation
         /// </summary>
         public int MaxStepsPerAdvance { get; set; } = 5;
 
+        /// <summary>
+        /// Délai de garde de chaque appel au backend, en secondes de jeu hors pause (converti en pas de
+        /// simulation, au moins un). Un appel resté sans réponse pendant ce temps est abandonné : la
+        /// simulation se replie en local (groupe généré sur place, récompense non créditée) et ignore
+        /// la réponse si elle arrive plus tard. Une réponse arrivée pendant une pause est lue au
+        /// premier pas qui suit la reprise, quelle que soit la durée de la pause. Borne technique,
+        /// pas un réglage de jeu.
+        /// </summary>
+        public double BackendTimeoutSeconds { get; set; } = 10.0;
+
         /// <summary>Bornes techniques de l'IA des robots ; <c>null</c> pour les valeurs par défaut.</summary>
         public RobotSystemOptions? Robots { get; set; }
 

@@ -131,9 +131,9 @@ namespace Game.Core.Tests.GameLoop
         // Régression : empreinte finale de trois parties de 5 minutes, figée. Un changement de règle, de
         // réglage dans balance/ ou d'ordre des tirages la modifie ; elle se recalcule en lançant ce test.
         [Theory]
-        [InlineData("salon", 1ul, FakeBackendMode.Online, 0xC55F05644DFB02C1UL)]
-        [InlineData("couloir", 2ul, FakeBackendMode.Offline, 0x13E533596BE3EED1UL)]
-        [InlineData("rue", 3ul, FakeBackendMode.Online, 0x13B0AACEE04F5E39UL)]
+        [InlineData("salon", 1ul, FakeBackendMode.Online, 0x7064A53B24221214UL)]
+        [InlineData("couloir", 2ul, FakeBackendMode.Offline, 0xEE2D7F97B6925851UL)]
+        [InlineData("rue", 3ul, FakeBackendMode.Online, 0x3A57EB143DCF5554UL)]
         public void Final_fingerprint_of_three_reference_games_is_frozen(string room, ulong seed, FakeBackendMode mode, ulong expected)
         {
             ulong[] trace = Trace(room, seed, mode, 300);
