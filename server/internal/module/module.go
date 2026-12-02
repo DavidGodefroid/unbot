@@ -2,7 +2,9 @@ package module
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -11,9 +13,12 @@ import (
 
 	"github.com/davidgodefroid/unbot/server/internal/balance"
 	"github.com/davidgodefroid/unbot/server/internal/cell"
+	"github.com/davidgodefroid/unbot/server/internal/encounter"
+	"github.com/davidgodefroid/unbot/server/internal/leaderboard"
 	"github.com/davidgodefroid/unbot/server/internal/profile"
 	"github.com/davidgodefroid/unbot/server/internal/progression"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
+	"github.com/davidgodefroid/unbot/server/internal/score"
 )
 
 // codeInternal est le code gRPC « Internal » (HTTP 500) rendu pour une panne interne,
@@ -23,12 +28,36 @@ const codeInternal = 13
 // purgeInterval espace les purges de cell_state : une au démarrage, puis une par jour.
 const purgeInterval = 24 * time.Hour
 
+// sweepInterval espace les passes de rétention des rencontres (expiration, effacement des
+// cellules) : une au démarrage, puis une toutes les dix minutes. La cellule d'une
+// rencontre est donc effacée au plus tard 24 h et dix minutes après son émission.
+const sweepInterval = 10 * time.Minute
+
+// drainInterval espace le rattrapage des projections restées dans derived_pending
+// (classements, copie du profil) : celles qu'un RPC n'a pas pu appliquer juste après sa
+// transaction. La file est vide en temps normal, la passe ne coûte alors qu'une lecture.
+const drainInterval = 15 * time.Second
+
+// orphanInterval espace le nettoyage des données de joueurs sans compte : une passe au
+// démarrage, puis une toutes les dix minutes. Une suppression faite par l'API client est
+// suivie tout de suite par le hook d'après-suppression ; cette passe reprend les autres
+// (console de Nakama, API serveur) et ce qu'un appel en vol aurait écrit juste après.
+const orphanInterval = 10 * time.Minute
+
+// taskTimeout borne une passe d'une tâche périodique : elle ne retient pas la suivante
+// indéfiniment si la base ou Nakama ne répondent plus.
+const taskTimeout = 5 * time.Minute
+
+// codeCanceled est le code gRPC « Canceled » : le client a coupé avant la réponse.
+const codeCanceled = 1
+
 // RPCFunc est la signature d'un RPC Nakama (runtime.Initializer.RegisterRpc).
 type RPCFunc = func(ctx context.Context, logger runtime.Logger, db *sql.DB, nk runtime.NakamaModule, payload string) (string, error)
 
 // Registrar est la partie de runtime.Initializer dont le module a besoin.
 type Registrar interface {
 	StorageHooks
+	AccountHooks
 	RegisterRpc(id string, fn RPCFunc) error
 }
 
@@ -56,25 +85,42 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 	for name, weapon := range cfg.Weapons.Weapons {
 		unlockLevels[name] = weapon.UnlockLevel
 	}
-	profiles := &profile.Service{
-		Store: profileStore{nk}, Accounts: accounts{nk},
-		Table: progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlockLevels),
-		Warn:  func(format string, args ...any) { logger.Warn(format, args...) },
-	}
+	table := progression.New(cfg.Progression.XPPerLevelFactor, cfg.Progression.MaxLevel, unlockLevels)
+	warn := func(format string, args ...any) { logger.Warn(format, args...) }
+	profiles := &profile.Service{Store: profileStore{nk}, Accounts: accounts{nk}, Table: table, Warn: warn}
 	// Avant tout RPC : aucun client ne doit pouvoir écrire un profil à la place du serveur.
 	if err := registerStorageGuards(reg); err != nil {
 		return fmt.Errorf("module: protection du stockage : %w", err)
 	}
+	// Avant les RPC : une rencontre validée écrit dans les classements.
+	if err := createLeaderboards(ctx, nk, cfg.Progression.Leaderboards.WeeklyResetCronUTC); err != nil {
+		return fmt.Errorf("module: %w", err)
+	}
 	cells := &cell.Service{Store: cell.SQLStore{DB: db}, Now: time.Now, Config: cell.ConfigFrom(cfg)}
+	store := encounter.SQLStore{DB: db}
+	encounters := &encounter.Service{
+		Store: store, Cells: cells, Boards: boards{nk}, Mirror: profiles, Accounts: accounts{nk}, Warn: warn,
+		Balance: cfg, Table: table, Rules: score.NewRules(cfg), Now: time.Now, Entropy: rand.Reader,
+	}
+	// L'état du joueur qui fait foi est en SQL (player_state), tenu par les rencontres.
+	profiles.States = encounters
 	handlers := []struct {
 		id      string
 		handler rpc.Handler
 	}{
 		{"rpc_get_profile", profiles.HandleGetProfile},
 		{"rpc_enter_cell", cells.HandleEnterCell},
+		{"rpc_request_encounter", encounters.HandleRequestEncounter},
+		{"rpc_complete_encounter", encounters.HandleCompleteEncounter},
+		{"rpc_get_leaderboard", (&leaderboard.Service{Board: boards{nk}}).HandleGetLeaderboard},
+		{"rpc_export_data", encounters.HandleExportData},
+	}
+	// Avant les RPC : la suppression d'un compte efface tout ce que le jeu garde du joueur.
+	if err := registerAccountCleanup(reg, encounters); err != nil {
+		return fmt.Errorf("module: nettoyage à la suppression d'un compte : %w", err)
 	}
 	for _, h := range handlers {
-		if err := reg.RegisterRpc(h.id, wrap(h.id, h.handler)); err != nil {
+		if err := reg.RegisterRpc(h.id, wrap(h.id, guard(h.handler, store.AccountExists))); err != nil {
 			return fmt.Errorf("module: enregistrement de %s : %w", h.id, err)
 		}
 	}
@@ -85,21 +131,93 @@ func Init(ctx context.Context, logger runtime.Logger, db *sql.DB, nk Nakama, reg
 			logger.Info("purge de cell_state : %d ligne(s) supprimée(s)", purged)
 		}
 	})
+	go every(ctx, sweepInterval, func() {
+		ctx, cancel := context.WithTimeout(ctx, taskTimeout)
+		defer cancel()
+		expired, cleared, err := encounters.Sweep(ctx)
+		if err != nil {
+			logger.Error("rétention des rencontres : %v", err)
+		}
+		if expired > 0 || cleared > 0 {
+			logger.Info("rétention des rencontres : %d expirée(s), %d cellule(s) effacée(s)", expired, cleared)
+		}
+	})
+	go every(ctx, drainInterval, func() {
+		ctx, cancel := context.WithTimeout(ctx, taskTimeout)
+		defer cancel()
+		if _, err := encounters.Drain(ctx); err != nil {
+			logger.Error("rattrapage des projections : %v", err)
+		}
+	})
+	go every(ctx, orphanInterval, func() {
+		ctx, cancel := context.WithTimeout(ctx, taskTimeout)
+		defer cancel()
+		purged, err := encounters.PurgeOrphans(ctx)
+		if err != nil {
+			logger.Error("nettoyage des joueurs sans compte : %v", err)
+		}
+		if purged > 0 {
+			logger.Info("nettoyage des joueurs sans compte : %d joueur(s) effacé(s)", purged)
+		}
+	})
 	logger.Info("module Unbot chargé : API %s, réglages lus dans %s, %d RPC", rpc.APIVersion, dir, len(handlers))
 	return nil
 }
 
 // wrap adapte un handler à Nakama : joueur lu dans le contexte, enveloppe commune, et
-// panne interne journalisée sans détail pour le client.
+// panne interne journalisée sans détail pour le client. Un appel que le client a coupé
+// avant la réponse (Nakama annule alors son contexte) n'est pas une panne : il est noté au
+// niveau debug, sans l'erreur, dont le texte peut porter une cellule.
 func wrap(id string, handler rpc.Handler) RPCFunc {
 	return func(ctx context.Context, logger runtime.Logger, _ *sql.DB, _ runtime.NakamaModule, payload string) (string, error) {
 		userID, _ := ctx.Value(runtime.RUNTIME_CTX_USER_ID).(string)
 		body, err := rpc.Call(ctx, handler, userID, payload)
+		if err != nil && errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			logger.Debug("%s : appel annulé par le client avant la réponse", id)
+			return "", runtime.NewError("canceled", codeCanceled)
+		}
 		if err != nil {
 			logger.Error("%s : panne interne : %v", id, err)
 			return "", runtime.NewError("internal error", codeInternal)
 		}
 		return body, nil
+	}
+}
+
+// accountCheckTimeout borne la relecture du compte après une panne (voir guard).
+const accountCheckTimeout = 2 * time.Second
+
+// guard refuse les appels d'un compte supprimé : UNAUTHENTICATED, le handler n'est pas
+// appelé. Nakama 3.42.0 accepte encore, jusqu'à son échéance, un jeton émis dans la même
+// seconde que la suppression du compte (il note la révocation à la seconde et ne refuse
+// que les jetons émis avant) : un client qui supprime son compte juste après s'être
+// connecté garde une session valide.
+//
+// Ce contrôle d'entrée suffit aux RPC qui n'écrivent rien du joueur ; ceux qui écrivent
+// refont le contrôle dans leur transaction, sous verrou (encounter.Tx.Account), seule
+// garantie contre une suppression concurrente. Une panne survenue pendant l'appel est
+// rendue UNAUTHENTICATED si le compte a disparu entre-temps (lecture du compte Nakama
+// refusée, par exemple) : c'est la cause, pas une panne du serveur. Une lecture du compte
+// en panne ne refuse rien : le handler décide, et ses écritures refont le contrôle.
+func guard(handler rpc.Handler, exists func(ctx context.Context, userID string) (bool, error)) rpc.Handler {
+	gone := func(ctx context.Context, userID string) bool {
+		ok, err := exists(ctx, userID)
+		return err == nil && !ok
+	}
+	return func(ctx context.Context, userID string, payload []byte) (any, error) {
+		if gone(ctx, userID) {
+			return nil, rpc.Errorf(rpc.Unauthenticated, "compte supprimé")
+		}
+		result, err := handler(ctx, userID, payload)
+		var contract *rpc.Error
+		if err != nil && !errors.As(err, &contract) {
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), accountCheckTimeout)
+			defer cancel()
+			if gone(check, userID) {
+				return nil, rpc.Errorf(rpc.Unauthenticated, "compte supprimé pendant l'appel")
+			}
+		}
+		return result, err
 	}
 }
 

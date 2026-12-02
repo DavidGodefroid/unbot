@@ -19,7 +19,7 @@ Une erreur est renvoyée dans le corps `{ "error": { "code": "...", "message": "
 Précisions (ajoutées après le premier module serveur, sans changer les champs) :
 
 - Une erreur du contrat arrive dans une réponse HTTP 200 dont le corps est l'objet `error` ci-dessus : le client lit le corps, pas le statut.
-- Sans session du tout, Nakama répond lui-même 401 avant d'appeler le module : le client traite ce 401 comme `UNAUTHENTICATED`. Le module n'émet ce code que pour un appel sans joueur, par clé HTTP.
+- Sans session du tout, Nakama répond lui-même 401 avant d'appeler le module : le client traite ce 401 comme `UNAUTHENTICATED`. Le module émet ce code pour un appel sans joueur (par clé HTTP) et pour un compte supprimé dont la session est encore acceptée par Nakama : un tel appel n'écrit jamais rien.
 - Une panne interne (base injoignable, par exemple) n'a pas de code dans ce contrat : le module rend une erreur interne Nakama, sans détail. Le client la traite comme une indisponibilité et passe hors connexion.
 - Les noms de champs sont sensibles à la casse. `api_version` s'écrit `MAJEUR.MINEUR` en entiers décimaux ; une valeur mal formée donne `INVALID_ARGUMENT`.
 - Tant que le joueur n'a pas choisi de pseudonyme, `display_name` vaut le nom d'utilisateur généré par Nakama.
@@ -85,7 +85,7 @@ sortie  { "api_version": "1.0", "encounter_id": "uuid", "seed": 1234567890,
 
 - `cell` peut être absente ou vide quand la localisation est refusée : la menace vaut alors 2 et aucune cellule n'est enregistrée.
 - `playable_area_m2` est strictement positif. `device_tier` vaut `A`, `B` ou `C`.
-- `streak_ended` (booléen, facultatif, faux par défaut) : le client l'envoie à vrai quand le joueur est mort depuis sa dernière rencontre réglée sans que le serveur l'ait appris, c'est-à-dire dans un groupe joué hors connexion. Le serveur termine alors la série avant de délivrer la rencontre, qui repart en `wave` 1. Sans effet si une rencontre en cours est redélivrée : le client le renvoie à la demande suivante (ADR 0006).
+- `streak_ended` (booléen, facultatif, faux par défaut) : le client l'envoie à vrai quand le joueur est mort depuis sa dernière rencontre réglée sans que le serveur l'ait appris, c'est-à-dire dans un groupe joué hors connexion. Le serveur termine alors la série, dans la même transaction, avant de rendre la rencontre : une rencontre nouvelle repart en `wave` 1 ; une rencontre en cours redélivrée garde ses champs, mais sera créditée dans la nouvelle série. Le champ vaut `true` ou `false` ; toute autre valeur, `null` compris, donne `INVALID_ARGUMENT` (ADR 0006, ADR 0007).
 - `seed` tient dans un entier signé de 63 bits, pour rester exact en JSON et dans la colonne `BIGINT`.
 - `wave` est le rang du groupe dans la série en cours, à partir de 1.
 - Un objet de type `WEAPON_CRATE` porte en plus `"weapon"`.

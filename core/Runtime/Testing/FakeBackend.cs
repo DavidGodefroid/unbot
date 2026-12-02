@@ -45,6 +45,10 @@ namespace Game.Core.Testing
         private readonly List<EncounterSummary> _summaries = new List<EncounterSummary>();
         private readonly List<Encounter> _delivered = new List<Encounter>();
         private readonly List<EncounterSummary> _replay = new List<EncounterSummary>();
+        private readonly List<EncounterRequest> _requests = new List<EncounterRequest>();
+        private readonly List<(EncounterSummary, TaskCompletionSource<BackendResult<EncounterReward>>)> _held =
+            new List<(EncounterSummary, TaskCompletionSource<BackendResult<EncounterReward>>)>();
+        private bool _holdsSummaries;
         private long _step;
 
         public FakeBackend(BalanceConfig config, ulong seed, long totalXp = 0)
@@ -68,6 +72,67 @@ namespace Game.Core.Testing
         /// <summary>Résumés gardés en attente de rejeu.</summary>
         public int QueuedSummaries => _replay.Count;
 
+        /// <summary>
+        /// Vrai : comme le serveur (ADR 0005), une demande faite alors qu'une rencontre délivrée n'a
+        /// pas encore reçu son résumé redélivre cette rencontre à l'identique, sans lire le reste de
+        /// l'entrée (voir <see cref="AppliesStreakEndedOnRedelivery"/> pour <c>StreakEnded</c>). Faux par
+        /// défaut : chaque demande compose une rencontre.
+        /// </summary>
+        public bool RedeliversOpenEncounter { get; set; }
+
+        /// <summary>
+        /// Vrai par défaut, comme le serveur de l'ADR 0007 : <c>StreakEnded</c> termine la série aussi
+        /// quand la rencontre en cours est redélivrée, qui est alors créditée dans la nouvelle série.
+        /// Faux : serveur de l'ADR 0006, qui ne lit le champ que pour composer une rencontre nouvelle.
+        /// </summary>
+        public bool AppliesStreakEndedOnRedelivery { get; set; } = true;
+
+        /// <summary>Vrai : serveur d'avant l'ADR 0006, qui ne lit jamais <c>StreakEnded</c>. Faux par défaut.</summary>
+        public bool IgnoresStreakEnded { get; set; }
+
+        /// <summary>
+        /// Retard d'acheminement des résumés, en appels à <see cref="AdvanceStep"/> : le serveur simulé
+        /// ne reçoit (et ne juge) un résumé qu'après ce délai, auquel s'ajoute <see cref="LatencySteps"/>
+        /// pour le retour de la réponse. Zéro par défaut : le résumé est jugé à l'appel.
+        /// </summary>
+        public int SummaryDelaySteps { get; set; }
+
+        /// <summary>
+        /// Vrai : les résumés reçus en ligne restent en route (le serveur simulé ne les voit pas) jusqu'à
+        /// ce que la propriété repasse à faux ; ils sont alors jugés, dans l'ordre d'envoi, au prochain
+        /// <see cref="AdvanceStep"/>, et leur réponse suit après <see cref="LatencySteps"/>.
+        /// </summary>
+        public bool HoldsSummaries
+        {
+            get => _holdsSummaries;
+            set
+            {
+                _holdsSummaries = value;
+                for (int i = 0; !value && i < _held.Count; i++)
+                {
+                    (EncounterSummary summary, TaskCompletionSource<BackendResult<EncounterReward>> source) = _held[i];
+                    _pending.Add(new Pending(_step + 1 + Math.Max(0, LatencySteps), () => source.SetResult(Receive(summary))));
+                }
+
+                _held.Clear();
+            }
+        }
+
+        /// <summary>Résumés retenus par <see cref="HoldsSummaries"/>.</summary>
+        public int HeldSummaries => _held.Count;
+
+        /// <summary>
+        /// Nombre de prochaines demandes de rencontre dont la réponse se perd : le serveur simulé ouvre
+        /// la rencontre (il la redélivrera), le client reçoit <c>Offline</c>. Décompté à chaque perte.
+        /// </summary>
+        public int LosesEncounterResponses { get; set; }
+
+        /// <summary>
+        /// Nombre de prochains résumés dont la réponse est illisible : le serveur simulé les juge et les
+        /// crédite, le client reçoit <c>Unknown</c>. Décompté à chaque réponse perdue ainsi.
+        /// </summary>
+        public int GarblesRewards { get; set; }
+
         /// <summary>Nombre d'appels à <see cref="AdvanceStep"/> avant qu'une réponse soit disponible.</summary>
         public int LatencySteps { get; set; }
 
@@ -80,6 +145,15 @@ namespace Game.Core.Testing
         public int EnterCellCalls { get; private set; }
 
         public int EncounterRequests { get; private set; }
+
+        /// <summary>Demandes reçues en ligne, dans l'ordre.</summary>
+        public IReadOnlyList<EncounterRequest> Requests => _requests;
+
+        /// <summary>Demandes qui ont rendu la rencontre en cours au lieu d'en composer une.</summary>
+        public int Redeliveries { get; private set; }
+
+        /// <summary>Séries terminées parce qu'une demande portait <c>StreakEnded</c> (ADR 0006).</summary>
+        public int StreakEndsDeclared { get; private set; }
 
         public int CompleteCalls { get; private set; }
 
@@ -106,6 +180,14 @@ namespace Game.Core.Testing
         public int Level => _progression.Level;
 
         public long StreakScore => _streak.Score;
+
+        /// <summary>Robots détruits dans la série, vus du serveur.</summary>
+        public int StreakKills => _streak.Kills;
+
+        public float Multiplier => _streak.Multiplier;
+
+        /// <summary>Meilleur score de série, vu du serveur.</summary>
+        public long BestStreakScore => _streak.BestScore;
 
         /// <summary>Un pas de simulation s'est écoulé : termine les tâches arrivées à échéance, dans l'ordre des appels.</summary>
         public void AdvanceStep()
@@ -178,8 +260,15 @@ namespace Game.Core.Testing
 
             Replay();
 
+            _requests.Add(request);
             result = BackendResult<Encounter>.Failure(BackendErrorCode.Unknown, "rencontres non simulées");
             Compose(request, ref result);
+            if (result.IsSuccess && LosesEncounterResponses > 0)
+            {
+                LosesEncounterResponses--;
+                result = BackendResult<Encounter>.Failure(BackendErrorCode.Offline, "réponse perdue");
+            }
+
             return Deliver(result);
         }
 
@@ -199,11 +288,22 @@ namespace Game.Core.Testing
             }
 
             Replay();
+            if (_holdsSummaries)
+            {
+                var held = new TaskCompletionSource<BackendResult<EncounterReward>>();
+                _held.Add((summary, held));
+                return held.Task;
+            }
 
-            _summaries.Add(summary);
-            result = BackendResult<EncounterReward>.Failure(BackendErrorCode.Unknown, "rencontres non simulées");
-            Judge(summary, ref result);
-            return Deliver(result);
+            if (SummaryDelaySteps > 0)
+            {
+                // Le résumé est en route : le serveur ne le voit qu'à son arrivée.
+                var source = new TaskCompletionSource<BackendResult<EncounterReward>>();
+                _pending.Add(new Pending(_step + SummaryDelaySteps + Math.Max(0, LatencySteps), () => source.SetResult(Receive(summary))));
+                return source.Task;
+            }
+
+            return Deliver(Receive(summary));
         }
 
         /// <inheritdoc />
@@ -222,6 +322,20 @@ namespace Game.Core.Testing
         public Task<BackendResult<LeaderboardPage>> GetLeaderboardAsync(LeaderboardKind kind, string cursor, CancellationToken cancellationToken)
         {
             return Deliver(BackendResult<LeaderboardPage>.Failure(BackendErrorCode.Unknown, "classement non simulé"));
+        }
+
+        private BackendResult<EncounterReward> Receive(EncounterSummary summary)
+        {
+            _summaries.Add(summary);
+            BackendResult<EncounterReward> result = BackendResult<EncounterReward>.Failure(BackendErrorCode.Unknown, "rencontres non simulées");
+            Judge(summary, ref result);
+            if (GarblesRewards > 0)
+            {
+                GarblesRewards--;
+                result = BackendResult<EncounterReward>.Failure(BackendErrorCode.Unknown, "réponse illisible");
+            }
+
+            return result;
         }
 
         /// <summary>De retour en ligne : les résumés gardés sont jugés et crédités, dans l'ordre de leur envoi.</summary>

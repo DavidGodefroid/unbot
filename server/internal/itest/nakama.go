@@ -64,23 +64,57 @@ func MigrateNakama(pg *Postgres) error {
 func StartNakama(pg *Postgres, modulesDir string) (*Nakama, error) {
 	n := &Nakama{Container: pg.Network + "-nakama"}
 	balanceDir := filepath.Join(ServerDir(), "..", "balance")
-	if _, err := Docker(nil, "run", "-d", "--name", n.Container, "--network", pg.Network, "-p", "127.0.0.1::7350",
-		"-v", modulesDir+":/nakama/data/modules:ro", "-v", balanceDir+":/nakama/data/balance:ro",
+	// Réglages de docker-compose.yml : connexions à la base et durées des jetons.
+	args := []string{"run", "-d", "--name", n.Container, "--network", pg.Network, "-p", "127.0.0.1::7350",
+		"-v", modulesDir + ":/nakama/data/modules:ro", "-v", balanceDir + ":/nakama/data/balance:ro",
 		"--entrypoint", "/nakama/nakama", NakamaImage,
 		"--name", "unbot-itest", "--database.address", pg.InternalAddress(),
-		"--runtime.path", "/nakama/data/modules", "--logger.level", "DEBUG"); err != nil {
+		"--runtime.path", "/nakama/data/modules", "--logger.level", "DEBUG"}
+	for option, variable := range map[string]string{
+		"--database.max_open_conns": "NAKAMA_DB_MAX_OPEN_CONNS", "--database.max_idle_conns": "NAKAMA_DB_MAX_IDLE_CONNS",
+		"--session.token_expiry_sec": "NAKAMA_SESSION_TOKEN_EXPIRY_SEC", "--session.refresh_token_expiry_sec": "NAKAMA_REFRESH_TOKEN_EXPIRY_SEC",
+	} {
+		value, err := ComposeDefault(variable)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, option, value)
+	}
+	if _, err := Docker(nil, args...); err != nil {
 		return nil, err
 	}
+	return n, n.awaitHealthy()
+}
+
+// awaitHealthy relit le port publié du conteneur et attend que le serveur réponde.
+func (n *Nakama) awaitHealthy() error {
 	address, err := Docker(nil, "port", n.Container, "7350/tcp")
 	if err != nil {
-		return n, err
+		return err
 	}
 	n.BaseURL = "http://" + strings.Fields(address)[0]
 	healthy := func() error {
 		status, data, err := n.Do(http.MethodGet, "/healthcheck", "", nil)
 		return expectOK("healthcheck", status, data, err)
 	}
-	return n, WaitFor(60*time.Second, healthy)
+	return WaitFor(60*time.Second, healthy)
+}
+
+// Kill arrête le serveur net (SIGKILL), comme une panne : rien de ce qui était en cours
+// n'est terminé proprement. La base n'est pas touchée.
+func (n *Nakama) Kill() error {
+	_, err := Docker(nil, "kill", n.Container)
+	return err
+}
+
+// Restart relance le serveur arrêté par Kill, avec le même greffon et la même base, et
+// attend qu'il réponde. Son port a pu changer : BaseURL est mis à jour. Les sessions
+// ouvertes avant l'arrêt sont à rouvrir.
+func (n *Nakama) Restart() error {
+	if _, err := Docker(nil, "start", n.Container); err != nil {
+		return err
+	}
+	return n.awaitHealthy()
 }
 
 // Stop supprime le conteneur.
@@ -160,6 +194,13 @@ func (n *Nakama) Authenticate(deviceID string) (*Session, error) {
 	}
 	s.UserID, s.Username = account.User.ID, account.User.Username
 	return s, nil
+}
+
+// DeleteAccount supprime le compte du joueur par l'API client de Nakama, comme le fait le
+// client depuis ses réglages (docs/rpc.md, « Suppression du compte »).
+func (n *Nakama) DeleteAccount(session *Session) error {
+	status, data, err := n.Do(http.MethodDelete, "/v2/account", session.bearer, nil)
+	return expectOK("suppression du compte", status, data, err)
 }
 
 // RPC appelle un RPC comme le font les SDK Nakama : l'entrée JSON est envoyée sous forme

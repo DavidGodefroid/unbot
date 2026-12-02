@@ -123,23 +123,37 @@ func (s *Service) threatAt(ctx context.Context, cell string, at time.Time) (leve
 // RecordKills ajoute kills robots détruits à la cellule, pour la période qui contient
 // killedAt, l'instant du kill : une rencontre validée juste après xx:00 ou xx:30 crédite
 // la période où les robots sont tombés. Un instant futur est ramené à l'heure du serveur.
-// Les lots qui valident les rencontres l'appellent ; la période suivante en tire son
-// bonus, si sa ligne n'existe pas encore (voir threatAt).
+// La période suivante en tire son bonus, si sa ligne n'existe pas encore (voir threatAt).
 func (s *Service) RecordKills(ctx context.Context, cell string, kills int, killedAt time.Time) error {
+	return s.RecordKillsIn(ctx, s.Store, cell, kills, killedAt)
+}
+
+// RecordKillsIn fait comme RecordKills, en écrivant par store : celui d'une transaction
+// y inscrit les écritures, et la complétion d'une rencontre crédite ainsi sa cellule d'un
+// bloc avec le reste.
+func (s *Service) RecordKillsIn(ctx context.Context, store Store, cell string, kills int, killedAt time.Time) error {
 	if kills < 0 {
 		return fmt.Errorf("cell: nombre de kills négatif : %d", kills)
 	}
 	if now := s.Now(); killedAt.After(now) {
 		killedAt = now
 	}
-	_, start, err := s.threatAt(ctx, cell, killedAt)
+	in := Service{Store: store, Config: s.Config, Now: s.Now}
+	_, start, err := in.threatAt(ctx, cell, killedAt)
 	if err != nil {
 		return err
 	}
-	if err := s.Store.AddKills(ctx, cell, start, kills); err != nil {
+	if err := store.AddKills(ctx, cell, start, kills); err != nil {
 		return fmt.Errorf("cell: ajout de kills : %w", err)
 	}
 	return nil
+}
+
+// ThreatAt rend la menace que la cellule avait à l'instant at : celle de la ligne
+// cell_state de sa période, créée à la demande.
+func (s *Service) ThreatAt(ctx context.Context, cell string, at time.Time) (int, error) {
+	level, _, err := s.threatAt(ctx, cell, at)
+	return level, err
 }
 
 // Purge supprime les lignes cell_state plus vieilles que la durée de rétention et rend

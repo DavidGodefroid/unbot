@@ -107,6 +107,30 @@ namespace Game.Net.Tests
             Assert.AreEqual(0, _backend.PendingCompletionCount);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void StreakEndedIsSentAsIsIncludingWhenTheRequestIsSentAgainAfterARedelivery(bool streakEnded)
+        {
+            // ADR 0006 : le champ part tel quel ; après une redélivrance (ADR 0005), la demande renvoyée le porte encore.
+            _transport.Fail(RpcStatus.Rejected);
+            Wait(_backend.CompleteEncounterAsync(RpcBackendContractTests.Summary("uuid"), CancellationToken.None));
+            _transport.Calls.Clear();
+            _transport.Payloads.Clear();
+            _transport.Reply(RpcCodecResponseTests.Encounter)
+                .Reply(RpcCodecResponseTests.Reward)
+                .Reply(RpcCodecResponseTests.Encounter.Replace("\"uuid\"", "\"suivante\""));
+            var request = new EncounterRequest { Cell = "891f1d48a37ffff", PlayableAreaM2 = 34.5f, DeviceTier = DeviceTier.A, StreakEnded = streakEnded };
+
+            BackendResult<Encounter> result = Wait(_backend.RequestEncounterAsync(request, CancellationToken.None));
+
+            Assert.IsTrue(result.IsSuccess, result.Message);
+            CollectionAssert.AreEqual(new[] { RpcIds.RequestEncounter, RpcIds.CompleteEncounter, RpcIds.RequestEncounter }, _transport.Calls);
+            string expected = RpcCodec.Encode(request);
+            Assert.AreEqual(expected, _transport.Payloads[0]);
+            Assert.AreEqual(expected, _transport.Payloads[2], "la demande renvoyée est la même");
+            Assert.AreEqual(streakEnded, _transport.Payloads[2].Contains("\"streak_ended\":true"));
+        }
+
         [TestCase(RpcStatus.Unavailable, BackendErrorCode.Offline)]
         [TestCase(RpcStatus.Rejected, BackendErrorCode.Unknown)]
         public void RedeliveredEncounterIsWithheldWhileItsSummaryCannotBeSettled(RpcStatus replay, BackendErrorCode expected)

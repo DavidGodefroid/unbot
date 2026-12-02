@@ -159,7 +159,7 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
-        public void An_encounter_delivered_again_after_it_was_finished_is_asked_for_once_more_then_played_locally()
+        public void An_encounter_delivered_again_after_it_was_finished_is_asked_for_again_at_most_5_times_then_played_locally()
         {
             // ADR 0005 : rpc_request_encounter redélivre la rencontre en cours tant que son résumé n'est pas reçu.
             var backend = new StubBackend
@@ -171,7 +171,7 @@ namespace Game.Core.Tests.GameLoop
             world.StartFirstGroup();
             DestroyGroup(world);
 
-            // Deuxième demande : encore « a », déjà jouée. Troisième : « b », jouée et créditée.
+            // Deuxième demande : encore « a », déjà jouée ; redemande 2 s plus tard. Troisième : « b », jouée et créditée.
             Assert.True(world.StepUntil(() => world.Count(GameEventKind.GroupStarted) == 2, 45));
             Assert.Equal(3, backend.Requests.Count);
             Assert.True(world.Sim.IsEncounterCredited);
@@ -179,14 +179,14 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal("b", world.Sim.LastSummary!.EncounterId);
 
             // Ensuite le serveur ne rend plus que « a », différente de celle qui vient de finir : elle est jouée.
-            // Puis « a » deux fois de suite après l'avoir finie : le groupe est local.
+            // Puis « a » après l'avoir finie, et encore aux 5 redemandes (une toutes les 2 s) : le groupe est local.
             Assert.True(world.StepUntil(() => world.Count(GameEventKind.GroupStarted) == 3, 45));
             Assert.True(world.Sim.IsEncounterCredited);
             DestroyGroup(world);
             Assert.True(world.StepUntil(() => world.Count(GameEventKind.GroupStarted) == 4, 45));
             Assert.False(world.Sim.IsEncounterCredited);
             Assert.Equal(BackendErrorCode.AlreadyCompleted, world.Sim.LastBackendError);
-            Assert.Equal(6, backend.Requests.Count);
+            Assert.Equal(10, backend.Requests.Count);
         }
     }
 }

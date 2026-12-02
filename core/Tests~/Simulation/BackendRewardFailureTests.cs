@@ -110,10 +110,11 @@ namespace Game.Core.Tests.GameLoop
             // Avant correction, seule la tête de file était lue : la deuxième récompense attendait sans fin.
             GameEvent second = Assert.Single(world.Of(GameEventKind.RewardReceived));
             Assert.True(second.Flag);
+            // Son total, plus récent, comprend la première : la prédiction de celle-ci ne compte plus (ADR 0006).
             Assert.Equal(200, world.Sim.ConfirmedXp);
-            Assert.Equal(210, world.Sim.TotalXp);
+            Assert.Equal(200, world.Sim.TotalXp);
 
-            // Au bout du délai, la première est abandonnée et sa prédiction retirée.
+            // Au bout du délai, la première est abandonnée sans rien retirer de plus.
             world.StepUntil(() => world.Count(GameEventKind.RewardReceived) == 2, 125);
             GameEvent dropped = world.Of(GameEventKind.RewardReceived)[1];
             Assert.False(dropped.Flag);

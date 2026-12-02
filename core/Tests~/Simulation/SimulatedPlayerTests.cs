@@ -126,6 +126,97 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(PauseReason.None, world.Sim.PauseReason);
         }
 
+        /// <summary>Salon, bibliothèque de 2 m, deux Tireurs d'élite, joueur prudent et maladroit.</summary>
+        private static SimWorld BookcaseFight(ulong seed)
+        {
+            var world = new SimWorld(FakeWorldGeometry.LivingRoom(), seed, options: new GameSimulationOptions { TotalXp = 0 });
+            world.Backend.QueueEncounter(new[] { RobotType.Marksman, RobotType.Marksman });
+            world.PlayerOptions = new SimulatedPlayerOptions { AimErrorDegrees = 25f, TakeCoverAtAimProgress = 0.1f, CollectsPickups = false };
+            return world;
+        }
+
+        /// <summary>Contrôle indépendant de <see cref="GameSimulation.InCover"/> : la ligne canon → caméra
+        /// de CHAQUE robot non détruit est coupée par la géométrie.</summary>
+        private static bool EveryLineCut(SimWorld world)
+        {
+            Vector3 camera = world.Pose.Position;
+            return world.Sim.Robots.All(r => r.State == RobotState.Destroyed || !world.Geometry.IsLineClear(r.Muzzle, camera));
+        }
+
+        // Graines fixées. Dans ce salon les deux Tireurs d'élite apparaissent toujours aux mêmes points,
+        // (-1,5 ; 1,7) et (1,7 ; 1,7), et la bibliothèque laisse 22 cases praticables cachées des deux à
+        // hauteur accroupie ; c'est le hasard de l'IA (visées, déplacements) et de la visée du joueur qui
+        // décide s'il s'y trouve quand un robot le vise. Sur les graines 1 à 30, la partie complète (caché
+        // des deux plus de 30 pas pendant une visée, vivant au bout de 60 s) se produit 14 fois. Les trois
+        // graines retenues la produisent avec une marge large (238, 348 et 495 pas cachés des deux, soit
+        // 8 à 16 fois le seuil) : un écart de quelques pas ne la fait pas basculer. La propriété qui ne
+        // dépend d'aucune graine, InCover égal au contrôle géométrique à chaque pas, est vérifiée sur 30
+        // graines par le test suivant.
+        [Theory]
+        [InlineData(1ul)]
+        [InlineData(31ul)]
+        [InlineData(50ul)]
+        public void It_hides_from_every_robot_behind_the_bookcase_and_survives(ulong seed)
+        {
+            SimWorld world = BookcaseFight(seed);
+            Vector3 previous = world.Pose.Position;
+            int hiddenFromBoth = 0;
+            world.AfterStep = () =>
+            {
+                Vector3 now = world.Pose.Position;
+                float horizontal = new Vector2(now.X - previous.X, now.Z - previous.Z).Length();
+                Assert.True(horizontal <= (1.4f / 30f) + 1e-4f, $"déplacement de {horizontal} m en un pas");
+                Assert.True(world.Geometry.IsWalkable(now), "joueur hors du sol praticable");
+                previous = now;
+                if (world.Sim.EncounterPhase == EncounterPhase.Active)
+                {
+                    Assert.Equal(EveryLineCut(world), world.Sim.InCover);
+                }
+
+                // « Caché » : il se cache pendant qu'un robot vise, les deux robots vivants ont la ligne coupée.
+                bool aimedAt = world.Sim.Robots.Any(r => r.State == RobotState.Aiming);
+                int alive = world.Sim.Robots.Count(r => r.State != RobotState.Destroyed);
+                hiddenFromBoth += world.Player.IsHiding && aimedAt && alive == 2 && EveryLineCut(world) && world.Sim.InCover ? 1 : 0;
+            };
+
+            world.Play(SimWorld.Steps(60));
+
+            Assert.True(hiddenFromBoth > 30, $"{hiddenFromBoth} pas à couvert des deux robots");
+            Assert.Equal(0, world.Count(GameEventKind.PlayerDied));
+            Assert.Equal(GameState.Combat, world.Sim.State);
+            Assert.Equal(PauseReason.None, world.Sim.PauseReason);
+        }
+
+        public static TheoryData<ulong> ThirtySeeds()
+        {
+            var data = new TheoryData<ulong>();
+            for (ulong seed = 1; seed <= 30; seed++)
+            {
+                data.Add(seed);
+            }
+
+            return data;
+        }
+
+        [Theory]
+        [MemberData(nameof(ThirtySeeds))]
+        public void Behind_the_bookcase_in_cover_means_every_robot_line_is_cut_at_every_step(ulong seed)
+        {
+            SimWorld world = BookcaseFight(seed);
+            int checkedSteps = 0;
+            world.AfterStep = () =>
+            {
+                if (world.Sim.EncounterPhase == EncounterPhase.Active)
+                {
+                    Assert.Equal(EveryLineCut(world), world.Sim.InCover);
+                    checkedSteps++;
+                }
+            };
+
+            world.Play(SimWorld.Steps(60));
+
+            Assert.True(checkedSteps > SimWorld.Steps(10), $"{checkedSteps} pas de combat contrôlés");
+        }
         [Fact]
         public void Without_cover_it_stays_and_fights()
         {

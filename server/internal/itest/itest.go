@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -39,6 +40,20 @@ func Enabled() bool { return os.Getenv("UNBOT_INTEGRATION") == "1" }
 func ServerDir() string {
 	_, file, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(file), "..", "..")
+}
+
+// ComposeDefault rend la valeur par défaut d'une variable de server/docker-compose.yml,
+// écrite « ${NOM:-valeur} » : le harnais règle ses conteneurs comme l'environnement local.
+func ComposeDefault(name string) (string, error) {
+	compose, err := os.ReadFile(filepath.Join(ServerDir(), "docker-compose.yml"))
+	if err != nil {
+		return "", err
+	}
+	match := regexp.MustCompile(`\$\{` + regexp.QuoteMeta(name) + `:-([^}]*)\}`).FindSubmatch(compose)
+	if match == nil {
+		return "", fmt.Errorf("docker-compose.yml : pas de valeur par défaut pour %s", name)
+	}
+	return string(match[1]), nil
 }
 
 // Docker lance « docker args... » et rend sa sortie standard. L'erreur porte la sortie
@@ -89,9 +104,16 @@ func StartPostgres(label string) (*Postgres, error) {
 	if _, err := Docker(nil, "network", "create", p.Network); err != nil {
 		return nil, err
 	}
+	// Même max_connections que docker-compose.yml : rien ici ne masque une saturation que
+	// l'environnement réel connaîtrait. Nakama n'en prend qu'une partie (StartNakama).
+	maxConnections, err := ComposeDefault("POSTGRES_MAX_CONNECTIONS")
+	if err != nil {
+		p.Stop()
+		return nil, err
+	}
 	if _, err := Docker(nil, "run", "-d", "--name", p.Container, "--network", p.Network,
 		"-e", "POSTGRES_PASSWORD="+dbPassword, "-e", "POSTGRES_DB="+dbName,
-		"-p", "127.0.0.1::5432", PostgresImage); err != nil {
+		"-p", "127.0.0.1::5432", PostgresImage, "-c", "max_connections="+maxConnections); err != nil {
 		p.Stop()
 		return nil, err
 	}
@@ -119,6 +141,14 @@ func (p *Postgres) Stop() {
 	_, _ = Docker(nil, "network", "rm", p.Network)
 }
 
+// Logs rend le journal du serveur PostgreSQL (interblocages, erreurs des requêtes).
+func (p *Postgres) Logs() string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "docker", "logs", p.Container).CombinedOutput()
+	return string(out)
+}
+
 // SQL exécute un script par psql dans le conteneur et rend sa sortie, une ligne par
 // résultat, colonnes séparées par « | ».
 func (p *Postgres) SQL(script string) (string, error) {
@@ -130,9 +160,15 @@ func (p *Postgres) SQL(script string) (string, error) {
 // du service « migrations » de docker-compose.yml, lancé de la même façon : dans l'image
 // PostgreSQL, connexion par les variables de libpq. Rend la sortie du script.
 func (p *Postgres) ApplyMigrations() (string, error) {
+	return p.ApplyMigrationsFrom(filepath.Join(ServerDir(), "migrations"))
+}
+
+// ApplyMigrationsFrom applique de la même façon les migrations d'un autre dossier : une
+// partie de celles du dépôt, pour rejouer une montée de version.
+func (p *Postgres) ApplyMigrationsFrom(dir string) (string, error) {
 	return Docker(nil, "run", "--rm", "--network", p.Network,
 		"-e", "PGHOST="+p.Container, "-e", "PGUSER="+dbUser, "-e", "PGPASSWORD="+dbPassword, "-e", "PGDATABASE="+dbName,
-		"-v", filepath.Join(ServerDir(), "migrations")+":/migrations:ro",
+		"-v", dir+":/migrations:ro",
 		"-v", filepath.Join(ServerDir(), "docker", "migrate.sh")+":/usr/local/bin/unbot-migrate:ro",
 		"--entrypoint", "/bin/sh", PostgresImage, "/usr/local/bin/unbot-migrate")
 }

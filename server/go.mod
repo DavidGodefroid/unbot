@@ -6,6 +6,7 @@ require (
 	github.com/heroiclabs/nakama-common v1.49.0
 	github.com/jackc/pgx/v5 v5.12.0
 	github.com/uber/h3-go/v4 v4.6.0
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
@@ -14,5 +15,4 @@ require (
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 )
