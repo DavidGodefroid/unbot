@@ -108,6 +108,24 @@ namespace Game.Core.Tests.GameLoop
             Assert.Equal(ProfileBest, world.Sim.BestStreakScoreBeforeLastStreak);
         }
 
+        [Theory]
+        [InlineData(BackendErrorCode.Implausible)]
+        [InlineData(BackendErrorCode.Unknown)]
+        public void A_record_is_not_announced_when_the_summary_that_carries_the_death_is_refused(BackendErrorCode refusal)
+        {
+            // Groupe 1 accepté (10, plus que le profil) : à la mort, la réponse au résumé qui la porte est
+            // attendue. Refusée, le record n'est pas annoncé, même si sa part confirmée bat le profil.
+            (SimWorld world, _) = ConfirmedRecordTests.Game(new[] { Scout, ScoutAndBrute }, Accepted(10, 10, 1.1f), Refused(refusal));
+            ClearScoutGroup(world);
+            ScoreThenDie(world);
+            Assert.Equal(10, world.Sim.LastStreakRecordedScore);
+            Assert.Equal(StreakRecordState.Pending, world.Sim.LastStreakRecord);
+
+            world.Step();
+            Assert.Equal(10, world.Sim.LastStreakRecordedScore);
+            Assert.Equal(StreakRecordState.None, world.Sim.LastStreakRecord);
+        }
+
         [Fact]
         public void A_record_confirmed_after_the_death_is_the_score_to_beat_for_the_next_streak()
         {

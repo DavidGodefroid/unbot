@@ -37,6 +37,7 @@ namespace Game.Core.Simulation
         private int _confirmedSequenceStreak = -1;
         private Task<BackendResult<PlayerProfile>>? _profileCall;
         private int _profileWaitedSteps;
+        private bool _lastStreakDenied;
 
         /// <summary>Niveau du joueur : celui du serveur, ou sa prédiction pendant une rencontre créditée.</summary>
         public int Level => _player.Progression.Level;
@@ -94,6 +95,10 @@ namespace Game.Core.Simulation
         private void ApplyReward(in BackendResult<EncounterReward> result, in EncounterStake stake)
         {
             StreakScore streak = _player.Streak;
+
+            // Réponse à un résumé de la série qui vient de finir, qui n'est ni une acceptation ni une
+            // absence de réponse : son record ne sera pas annoncé (LastStreakRecord).
+            _lastStreakDenied |= !result.IsSuccess && result.Error != BackendErrorCode.Offline && stake.Streak == streak.Generation - 1;
             if (!result.IsSuccess && result.Error == BackendErrorCode.Offline && stake.Sequence > _confirmedSequence)
             {
                 // Le backend n'a pas pu joindre le serveur : la prédiction reste, marquée non confirmée.
