@@ -17,6 +17,7 @@ namespace Game.App.Tests
             rig.Match.Arrive(new WaveStateMessage { Wave = 1, Phase = MatchPhase.Scanning });
             rig.Match.Arrive(new ServerFrameMessage { Players = new[] { new PlayerStateMessage { Seat = 2, Position = new Vector3(1.5f, 1.6f, -3.2f) } } });
             rig.Match.SetHost("u1");
+            rig.Step(Standing()); // HostChanged est levé par Update, à la fin du pas : pris au pas suivant
             rig.Step(Standing());
             Assert.IsTrue(rig.Session.IsHost);
             Assert.AreEqual(1, rig.Remote.HostChanges, "l'horloge des robots repart à chaque changement d'hôte");
@@ -39,6 +40,7 @@ namespace Game.App.Tests
             var rig = new Rig(YawFrame.Identity, "u1");
             rig.Arrive(Encounter());
             rig.Match.SetHost("u1");
+            rig.Step(Standing()); // HostChanged est levé par Update, à la fin du pas : pris au pas suivant
             for (int i = 0; i < 30 * 12 && rig.Match.SentOf<RobotFireIntentMessage>().Count(f => f.TargetSeat == 1) == 0; i++)
             {
                 rig.Step(Standing());
@@ -57,6 +59,7 @@ namespace Game.App.Tests
             var rig = new Rig(YawFrame.Identity, "u1");
             rig.Arrive(Encounter());
             rig.Match.SetHost("u1");
+            rig.Step(Standing()); // HostChanged est levé par Update, à la fin du pas : pris au pas suivant
             rig.Step(Standing());
             rig.Arrive(new ServerFrameMessage { Kills = new[] { new KillConfirmedMessage { RobotId = 2, BySeat = 2 } } });
             bool destroyed = false;
@@ -82,6 +85,7 @@ namespace Game.App.Tests
                 Kills = new[] { new KillConfirmedMessage { RobotId = 2, BySeat = 1 } },
             });
             rig.Match.SetHost("u1");
+            rig.Step(Standing()); // HostChanged est levé par Update, à la fin du pas : pris au pas suivant
             rig.Step(Standing());
             Assert.IsFalse(rig.Session.IsHost);
 
@@ -97,6 +101,7 @@ namespace Game.App.Tests
             rig.Match.Disconnected.Add(1);
             rig.Arrive(new HostMigrationMessage { NewHostSeat = 2, NewHostUserId = "u2", LastSnapshot = snapshot });
             rig.Match.SetHost("u2");
+            rig.Step(Standing()); // HostChanged est levé par Update, à la fin du pas : pris au pas suivant
             rig.Step(Standing());
 
             Assert.IsTrue(rig.Session.IsHost);
@@ -116,15 +121,18 @@ namespace Game.App.Tests
             var rig = new Rig(YawFrame.Identity, "u1");
             rig.Arrive(Encounter());
             rig.Match.SetHost("u1");
+            rig.Step(Standing()); // HostChanged est levé par Update, à la fin du pas : pris au pas suivant
             rig.Step(Standing());
-            int sent = rig.Match.SentOf<RobotSnapshotMessage>().Count;
             rig.Match.SetHost("u2");
+            rig.Step(Standing()); // HostChanged est levé par Update, à la fin du pas : pris au pas suivant
+            int sent = rig.Match.SentOf<RobotSnapshotMessage>().Count;
             rig.Step(Standing());
             Assert.IsFalse(rig.Session.IsHost);
             Assert.AreEqual(sent, rig.Match.SentOf<RobotSnapshotMessage>().Count, "plus aucun robot envoyé");
             Assert.AreEqual(2, rig.Remote.HostChanges);
             rig.Session.Detach();
             rig.Match.SetHost("u1");
+            rig.Step(Standing()); // HostChanged est levé par Update, à la fin du pas : pris au pas suivant
             rig.Step(Standing());
             Assert.IsFalse(rig.Session.IsHost, "détachée : n'écoute plus le transport");
         }

@@ -139,14 +139,13 @@ namespace Game.App
 
         public int Health => State.HealthOf(_match.LocalSeat, _config.Player.MaxHealth);
 
-        /// <summary>Un pas de simulation (1/30 s).</summary>
+        /// <summary>Un pas de simulation (1/30 s) : réception, hôte, robots, couverture, tirs, envoi.</summary>
         /// <param name="dt">Durée du pas, en secondes.</param>
         /// <param name="now">Heure locale (celle de l'interpolation et de l'horloge du match), en secondes.</param>
         /// <param name="camera">Pose de la caméra, repère local du jeu.</param>
         /// <param name="input">Armes : tir, rechargement, changement.</param>
         public void Step(float dt, double now, Pose camera, in WeaponInput input)
         {
-            _match.Update();
             uint seat = _match.LocalSeat;
             while (_match.TryReceive(out ReceivedMatchMessage received))
             {
@@ -175,6 +174,10 @@ namespace Game.App
                 Tick = ++_tick, Position = _frame.LocalToSquad(eye), Rotation = _frame.LocalToSquad(camera).Rotation,
                 Weapon = Arsenal.Equipped, Status = OwnStatus, InCover = InCover,
             });
+
+            // Ordre du README de Game.Net : Send, puis Update (envoi, HostChanged), puis TryReceive au pas
+            // suivant. Un changement d'hôte levé ici est pris au pas suivant, après la réception.
+            _match.Update();
         }
 
         /// <summary>Le transport ne se libère pas de cet abonnement : à appeler en quittant l'escouade.</summary>
