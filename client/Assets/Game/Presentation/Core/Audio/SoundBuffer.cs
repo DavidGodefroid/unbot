@@ -22,6 +22,9 @@ namespace Game.Presentation
     {
         public const int SampleRate = 44100;
 
+        /// <summary>Durée d'un tampon au plus (s).</summary>
+        public const float MaxSeconds = 10f;
+
         /// <summary>Fondu d'entrée et de sortie contre les clics (s).</summary>
         public const float FadeSeconds = 0.003f;
 
@@ -29,7 +32,7 @@ namespace Game.Presentation
 
         public SoundBuffer(float seconds)
         {
-            if (!(seconds > 0f) || seconds > 10f)
+            if (!(seconds > 0f) || seconds > MaxSeconds)
             {
                 throw new ArgumentOutOfRangeException(nameof(seconds), seconds, "Durée de 0 à 10 s attendue.");
             }

@@ -266,7 +266,7 @@ namespace Game.App
             var options = new GameSimulationOptions { TotalXp = profile?.Xp ?? 0, BestStreakScore = profile?.BestStreak ?? 0 };
             var session = new GameSession(consent, _balance, world, backend, (ulong)DateTime.UtcNow.Ticks, _presentation, options);
             session.AddListener(new SilentFeedback());
-            session.Feedback = new FeedbackRouter(_balance.Robots, _presentation, _player, new SilentFeedbackOutput());
+            session.Feedback = new FeedbackRouter(_balance.Robots, _balance.Safety, _player, new SilentFeedbackOutput());
             _models.Leaderboards = new LeaderboardScreen(backend);
 
             _models.Zone = () => ZoneInfo.From(session.Simulation, consent.LocationGranted, _balance.Spawn.ThreatDefaultWithoutLocation);

@@ -65,7 +65,7 @@ namespace Game.Presentation.Tests
             var display = new RobotViewModel(rig.Config.Robots);
             var streak = new StreakFeed(rig.Settings, rig.Sim);
             var output = new Counter();
-            var router = new FeedbackRouter(rig.Config.Robots, rig.Settings, new PlayerSettings(), output);
+            var router = new FeedbackRouter(rig.Config.Robots, rig.Config.Safety, new PlayerSettings(), output);
             bool reloading = false;
             var scenarios = new List<(string, Action)>();
             void Add(string name, Action frame) => scenarios.Add((name, frame));

@@ -112,6 +112,33 @@ namespace Game.Presentation.Tests
         }
 
         [Test]
+        public void The_catalog_prepares_each_distinct_clip_once_and_type_free_sounds_are_one_clip()
+        {
+            IReadOnlyList<(RobotSound Sound, RobotType Type)> catalog = RobotSounds.Catalog();
+            CollectionAssert.AllItemsAreUnique(catalog);
+            Assert.AreEqual((4 * 2) + 3 + 4, catalog.Count, "tir et visée par type, trois pas, un atterrissage, une explosion, deux impacts");
+            foreach (TestCaseData c in All())
+            {
+                var (sound, type) = ((RobotSound)c.Arguments[0], (RobotType)c.Arguments[1]);
+                CollectionAssert.Contains(catalog, (sound, RobotSounds.ClipType(sound, type)), $"{sound} {type} préparé");
+                if (!RobotSounds.DependsOnType(sound))
+                {
+                    CollectionAssert.AreEqual(RobotSounds.Render(sound, RobotType.Scout, Robots), RobotSounds.Render(sound, type, Robots), $"{sound} : un seul clip");
+                }
+            }
+        }
+
+        [TestCase("0.8", 0.8f)]
+        [TestCase("0", RobotSounds.MinAimSeconds)]
+        [TestCase("12.0", SoundBuffer.MaxSeconds)]
+        public void An_extreme_aim_time_in_balance_is_bounded_instead_of_throwing(string aim, float seconds)
+        {
+            BalanceConfig balance = SimRig.LoadBalance((file, text) => file != "robots.json" ? text : text.Replace("\"aim_time_s\": 0.8,", $"\"aim_time_s\": {aim},", StringComparison.Ordinal));
+            float[] s = RobotSounds.Render(RobotSound.Aim, RobotType.Brute, balance.Robots);
+            Assert.AreEqual(seconds * SoundBuffer.SampleRate, s.Length, 1f);
+        }
+
+        [Test]
         public void The_flying_scout_has_no_footstep_and_bad_inputs_are_refused()
         {
             Assert.IsNull(RobotSounds.Render(RobotSound.Step, RobotType.Scout, Robots));

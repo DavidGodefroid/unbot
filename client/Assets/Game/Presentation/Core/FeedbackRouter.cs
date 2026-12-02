@@ -147,7 +147,7 @@ namespace Game.Presentation
     public sealed class FeedbackRouter
     {
         private readonly RobotsConfig _robots;
-        private readonly PresentationSettings _presentation;
+        private readonly SafetyConfig _safety;
         private readonly PlayerSettings _player;
         private readonly IFeedbackOutput _output;
         /// <summary>Robots dont le son de visée peut encore jouer ; capacité fixée d'avance.</summary>
@@ -158,10 +158,12 @@ namespace Game.Presentation
         /// <summary>Visées suivies au plus ; au-delà, une visée de plus n'est pas suivie.</summary>
         public const int MaxAiming = 32;
 
-        public FeedbackRouter(RobotsConfig robots, PresentationSettings presentation, PlayerSettings player, IFeedbackOutput output)
+        /// <param name="safety">Réglages de sécurité : <c>speaker_volume_factor</c> de <c>balance/safety.json</c>
+        /// fixe le volume des tirs sur haut-parleur.</param>
+        public FeedbackRouter(RobotsConfig robots, SafetyConfig safety, PlayerSettings player, IFeedbackOutput output)
         {
             _robots = robots ?? throw new ArgumentNullException(nameof(robots));
-            _presentation = presentation ?? throw new ArgumentNullException(nameof(presentation));
+            _safety = safety ?? throw new ArgumentNullException(nameof(safety));
             _player = player ?? throw new ArgumentNullException(nameof(player));
             _output = output ?? throw new ArgumentNullException(nameof(output));
         }
@@ -326,7 +328,7 @@ namespace Game.Presentation
 
         private void Emit(SoundCue sound, HapticPattern haptic, bool spatial, Vector3 position, uint robotId, float seconds, RobotType? robot)
         {
-            float volume = _player.Volume * (IsShot(sound) && !Headphones ? _presentation.SpeakerShotVolume : 1f);
+            float volume = _player.Volume * (IsShot(sound) && !Headphones ? Math.Clamp(_safety.SpeakerVolumeFactor, 0f, 1f) : 1f);
             sound = volume > 0f ? sound : SoundCue.None;
             haptic = _player.Haptics ? haptic : HapticPattern.None;
             if (sound != SoundCue.None || haptic != HapticPattern.None)

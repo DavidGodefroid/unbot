@@ -19,11 +19,12 @@ namespace Game.Presentation.Tests
             public void Play(in FeedbackCue cue) => Cues.Add(cue);
         }
 
-        private static (FeedbackRouter Router, Recorder Output) Router(bool headphones)
+        private static (FeedbackRouter Router, Recorder Output) Router(bool headphones, Game.Core.Balance.BalanceConfig balance = null)
         {
             var output = new Recorder();
             var player = new PlayerSettings { Volume = 0.8f };
-            return (new FeedbackRouter(SimRig.Balance.Robots, new PresentationSettings(), player, output) { Headphones = headphones }, output);
+            balance ??= SimRig.Balance;
+            return (new FeedbackRouter(balance.Robots, balance.Safety, player, output) { Headphones = headphones }, output);
         }
 
         /// <summary>Tous les tirs que le jeu peut produire : trois armes du joueur, un tir par type de robot.</summary>
@@ -40,15 +41,20 @@ namespace Game.Presentation.Tests
             }
         }
 
-        [Test]
-        public void Every_shot_of_the_player_and_of_each_robot_is_quieter_on_the_speaker_and_full_with_headphones()
+        [TestCase(null)]
+        [TestCase(0.3f)]
+        public void Every_shot_of_the_player_and_of_each_robot_is_quieter_on_the_speaker_and_full_with_headphones(float? factor)
         {
-            float reduced = 0.8f * new PresentationSettings().SpeakerShotVolume;
+            // Le facteur vient de balance/safety.json, et d'aucune constante de la présentation.
+            Game.Core.Balance.BalanceConfig balance = factor == null ? SimRig.Balance : SimRig.LoadBalance((file, text) => file != "safety.json" ? text
+                : text.Replace("\"speaker_volume_factor\": 0.5", $"\"speaker_volume_factor\": {factor.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}", StringComparison.Ordinal));
+            Assert.AreEqual(factor ?? 0.5f, balance.Safety.SpeakerVolumeFactor, 1e-6f, "le remplacement a bien eu lieu");
+            float reduced = 0.8f * balance.Safety.SpeakerVolumeFactor;
             Assert.Less(reduced, 0.8f);
             int shots = 0;
             foreach (FeedbackEvent shot in EveryShot())
             {
-                var (speaker, onSpeaker) = Router(false);
+                var (speaker, onSpeaker) = Router(false, balance);
                 var (headphones, onHeadphones) = Router(true);
                 speaker.Route(shot);
                 headphones.Route(shot);

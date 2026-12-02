@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Game.Core.Balance;
 using Game.Core.Contracts;
 
@@ -31,6 +32,9 @@ namespace Game.Presentation
     /// </summary>
     public static class RobotSounds
     {
+        /// <summary>Durée du signal de visée au moins (s), si <c>aim_time_s</c> est nul.</summary>
+        public const float MinAimSeconds = 0.05f;
+
         /// <summary>Crête d'un son plein, environ −1 dBFS.</summary>
         public const float FullPeak = 0.89f;
 
@@ -43,18 +47,55 @@ namespace Game.Presentation
             _ => FullPeak,
         };
 
+        /// <summary>Priorité d'une voix (<see cref="VoicePool"/>) : les pas, la plus basse, ne coupent
+        /// jamais un autre son ; les impacts passent après tirs, visées, atterrissages et explosions.</summary>
+        public static int Priority(RobotSound sound) => sound switch
+        {
+            RobotSound.Step => 0,
+            RobotSound.Impact or RobotSound.WeakImpact => 1,
+            _ => 2,
+        };
+
+        /// <summary>Le son change avec le type du robot : tir, visée, pas. Atterrissage, explosion
+        /// et impacts sont un seul clip pour tous les types.</summary>
+        public static bool DependsOnType(RobotSound sound) => sound == RobotSound.Shot || sound == RobotSound.Aim || sound == RobotSound.Step;
+
+        /// <summary>Type sous lequel le clip d'un son est rangé : le sien, ou un seul pour tous.</summary>
+        public static RobotType ClipType(RobotSound sound, RobotType type) => DependsOnType(sound) ? type : RobotType.Scout;
+
+        /// <summary>Tous les clips distincts à préparer (pendant le scan, avant le combat), sans doublon.</summary>
+        public static IReadOnlyList<(RobotSound Sound, RobotType Type)> Catalog()
+        {
+            var clips = new List<(RobotSound, RobotType)>();
+            foreach (RobotSound sound in (RobotSound[])Enum.GetValues(typeof(RobotSound)))
+            {
+                foreach (RobotType type in (RobotType[])Enum.GetValues(typeof(RobotType)))
+                {
+                    bool exists = !(sound == RobotSound.Step && type == RobotType.Scout);
+                    if (exists && ClipType(sound, type) == type && !clips.Contains((sound, type)))
+                    {
+                        clips.Add((sound, type));
+                    }
+                }
+            }
+
+            return clips;
+        }
+
         /// <summary>Échantillons du son à <see cref="SoundBuffer.SampleRate"/> Hz, ou <c>null</c> s'il
         /// n'existe pas pour ce type (pas de l'Éclaireur).</summary>
         public static float[] Render(RobotSound sound, RobotType type, RobotsConfig robots)
         {
             _ = robots ?? throw new ArgumentNullException(nameof(robots));
+            type = ClipType(sound, type);
             uint seed = 0x1234u + ((uint)sound * 31u) + (uint)type;
             switch (sound)
             {
                 case RobotSound.Shot:
                     return Shot(type, seed).Finish(Peak(sound));
                 case RobotSound.Aim:
-                    float aim = robots[type].AimTimeSeconds;
+                    // Visée nulle ou plus longue que la limite d'un tampon : bornée, jamais d'exception.
+                    float aim = Math.Clamp(robots[type].AimTimeSeconds, MinAimSeconds, SoundBuffer.MaxSeconds);
                     float top = type == RobotType.Marksman ? 2400f : 1500f;
                     return new SoundBuffer(aim).Tone(0f, aim, 500f, top, Wave.Sine, 1f, 0.02f, 0f).Pulse(5f, 18f, 0.6f).Finish(Peak(sound));
                 case RobotSound.Arrival:
@@ -65,7 +106,7 @@ namespace Game.Presentation
                 case RobotSound.Step:
                     return Step(type, seed)?.Finish(Peak(sound));
                 case RobotSound.Destroyed:
-                    float boom = robots.DestroyedDurationSeconds;
+                    float boom = Math.Clamp(robots.DestroyedDurationSeconds, MinAimSeconds, SoundBuffer.MaxSeconds);
                     var explosion = new SoundBuffer(boom).Noise(0f, boom, 4000f, 150f, 1f, 0.002f, 0.3f * boom, seed)
                         .Tone(0f, 0.8f * boom, 60f, 30f, Wave.Sine, 0.9f, 0.003f, 0.25f * boom);
                     for (int i = 0; i < 5; i++)
