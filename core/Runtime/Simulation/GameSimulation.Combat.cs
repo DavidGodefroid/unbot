@@ -119,12 +119,7 @@ namespace Game.Core.Simulation
             }
 
             _robotEvents.Clear();
-            InCover = true;
-            for (int i = 0; i < robots.Count && InCover; i++)
-            {
-                InCover = robots[i].State == RobotState.Destroyed || !_geometry.IsLineClear(robots[i].Muzzle, camera.Position);
-            }
-
+            RefreshCover();
             if (_died)
             {
                 // La récupération commence au pas suivant la mort : elle dure exactement sa durée.
@@ -138,6 +133,19 @@ namespace Game.Core.Simulation
             }
 
             StepPickups(camera.Position);
+        }
+
+        /// <summary>« À couvert » : aucun robot non détruit n'a de ligne dégagée de son canon à la caméra.
+        /// Recalculé à la fin du combat de chaque pas, et dès qu'un groupe apparaît.</summary>
+        partial void RefreshCover()
+        {
+            IReadOnlyList<Robot> robots = _robots.Robots;
+            Vector3 camera = _pose.Position;
+            InCover = true;
+            for (int i = 0; i < robots.Count && InCover; i++)
+            {
+                InCover = robots[i].State == RobotState.Destroyed || !_geometry.IsLineClear(robots[i].Muzzle, camera);
+            }
         }
 
         private ShotTarget TargetOf(Robot robot)

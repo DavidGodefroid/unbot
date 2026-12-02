@@ -38,6 +38,7 @@ namespace Game.Core.Tests.GameLoop
             }
 
             Pose = new FakePlayerPose(geometry.PlayerPosition);
+            geometry.Follow(Pose);
             Backend = new FakeBackend(Balance, seed + 1000, options?.TotalXp ?? 0) { Mode = mode };
             Sim = new GameSimulation(Balance, geometry, Pose, seed, backend ?? Backend, options);
         }
@@ -62,12 +63,11 @@ namespace Game.Core.Tests.GameLoop
 
         public static int Steps(double seconds) => (int)Math.Round(seconds * GameSimulation.StepsPerSecond);
 
-        /// <summary>Place le joueur ici, immobile, et le dit à la géométrie.</summary>
+        /// <summary>Place le joueur ici, immobile. La géométrie suit sa pose.</summary>
         public void Teleport(float x, float z, float y = 1.6f)
         {
             Pose.Position = new Vector3(x, y, z);
             Pose.Velocity = Vector3.Zero;
-            Geometry.PlayerPosition = Pose.Position;
         }
 
         /// <summary>Un pas avec cette entrée.</summary>

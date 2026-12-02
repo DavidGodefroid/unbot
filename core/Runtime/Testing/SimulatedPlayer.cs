@@ -178,10 +178,6 @@ namespace Game.Core.Testing
             position.Y += Math.Clamp(climb, -_options.StanceSpeedMetersPerSecond * Dt, _options.StanceSpeedMetersPerSecond * Dt);
             _pose.Position = position;
             _pose.Velocity = (position - start) / Dt;
-            if (_geometry is FakeWorldGeometry fake && (position.X != start.X || position.Z != start.Z))
-            {
-                fake.PlayerPosition = position;
-            }
         }
 
         /// <summary>Vrai une fois au bout du chemin et à la bonne hauteur.</summary>

@@ -285,6 +285,10 @@ namespace Game.Core.Simulation
             Wave = encounter.Wave;
             EncounterPhase = EncounterPhase.Active;
             OnGroupStarted(encounter);
+
+            // Un groupe local apparaît après le combat du pas (ou à la fin du scan) : sans ce recalcul,
+            // « à couvert » resterait vrai un pas de trop face à des robots en vue.
+            RefreshCover();
             Emit(new GameEvent(GameEventKind.GroupStarted, _step, (uint)Wave, _placed, unplaced, credited));
             if (_placed == 0)
             {
@@ -344,5 +348,7 @@ namespace Game.Core.Simulation
         partial void OnGroupStarted(Encounter encounter);
 
         partial void StepFight(in PlayerInput input, bool active);
+
+        partial void RefreshCover();
     }
 }

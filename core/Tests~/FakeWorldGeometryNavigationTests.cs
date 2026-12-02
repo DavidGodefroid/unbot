@@ -1,4 +1,7 @@
+using System;
+using System.Collections.Generic;
 using System.Numerics;
+using Game.Core.Contracts;
 using Game.Core.Testing;
 using Xunit;
 
@@ -67,6 +70,35 @@ namespace Game.Core.Tests
 
             world.PlayerPosition = new Vector3(0.1f, 1.6f, 0f);
             Assert.Equal(0f, world.PlayableArea);
+        }
+
+        [Fact]
+        public void A_followed_pose_moves_the_playable_area_and_the_spawn_zone_with_the_player()
+        {
+            // Cloison pleine en x = 0 : 3 × 6 m à gauche (moins la cloison), 2 × 6 m à droite d'une seconde cloison.
+            var pose = new FakePlayerPose(new Vector3(-1.5f, 1.6f, 0f));
+            var world = new FakeWorldGeometry(-3f, -3f, 3f, 3f, pose: pose);
+            AddSlab(world, -0.2f, 0f);
+            AddSlab(world, 0.8f, 1f);
+            Assert.Equal(pose.Position, world.PlayerPosition);
+            Assert.Equal(2.8f * 6f, world.PlayableArea, 3);
+
+            // Le joueur passe dans la zone de droite : rien à dire à la géométrie, elle suit sa pose.
+            pose.Position = new Vector3(2f, 1.6f, 0f);
+            Assert.Equal(2f * 6f, world.PlayableArea, 3);
+            var spawns = new List<Vector3>();
+            world.FindSpawnPoints(new SpawnQuery(pose.Position, 0f, 30f, 0f, false, 4096), spawns);
+            Assert.NotEmpty(spawns);
+            Assert.All(spawns, point => Assert.True(point.X > 1f));
+
+            // Posée à la main, la position ne suit plus la pose ; Follow la reprend.
+            world.PlayerPosition = new Vector3(-1.5f, 1.6f, 0f);
+            pose.Position = new Vector3(2.5f, 1.6f, 1f);
+            Assert.Equal(2.8f * 6f, world.PlayableArea, 3);
+            world.Follow(pose);
+            Assert.Equal(pose.Position, world.PlayerPosition);
+            Assert.Equal(2f * 6f, world.PlayableArea, 3);
+            Assert.Throws<ArgumentNullException>(() => world.Follow(null!));
         }
 
         [Fact]

@@ -188,7 +188,6 @@ namespace Game.Core.Tests.GameLoop
                 replay.Pose.Position = poses[i].Position;
                 replay.Pose.Rotation = poses[i].Rotation;
                 replay.Pose.Velocity = poses[i].Velocity;
-                replay.Geometry.PlayerPosition = poses[i].Position;
                 replay.Sim.Step(inputs[i]);
                 replay.Sim.ClearEvents();
                 replayTrace[i + 1] = replay.Sim.ComputeFingerprint();
