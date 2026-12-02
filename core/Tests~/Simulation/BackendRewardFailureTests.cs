@@ -140,12 +140,15 @@ namespace Game.Core.Tests.GameLoop
             long predicted = world.Sim.TotalXp;
             DestroyGroup(world);
 
-            // Cinquième résumé envoyé : la plus ancienne attente est abandonnée, ses 10 points prédits retirés.
+            // Cinquième résumé envoyé : la plus ancienne attente est abandonnée. Sa prédiction (10 points)
+            // reste, non confirmée, jusqu'à la prochaine récompense reçue.
             Assert.Equal(5, backend.Summaries.Count);
             GameEvent dropped = Assert.Single(world.Of(GameEventKind.RewardReceived));
             Assert.False(dropped.Flag);
+            Assert.Equal((int)BackendErrorCode.Offline, dropped.Detail);
             Assert.Equal(world.Of(GameEventKind.GroupEnded)[4].Step, dropped.Step);
-            Assert.True(world.Sim.TotalXp > predicted - 10);
+            Assert.True(world.Sim.TotalXp > predicted);
+            Assert.Equal(10, world.Sim.UnconfirmedXp);
             Assert.Equal(0, world.Sim.ConfirmedXp);
         }
 

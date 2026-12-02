@@ -338,7 +338,7 @@ namespace Game.Core.Tests.GameLoop
         }
 
         [Fact]
-        public void A_connection_lost_before_the_end_of_the_group_sends_nothing_and_credits_nothing()
+        public void A_connection_lost_before_the_end_of_the_group_still_hands_the_summary_over_and_keeps_the_prediction_unconfirmed()
         {
             var backend = new StubBackend();
             backend.OnRequest = request => Task.FromResult(BackendResult<Encounter>.Success(StubBackend.Encounter("stub", 7, RobotType.Scout)));
@@ -347,11 +347,17 @@ namespace Game.Core.Tests.GameLoop
             world.StepUntil(() => world.Count(GameEventKind.RobotArrived) == 1, 5);
             backend.OnIsOnline = () => false;
 
-            Assert.True(world.Kill(1));
+            backend.OnComplete = summary => Task.FromResult(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline));
 
-            Assert.Empty(backend.Summaries);
+            Assert.True(world.Kill(1));
+            world.Step();
+
+            // Le résumé d'une rencontre délivrée par le serveur est toujours remis au backend, qui le rejouera.
+            Assert.Equal("stub", Assert.Single(backend.Summaries).EncounterId);
             Assert.Equal((int)BackendErrorCode.Offline, Assert.Single(world.Of(GameEventKind.RewardReceived)).Detail);
-            Assert.Equal(0, world.Sim.TotalXp);
+            Assert.Equal(10, world.Sim.TotalXp);
+            Assert.Equal(10, world.Sim.UnconfirmedXp);
+            Assert.Equal(0, world.Sim.ConfirmedXp);
             Assert.Equal(10, world.Sim.StreakScore);
         }
 

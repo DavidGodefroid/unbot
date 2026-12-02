@@ -95,14 +95,18 @@ namespace Game.Core.Simulation
     /// réponse du serveur à son résumé.</summary>
     internal readonly struct EncounterStake
     {
-        public EncounterStake(long predictedXp, int streak, long points, long recordedScore, int kills)
+        public EncounterStake(long predictedXp, int streak, long points, long recordedScore, int kills, int sequence = 0)
         {
+            Sequence = sequence;
             PredictedXp = predictedXp;
             Streak = streak;
             Points = points;
             RecordedScore = recordedScore;
             Kills = kills;
         }
+
+        /// <summary>Rang du résumé parmi ceux remis au backend, croissant.</summary>
+        public int Sequence { get; }
 
         /// <summary>Expérience prédite localement pour cette rencontre.</summary>
         public long PredictedXp { get; }

@@ -13,7 +13,14 @@ namespace Game.Core.Simulation
     /// réponse qui n'est pas un succès (hors connexion, erreur du contrat, tâche en échec, appel qui
     /// lève, appel sans réponse après le délai de garde) donne un groupe généré localement avec la
     /// menace par défaut, sans score ni progression crédités. Le repli ne vaut que pour ce groupe :
-    /// le suivant est de nouveau demandé au serveur. Les réponses aux résumés envoyés sont lues
+    /// le suivant est de nouveau demandé au serveur. Le résumé d'une rencontre délivrée par le
+    /// serveur est TOUJOURS remis à <c>CompleteEncounterAsync</c>, que <c>IsOnline</c> soit vrai ou
+    /// non : c'est le backend qui décide (il peut garder les résumés et les rejouer). S'il répond
+    /// <c>Offline</c>, ou ne répond pas dans le délai de garde, ce que la rencontre a compté d'avance
+    /// est gardé comme « non confirmé » (<see cref="UnconfirmedXp"/>) jusqu'à la première récompense
+    /// reçue ensuite, qui fait foi. Seule une rencontre générée localement n'envoie rien. Si le
+    /// serveur redélivre la rencontre qui vient d'être terminée (demande idempotente, ADR 0005),
+    /// la simulation redemande une fois, puis se replie en local. Les réponses aux résumés envoyés sont lues
     /// indépendamment les unes des autres, chacune avec son délai de garde ; au plus
     /// <see cref="MaxPendingRewards"/> sont attendues à la fois, la plus ancienne étant abandonnée.
     /// Le hasard d'une rencontre (placement, IA des robots) vient de sa graine, sur un flux distinct
@@ -53,6 +60,9 @@ namespace Game.Core.Simulation
         private float _nextGroupSeconds;
         private int _timeoutSteps;
         private int _waitedSteps;
+        private int _summarySequence;
+        private string _lastCompletedId = string.Empty;
+        private bool _askedAgain;
 
         public EncounterPhase EncounterPhase { get; private set; }
 
@@ -170,13 +180,21 @@ namespace Game.Core.Simulation
             {
                 BackendResult<Encounter> encounter = BackendCalls.Unwrap(_encounterCall);
                 _encounterCall = null;
-                if (encounter.IsSuccess)
+                bool redelivered = encounter.IsSuccess && _lastCompletedId.Length > 0
+                    && string.Equals(encounter.Value!.EncounterId, _lastCompletedId, StringComparison.Ordinal);
+                if (redelivered && !_askedAgain)
+                {
+                    // Le serveur n'a pas encore reçu le résumé de cette rencontre : elle est déjà jouée.
+                    _askedAgain = true;
+                    RequestEncounter();
+                }
+                else if (encounter.IsSuccess && !redelivered)
                 {
                     StartEncounter(encounter.Value!, credited: true);
                 }
                 else
                 {
-                    StartLocalEncounter(encounter.Error);
+                    StartLocalEncounter(redelivered ? BackendErrorCode.AlreadyCompleted : encounter.Error);
                 }
             }
         }
@@ -282,6 +300,7 @@ namespace Game.Core.Simulation
             _predictedXp = 0;
             _recordedPoints = 0;
             _streakGeneration = _player.Streak.Generation;
+            _askedAgain = false;
             Wave = encounter.Wave;
             EncounterPhase = EncounterPhase.Active;
             OnGroupStarted(encounter);
@@ -312,10 +331,16 @@ namespace Game.Core.Simulation
             LastSummary = summary;
             // À la mort, la série est déjà close : son score enregistré est celui de la série finie.
             Player.StreakScore streak = _player.Streak;
-            var stake = new EncounterStake(
-                _predictedXp, _streakGeneration, _recordedPoints, died ? streak.LastEndedRecordedScore : streak.RecordedScore, died ? 0 : streak.Kills);
-            if (_credited && BackendCalls.IsOnline(_backend))
+            if (_credited)
             {
+                var stake = new EncounterStake(
+                    _predictedXp,
+                    _streakGeneration,
+                    _recordedPoints,
+                    died ? streak.LastEndedRecordedScore : streak.RecordedScore,
+                    died ? 0 : streak.Kills,
+                    ++_summarySequence);
+                _lastCompletedId = summary.EncounterId;
                 if (_rewardCalls.Count >= MaxPendingRewards)
                 {
                     PendingReward oldest = _rewardCalls[0];
@@ -323,12 +348,8 @@ namespace Game.Core.Simulation
                     ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), oldest.Stake);
                 }
 
+                // Toujours remis au backend, même s'il se dit hors ligne : lui seul sait s'il peut le rejouer.
                 _rewardCalls.Add(new PendingReward(BackendCalls.CompleteEncounter(_backend, summary, _options.CancellationToken), stake));
-            }
-            else if (_credited)
-            {
-                // Connexion perdue avant la fin du groupe : rien n'est envoyé, rien n'est enregistré.
-                ApplyReward(BackendResult<EncounterReward>.Failure(BackendErrorCode.Offline), stake);
             }
 
             Emit(new GameEvent(GameEventKind.GroupEnded, _step, (uint)Wave, _kills.Count, flag: !died));

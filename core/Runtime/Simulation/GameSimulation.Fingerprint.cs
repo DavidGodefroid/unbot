@@ -38,6 +38,7 @@ namespace Game.Core.Simulation
             hash.Add(LastStreakRecordedScore);
             hash.Add(TotalXp);
             hash.Add(_confirmedXp);
+            hash.Add(UnconfirmedXp);
             hash.Add(Level);
             AddArsenal(ref hash);
             hash.Add((int)EncounterPhase);

@@ -94,7 +94,9 @@ namespace Game.Core.Simulation
 
         /// <summary>Réponse du serveur à un résumé de rencontre. <c>Flag</c> : accepté. Accepté :
         /// <c>Amount</c> : points crédités, <c>Detail</c> : niveau. Refusé : <c>Detail</c> :
-        /// <see cref="BackendErrorCode"/>, la progression prédite pour cette rencontre est retirée.</summary>
+        /// <see cref="BackendErrorCode"/>, la progression prédite pour cette rencontre est retirée ;
+        /// sauf <c>Offline</c> (serveur injoignable ou muet) : elle est gardée, non confirmée, jusqu'à
+        /// la prochaine récompense reçue.</summary>
         RewardReceived = 23,
 
         /// <summary>Le serveur n'a pas fourni de rencontre : groupe généré localement. Son score reste

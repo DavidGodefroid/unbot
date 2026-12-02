@@ -19,8 +19,13 @@ namespace Game.Core.Simulation
     public sealed partial class GameSimulation
     {
         private readonly List<GameEvent> _levelEvents = new List<GameEvent>();
+        /// <summary>Borne technique des rencontres gardées « non confirmées ».</summary>
+        private const int MaxUnconfirmed = 8;
+
+        private readonly List<EncounterStake> _unconfirmed = new List<EncounterStake>();
         private long _confirmedXp;
         private long _pendingXp;
+        private int _confirmedSequence;
         private bool _scoring;
 
         /// <summary>Niveau du joueur : celui du serveur, ou sa prédiction pendant une rencontre créditée.</summary>
@@ -34,6 +39,13 @@ namespace Game.Core.Simulation
 
         /// <summary>Armes débloquées par le niveau, dans l'ordre de <see cref="WeaponId"/> puis de déblocage.</summary>
         public IReadOnlyList<WeaponId> UnlockedWeapons => _player.Progression.UnlockedWeapons;
+
+        /// <summary>
+        /// Expérience prédite de rencontres créditées dont le résumé a été remis au backend sans que le
+        /// serveur l'ait encore confirmé (réponse <c>Offline</c> ou absente). Comprise dans
+        /// <see cref="TotalXp"/> ; la première récompense reçue ensuite la remplace par le total du serveur.
+        /// </summary>
+        public long UnconfirmedXp { get; private set; }
 
         /// <summary>Dernière récompense rendue par le serveur.</summary>
         public EncounterReward? LastReward { get; private set; }
@@ -70,9 +82,39 @@ namespace Game.Core.Simulation
         private void ApplyReward(in BackendResult<EncounterReward> result, in EncounterStake stake)
         {
             StreakScore streak = _player.Streak;
+            if (!result.IsSuccess && result.Error == BackendErrorCode.Offline && stake.Sequence > _confirmedSequence)
+            {
+                // Le backend n'a pas pu joindre le serveur : la prédiction reste, marquée non confirmée.
+                LastBackendError = result.Error;
+                if (_unconfirmed.Count >= MaxUnconfirmed)
+                {
+                    Retract(_unconfirmed[0]);
+                    _unconfirmed.RemoveAt(0);
+                }
+
+                _unconfirmed.Add(stake);
+                UnconfirmedXp += stake.PredictedXp;
+                Emit(new GameEvent(GameEventKind.RewardReceived, _step, detail: (int)result.Error));
+                return;
+            }
+
             _pendingXp = Math.Max(0, _pendingXp - stake.PredictedXp);
             if (result.IsSuccess)
             {
+                // Le total du serveur fait foi : il comprend, ou non, les rencontres restées non confirmées
+                // avant celle-ci. Leur expérience prédite est retirée ; leurs points de série sont
+                // corrigés par l'écart avec le score du serveur (Reconcile).
+                _confirmedSequence = Math.Max(_confirmedSequence, stake.Sequence);
+                for (int i = _unconfirmed.Count - 1; i >= 0; i--)
+                {
+                    if (_unconfirmed[i].Sequence < stake.Sequence)
+                    {
+                        _pendingXp = Math.Max(0, _pendingXp - _unconfirmed[i].PredictedXp);
+                        UnconfirmedXp -= _unconfirmed[i].PredictedXp;
+                        _unconfirmed.RemoveAt(i);
+                    }
+                }
+
                 EncounterReward reward = result.Value!;
                 LastReward = reward;
                 _confirmedXp = Math.Max(0, reward.XpTotal);
@@ -94,6 +136,15 @@ namespace Game.Core.Simulation
             {
                 LastStreakRecordedScore = streak.LastEndedRecordedScore;
             }
+        }
+
+        /// <summary>Abandonne une rencontre non confirmée : sa prédiction et ses points de série sont retirés.</summary>
+        private void Retract(in EncounterStake stake)
+        {
+            _pendingXp = Math.Max(0, _pendingXp - stake.PredictedXp);
+            UnconfirmedXp -= stake.PredictedXp;
+            _player.Progression.SetConfirmed(PredictedTotal());
+            _player.Streak.Unrecord(stake.Streak, stake.Points);
         }
 
         private long PredictedTotal()

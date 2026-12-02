@@ -125,10 +125,8 @@ namespace Game.Core.Tests.GameLoop
             Assert.Single(backend.Summaries);
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void A_summary_refused_or_never_sent_takes_its_points_out_of_the_recorded_score(bool connectionLost)
+        [Fact]
+        public void A_summary_refused_by_the_server_takes_its_points_out_of_the_recorded_score()
         {
             var backend = new StubBackend
             {
@@ -138,12 +136,11 @@ namespace Game.Core.Tests.GameLoop
             var world = new SimWorld(SimWorld.OpenRoom(), backend: backend);
             world.StartFirstGroup();
             world.StepUntil(() => world.Count(GameEventKind.RobotArrived) == 1, 5);
-            backend.OnIsOnline = () => !connectionLost;
 
             Assert.True(world.Kill(1));
             world.Step();
 
-            Assert.Equal(connectionLost ? 0 : 1, backend.Summaries.Count);
+            Assert.Single(backend.Summaries);
             Assert.False(Assert.Single(world.Of(GameEventKind.RewardReceived)).Flag);
             Assert.Equal(10, world.Sim.StreakScore);
             Assert.Equal(0, world.Sim.RecordedStreakScore);
