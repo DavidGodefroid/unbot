@@ -304,3 +304,10 @@ func TestEveryRunsNowThenOnEachTick(t *testing.T) {
 		t.Fatal("la boucle ne s'arrête pas avec le contexte")
 	}
 }
+
+// ADR 0013 : cell_state n'est gardée qu'une heure ; sa purge tourne toutes les 10 minutes.
+func TestCellStatePurgeEveryTenMinutes(t *testing.T) {
+	if purgeInterval != 10*time.Minute {
+		t.Errorf("purge de cell_state toutes les %s, attendu 10 min", purgeInterval)
+	}
+}

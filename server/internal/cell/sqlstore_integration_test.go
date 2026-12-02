@@ -141,7 +141,8 @@ func TestSQLStoreKillsAndPurge(t *testing.T) {
 	}
 }
 
-// Le service entier sur la vraie table : bonus à 51 kills, pas à 50, et purge à 7 jours.
+// Le service entier sur la vraie table : bonus à 51 kills, pas à 50, et purge à une heure
+// (ADR 0013).
 func TestServiceOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 15, 10, 0, 0, time.UTC)
@@ -167,7 +168,7 @@ func TestServiceOnPostgres(t *testing.T) {
 			t.Errorf("%s après %d kills : menace %d, fin %s (%v) ; attendu %d", cell, kills, level, end, err, want)
 		}
 	}
-	now = time.Date(2026, 12, 8, 15, 20, 0, 0, time.UTC) // 7 jours après la période de 15:00
+	now = time.Date(2026, 12, 1, 16, 20, 0, 0, time.UTC) // une heure et 20 minutes après le début de la période de 15:00
 	if purged, err := s.Purge(ctx); err != nil || purged < 2 {
 		t.Fatalf("purge : %d ligne(s), %v", purged, err)
 	}

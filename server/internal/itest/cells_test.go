@@ -24,10 +24,11 @@ const (
 	joinEncounter = "00000000-0000-4000-8000-0000000000b2"
 )
 
-// Issue #275 : une fois la cellule effacée par la rétention lancée au chargement du
-// module, aucune jointure avec cell_state ne la retrouve, ni par cell_kills_applied ni par
-// les kills du résultat dans la période de complétion. L'autre cellule de la période garde
-// ses kills : seule la cellule effacée perd les siens.
+// Issue #275 et ADR 0013 : une fois la cellule effacée par la rétention lancée au
+// chargement du module, et cell_state purgée de ses lignes de plus d'une heure, aucune
+// jointure avec cell_state ne la retrouve : ni par l'existence d'une ligne pendant la vie
+// de la rencontre, ni par xmin, ni par les kills (cell_kills_applied ou kills du
+// résultat) dans la période de complétion.
 func TestClearedCellCannotBeJoinedEndToEnd(t *testing.T) {
 	cleared := func() error {
 		row, err := pg.SQL(`SELECT cell IS NULL, cell_kills_applied IS NULL, composition = '{}'::jsonb FROM encounters WHERE id = '` + joinEncounter + `'`)
@@ -39,15 +40,20 @@ func TestClearedCellCannotBeJoinedEndToEnd(t *testing.T) {
 	if err := WaitFor(15*time.Second, cleared); err != nil {
 		t.Fatal(err)
 	}
-	found := sqlExec(t, `SELECT c.cell FROM encounters e
-		JOIN cell_state c ON c.period_start <= e.completed_at AND e.completed_at < c.period_start + interval '30 minutes'
-			AND c.kills_in_period IN (e.cell_kills_applied, (e.result->>'kills')::int)
-		WHERE e.id = '`+joinEncounter+`'`)
-	if found != "" {
-		t.Errorf("la jointure avec cell_state retrouve la cellule effacée : %q", found)
+	joins := map[string]string{
+		"existence": `c.period_start < GREATEST(e.completed_at, e.expires_at) AND e.issued_at < c.period_start + interval '30 minutes'`,
+		"xmin":      `c.xmin = e.xmin`,
+		"compteurs": `c.period_start <= e.completed_at AND e.completed_at < c.period_start + interval '30 minutes'
+			AND c.kills_in_period IN (e.cell_kills_applied, (e.result->>'kills')::int)`,
 	}
-	if kept := sqlExec(t, `SELECT string_agg(cell || '=' || kills_in_period, ',' ORDER BY cell) FROM cell_state WHERE cell LIKE 'jointure-%'`); kept != "jointure-autre=7,jointure-cible=0" {
-		t.Errorf("kills de cell_state : %q, attendu jointure-autre=7,jointure-cible=0", kept)
+	for name, on := range joins {
+		if found := sqlExec(t, `SELECT string_agg(DISTINCT c.cell, ',') FROM encounters e JOIN cell_state c ON `+on+` WHERE e.id = '`+joinEncounter+`'`); found != "" {
+			t.Errorf("la jointure %s avec cell_state retrouve la cellule effacée : %q", name, found)
+		}
+	}
+	// Purge toutes les 10 minutes de ce qui a plus d'une heure : rien de plus de 70 minutes.
+	if old := sqlExec(t, `SELECT count(*) FROM cell_state WHERE period_start < now() - interval '70 minutes'`); old != "0" {
+		t.Errorf("%s ligne(s) de cell_state de plus de 70 minutes", old)
 	}
 }
 

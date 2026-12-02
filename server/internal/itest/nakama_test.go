@@ -56,9 +56,10 @@ func run(m *testing.M) int {
 		return fail(err)
 	}
 	// Lignes posées avant le démarrage : la purge lancée au chargement du module doit
-	// supprimer la première (8 jours) et garder la seconde (6 jours).
+	// supprimer la première (deux heures) et garder la seconde (cinq minutes). ADR 0013 :
+	// cell_state n'est gardée qu'une heure.
 	if _, err := pg.SQL(`INSERT INTO cell_state (cell, period_start, threat_level) VALUES
-		('purge-vieille', now() - interval '8 days', 1), ('purge-recente', now() - interval '6 days', 1)`); err != nil {
+		('purge-vieille', now() - interval '2 hours', 1), ('purge-recente', now() - interval '5 minutes', 1)`); err != nil {
 		return fail(err)
 	}
 	// Rencontres posées avant le démarrage, pour la tâche de rétention lancée au chargement :

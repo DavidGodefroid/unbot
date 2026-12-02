@@ -91,7 +91,7 @@ func newService(now string) (*Service, *memStore, *time.Time) {
 func TestConfigFromBalance(t *testing.T) {
 	s, _, _ := newService("2026-12-01T12:00:00Z")
 	want := Config{MinThreat: 1, MaxThreat: 5, Period: 30 * time.Minute, KillsBonusThreshold: 50,
-		H3Resolution: 9, Retention: 7 * 24 * time.Hour}
+		H3Resolution: 9, Retention: time.Hour} // ADR 0013 : une heure, deux périodes
 	if s.Config != want {
 		t.Errorf("réglages = %+v, attendu %+v", s.Config, want)
 	}
@@ -274,15 +274,15 @@ func TestConcurrentCallsAgree(t *testing.T) {
 }
 
 func TestPurge(t *testing.T) {
-	s, store, _ := newService("2026-12-08T12:10:00Z")
+	s, store, _ := newService("2026-12-08T12:40:00Z")
 	store.rows = map[string]row{
-		"a@2026-12-01T12:00:00Z": {threat: 1}, // 7 jours et 10 minutes : supprimée
-		"b@2026-12-01T12:30:00Z": {threat: 2}, // un peu moins de 7 jours : gardée
-		"c@2026-12-08T12:00:00Z": {threat: 3},
-		"d@2026-11-01T00:00:00Z": {threat: 4},
+		"a@2026-12-08T11:30:00Z": {threat: 1}, // une heure et dix minutes : supprimée
+		"b@2026-12-08T12:00:00Z": {threat: 2}, // période précédente, que la menace relit : gardée
+		"c@2026-12-08T12:30:00Z": {threat: 3},
+		"d@2026-12-01T12:30:00Z": {threat: 4}, // une semaine : supprimée
 	}
 	purged, err := s.Purge(context.Background())
-	if err != nil || purged != 2 || len(store.rows) != 2 || store.rows["b@2026-12-01T12:30:00Z"].threat != 2 {
+	if err != nil || purged != 2 || len(store.rows) != 2 || store.rows["b@2026-12-08T12:00:00Z"].threat != 2 {
 		t.Errorf("purge : %d lignes supprimées (%v), reste %v", purged, err, store.rows)
 	}
 }
