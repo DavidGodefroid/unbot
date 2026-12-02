@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading;
 using Game.AR.Occupancy;
 using Game.Core.Contracts;
 
@@ -31,6 +32,10 @@ namespace Game.AR.World
         /// <summary>Avance minimale entre deux voxels du sol traversés, en mètres.</summary>
         const float FloorVoxelStep = 1e-3f;
 
+        const int Idle = 0;
+        const int Prepared = 1;
+        const int Built = 2;
+
         readonly OccupancySnapshot _occupancy;
         readonly WorldSettings _settings;
         readonly FloorEstimate _floor;
@@ -46,6 +51,7 @@ namespace Game.AR.World
         bool _zoneDirty = true;
         int _zoneI;
         int _zoneJ;
+        int _phase;
 
         /// <param name="occupancy">Instantané de la grille d'occupation, repère de la session.</param>
         /// <param name="settings">Réglages ; <c>null</c> pour ceux de l'annexe E.</param>
@@ -107,8 +113,16 @@ namespace Game.AR.World
         /// pour la construction.</summary>
         /// <param name="planes">Plans horizontaux, repère de la session ; peut être <c>null</c>.</param>
         /// <param name="planesVersion">Compteur de l'appelant, changé à chaque modification des plans.</param>
+        /// <exception cref="InvalidOperationException">Une construction est déjà en cours :
+        /// préparée et pas encore échangée (<see cref="Swap"/>) ni abandonnée
+        /// (<see cref="CancelBuild"/>).</exception>
         public void PrepareBuild(IReadOnlyList<HorizontalPlane> planes, int planesVersion)
         {
+            if (Interlocked.CompareExchange(ref _phase, Prepared, Idle) != Idle)
+            {
+                throw new InvalidOperationException("Une reconstruction du sol et de la navigation est déjà en cours.");
+            }
+
             _planes.Clear();
             for (int n = 0; planes != null && n < planes.Count; n++)
             {
@@ -122,8 +136,14 @@ namespace Game.AR.World
         /// <summary>Deuxième temps, thread quelconque : estime le sol et construit la grille de
         /// travail. Aucune publication de la grille d'occupation, aucun <see cref="PrepareBuild"/>
         /// ni <see cref="Swap"/> pendant l'appel.</summary>
+        /// <exception cref="InvalidOperationException">Pas de <see cref="PrepareBuild"/> en attente.</exception>
         public void BuildBack()
         {
+            if (Volatile.Read(ref _phase) != Prepared)
+            {
+                throw new InvalidOperationException("BuildBack sans PrepareBuild.");
+            }
+
             _backHasFloor = Frame.HasFloor;
             _backFloor = Frame.FloorHeight;
             if (_floor.TryEstimate(_planes, _occupancy, _buildCamera, out float estimate)
@@ -142,12 +162,30 @@ namespace Game.AR.World
                 // Sans sol, pas de repère du jeu : rien n'est praticable.
                 _back.Clear(_occupancy.Version);
             }
+
+            Volatile.Write(ref _phase, Built);
+        }
+
+        /// <summary>Abandonne la construction préparée, par exemple après l'échec de
+        /// <see cref="BuildBack"/> : la grille des requêtes reste celle d'avant, et
+        /// <see cref="IsStale"/> reste vrai. À appeler sur le thread du jeu, quand
+        /// <see cref="BuildBack"/> ne tourne pas.</summary>
+        public void CancelBuild()
+        {
+            PlanesVersion = -1;
+            Volatile.Write(ref _phase, Idle);
         }
 
         /// <summary>Troisième temps, thread du jeu : la grille de travail devient celle des
         /// requêtes, et le repère du jeu prend la hauteur de sol qui a servi à la construire.</summary>
+        /// <exception cref="InvalidOperationException"><see cref="BuildBack"/> n'a pas terminé.</exception>
         public void Swap()
         {
+            if (Interlocked.CompareExchange(ref _phase, Idle, Built) != Built)
+            {
+                throw new InvalidOperationException("Swap sans construction terminée.");
+            }
+
             NavigationGrid built = _back;
             _back = _front;
             _front = built;
@@ -160,6 +198,8 @@ namespace Game.AR.World
         }
 
         /// <summary>Les trois temps d'un coup, sur le thread appelant.</summary>
+        /// <exception cref="InvalidOperationException">Une construction en trois temps est en
+        /// cours (préparée, pas encore échangée) : la grille de travail est à elle.</exception>
         public void Rebuild(IReadOnlyList<HorizontalPlane> planes, int planesVersion = 0)
         {
             PrepareBuild(planes, planesVersion);

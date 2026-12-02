@@ -127,6 +127,31 @@ namespace Game.AR.Occupancy
             _cachedKey = -1;
         }
 
+        /// <summary>Jette les mesures de l'image en cours sans rien appliquer, par exemple après
+        /// une intégration interrompue par une exception : les compteurs, l'instantané et les
+        /// blocs à publier restent ceux de la dernière image terminée par <see cref="Commit"/>.</summary>
+        public void DiscardPending()
+        {
+            for (int n = 0; n < _touched.Count; n++)
+            {
+                Block block = _touched[n];
+                block.Touched = false;
+                Array.Clear(block.Marks, 0, block.Marks.Length);
+                if (block.NonZero == 0)
+                {
+                    // Bloc créé par une mesure de cette image : Commit l'aurait gardé, rien ne
+                    // l'a encore publié.
+                    _blocks.Remove(block.Key);
+                    _pool.Push(block);
+                }
+            }
+
+            _touched.Clear();
+            _hitPairCount = 0;
+            _cachedKey = -1;
+            _cachedBlock = null;
+        }
+
         /// <summary>Nombre de mesures « touché » de l'image en cours pour ce voxel, et son
         /// compteur d'avant l'image.</summary>
         int Hits(int x, int y, int z, out int count)

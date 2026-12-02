@@ -1,6 +1,8 @@
+using System;
 using System.Numerics;
 using Game.AR.Occupancy;
 using Game.AR.World;
+using Game.Core.Testing;
 using NUnit.Framework;
 
 namespace Game.AR.Tests
@@ -43,6 +45,80 @@ namespace Game.AR.Tests
             Assert.IsTrue(grid.IsWalkable(0.65f, 0.45f));
             Assert.IsFalse(grid.HasObstacle(1, 1), "sous la tranche : pas un obstacle");
             Assert.AreEqual(15 * 5 * 0.04f, grid.DetectedFloorArea, 1e-4f);
+        }
+
+        /// <summary>Objets de hauteurs <paramref name="heights"/> posés sur un sol à
+        /// <paramref name="floor"/> (repère de la session), chacun remplissant tous les voxels
+        /// qu'il touche. Compte les objets dont la case est bloquée côté AR et libre dans la
+        /// référence (<paramref name="extra"/>), et l'inverse (<paramref name="missing"/>).</summary>
+        static void CompareLowObjects(float floor, float[] heights, out int extra, out int missing)
+        {
+            var occupancy = new OccupancyGrid();
+            var reference = new FakeWorldGeometry(0f, 0f, 2f * heights.Length, 1f);
+            for (int n = 0; n < heights.Length; n++)
+            {
+                float x = (2f * n) + 0.4f;
+                reference.AddBox(new Vector3(x, 0f, 0.4f), new Vector3(x + 0.2f, heights[n], 0.6f));
+                int bottom = (int)MathF.Floor(floor / 0.1f);
+                int top = (int)MathF.Ceiling((floor + heights[n]) / 0.1f);
+                WorldTestKit.Fill(occupancy, new Vector3(x, bottom * 0.1f, 0.4f), new Vector3(x + 0.2f, top * 0.1f, 0.6f));
+            }
+
+            NavigationGrid grid = WorldTestKit.Navigation(occupancy, 0f, 0f, 2f * heights.Length, 1f, null, floor);
+            extra = 0;
+            missing = 0;
+            for (int n = 0; n < heights.Length; n++)
+            {
+                var center = new Vector3((2f * n) + 0.5f, 0f, 0.5f);
+                bool expected = reference.IsWalkable(center);
+                Assert.AreEqual(heights[n] <= 0.2f, expected, "référence, objet de " + heights[n]);
+                bool actual = grid.IsWalkable(center.X, center.Z);
+                extra += expected && !actual ? 1 : 0;
+                missing += !expected && actual ? 1 : 0;
+            }
+        }
+
+        // Règle retenue : un voxel plein n'est un obstacle que si son centre est dans la
+        // tranche. Avec des voxels de 10 cm, la hauteur d'un objet n'est connue qu'à 5 cm près :
+        // jusqu'à 14 cm, un objet ne bloque jamais sa case, et à partir de 26 cm il la bloque
+        // toujours, quelle que soit la hauteur du sol dans ses voxels. Avant, tout voxel qui
+        // mordait sur la tranche comptait : un objet de 11 cm pouvait bloquer sa case.
+        [Test]
+        public void LowObjectBlocksItsCellExactlyAsInTheReferenceOutsideTheQuantization()
+        {
+            float[] heights = { 0.11f, 0.13f, 0.14f, 0.26f, 0.3f, 0.5f };
+            for (int k = 0; k < 10; k++)
+            {
+                float floor = -1.3f - (0.01f * k) - 0.003f;
+                CompareLowObjects(floor, heights, out int extra, out int missing);
+                Assert.AreEqual(0, extra, $"objet bas qui bloque sa case, sol à {floor} m");
+                Assert.AreEqual(0, missing, $"objet haut qui ne bloque pas sa case, sol à {floor} m");
+            }
+        }
+
+        // Mesuré sur dix hauteurs de sol, objets de 15 à 20 cm (60 cas) : 15 cases bloquées que
+        // la référence laisse libres (45 avec l'ancienne règle) ; objets de 21 à 25 cm (50 cas) :
+        // 10 cases laissées libres que la référence bloque (aucune avant). L'erreur, de 5 cm au
+        // plus, est maintenant partagée de part et d'autre du seuil de 20 cm.
+        [Test]
+        public void ObjectsNearTwentyCentimetresAreJudgedWithinFiveCentimetres()
+        {
+            float[] low = { 0.15f, 0.16f, 0.17f, 0.18f, 0.19f, 0.2f };
+            float[] high = { 0.21f, 0.22f, 0.23f, 0.24f, 0.25f };
+            int extra = 0;
+            int missing = 0;
+            for (int k = 0; k < 10; k++)
+            {
+                float floor = -1.3f - (0.01f * k) - 0.003f;
+                CompareLowObjects(floor, low, out int e, out _);
+                CompareLowObjects(floor, high, out _, out int m);
+                extra += e;
+                missing += m;
+            }
+
+            Console.WriteLine($"objets de 15 à 20 cm qui bloquent leur case : {extra} sur 60 ; objets de 21 à 25 cm qui ne la bloquent pas : {missing} sur 50");
+            Assert.LessOrEqual(extra, 15);
+            Assert.LessOrEqual(missing, 10);
         }
 
         [Test]

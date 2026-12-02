@@ -100,6 +100,62 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void RebuildIsRefusedWhileAThreeStepBuildIsUnderWay()
+        {
+            Assert.Throws<InvalidOperationException>(() => _world.Swap(), "rien à échanger");
+            Assert.Throws<InvalidOperationException>(() => _world.BuildBack(), "rien de préparé");
+
+            _world.PrepareBuild(Planes, 1);
+            Assert.Throws<InvalidOperationException>(() => _world.Rebuild(Planes, 1), "préparée");
+            Assert.Throws<InvalidOperationException>(() => _world.PrepareBuild(Planes, 1), "deux fois");
+            Assert.Throws<InvalidOperationException>(() => _world.Swap(), "pas encore construite");
+            _world.BuildBack();
+            Assert.Throws<InvalidOperationException>(() => _world.Rebuild(Planes, 1), "construite, pas échangée");
+            _world.Swap();
+            _world.Rebuild(Planes, 2);
+        }
+
+        [Test]
+        public void CancelledBuildKeepsTheQueryGridAndStaysStale()
+        {
+            float area = _world.PlayableArea;
+            Assert.IsTrue(_world.IsStale(5), "nouvelle version des plans");
+            _world.PrepareBuild(Planes, 5);
+            Assert.IsFalse(_world.IsStale(5), "préparée avec ces plans, occupation inchangée");
+
+            // BuildBack a échoué : la construction est abandonnée et sera relancée.
+            _world.CancelBuild();
+            Assert.IsTrue(_world.IsStale(5), "à relancer");
+            WorldTestKit.FillOnFloor(_occupancy, new Vector3(0.4f, 0f, 0.4f), new Vector3(1f, 1f, 1f));
+            _world.PrepareBuild(Planes, 5);
+            _world.CancelBuild();
+            Assert.AreEqual(area, _world.PlayableArea, "grille des requêtes d'avant");
+            _world.Rebuild(Planes, 5);
+            Assert.IsFalse(_world.IsStale(5));
+            Assert.Less(_world.PlayableArea, area);
+        }
+
+        [Test]
+        public void CoverQueriesDoNotAllocateAfterTheFirst()
+        {
+            var results = new List<Vector3>(64);
+            var cover = new CoverQuery(new Vector3(2.5f, 0f, 3f), 2f, new Vector3(4.5f, 1.6f, 3f), 1f, 32);
+            Assert.Greater(_world.FindCoverPoints(in cover, results), 0);
+            results.Clear();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            int found = 0;
+            for (int n = 0; n < 50; n++)
+            {
+                found += _world.FindCoverPoints(in cover, results);
+                results.Clear();
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Greater(found, 0);
+            Assert.AreEqual(0, allocated);
+        }
+
+        [Test]
         public void HotQueriesDoNotAllocate()
         {
             WorldTestKit.FillFloor(_occupancy, Floor, 0f, 0f, 6f, 6f);

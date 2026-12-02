@@ -52,6 +52,37 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void DiscardedImageLeavesCountsSnapshotAndBlocksAsTheyWere()
+        {
+            var grid = new OccupancyGrid();
+            Hit(grid, Here, 5);
+            grid.Publish();
+            int version = grid.Snapshot.Version;
+            int blocks = grid.BlockCount;
+
+            // Image interrompue : des mesures en attente sur un voxel connu et dans un bloc neuf.
+            Vector3 far = new Vector3(5.25f, 1.25f, 5.35f);
+            grid.MarkFree(Here);
+            grid.MarkFree(Here);
+            grid.MarkHit(far);
+            Assert.AreEqual(blocks + 1, grid.BlockCount);
+            grid.DiscardPending();
+
+            Assert.AreEqual(blocks, grid.BlockCount, "le bloc neuf est rendu");
+            Assert.IsFalse(grid.Publish(), "rien à publier");
+            Assert.AreEqual(version, grid.Snapshot.Version);
+            grid.Commit(Vector3.Zero);
+            Assert.AreEqual(5, grid.GetCount(Here), "les traversées jetées ne comptent pas au Commit suivant");
+            Assert.AreEqual(0, grid.GetCount(far));
+
+            // L'image suivante s'intègre normalement.
+            Hit(grid, far, 3);
+            Assert.AreEqual(3, grid.GetCount(far));
+            Assert.IsTrue(grid.Publish());
+            Assert.IsTrue(grid.Snapshot.IsOccupied(far));
+        }
+
+        [Test]
         public void CounterGoesDownByOnePerRayWithFloorZero()
         {
             var grid = new OccupancyGrid();

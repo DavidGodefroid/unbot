@@ -64,11 +64,17 @@ namespace Game.AR
 
                 if (_integration.IsFaulted)
                 {
+                    // Une intégration interrompue laisse des mesures en attente : elles sont
+                    // jetées, et l'instantané garde l'état de la dernière image complète.
                     Debug.LogException(_integration.Exception);
+                    _grid.DiscardPending();
+                }
+                else
+                {
+                    _grid.Publish();
                 }
 
                 _integration = null;
-                _grid.Publish();
             }
 
             // _frame n'est écrit qu'ici, quand aucune intégration ne tourne, et lu par le thread

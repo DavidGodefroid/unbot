@@ -14,7 +14,10 @@ namespace Game.AR
     /// par la profondeur, la liste des plans, la géométrie et la pose du joueur. À chaque
     /// image : pose, publication de la grille, puis, au plus toutes les
     /// <see cref="NavigationInterval"/> secondes et seulement si quelque chose a changé,
-    /// reconstruction du sol et de la navigation dans une tâche.
+    /// reconstruction du sol et de la navigation dans une tâche. Une reconstruction en échec
+    /// est abandonnée et relancée après un délai qui double à chaque échec consécutif, jusqu'à
+    /// <see cref="MaxRetryDelay"/> secondes, avec un seul journal par cause
+    /// (<see cref="RetryBackoff"/>).
     /// <para>Tant qu'une reconstruction tourne, la grille d'occupation n'est pas publiée : la
     /// tâche lit son instantané. Les lignes de vue ont alors une ou deux images de retard, le
     /// temps de la reconstruction (1,6 ms mesurés hors Unity sur la rue de test).</para>
@@ -30,9 +33,13 @@ namespace Game.AR
         Action _buildBack;
         Task _build;
         float _nextBuild;
+        RetryBackoff _retry;
 
         /// <summary>Délai minimal entre deux reconstructions de la navigation, en secondes.</summary>
         public float NavigationInterval { get; set; } = 0.25f;
+
+        /// <summary>Plafond du délai avant de relancer une reconstruction en échec, en secondes.</summary>
+        public float MaxRetryDelay { get; set; } = 8f;
 
         /// <summary>Géométrie du monde réel, repère du jeu. Nulle avant <see cref="Initialize"/>.</summary>
         public IWorldGeometry Geometry => _geometry;
@@ -77,6 +84,7 @@ namespace Game.AR
             _geometry = new ArWorldGeometry(_runner.Snapshot, world);
             _pose = new ArPlayerPose(cameraManager, _geometry.Frame, pose);
             _buildBack = _geometry.BuildBack;
+            _retry = new RetryBackoff(NavigationInterval, Mathf.Max(NavigationInterval, MaxRetryDelay));
         }
 
         void Update()
@@ -97,11 +105,18 @@ namespace Game.AR
 
                 if (_build.IsFaulted)
                 {
-                    Debug.LogException(_build.Exception);
+                    _geometry.CancelBuild();
+                    if (_retry.Failed(_build.Exception))
+                    {
+                        Debug.LogException(_build.Exception);
+                    }
+
+                    _nextBuild = Time.unscaledTime + _retry.Delay;
                 }
                 else
                 {
                     _geometry.Swap();
+                    _retry.Succeeded();
                 }
 
                 _build = null;
@@ -110,7 +125,7 @@ namespace Game.AR
             _runner.Tick();
             if (Time.unscaledTime >= _nextBuild && _geometry.IsStale(_planes.Version))
             {
-                _nextBuild = Time.unscaledTime + NavigationInterval;
+                _nextBuild = Time.unscaledTime + _retry.Delay;
                 _geometry.PrepareBuild(_planes.Planes, _planes.Version);
                 _build = Task.Run(_buildBack);
             }
