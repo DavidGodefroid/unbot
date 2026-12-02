@@ -368,6 +368,9 @@ const (
 	// ADR 0008
 	OpCode_OP_CODE_SERVER_FRAME           OpCode = 17
 	OpCode_OP_CODE_COMPACT_ROBOT_SNAPSHOT OpCode = 18
+	// ADR 0010
+	OpCode_OP_CODE_SQUAD_ROSTER OpCode = 19
+	OpCode_OP_CODE_CLIENT_FRAME OpCode = 20
 )
 
 // Enum value maps for OpCode.
@@ -392,6 +395,8 @@ var (
 		16: "OP_CODE_MATCH_ERROR",
 		17: "OP_CODE_SERVER_FRAME",
 		18: "OP_CODE_COMPACT_ROBOT_SNAPSHOT",
+		19: "OP_CODE_SQUAD_ROSTER",
+		20: "OP_CODE_CLIENT_FRAME",
 	}
 	OpCode_value = map[string]int32{
 		"OP_CODE_UNSPECIFIED":            0,
@@ -413,6 +418,8 @@ var (
 		"OP_CODE_MATCH_ERROR":            16,
 		"OP_CODE_SERVER_FRAME":           17,
 		"OP_CODE_COMPACT_ROBOT_SNAPSHOT": 18,
+		"OP_CODE_SQUAD_ROSTER":           19,
+		"OP_CODE_CLIENT_FRAME":           20,
 	}
 )
 
@@ -572,6 +579,8 @@ func (x *Quat) GetW() float32 {
 }
 
 // 1  client -> serveur -> tous, 10 Hz
+// ADR 0010 : tick compte les pas de simulation de l'emetteur (30 par seconde), ne
+// recule jamais pendant une connexion au socket ; le serveur ne l'interprete pas.
 type PlayerState struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Tick     uint32                 `protobuf:"varint,1,opt,name=tick,proto3" json:"tick,omitempty"`
@@ -582,7 +591,13 @@ type PlayerState struct {
 	// ADR 0008 : vrai si la regle de couverture de la section 4 protege le joueur.
 	InCover bool `protobuf:"varint,6,opt,name=in_cover,json=inCover,proto3" json:"in_cover,omitempty"`
 	// ADR 0008 : siege 1 a 4, rempli par le serveur dans ServerFrame ; 0 en entree.
-	Seat          uint32 `protobuf:"varint,7,opt,name=seat,proto3" json:"seat,omitempty"`
+	Seat uint32 `protobuf:"varint,7,opt,name=seat,proto3" json:"seat,omitempty"`
+	// ADR 0010 : pose compacte. Un client a jour remplit ces trois champs et laisse
+	// position et rotation vides. Position en centimetres, lacet (autour de Y) et
+	// tangage en centiemes de degre ; le roulis n'est pas transmis.
+	PositionCm    *CompactVec3 `protobuf:"bytes,8,opt,name=position_cm,json=positionCm,proto3" json:"position_cm,omitempty"`
+	YawCdeg       int32        `protobuf:"zigzag32,9,opt,name=yaw_cdeg,json=yawCdeg,proto3" json:"yaw_cdeg,omitempty"`
+	PitchCdeg     int32        `protobuf:"zigzag32,10,opt,name=pitch_cdeg,json=pitchCdeg,proto3" json:"pitch_cdeg,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -662,6 +677,27 @@ func (x *PlayerState) GetInCover() bool {
 func (x *PlayerState) GetSeat() uint32 {
 	if x != nil {
 		return x.Seat
+	}
+	return 0
+}
+
+func (x *PlayerState) GetPositionCm() *CompactVec3 {
+	if x != nil {
+		return x.PositionCm
+	}
+	return nil
+}
+
+func (x *PlayerState) GetYawCdeg() int32 {
+	if x != nil {
+		return x.YawCdeg
+	}
+	return 0
+}
+
+func (x *PlayerState) GetPitchCdeg() int32 {
+	if x != nil {
+		return x.PitchCdeg
 	}
 	return 0
 }
@@ -814,11 +850,13 @@ func (x *RobotPose) GetTargetSeat() uint32 {
 
 // 3  hote -> serveur -> tous
 type RobotFireIntent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RobotId       uint32                 `protobuf:"varint,1,opt,name=robot_id,json=robotId,proto3" json:"robot_id,omitempty"`
-	TargetUserId  string                 `protobuf:"bytes,2,opt,name=target_user_id,json=targetUserId,proto3" json:"target_user_id,omitempty"`
-	Muzzle        *Vec3                  `protobuf:"bytes,3,opt,name=muzzle,proto3" json:"muzzle,omitempty"`
-	ShotSeq       uint32                 `protobuf:"varint,4,opt,name=shot_seq,json=shotSeq,proto3" json:"shot_seq,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	RobotId      uint32                 `protobuf:"varint,1,opt,name=robot_id,json=robotId,proto3" json:"robot_id,omitempty"`
+	TargetUserId string                 `protobuf:"bytes,2,opt,name=target_user_id,json=targetUserId,proto3" json:"target_user_id,omitempty"`
+	Muzzle       *Vec3                  `protobuf:"bytes,3,opt,name=muzzle,proto3" json:"muzzle,omitempty"`
+	ShotSeq      uint32                 `protobuf:"varint,4,opt,name=shot_seq,json=shotSeq,proto3" json:"shot_seq,omitempty"`
+	// ADR 0010 : siege de la cible, a la place de target_user_id.
+	TargetSeat    uint32 `protobuf:"varint,5,opt,name=target_seat,json=targetSeat,proto3" json:"target_seat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -877,6 +915,13 @@ func (x *RobotFireIntent) GetMuzzle() *Vec3 {
 func (x *RobotFireIntent) GetShotSeq() uint32 {
 	if x != nil {
 		return x.ShotSeq
+	}
+	return 0
+}
+
+func (x *RobotFireIntent) GetTargetSeat() uint32 {
+	if x != nil {
+		return x.TargetSeat
 	}
 	return 0
 }
@@ -1037,10 +1082,12 @@ func (x *ShotClaim) GetDistance() float32 {
 
 // 6  serveur -> tous
 type RobotDamaged struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RobotId       uint32                 `protobuf:"varint,1,opt,name=robot_id,json=robotId,proto3" json:"robot_id,omitempty"`
-	Health        int32                  `protobuf:"varint,2,opt,name=health,proto3" json:"health,omitempty"`
-	ByUserId      string                 `protobuf:"bytes,3,opt,name=by_user_id,json=byUserId,proto3" json:"by_user_id,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	RobotId  uint32                 `protobuf:"varint,1,opt,name=robot_id,json=robotId,proto3" json:"robot_id,omitempty"`
+	Health   int32                  `protobuf:"varint,2,opt,name=health,proto3" json:"health,omitempty"`
+	ByUserId string                 `protobuf:"bytes,3,opt,name=by_user_id,json=byUserId,proto3" json:"by_user_id,omitempty"`
+	// ADR 0010 : siege du tireur, a la place de by_user_id.
+	BySeat        uint32 `protobuf:"varint,4,opt,name=by_seat,json=bySeat,proto3" json:"by_seat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1096,6 +1143,13 @@ func (x *RobotDamaged) GetByUserId() string {
 	return ""
 }
 
+func (x *RobotDamaged) GetBySeat() uint32 {
+	if x != nil {
+		return x.BySeat
+	}
+	return 0
+}
+
 // 7  serveur -> tous
 type KillConfirmed struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1103,6 +1157,9 @@ type KillConfirmed struct {
 	ByUserId      string                 `protobuf:"bytes,2,opt,name=by_user_id,json=byUserId,proto3" json:"by_user_id,omitempty"`
 	Points        int32                  `protobuf:"varint,3,opt,name=points,proto3" json:"points,omitempty"`
 	AssistUserIds []string               `protobuf:"bytes,4,rep,name=assist_user_ids,json=assistUserIds,proto3" json:"assist_user_ids,omitempty"`
+	// ADR 0010 : sieges, a la place de by_user_id et assist_user_ids.
+	BySeat        uint32   `protobuf:"varint,5,opt,name=by_seat,json=bySeat,proto3" json:"by_seat,omitempty"`
+	AssistSeats   []uint32 `protobuf:"varint,6,rep,packed,name=assist_seats,json=assistSeats,proto3" json:"assist_seats,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1165,13 +1222,29 @@ func (x *KillConfirmed) GetAssistUserIds() []string {
 	return nil
 }
 
+func (x *KillConfirmed) GetBySeat() uint32 {
+	if x != nil {
+		return x.BySeat
+	}
+	return 0
+}
+
+func (x *KillConfirmed) GetAssistSeats() []uint32 {
+	if x != nil {
+		return x.AssistSeats
+	}
+	return nil
+}
+
 // 8  serveur -> tous
 type ScoreUpdate struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	StreakScore   int64                  `protobuf:"varint,2,opt,name=streak_score,json=streakScore,proto3" json:"streak_score,omitempty"`
-	Multiplier    float32                `protobuf:"fixed32,3,opt,name=multiplier,proto3" json:"multiplier,omitempty"`
-	Health        int32                  `protobuf:"varint,4,opt,name=health,proto3" json:"health,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	UserId      string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	StreakScore int64                  `protobuf:"varint,2,opt,name=streak_score,json=streakScore,proto3" json:"streak_score,omitempty"`
+	Multiplier  float32                `protobuf:"fixed32,3,opt,name=multiplier,proto3" json:"multiplier,omitempty"`
+	Health      int32                  `protobuf:"varint,4,opt,name=health,proto3" json:"health,omitempty"`
+	// ADR 0010 : siege du joueur, a la place de user_id.
+	Seat          uint32 `protobuf:"varint,5,opt,name=seat,proto3" json:"seat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1230,6 +1303,13 @@ func (x *ScoreUpdate) GetMultiplier() float32 {
 func (x *ScoreUpdate) GetHealth() int32 {
 	if x != nil {
 		return x.Health
+	}
+	return 0
+}
+
+func (x *ScoreUpdate) GetSeat() uint32 {
+	if x != nil {
+		return x.Seat
 	}
 	return 0
 }
@@ -1599,9 +1679,11 @@ func (x *PickupClaim) GetPickupId() uint32 {
 
 // 12 serveur -> tous
 type PickupGranted struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PickupId      uint32                 `protobuf:"varint,1,opt,name=pickup_id,json=pickupId,proto3" json:"pickup_id,omitempty"`
-	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	PickupId uint32                 `protobuf:"varint,1,opt,name=pickup_id,json=pickupId,proto3" json:"pickup_id,omitempty"`
+	UserId   string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// ADR 0010 : siege du joueur, a la place de user_id.
+	Seat          uint32 `protobuf:"varint,3,opt,name=seat,proto3" json:"seat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1650,6 +1732,13 @@ func (x *PickupGranted) GetUserId() string {
 	return ""
 }
 
+func (x *PickupGranted) GetSeat() uint32 {
+	if x != nil {
+		return x.Seat
+	}
+	return 0
+}
+
 // 13 serveur -> tous, 5 Hz pendant une releve
 type DownedState struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -1657,8 +1746,11 @@ type DownedState struct {
 	RemainingMs    uint32                 `protobuf:"varint,2,opt,name=remaining_ms,json=remainingMs,proto3" json:"remaining_ms,omitempty"`
 	ReviverUserId  string                 `protobuf:"bytes,3,opt,name=reviver_user_id,json=reviverUserId,proto3" json:"reviver_user_id,omitempty"`
 	ReviveProgress float32                `protobuf:"fixed32,4,opt,name=revive_progress,json=reviveProgress,proto3" json:"revive_progress,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// ADR 0010 : sieges, a la place de user_id et reviver_user_id.
+	Seat          uint32 `protobuf:"varint,5,opt,name=seat,proto3" json:"seat,omitempty"`
+	ReviverSeat   uint32 `protobuf:"varint,6,opt,name=reviver_seat,json=reviverSeat,proto3" json:"reviver_seat,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DownedState) Reset() {
@@ -1719,11 +1811,27 @@ func (x *DownedState) GetReviveProgress() float32 {
 	return 0
 }
 
+func (x *DownedState) GetSeat() uint32 {
+	if x != nil {
+		return x.Seat
+	}
+	return 0
+}
+
+func (x *DownedState) GetReviverSeat() uint32 {
+	if x != nil {
+		return x.ReviverSeat
+	}
+	return 0
+}
+
 // 14 serveur -> tous
 type HostMigration struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NewHostUserId string                 `protobuf:"bytes,1,opt,name=new_host_user_id,json=newHostUserId,proto3" json:"new_host_user_id,omitempty"`
 	LastSnapshot  *RobotSnapshot         `protobuf:"bytes,2,opt,name=last_snapshot,json=lastSnapshot,proto3" json:"last_snapshot,omitempty"`
+	// ADR 0010 : siege du nouvel hote.
+	NewHostSeat   uint32 `protobuf:"varint,3,opt,name=new_host_seat,json=newHostSeat,proto3" json:"new_host_seat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1772,14 +1880,23 @@ func (x *HostMigration) GetLastSnapshot() *RobotSnapshot {
 	return nil
 }
 
+func (x *HostMigration) GetNewHostSeat() uint32 {
+	if x != nil {
+		return x.NewHostSeat
+	}
+	return 0
+}
+
 // 15 hote <-> nouveau joueur, via le serveur
 type ColocSample struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	FromUserId    string                 `protobuf:"bytes,1,opt,name=from_user_id,json=fromUserId,proto3" json:"from_user_id,omitempty"`
-	ServerTimeMs  uint64                 `protobuf:"varint,2,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
-	QrPosition    *Vec3                  `protobuf:"bytes,3,opt,name=qr_position,json=qrPosition,proto3" json:"qr_position,omitempty"`
-	QrRotation    *Quat                  `protobuf:"bytes,4,opt,name=qr_rotation,json=qrRotation,proto3" json:"qr_rotation,omitempty"`
-	Still         bool                   `protobuf:"varint,5,opt,name=still,proto3" json:"still,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	FromUserId   string                 `protobuf:"bytes,1,opt,name=from_user_id,json=fromUserId,proto3" json:"from_user_id,omitempty"`
+	ServerTimeMs uint64                 `protobuf:"varint,2,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
+	QrPosition   *Vec3                  `protobuf:"bytes,3,opt,name=qr_position,json=qrPosition,proto3" json:"qr_position,omitempty"`
+	QrRotation   *Quat                  `protobuf:"bytes,4,opt,name=qr_rotation,json=qrRotation,proto3" json:"qr_rotation,omitempty"`
+	Still        bool                   `protobuf:"varint,5,opt,name=still,proto3" json:"still,omitempty"`
+	// ADR 0011 : cote du QR affiche par l'hote, en metres.
+	QrSideM       float32 `protobuf:"fixed32,6,opt,name=qr_side_m,json=qrSideM,proto3" json:"qr_side_m,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1847,6 +1964,13 @@ func (x *ColocSample) GetStill() bool {
 		return x.Still
 	}
 	return false
+}
+
+func (x *ColocSample) GetQrSideM() float32 {
+	if x != nil {
+		return x.QrSideM
+	}
+	return 0
 }
 
 // 16 serveur -> un client. Codes : docs/rpc.md, section « Erreurs de match ».
@@ -2051,11 +2175,17 @@ func (x *CompactRobotPose) GetAimProgress() uint32 {
 
 // 18 hote -> serveur, 10 Hz : robots changes depuis le pas precedent,
 // tous les robots une fois par seconde (full = true).
+// ADR 0010 : tick compte les pas de simulation de l'hote (30 par seconde) ; tous
+// les robots toutes les 5 s au lieu de chaque seconde, plus apres une entree, une
+// reprise et une migration d'hote.
 type CompactRobotSnapshot struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tick          uint32                 `protobuf:"varint,1,opt,name=tick,proto3" json:"tick,omitempty"`
-	Robots        []*CompactRobotPose    `protobuf:"bytes,2,rep,name=robots,proto3" json:"robots,omitempty"`
-	Full          bool                   `protobuf:"varint,3,opt,name=full,proto3" json:"full,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Tick   uint32                 `protobuf:"varint,1,opt,name=tick,proto3" json:"tick,omitempty"`
+	Robots []*CompactRobotPose    `protobuf:"bytes,2,rep,name=robots,proto3" json:"robots,omitempty"`
+	Full   bool                   `protobuf:"varint,3,opt,name=full,proto3" json:"full,omitempty"`
+	// ADR 0010 : robots changes, en variation depuis la derniere pose de ce robot
+	// envoyee au meme destinataire sur la meme connexion. Jamais dans une trame full.
+	Deltas        []*RobotDelta `protobuf:"bytes,4,rep,name=deltas,proto3" json:"deltas,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2111,20 +2241,142 @@ func (x *CompactRobotSnapshot) GetFull() bool {
 	return false
 }
 
+func (x *CompactRobotSnapshot) GetDeltas() []*RobotDelta {
+	if x != nil {
+		return x.Deltas
+	}
+	return nil
+}
+
+// ADR 0010. Variation d'un robot : position en centimetres et lacet en centiemes
+// de degre, ajoutes a la pose precedente ; un champ optionnel absent est inchange.
+type RobotDelta struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RobotId       uint32                 `protobuf:"varint,1,opt,name=robot_id,json=robotId,proto3" json:"robot_id,omitempty"`
+	DxCm          int32                  `protobuf:"zigzag32,2,opt,name=dx_cm,json=dxCm,proto3" json:"dx_cm,omitempty"`
+	DyCm          int32                  `protobuf:"zigzag32,3,opt,name=dy_cm,json=dyCm,proto3" json:"dy_cm,omitempty"`
+	DzCm          int32                  `protobuf:"zigzag32,4,opt,name=dz_cm,json=dzCm,proto3" json:"dz_cm,omitempty"`
+	DyawCdeg      int32                  `protobuf:"zigzag32,5,opt,name=dyaw_cdeg,json=dyawCdeg,proto3" json:"dyaw_cdeg,omitempty"`
+	State         *RobotState            `protobuf:"varint,6,opt,name=state,proto3,enum=unbot.match.v1.RobotState,oneof" json:"state,omitempty"`
+	TargetSeat    *uint32                `protobuf:"varint,7,opt,name=target_seat,json=targetSeat,proto3,oneof" json:"target_seat,omitempty"`
+	AimProgress   *uint32                `protobuf:"varint,8,opt,name=aim_progress,json=aimProgress,proto3,oneof" json:"aim_progress,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RobotDelta) Reset() {
+	*x = RobotDelta{}
+	mi := &file_match_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RobotDelta) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RobotDelta) ProtoMessage() {}
+
+func (x *RobotDelta) ProtoReflect() protoreflect.Message {
+	mi := &file_match_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RobotDelta.ProtoReflect.Descriptor instead.
+func (*RobotDelta) Descriptor() ([]byte, []int) {
+	return file_match_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *RobotDelta) GetRobotId() uint32 {
+	if x != nil {
+		return x.RobotId
+	}
+	return 0
+}
+
+func (x *RobotDelta) GetDxCm() int32 {
+	if x != nil {
+		return x.DxCm
+	}
+	return 0
+}
+
+func (x *RobotDelta) GetDyCm() int32 {
+	if x != nil {
+		return x.DyCm
+	}
+	return 0
+}
+
+func (x *RobotDelta) GetDzCm() int32 {
+	if x != nil {
+		return x.DzCm
+	}
+	return 0
+}
+
+func (x *RobotDelta) GetDyawCdeg() int32 {
+	if x != nil {
+		return x.DyawCdeg
+	}
+	return 0
+}
+
+func (x *RobotDelta) GetState() RobotState {
+	if x != nil && x.State != nil {
+		return *x.State
+	}
+	return RobotState_ARRIVING
+}
+
+func (x *RobotDelta) GetTargetSeat() uint32 {
+	if x != nil && x.TargetSeat != nil {
+		return *x.TargetSeat
+	}
+	return 0
+}
+
+func (x *RobotDelta) GetAimProgress() uint32 {
+	if x != nil && x.AimProgress != nil {
+		return *x.AimProgress
+	}
+	return 0
+}
+
 // 17 serveur -> chaque client, 10 Hz : dernier PlayerState de chaque autre
 // membre (seat rempli) et robots compacts, selon la meme regle que 18.
+// ADR 0010 : tick est le numero de pas du match autoritaire (15 par seconde).
+// Une trame n'est envoyee que si elle porte du nouveau pour son destinataire :
+// seuls les PlayerState recus depuis la trame precedente y figurent.
 type ServerFrame struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tick          uint32                 `protobuf:"varint,1,opt,name=tick,proto3" json:"tick,omitempty"`
-	Players       []*PlayerState         `protobuf:"bytes,2,rep,name=players,proto3" json:"players,omitempty"`
-	Robots        *CompactRobotSnapshot  `protobuf:"bytes,3,opt,name=robots,proto3" json:"robots,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Tick    uint32                 `protobuf:"varint,1,opt,name=tick,proto3" json:"tick,omitempty"`
+	Players []*PlayerState         `protobuf:"bytes,2,rep,name=players,proto3" json:"players,omitempty"`
+	Robots  *CompactRobotSnapshot  `protobuf:"bytes,3,opt,name=robots,proto3" json:"robots,omitempty"`
+	// ADR 0010 : evenements du meme pas destines a ce client, dans l'ordre ou le
+	// serveur les a produits, au lieu de messages 3, 6, 7, 8 et 13 separes.
+	FireIntents   []*RobotFireIntent `protobuf:"bytes,4,rep,name=fire_intents,json=fireIntents,proto3" json:"fire_intents,omitempty"`
+	RobotsDamaged []*RobotDamaged    `protobuf:"bytes,5,rep,name=robots_damaged,json=robotsDamaged,proto3" json:"robots_damaged,omitempty"`
+	Kills         []*KillConfirmed   `protobuf:"bytes,6,rep,name=kills,proto3" json:"kills,omitempty"`
+	Scores        []*ScoreUpdate     `protobuf:"bytes,7,rep,name=scores,proto3" json:"scores,omitempty"`
+	Downed        []*DownedState     `protobuf:"bytes,8,rep,name=downed,proto3" json:"downed,omitempty"`
+	// ADR 0010 : poses de coequipiers en variation depuis la derniere pose de ce
+	// siege envoyee a ce client sur la meme connexion (sinon dans players).
+	PlayerDeltas  []*PlayerDelta `protobuf:"bytes,9,rep,name=player_deltas,json=playerDeltas,proto3" json:"player_deltas,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ServerFrame) Reset() {
 	*x = ServerFrame{}
-	mi := &file_match_proto_msgTypes[25]
+	mi := &file_match_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2136,7 +2388,7 @@ func (x *ServerFrame) String() string {
 func (*ServerFrame) ProtoMessage() {}
 
 func (x *ServerFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_match_proto_msgTypes[25]
+	mi := &file_match_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2149,7 +2401,7 @@ func (x *ServerFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerFrame.ProtoReflect.Descriptor instead.
 func (*ServerFrame) Descriptor() ([]byte, []int) {
-	return file_match_proto_rawDescGZIP(), []int{25}
+	return file_match_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ServerFrame) GetTick() uint32 {
@@ -2173,6 +2425,336 @@ func (x *ServerFrame) GetRobots() *CompactRobotSnapshot {
 	return nil
 }
 
+func (x *ServerFrame) GetFireIntents() []*RobotFireIntent {
+	if x != nil {
+		return x.FireIntents
+	}
+	return nil
+}
+
+func (x *ServerFrame) GetRobotsDamaged() []*RobotDamaged {
+	if x != nil {
+		return x.RobotsDamaged
+	}
+	return nil
+}
+
+func (x *ServerFrame) GetKills() []*KillConfirmed {
+	if x != nil {
+		return x.Kills
+	}
+	return nil
+}
+
+func (x *ServerFrame) GetScores() []*ScoreUpdate {
+	if x != nil {
+		return x.Scores
+	}
+	return nil
+}
+
+func (x *ServerFrame) GetDowned() []*DownedState {
+	if x != nil {
+		return x.Downed
+	}
+	return nil
+}
+
+func (x *ServerFrame) GetPlayerDeltas() []*PlayerDelta {
+	if x != nil {
+		return x.PlayerDeltas
+	}
+	return nil
+}
+
+// ADR 0010. Siege d'un membre de l'escouade (1 a 4, stable jusqu'a la fin du match).
+type SeatAssignment struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seat          uint32                 `protobuf:"varint,1,opt,name=seat,proto3" json:"seat,omitempty"`
+	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Connected     bool                   `protobuf:"varint,3,opt,name=connected,proto3" json:"connected,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SeatAssignment) Reset() {
+	*x = SeatAssignment{}
+	mi := &file_match_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SeatAssignment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SeatAssignment) ProtoMessage() {}
+
+func (x *SeatAssignment) ProtoReflect() protoreflect.Message {
+	mi := &file_match_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SeatAssignment.ProtoReflect.Descriptor instead.
+func (*SeatAssignment) Descriptor() ([]byte, []int) {
+	return file_match_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *SeatAssignment) GetSeat() uint32 {
+	if x != nil {
+		return x.Seat
+	}
+	return 0
+}
+
+func (x *SeatAssignment) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *SeatAssignment) GetConnected() bool {
+	if x != nil {
+		return x.Connected
+	}
+	return false
+}
+
+// 19 serveur -> tous, fiable : tous les sieges et l'hote courant. Envoye a chaque
+// entree dans le match (reprise comprise), depart et migration d'hote.
+type SquadRoster struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seats         []*SeatAssignment      `protobuf:"bytes,1,rep,name=seats,proto3" json:"seats,omitempty"`
+	HostSeat      uint32                 `protobuf:"varint,2,opt,name=host_seat,json=hostSeat,proto3" json:"host_seat,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SquadRoster) Reset() {
+	*x = SquadRoster{}
+	mi := &file_match_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SquadRoster) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SquadRoster) ProtoMessage() {}
+
+func (x *SquadRoster) ProtoReflect() protoreflect.Message {
+	mi := &file_match_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SquadRoster.ProtoReflect.Descriptor instead.
+func (*SquadRoster) Descriptor() ([]byte, []int) {
+	return file_match_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *SquadRoster) GetSeats() []*SeatAssignment {
+	if x != nil {
+		return x.Seats
+	}
+	return nil
+}
+
+func (x *SquadRoster) GetHostSeat() uint32 {
+	if x != nil {
+		return x.HostSeat
+	}
+	return 0
+}
+
+// 20 client -> serveur, 10 Hz (ADR 0010) : la pose du joueur et, pour l'hote, ses
+// robots selon la regle de 18, dans une seule enveloppe. Equivaut a un message 1
+// suivi d'un message 18.
+type ClientFrame struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         *PlayerState           `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	Robots        *CompactRobotSnapshot  `protobuf:"bytes,2,opt,name=robots,proto3" json:"robots,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientFrame) Reset() {
+	*x = ClientFrame{}
+	mi := &file_match_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientFrame) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientFrame) ProtoMessage() {}
+
+func (x *ClientFrame) ProtoReflect() protoreflect.Message {
+	mi := &file_match_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientFrame.ProtoReflect.Descriptor instead.
+func (*ClientFrame) Descriptor() ([]byte, []int) {
+	return file_match_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ClientFrame) GetState() *PlayerState {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+func (x *ClientFrame) GetRobots() *CompactRobotSnapshot {
+	if x != nil {
+		return x.Robots
+	}
+	return nil
+}
+
+// ADR 0010. Variation de la pose compacte d'un coequipier ; un champ optionnel
+// absent est inchange.
+type PlayerDelta struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seat          uint32                 `protobuf:"varint,1,opt,name=seat,proto3" json:"seat,omitempty"`
+	Dtick         uint32                 `protobuf:"varint,2,opt,name=dtick,proto3" json:"dtick,omitempty"`
+	DxCm          int32                  `protobuf:"zigzag32,3,opt,name=dx_cm,json=dxCm,proto3" json:"dx_cm,omitempty"`
+	DyCm          int32                  `protobuf:"zigzag32,4,opt,name=dy_cm,json=dyCm,proto3" json:"dy_cm,omitempty"`
+	DzCm          int32                  `protobuf:"zigzag32,5,opt,name=dz_cm,json=dzCm,proto3" json:"dz_cm,omitempty"`
+	DyawCdeg      int32                  `protobuf:"zigzag32,6,opt,name=dyaw_cdeg,json=dyawCdeg,proto3" json:"dyaw_cdeg,omitempty"`
+	DpitchCdeg    int32                  `protobuf:"zigzag32,7,opt,name=dpitch_cdeg,json=dpitchCdeg,proto3" json:"dpitch_cdeg,omitempty"`
+	Weapon        *WeaponId              `protobuf:"varint,8,opt,name=weapon,proto3,enum=unbot.match.v1.WeaponId,oneof" json:"weapon,omitempty"`
+	Status        *PlayerStatus          `protobuf:"varint,9,opt,name=status,proto3,enum=unbot.match.v1.PlayerStatus,oneof" json:"status,omitempty"`
+	InCover       *bool                  `protobuf:"varint,10,opt,name=in_cover,json=inCover,proto3,oneof" json:"in_cover,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlayerDelta) Reset() {
+	*x = PlayerDelta{}
+	mi := &file_match_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlayerDelta) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlayerDelta) ProtoMessage() {}
+
+func (x *PlayerDelta) ProtoReflect() protoreflect.Message {
+	mi := &file_match_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlayerDelta.ProtoReflect.Descriptor instead.
+func (*PlayerDelta) Descriptor() ([]byte, []int) {
+	return file_match_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *PlayerDelta) GetSeat() uint32 {
+	if x != nil {
+		return x.Seat
+	}
+	return 0
+}
+
+func (x *PlayerDelta) GetDtick() uint32 {
+	if x != nil {
+		return x.Dtick
+	}
+	return 0
+}
+
+func (x *PlayerDelta) GetDxCm() int32 {
+	if x != nil {
+		return x.DxCm
+	}
+	return 0
+}
+
+func (x *PlayerDelta) GetDyCm() int32 {
+	if x != nil {
+		return x.DyCm
+	}
+	return 0
+}
+
+func (x *PlayerDelta) GetDzCm() int32 {
+	if x != nil {
+		return x.DzCm
+	}
+	return 0
+}
+
+func (x *PlayerDelta) GetDyawCdeg() int32 {
+	if x != nil {
+		return x.DyawCdeg
+	}
+	return 0
+}
+
+func (x *PlayerDelta) GetDpitchCdeg() int32 {
+	if x != nil {
+		return x.DpitchCdeg
+	}
+	return 0
+}
+
+func (x *PlayerDelta) GetWeapon() WeaponId {
+	if x != nil && x.Weapon != nil {
+		return *x.Weapon
+	}
+	return WeaponId_PISTOL
+}
+
+func (x *PlayerDelta) GetStatus() PlayerStatus {
+	if x != nil && x.Status != nil {
+		return *x.Status
+	}
+	return PlayerStatus_ALIVE
+}
+
+func (x *PlayerDelta) GetInCover() bool {
+	if x != nil && x.InCover != nil {
+		return *x.InCover
+	}
+	return false
+}
+
 var File_match_proto protoreflect.FileDescriptor
 
 const file_match_proto_rawDesc = "" +
@@ -2186,7 +2768,7 @@ const file_match_proto_rawDesc = "" +
 	"\x01x\x18\x01 \x01(\x02R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x02R\x01y\x12\f\n" +
 	"\x01z\x18\x03 \x01(\x02R\x01z\x12\f\n" +
-	"\x01w\x18\x04 \x01(\x02R\x01w\"\x9c\x02\n" +
+	"\x01w\x18\x04 \x01(\x02R\x01w\"\x94\x03\n" +
 	"\vPlayerState\x12\x12\n" +
 	"\x04tick\x18\x01 \x01(\rR\x04tick\x120\n" +
 	"\bposition\x18\x02 \x01(\v2\x14.unbot.match.v1.Vec3R\bposition\x120\n" +
@@ -2194,7 +2776,13 @@ const file_match_proto_rawDesc = "" +
 	"\x06weapon\x18\x04 \x01(\x0e2\x18.unbot.match.v1.WeaponIdR\x06weapon\x124\n" +
 	"\x06status\x18\x05 \x01(\x0e2\x1c.unbot.match.v1.PlayerStatusR\x06status\x12\x19\n" +
 	"\bin_cover\x18\x06 \x01(\bR\ainCover\x12\x12\n" +
-	"\x04seat\x18\a \x01(\rR\x04seat\"V\n" +
+	"\x04seat\x18\a \x01(\rR\x04seat\x12<\n" +
+	"\vposition_cm\x18\b \x01(\v2\x1b.unbot.match.v1.CompactVec3R\n" +
+	"positionCm\x12\x19\n" +
+	"\byaw_cdeg\x18\t \x01(\x11R\ayawCdeg\x12\x1d\n" +
+	"\n" +
+	"pitch_cdeg\x18\n" +
+	" \x01(\x11R\tpitchCdeg\"V\n" +
 	"\rRobotSnapshot\x12\x12\n" +
 	"\x04tick\x18\x01 \x01(\rR\x04tick\x121\n" +
 	"\x06robots\x18\x02 \x03(\v2\x19.unbot.match.v1.RobotPoseR\x06robots\"\x86\x02\n" +
@@ -2206,12 +2794,14 @@ const file_match_proto_rawDesc = "" +
 	"\x0etarget_user_id\x18\x05 \x01(\tR\ftargetUserId\x12!\n" +
 	"\faim_progress\x18\x06 \x01(\x02R\vaimProgress\x12\x1f\n" +
 	"\vtarget_seat\x18\a \x01(\rR\n" +
-	"targetSeat\"\x9b\x01\n" +
+	"targetSeat\"\xbc\x01\n" +
 	"\x0fRobotFireIntent\x12\x19\n" +
 	"\brobot_id\x18\x01 \x01(\rR\arobotId\x12$\n" +
 	"\x0etarget_user_id\x18\x02 \x01(\tR\ftargetUserId\x12,\n" +
 	"\x06muzzle\x18\x03 \x01(\v2\x14.unbot.match.v1.Vec3R\x06muzzle\x12\x19\n" +
-	"\bshot_seq\x18\x04 \x01(\rR\ashotSeq\"^\n" +
+	"\bshot_seq\x18\x04 \x01(\rR\ashotSeq\x12\x1f\n" +
+	"\vtarget_seat\x18\x05 \x01(\rR\n" +
+	"targetSeat\"^\n" +
 	"\fDamageReport\x12\x19\n" +
 	"\brobot_id\x18\x01 \x01(\rR\arobotId\x12\x19\n" +
 	"\bshot_seq\x18\x02 \x01(\rR\ashotSeq\x12\x18\n" +
@@ -2224,25 +2814,29 @@ const file_match_proto_rawDesc = "" +
 	"\brobot_id\x18\x05 \x01(\rR\arobotId\x12\x1d\n" +
 	"\n" +
 	"weak_point\x18\x06 \x01(\bR\tweakPoint\x12\x1a\n" +
-	"\bdistance\x18\a \x01(\x02R\bdistance\"_\n" +
+	"\bdistance\x18\a \x01(\x02R\bdistance\"x\n" +
 	"\fRobotDamaged\x12\x19\n" +
 	"\brobot_id\x18\x01 \x01(\rR\arobotId\x12\x16\n" +
 	"\x06health\x18\x02 \x01(\x05R\x06health\x12\x1c\n" +
 	"\n" +
-	"by_user_id\x18\x03 \x01(\tR\bbyUserId\"\x88\x01\n" +
+	"by_user_id\x18\x03 \x01(\tR\bbyUserId\x12\x17\n" +
+	"\aby_seat\x18\x04 \x01(\rR\x06bySeat\"\xc4\x01\n" +
 	"\rKillConfirmed\x12\x19\n" +
 	"\brobot_id\x18\x01 \x01(\rR\arobotId\x12\x1c\n" +
 	"\n" +
 	"by_user_id\x18\x02 \x01(\tR\bbyUserId\x12\x16\n" +
 	"\x06points\x18\x03 \x01(\x05R\x06points\x12&\n" +
-	"\x0fassist_user_ids\x18\x04 \x03(\tR\rassistUserIds\"\x81\x01\n" +
+	"\x0fassist_user_ids\x18\x04 \x03(\tR\rassistUserIds\x12\x17\n" +
+	"\aby_seat\x18\x05 \x01(\rR\x06bySeat\x12!\n" +
+	"\fassist_seats\x18\x06 \x03(\rR\vassistSeats\"\x95\x01\n" +
 	"\vScoreUpdate\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12!\n" +
 	"\fstreak_score\x18\x02 \x01(\x03R\vstreakScore\x12\x1e\n" +
 	"\n" +
 	"multiplier\x18\x03 \x01(\x02R\n" +
 	"multiplier\x12\x16\n" +
-	"\x06health\x18\x04 \x01(\x05R\x06health\"\xf2\x01\n" +
+	"\x06health\x18\x04 \x01(\x05R\x06health\x12\x12\n" +
+	"\x04seat\x18\x05 \x01(\rR\x04seat\"\xf2\x01\n" +
 	"\tWaveState\x120\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\x1a.unbot.match.v1.MatchPhaseR\x05phase\x12\x12\n" +
 	"\x04wave\x18\x02 \x01(\rR\x04wave\x12\x12\n" +
@@ -2267,18 +2861,22 @@ const file_match_proto_rawDesc = "" +
 	"\brobot_id\x18\x01 \x01(\rR\arobotId\x120\n" +
 	"\bposition\x18\x02 \x01(\v2\x14.unbot.match.v1.Vec3R\bposition\"*\n" +
 	"\vPickupClaim\x12\x1b\n" +
-	"\tpickup_id\x18\x01 \x01(\rR\bpickupId\"E\n" +
+	"\tpickup_id\x18\x01 \x01(\rR\bpickupId\"Y\n" +
 	"\rPickupGranted\x12\x1b\n" +
 	"\tpickup_id\x18\x01 \x01(\rR\bpickupId\x12\x17\n" +
-	"\auser_id\x18\x02 \x01(\tR\x06userId\"\x9a\x01\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x12\n" +
+	"\x04seat\x18\x03 \x01(\rR\x04seat\"\xd1\x01\n" +
 	"\vDownedState\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12!\n" +
 	"\fremaining_ms\x18\x02 \x01(\rR\vremainingMs\x12&\n" +
 	"\x0freviver_user_id\x18\x03 \x01(\tR\rreviverUserId\x12'\n" +
-	"\x0frevive_progress\x18\x04 \x01(\x02R\x0ereviveProgress\"|\n" +
+	"\x0frevive_progress\x18\x04 \x01(\x02R\x0ereviveProgress\x12\x12\n" +
+	"\x04seat\x18\x05 \x01(\rR\x04seat\x12!\n" +
+	"\freviver_seat\x18\x06 \x01(\rR\vreviverSeat\"\xa0\x01\n" +
 	"\rHostMigration\x12'\n" +
 	"\x10new_host_user_id\x18\x01 \x01(\tR\rnewHostUserId\x12B\n" +
-	"\rlast_snapshot\x18\x02 \x01(\v2\x1d.unbot.match.v1.RobotSnapshotR\flastSnapshot\"\xd9\x01\n" +
+	"\rlast_snapshot\x18\x02 \x01(\v2\x1d.unbot.match.v1.RobotSnapshotR\flastSnapshot\x12\"\n" +
+	"\rnew_host_seat\x18\x03 \x01(\rR\vnewHostSeat\"\xf5\x01\n" +
 	"\vColocSample\x12 \n" +
 	"\ffrom_user_id\x18\x01 \x01(\tR\n" +
 	"fromUserId\x12$\n" +
@@ -2287,7 +2885,8 @@ const file_match_proto_rawDesc = "" +
 	"qrPosition\x125\n" +
 	"\vqr_rotation\x18\x04 \x01(\v2\x14.unbot.match.v1.QuatR\n" +
 	"qrRotation\x12\x14\n" +
-	"\x05still\x18\x05 \x01(\bR\x05still\"8\n" +
+	"\x05still\x18\x05 \x01(\bR\x05still\x12\x1a\n" +
+	"\tqr_side_m\x18\x06 \x01(\x02R\aqrSideM\"8\n" +
 	"\n" +
 	"MatchError\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x16\n" +
@@ -2303,15 +2902,62 @@ const file_match_proto_rawDesc = "" +
 	"\x05state\x18\x04 \x01(\x0e2\x1a.unbot.match.v1.RobotStateR\x05state\x12\x1f\n" +
 	"\vtarget_seat\x18\x05 \x01(\rR\n" +
 	"targetSeat\x12!\n" +
-	"\faim_progress\x18\x06 \x01(\rR\vaimProgress\"x\n" +
+	"\faim_progress\x18\x06 \x01(\rR\vaimProgress\"\xac\x01\n" +
 	"\x14CompactRobotSnapshot\x12\x12\n" +
 	"\x04tick\x18\x01 \x01(\rR\x04tick\x128\n" +
 	"\x06robots\x18\x02 \x03(\v2 .unbot.match.v1.CompactRobotPoseR\x06robots\x12\x12\n" +
-	"\x04full\x18\x03 \x01(\bR\x04full\"\x96\x01\n" +
+	"\x04full\x18\x03 \x01(\bR\x04full\x122\n" +
+	"\x06deltas\x18\x04 \x03(\v2\x1a.unbot.match.v1.RobotDeltaR\x06deltas\"\xb3\x02\n" +
+	"\n" +
+	"RobotDelta\x12\x19\n" +
+	"\brobot_id\x18\x01 \x01(\rR\arobotId\x12\x13\n" +
+	"\x05dx_cm\x18\x02 \x01(\x11R\x04dxCm\x12\x13\n" +
+	"\x05dy_cm\x18\x03 \x01(\x11R\x04dyCm\x12\x13\n" +
+	"\x05dz_cm\x18\x04 \x01(\x11R\x04dzCm\x12\x1b\n" +
+	"\tdyaw_cdeg\x18\x05 \x01(\x11R\bdyawCdeg\x125\n" +
+	"\x05state\x18\x06 \x01(\x0e2\x1a.unbot.match.v1.RobotStateH\x00R\x05state\x88\x01\x01\x12$\n" +
+	"\vtarget_seat\x18\a \x01(\rH\x01R\n" +
+	"targetSeat\x88\x01\x01\x12&\n" +
+	"\faim_progress\x18\b \x01(\rH\x02R\vaimProgress\x88\x01\x01B\b\n" +
+	"\x06_stateB\x0e\n" +
+	"\f_target_seatB\x0f\n" +
+	"\r_aim_progress\"\x80\x04\n" +
 	"\vServerFrame\x12\x12\n" +
 	"\x04tick\x18\x01 \x01(\rR\x04tick\x125\n" +
 	"\aplayers\x18\x02 \x03(\v2\x1b.unbot.match.v1.PlayerStateR\aplayers\x12<\n" +
-	"\x06robots\x18\x03 \x01(\v2$.unbot.match.v1.CompactRobotSnapshotR\x06robots*;\n" +
+	"\x06robots\x18\x03 \x01(\v2$.unbot.match.v1.CompactRobotSnapshotR\x06robots\x12B\n" +
+	"\ffire_intents\x18\x04 \x03(\v2\x1f.unbot.match.v1.RobotFireIntentR\vfireIntents\x12C\n" +
+	"\x0erobots_damaged\x18\x05 \x03(\v2\x1c.unbot.match.v1.RobotDamagedR\rrobotsDamaged\x123\n" +
+	"\x05kills\x18\x06 \x03(\v2\x1d.unbot.match.v1.KillConfirmedR\x05kills\x123\n" +
+	"\x06scores\x18\a \x03(\v2\x1b.unbot.match.v1.ScoreUpdateR\x06scores\x123\n" +
+	"\x06downed\x18\b \x03(\v2\x1b.unbot.match.v1.DownedStateR\x06downed\x12@\n" +
+	"\rplayer_deltas\x18\t \x03(\v2\x1b.unbot.match.v1.PlayerDeltaR\fplayerDeltas\"[\n" +
+	"\x0eSeatAssignment\x12\x12\n" +
+	"\x04seat\x18\x01 \x01(\rR\x04seat\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1c\n" +
+	"\tconnected\x18\x03 \x01(\bR\tconnected\"`\n" +
+	"\vSquadRoster\x124\n" +
+	"\x05seats\x18\x01 \x03(\v2\x1e.unbot.match.v1.SeatAssignmentR\x05seats\x12\x1b\n" +
+	"\thost_seat\x18\x02 \x01(\rR\bhostSeat\"~\n" +
+	"\vClientFrame\x121\n" +
+	"\x05state\x18\x01 \x01(\v2\x1b.unbot.match.v1.PlayerStateR\x05state\x12<\n" +
+	"\x06robots\x18\x02 \x01(\v2$.unbot.match.v1.CompactRobotSnapshotR\x06robots\"\xe9\x02\n" +
+	"\vPlayerDelta\x12\x12\n" +
+	"\x04seat\x18\x01 \x01(\rR\x04seat\x12\x14\n" +
+	"\x05dtick\x18\x02 \x01(\rR\x05dtick\x12\x13\n" +
+	"\x05dx_cm\x18\x03 \x01(\x11R\x04dxCm\x12\x13\n" +
+	"\x05dy_cm\x18\x04 \x01(\x11R\x04dyCm\x12\x13\n" +
+	"\x05dz_cm\x18\x05 \x01(\x11R\x04dzCm\x12\x1b\n" +
+	"\tdyaw_cdeg\x18\x06 \x01(\x11R\bdyawCdeg\x12\x1f\n" +
+	"\vdpitch_cdeg\x18\a \x01(\x11R\n" +
+	"dpitchCdeg\x125\n" +
+	"\x06weapon\x18\b \x01(\x0e2\x18.unbot.match.v1.WeaponIdH\x00R\x06weapon\x88\x01\x01\x129\n" +
+	"\x06status\x18\t \x01(\x0e2\x1c.unbot.match.v1.PlayerStatusH\x01R\x06status\x88\x01\x01\x12\x1e\n" +
+	"\bin_cover\x18\n" +
+	" \x01(\bH\x02R\ainCover\x88\x01\x01B\t\n" +
+	"\a_weaponB\t\n" +
+	"\a_statusB\v\n" +
+	"\t_in_cover*;\n" +
 	"\bWeaponId\x12\n" +
 	"\n" +
 	"\x06PISTOL\x10\x00\x12\x11\n" +
@@ -2353,7 +2999,7 @@ const file_match_proto_rawDesc = "" +
 	"\x05LOBBY\x10\x00\x12\f\n" +
 	"\bSCANNING\x10\x01\x12\r\n" +
 	"\tENCOUNTER\x10\x02\x12\x10\n" +
-	"\fINTERMISSION\x10\x03*\x8d\x04\n" +
+	"\fINTERMISSION\x10\x03*\xc1\x04\n" +
 	"\x06OpCode\x12\x17\n" +
 	"\x13OP_CODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14OP_CODE_PLAYER_STATE\x10\x01\x12\x1a\n" +
@@ -2374,7 +3020,9 @@ const file_match_proto_rawDesc = "" +
 	"\x14OP_CODE_COLOC_SAMPLE\x10\x0f\x12\x17\n" +
 	"\x13OP_CODE_MATCH_ERROR\x10\x10\x12\x18\n" +
 	"\x14OP_CODE_SERVER_FRAME\x10\x11\x12\"\n" +
-	"\x1eOP_CODE_COMPACT_ROBOT_SNAPSHOT\x10\x12BMZ:github.com/davidgodefroid/unbot/server/gen/matchpb;matchpb\xaa\x02\x0eUnbot.Match.V1b\x06proto3"
+	"\x1eOP_CODE_COMPACT_ROBOT_SNAPSHOT\x10\x12\x12\x18\n" +
+	"\x14OP_CODE_SQUAD_ROSTER\x10\x13\x12\x18\n" +
+	"\x14OP_CODE_CLIENT_FRAME\x10\x14BMZ:github.com/davidgodefroid/unbot/server/gen/matchpb;matchpb\xaa\x02\x0eUnbot.Match.V1b\x06proto3"
 
 var (
 	file_match_proto_rawDescOnce sync.Once
@@ -2389,7 +3037,7 @@ func file_match_proto_rawDescGZIP() []byte {
 }
 
 var file_match_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_match_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_match_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_match_proto_goTypes = []any{
 	(WeaponId)(0),                // 0: unbot.match.v1.WeaponId
 	(RobotType)(0),               // 1: unbot.match.v1.RobotType
@@ -2423,43 +3071,62 @@ var file_match_proto_goTypes = []any{
 	(*CompactVec3)(nil),          // 29: unbot.match.v1.CompactVec3
 	(*CompactRobotPose)(nil),     // 30: unbot.match.v1.CompactRobotPose
 	(*CompactRobotSnapshot)(nil), // 31: unbot.match.v1.CompactRobotSnapshot
-	(*ServerFrame)(nil),          // 32: unbot.match.v1.ServerFrame
+	(*RobotDelta)(nil),           // 32: unbot.match.v1.RobotDelta
+	(*ServerFrame)(nil),          // 33: unbot.match.v1.ServerFrame
+	(*SeatAssignment)(nil),       // 34: unbot.match.v1.SeatAssignment
+	(*SquadRoster)(nil),          // 35: unbot.match.v1.SquadRoster
+	(*ClientFrame)(nil),          // 36: unbot.match.v1.ClientFrame
+	(*PlayerDelta)(nil),          // 37: unbot.match.v1.PlayerDelta
 }
 var file_match_proto_depIdxs = []int32{
 	7,  // 0: unbot.match.v1.PlayerState.position:type_name -> unbot.match.v1.Vec3
 	8,  // 1: unbot.match.v1.PlayerState.rotation:type_name -> unbot.match.v1.Quat
 	0,  // 2: unbot.match.v1.PlayerState.weapon:type_name -> unbot.match.v1.WeaponId
 	3,  // 3: unbot.match.v1.PlayerState.status:type_name -> unbot.match.v1.PlayerStatus
-	11, // 4: unbot.match.v1.RobotSnapshot.robots:type_name -> unbot.match.v1.RobotPose
-	7,  // 5: unbot.match.v1.RobotPose.position:type_name -> unbot.match.v1.Vec3
-	2,  // 6: unbot.match.v1.RobotPose.state:type_name -> unbot.match.v1.RobotState
-	7,  // 7: unbot.match.v1.RobotFireIntent.muzzle:type_name -> unbot.match.v1.Vec3
-	0,  // 8: unbot.match.v1.ShotClaim.weapon:type_name -> unbot.match.v1.WeaponId
-	7,  // 9: unbot.match.v1.ShotClaim.origin:type_name -> unbot.match.v1.Vec3
-	7,  // 10: unbot.match.v1.ShotClaim.direction:type_name -> unbot.match.v1.Vec3
-	5,  // 11: unbot.match.v1.WaveState.phase:type_name -> unbot.match.v1.MatchPhase
-	19, // 12: unbot.match.v1.WaveState.spawns:type_name -> unbot.match.v1.RobotSpawn
-	20, // 13: unbot.match.v1.WaveState.pickups:type_name -> unbot.match.v1.Pickup
-	1,  // 14: unbot.match.v1.RobotSpawn.type:type_name -> unbot.match.v1.RobotType
-	4,  // 15: unbot.match.v1.Pickup.type:type_name -> unbot.match.v1.PickupType
-	7,  // 16: unbot.match.v1.Pickup.position:type_name -> unbot.match.v1.Vec3
-	0,  // 17: unbot.match.v1.Pickup.weapon:type_name -> unbot.match.v1.WeaponId
-	22, // 18: unbot.match.v1.PlacementReport.robots:type_name -> unbot.match.v1.RobotPlacement
-	20, // 19: unbot.match.v1.PlacementReport.pickups:type_name -> unbot.match.v1.Pickup
-	7,  // 20: unbot.match.v1.RobotPlacement.position:type_name -> unbot.match.v1.Vec3
-	10, // 21: unbot.match.v1.HostMigration.last_snapshot:type_name -> unbot.match.v1.RobotSnapshot
-	7,  // 22: unbot.match.v1.ColocSample.qr_position:type_name -> unbot.match.v1.Vec3
-	8,  // 23: unbot.match.v1.ColocSample.qr_rotation:type_name -> unbot.match.v1.Quat
-	29, // 24: unbot.match.v1.CompactRobotPose.position:type_name -> unbot.match.v1.CompactVec3
-	2,  // 25: unbot.match.v1.CompactRobotPose.state:type_name -> unbot.match.v1.RobotState
-	30, // 26: unbot.match.v1.CompactRobotSnapshot.robots:type_name -> unbot.match.v1.CompactRobotPose
-	9,  // 27: unbot.match.v1.ServerFrame.players:type_name -> unbot.match.v1.PlayerState
-	31, // 28: unbot.match.v1.ServerFrame.robots:type_name -> unbot.match.v1.CompactRobotSnapshot
-	29, // [29:29] is the sub-list for method output_type
-	29, // [29:29] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	29, // 4: unbot.match.v1.PlayerState.position_cm:type_name -> unbot.match.v1.CompactVec3
+	11, // 5: unbot.match.v1.RobotSnapshot.robots:type_name -> unbot.match.v1.RobotPose
+	7,  // 6: unbot.match.v1.RobotPose.position:type_name -> unbot.match.v1.Vec3
+	2,  // 7: unbot.match.v1.RobotPose.state:type_name -> unbot.match.v1.RobotState
+	7,  // 8: unbot.match.v1.RobotFireIntent.muzzle:type_name -> unbot.match.v1.Vec3
+	0,  // 9: unbot.match.v1.ShotClaim.weapon:type_name -> unbot.match.v1.WeaponId
+	7,  // 10: unbot.match.v1.ShotClaim.origin:type_name -> unbot.match.v1.Vec3
+	7,  // 11: unbot.match.v1.ShotClaim.direction:type_name -> unbot.match.v1.Vec3
+	5,  // 12: unbot.match.v1.WaveState.phase:type_name -> unbot.match.v1.MatchPhase
+	19, // 13: unbot.match.v1.WaveState.spawns:type_name -> unbot.match.v1.RobotSpawn
+	20, // 14: unbot.match.v1.WaveState.pickups:type_name -> unbot.match.v1.Pickup
+	1,  // 15: unbot.match.v1.RobotSpawn.type:type_name -> unbot.match.v1.RobotType
+	4,  // 16: unbot.match.v1.Pickup.type:type_name -> unbot.match.v1.PickupType
+	7,  // 17: unbot.match.v1.Pickup.position:type_name -> unbot.match.v1.Vec3
+	0,  // 18: unbot.match.v1.Pickup.weapon:type_name -> unbot.match.v1.WeaponId
+	22, // 19: unbot.match.v1.PlacementReport.robots:type_name -> unbot.match.v1.RobotPlacement
+	20, // 20: unbot.match.v1.PlacementReport.pickups:type_name -> unbot.match.v1.Pickup
+	7,  // 21: unbot.match.v1.RobotPlacement.position:type_name -> unbot.match.v1.Vec3
+	10, // 22: unbot.match.v1.HostMigration.last_snapshot:type_name -> unbot.match.v1.RobotSnapshot
+	7,  // 23: unbot.match.v1.ColocSample.qr_position:type_name -> unbot.match.v1.Vec3
+	8,  // 24: unbot.match.v1.ColocSample.qr_rotation:type_name -> unbot.match.v1.Quat
+	29, // 25: unbot.match.v1.CompactRobotPose.position:type_name -> unbot.match.v1.CompactVec3
+	2,  // 26: unbot.match.v1.CompactRobotPose.state:type_name -> unbot.match.v1.RobotState
+	30, // 27: unbot.match.v1.CompactRobotSnapshot.robots:type_name -> unbot.match.v1.CompactRobotPose
+	32, // 28: unbot.match.v1.CompactRobotSnapshot.deltas:type_name -> unbot.match.v1.RobotDelta
+	2,  // 29: unbot.match.v1.RobotDelta.state:type_name -> unbot.match.v1.RobotState
+	9,  // 30: unbot.match.v1.ServerFrame.players:type_name -> unbot.match.v1.PlayerState
+	31, // 31: unbot.match.v1.ServerFrame.robots:type_name -> unbot.match.v1.CompactRobotSnapshot
+	12, // 32: unbot.match.v1.ServerFrame.fire_intents:type_name -> unbot.match.v1.RobotFireIntent
+	15, // 33: unbot.match.v1.ServerFrame.robots_damaged:type_name -> unbot.match.v1.RobotDamaged
+	16, // 34: unbot.match.v1.ServerFrame.kills:type_name -> unbot.match.v1.KillConfirmed
+	17, // 35: unbot.match.v1.ServerFrame.scores:type_name -> unbot.match.v1.ScoreUpdate
+	25, // 36: unbot.match.v1.ServerFrame.downed:type_name -> unbot.match.v1.DownedState
+	37, // 37: unbot.match.v1.ServerFrame.player_deltas:type_name -> unbot.match.v1.PlayerDelta
+	34, // 38: unbot.match.v1.SquadRoster.seats:type_name -> unbot.match.v1.SeatAssignment
+	9,  // 39: unbot.match.v1.ClientFrame.state:type_name -> unbot.match.v1.PlayerState
+	31, // 40: unbot.match.v1.ClientFrame.robots:type_name -> unbot.match.v1.CompactRobotSnapshot
+	0,  // 41: unbot.match.v1.PlayerDelta.weapon:type_name -> unbot.match.v1.WeaponId
+	3,  // 42: unbot.match.v1.PlayerDelta.status:type_name -> unbot.match.v1.PlayerStatus
+	43, // [43:43] is the sub-list for method output_type
+	43, // [43:43] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_match_proto_init() }
@@ -2467,13 +3134,15 @@ func file_match_proto_init() {
 	if File_match_proto != nil {
 		return
 	}
+	file_match_proto_msgTypes[25].OneofWrappers = []any{}
+	file_match_proto_msgTypes[30].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_match_proto_rawDesc), len(file_match_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   26,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

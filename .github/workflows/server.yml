@@ -54,6 +54,27 @@ jobs:
         name: go mod download
         working-directory: server
         run: go mod download
+      # protoc et protoc-gen-go aux versions figées (docs/versions.md) : sans eux,
+      # tools/check.sh server saute le contrôle de server/genproto.sh --check.
+      - if: steps.detect.outputs.present == 'true'
+        name: protoc 36.2 (somme SHA-256 vérifiée) et protoc-gen-go v1.36.12
+        env:
+          PROTOC_SHA256: 121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278
+        run: |
+          set -euo pipefail
+          zip="protoc-36.2-linux-x86_64.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$zip" \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/$zip"
+          echo "$PROTOC_SHA256  $RUNNER_TEMP/$zip" | sha256sum --check --strict -
+          unzip -q "$RUNNER_TEMP/$zip" -d "$RUNNER_TEMP/protoc"
+          echo "$RUNNER_TEMP/protoc/bin" >>"$GITHUB_PATH"
+          GOBIN="$RUNNER_TEMP/gobin" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          echo "$RUNNER_TEMP/gobin" >>"$GITHUB_PATH"
+      - if: steps.detect.outputs.present == 'true'
+        name: Versions de protoc et protoc-gen-go
+        run: |
+          [ "$(protoc --version)" = "libprotoc 36.2" ]
+          [ "$(protoc-gen-go --version)" = "protoc-gen-go v1.36.12" ]
       - if: steps.detect.outputs.present == 'true'
         name: tools/check.sh server (avec les tests d'intégration)
         env:

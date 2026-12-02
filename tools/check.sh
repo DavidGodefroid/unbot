@@ -146,6 +146,20 @@ check_server() {
   local unformatted
   unformatted="$(gofmt -l .)"
   [ -z "$unformatted" ] || fail "fichiers à passer à gofmt :"$'\n'"$unformatted"
+  # Code Go de proto/match.proto : il doit être celui que produit server/genproto.sh. Les
+  # outils, aux versions figées (protoc 36.2, protoc-gen-go v1.36.12), sont pris dans le PATH
+  # (PROTOC et PROTOC_GEN_GO de l'environnement sont ignorés). Sans eux, le contrôle est
+  # sauté et le dit ; avec d'autres versions, genproto.sh échoue.
+  if [ -x "$ROOT/server/genproto.sh" ]; then
+    step "server : code généré à jour (server/genproto.sh --check)"
+    if command -v protoc >/dev/null 2>&1 && command -v protoc-gen-go >/dev/null 2>&1; then
+      env -u PROTOC -u PROTOC_GEN_GO "$ROOT/server/genproto.sh" --check ||
+        fail "server/gen/matchpb ne correspond pas à proto/match.proto : lance server/genproto.sh."
+      note "server/gen/matchpb correspond à proto/match.proto."
+    else
+      note "SAUTÉ : protoc ou protoc-gen-go absent du PATH ; server/genproto.sh --check non lancé."
+    fi
+  fi
   # vet et lint couvrent aussi les fichiers d'intégration : ils doivent toujours compiler.
   step "server : go vet"
   go vet -tags integration ./...
