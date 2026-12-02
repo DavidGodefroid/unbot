@@ -293,9 +293,11 @@ namespace Game.Presentation
             return corner;
         }
 
+        /// <param name="key">Clé de <see cref="TextKey"/>, ou vide pour un texte rempli plus tard.</param>
         private Label Text(VisualElement parent, string key)
         {
-            var label = new Label(key.Length == 0 ? string.Empty : _texts.Get(key)) { pickingMode = PickingMode.Ignore };
+            // Clé vérifiée : une clé inconnue lève une exception au lieu de s'afficher.
+            var label = new Label(key.Length == 0 ? string.Empty : _texts.Require(key)) { pickingMode = PickingMode.Ignore };
             label.style.color = Color.white;
             label.style.fontSize = 18f;
             label.style.whiteSpace = WhiteSpace.Normal;

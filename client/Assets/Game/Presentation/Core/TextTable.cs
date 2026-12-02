@@ -67,6 +67,19 @@ namespace Game.Presentation
             return key != null && Entries(Language).TryGetValue(key, out string text) ? text : key ?? string.Empty;
         }
 
+        /// <summary>Texte d'une clé déclarée, pour les aides des vues qui construisent un élément à
+        /// partir d'une clé : une clé inconnue y est une erreur de programmation, pas un texte.</summary>
+        /// <exception cref="KeyNotFoundException">Clé absente de la table de la langue.</exception>
+        public string Require(string key)
+        {
+            if (key == null || !Entries(Language).TryGetValue(key, out string text))
+            {
+                throw new KeyNotFoundException(key);
+            }
+
+            return text;
+        }
+
         /// <summary>Texte de la clé, avec des arguments déjà mis en forme par <see cref="Number"/>
         /// ou <see cref="OneDecimal"/>.</summary>
         public string Format(string key, params object[] arguments)

@@ -260,16 +260,20 @@ namespace Game.Presentation
 
         private VisualElement Labelled(string labelKey, string valueKey, Action onClick)
         {
-            return new Button(onClick) { text = _texts.Format(labelKey, _texts.Get(valueKey)) };
+            // Clés vérifiées : une clé inconnue lève une exception au lieu de s'afficher.
+            _ = _texts.Require(labelKey);
+            return new Button(onClick) { text = _texts.Format(labelKey, _texts.Require(valueKey)) };
         }
 
         private Button Choice(string key, Action onClick, bool enabled = true)
         {
-            var button = new Button(onClick) { text = _texts.Get(key) };
+            // Clé vérifiée : une clé inconnue lève une exception au lieu de s'afficher.
+            var button = new Button(onClick) { text = _texts.Require(key) };
             button.SetEnabled(enabled);
             return button;
         }
 
+        /// <param name="text">Texte déjà traduit (TextTable) ou donnée du joueur, jamais un littéral.</param>
         private static Label Line(VisualElement parent, string text, float size = 18f)
         {
             var label = new Label(text);

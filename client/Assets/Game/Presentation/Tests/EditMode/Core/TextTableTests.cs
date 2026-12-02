@@ -82,6 +82,15 @@ namespace Game.Presentation.Tests
         }
 
         [Test]
+        public void A_view_helper_refuses_an_unknown_key()
+        {
+            var texts = new TextTable(Language.French);
+            Assert.AreEqual("À couvert", texts.Require(TextKey.HudInCover));
+            Assert.Throws<KeyNotFoundException>(() => texts.Require("clé.inexistante"));
+            Assert.Throws<KeyNotFoundException>(() => texts.Require(null));
+        }
+
+        [Test]
         public void An_unknown_key_is_shown_as_is()
         {
             var texts = new TextTable(Language.English);

@@ -1,5 +1,9 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Text.RegularExpressions;
 using Game.Core.Simulation;
 using Game.Core.Testing;
 using NUnit.Framework;
@@ -64,6 +68,34 @@ namespace Game.Presentation.Tests
             Assert.AreEqual("Unbot", Credits.Lines[0].Component);
             Assert.AreEqual("Apache-2.0", Credits.Lines[0].License);
             Assert.IsTrue(Credits.Lines.All(line => line.Component.Length > 0 && line.License.Length > 0));
+        }
+
+        /// <summary>Chaque paquet du manifeste (hors modules intégrés, test et cœur du jeu) a sa ligne.</summary>
+        [Test]
+        public void Every_package_of_the_manifest_has_a_line_on_the_licence_screen()
+        {
+            var names = new Dictionary<string, string>
+            {
+                ["com.cysharp.unitask"] = "UniTask",
+                ["com.heroiclabs.nakama-unity"] = "Nakama Unity SDK",
+                ["com.unity.inputsystem"] = "Input System",
+                ["com.unity.mathematics"] = "Unity Mathematics",
+                ["com.unity.render-pipelines.universal"] = "Universal Render Pipeline",
+                ["com.unity.xr.arcore"] = "ARCore XR Plug-in",
+                ["com.unity.xr.arfoundation"] = "AR Foundation",
+                ["com.unity.xr.arkit"] = "ARKit XR Plug-in",
+                ["jp.hadashikick.vcontainer"] = "VContainer",
+            };
+            string manifest = File.ReadAllText(Path.Combine(SimRig.Root(), "client", "Packages", "manifest.json"));
+            string[] packages = Regex.Matches(manifest, "\"([a-z0-9.-]+)\"\\s*:\\s*\"").Select(m => m.Groups[1].Value)
+                .Where(p => !p.StartsWith("com.unity.modules.", StringComparison.Ordinal) && p != "com.unity.test-framework" && p != "dev.unbot.core")
+                .ToArray();
+            Assert.Greater(packages.Length, 5);
+            foreach (string package in packages)
+            {
+                Assert.IsTrue(names.TryGetValue(package, out string component), $"{package} : paquet nouveau, ajouter sa ligne à Credits et ici");
+                Assert.IsTrue(Credits.Lines.Any(line => line.Component.Contains(component)), component);
+            }
         }
     }
 }
