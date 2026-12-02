@@ -32,21 +32,31 @@ namespace Game.AR.Coloc
         /// « resynchroniser ». Le jeton d'entrée vaut 2 minutes. NON CHIFFRÉE PAR LA SPEC.</summary>
         public float Timeout { get; set; } = 30f;
 
-        /// <summary>Un échantillon de l'hôte plus vieux que cela, en secondes, ne compte plus :
-        /// l'hôte a cessé de publier. NON CHIFFRÉ PAR LA SPEC.</summary>
+        /// <summary>Sans échantillon de l'hôte reçu depuis cela, en secondes, l'hôte a cessé de
+        /// publier : la fenêtre est vidée. NON CHIFFRÉ PAR LA SPEC.</summary>
         public float MaxHostSampleAge { get; set; } = 0.5f;
 
         /// <summary>Intervalle moyen entre deux publications de l'hôte, en secondes : 10 Hz,
         /// la cadence de <c>PlayerState</c> (section 5).</summary>
         public float HostSendInterval { get; set; } = 0.1f;
 
+        /// <summary>Écart maximal entre la date d'une image du nouveau joueur et celle de
+        /// l'échantillon de l'hôte qui lui est apparié, en secondes (ADR 0011, point 4).</summary>
+        public float PairingTolerance { get; set; } = 0.15f;
+
+        /// <summary>Durée pendant laquelle une image du nouveau joueur attend l'échantillon de
+        /// l'hôte de même date, en secondes : latence maximale tolérée plus
+        /// <see cref="PairingTolerance"/>. NON CHIFFRÉE PAR LA SPEC.</summary>
+        public float ObservationMemory { get; set; } = 1f;
+
         /// <summary>Copie validée de ces réglages.</summary>
         /// <exception cref="ArgumentException">Une valeur est hors de son domaine.</exception>
         public ColocalizationSettings ValidatedCopy()
         {
-            float sum = MaxPositionSpread + MaxAngleSpread + MaxTilt + Timeout + MaxHostSampleAge + HostSendInterval;
+            float sum = MaxPositionSpread + MaxAngleSpread + MaxTilt + Timeout + MaxHostSampleAge + HostSendInterval + PairingTolerance + ObservationMemory;
             if (float.IsNaN(sum) || float.IsInfinity(sum) || RequiredSamples < 1 || !(MaxPositionSpread > 0f)
-                || !(MaxAngleSpread > 0f) || !(MaxTilt > 0f) || !(Timeout > 0f) || !(MaxHostSampleAge > 0f) || !(HostSendInterval > 0f))
+                || !(MaxAngleSpread > 0f) || !(MaxTilt > 0f) || !(Timeout > 0f) || !(MaxHostSampleAge > 0f) || !(HostSendInterval > 0f)
+                || !(PairingTolerance > 0f) || !(ObservationMemory > PairingTolerance))
             {
                 throw new ArgumentException("Réglages de colocalisation hors domaine.");
             }
