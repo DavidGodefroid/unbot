@@ -133,7 +133,7 @@ func (s *Squad) hostMove(r *robot, pose *matchpb.CompactRobotPose, now time.Time
 		}
 		pose.Position = r.pose.Position
 	}
-	r.hostPose = pose
+	r.hostPose, r.firedSeat = pose, 0
 	s.moveRobot(r, pose, now)
 }
 
@@ -145,13 +145,24 @@ func (s *Squad) forgetHostPoses() {
 	}
 }
 
-// lastSnapshot rend les poses connues des robots, pour HostMigration.
+// lastSnapshot rend les poses connues des robots, pour HostMigration. Un robot dont le tir
+// a été accepté après la dernière pose de l'hôte (« Visée à 0,95 », puis le tir) y est en
+// Tir, visée à zéro, cible du tir : un nouvel hôte qui le reprend (RobotSystem.Resume)
+// finit la rafale et compte sa pause pleine, au lieu de finir une visée déjà tirée et de
+// voir son tir refusé par la cadence. Les trames relaient, elles, la pose de l'hôte telle
+// qu'il l'a envoyée.
 func (s *Squad) lastSnapshot() *matchpb.RobotSnapshot {
 	snapshot := &matchpb.RobotSnapshot{Tick: s.hostTick}
 	for _, id := range sortedKeys(s.robots) {
-		if r := s.robots[id]; r.pose != nil {
-			snapshot.Robots = append(snapshot.Robots, s.poseOf(r.pose))
+		r := s.robots[id]
+		if r.pose == nil {
+			continue
 		}
+		pose := s.poseOf(r.pose)
+		if r.firedSeat != 0 && pose.State != matchpb.RobotState_DESTROYED {
+			pose.State, pose.AimProgress, pose.TargetSeat = matchpb.RobotState_FIRING, 0, r.firedSeat
+		}
+		snapshot.Robots = append(snapshot.Robots, pose)
 	}
 	return snapshot
 }
