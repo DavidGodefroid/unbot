@@ -216,7 +216,14 @@ namespace Game.Net.Match
         public static RobotView ToLocal(RobotView squad, SquadTransform squadToLocal) =>
             new RobotView(squad.Data, squadToLocal.Apply(squad.Position), squadToLocal.ApplyYaw(squad.Yaw), squad.Extrapolated);
 
+        /// <summary>
+        /// Vue d'un coéquipier vers le repère local : la pose interpolée ET le dernier état reçu
+        /// (position, rotation, pose compacte), pour qu'aucun champ rendu ne reste dans le repère
+        /// de l'escouade.
+        /// </summary>
         public static TeammateView ToLocal(TeammateView squad, SquadTransform squadToLocal) =>
-            new TeammateView(squad.State, squadToLocal.Apply(squad.Position), squadToLocal.Apply(squad.Rotation), squad.Extrapolated);
+            new TeammateView(
+                squad.State == null ? null : ToLocal(squad.State, squadToLocal),
+                squadToLocal.Apply(squad.Position), squadToLocal.Apply(squad.Rotation), squad.Extrapolated);
     }
 }
