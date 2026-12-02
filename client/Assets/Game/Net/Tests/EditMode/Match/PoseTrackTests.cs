@@ -47,7 +47,7 @@ namespace Game.Net.Tests.Match
             Assert.AreEqual(Rad(-160), Interpolation.ToYaw(next.Rotation), 1e-4f, "pas de saut à l'arrivée de l'instantané");
 
             Assert.IsTrue(track.TrySample(10, out TrackPose<int> frozen));
-            Assert.AreEqual(Rad(-154 + 36), Interpolation.ToYaw(frozen.Rotation), 1e-4f, "prolongé pendant MaxExtrapolationSeconds seulement");
+            Assert.AreEqual(Rad(-154 + 18), Interpolation.ToYaw(frozen.Rotation), 1e-4f, "prolongé pendant MaxExtrapolationSeconds seulement");
         }
 
         [Test]
@@ -63,11 +63,12 @@ namespace Game.Net.Tests.Match
         public void ExtrapolatesBrieflyThenFreezes()
         {
             PoseTrack<int> track = Track((0, 0f), (0.1, 1f));
-            Assert.AreEqual(2f, Sample(track, 0.2).Position.X, 1e-4f);
-            TrackPose<int> limit = Sample(track, 0.3);
-            Assert.AreEqual(3f, limit.Position.X, 1e-4f, "0,2 s à 10 m/s");
+            Assert.AreEqual(1.5f, Sample(track, 0.15).Position.X, 1e-4f);
+            TrackPose<int> limit = Sample(track, 0.2);
+            Assert.AreEqual(2f, limit.Position.X, 1e-4f, "0,1 s à 10 m/s (ADR 0010, point 8)");
             Assert.IsTrue(limit.Extrapolated);
-            Assert.AreEqual(3f, Sample(track, 5).Position.X, 1e-4f, "gelé");
+            Assert.AreEqual(2f, Sample(track, 0.3).Position.X, 1e-4f, "gelé au-delà de 100 ms");
+            Assert.AreEqual(2f, Sample(track, 5).Position.X, 1e-4f, "gelé");
         }
 
         [Test]
