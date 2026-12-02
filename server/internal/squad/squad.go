@@ -390,7 +390,7 @@ func (s *Squad) electHost(now time.Time) {
 // connecté, l'hôte reste.
 func (s *Squad) passHost(now time.Time) {
 	i := slices.Index(s.order, s.host)
-	if id := s.candidate(slices.Concat(s.order[i+1:], s.order[:0])); id != "" {
+	if id := s.candidate(slices.Concat(s.order[i+1:], s.order[:max(i, 0)])); id != "" {
 		s.setHost(id, now)
 	}
 }
