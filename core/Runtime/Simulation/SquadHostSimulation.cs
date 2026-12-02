@@ -11,7 +11,7 @@ namespace Game.Core.Simulation
     /// sans transport : l'appelant lui passe les messages du serveur et envoie ce qu'elle produit.
     /// Tout est dans le repère de l'escouade, y compris la géométrie fournie. À chaque
     /// <see cref="Step"/> : rapport de scan (<c>SCANNING</c>), placement des robots du groupe pas encore
-    /// placés (<c>ENCOUNTER</c>), vie recopiée du serveur, un pas de <see cref="RobotSystem"/> au niveau de
+    /// placés (<c>ENCOUNTER</c>, retenté toutes les <see cref="PlacementRetrySeconds"/>), vie recopiée du serveur, un pas de <see cref="RobotSystem"/> au niveau de
     /// menace du groupe, puis <see cref="Poses"/>, <see cref="FireIntents"/> et <see cref="Placement"/>.
     /// Seuls les joueurs connectés sont vus par les robots, et seuls ceux en vie sont visés. Après une
     /// migration, <see cref="Resume"/> reprend les robots de <c>HostMigration.last_snapshot</c>.
@@ -81,6 +81,7 @@ namespace Game.Core.Simulation
                 _health.Clear();
                 _damagedBy.Clear();
                 _placed.Clear();
+                _retryWait = 0f;
             }
 
             _wave = wave;
@@ -108,7 +109,7 @@ namespace Game.Core.Simulation
             }
             else if (_wave.Phase == MatchPhase.Encounter)
             {
-                Place(_wave);
+                Place(_wave, dt);
             }
 
             SyncHealth();
@@ -200,6 +201,6 @@ namespace Game.Core.Simulation
 
         partial void SyncHealth();
 
-        partial void Place(WaveStateMessage wave);
+        partial void Place(WaveStateMessage wave, float dt);
     }
 }

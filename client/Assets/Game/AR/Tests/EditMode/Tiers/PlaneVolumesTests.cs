@@ -41,7 +41,7 @@ namespace Game.AR.Tests
             horizontal.Add(Quad(0.5f, -6f, -6.5f, -4f, -4f));
         }
 
-        static HorizontalPlane Quad(float height, float minX, float minZ, float maxX, float maxZ)
+        internal static HorizontalPlane Quad(float height, float minX, float minZ, float maxX, float maxZ)
         {
             return HorizontalPlane.FromBoundary(height, new[] { new Vector2(minX, minZ), new Vector2(maxX, minZ), new Vector2(maxX, maxZ), new Vector2(minX, maxZ) });
         }
@@ -58,7 +58,7 @@ namespace Game.AR.Tests
         }
 
         /// <summary>La grille tenue plan par plan est exactement celle d'un calcul complet.</summary>
-        static void AssertSameAsFullRecompute(OccupancySnapshot snapshot, List<VerticalPlane> vertical, List<HorizontalPlane> horizontal)
+        internal static void AssertSameAsFullRecompute(OccupancySnapshot snapshot, List<VerticalPlane> vertical, List<HorizontalPlane> horizontal)
         {
             var points = new List<Vector3>();
             new PlaneVoxelizer().Voxelize(vertical, horizontal, Camera, points, out _);
@@ -140,14 +140,18 @@ namespace Game.AR.Tests
             Assert.IsFalse(grid.Publish(), "aucun bloc à recopier");
 
             // Une table agrandie (nouveau contour, comme PlaneSource), une cloison retirée.
+            var removed = new List<Vector3>();
+            var alone = new PlaneVoxelizer();
+            alone.AddColumn(horizontal[3], 0f, Camera, removed);
+            alone.AddWall(vertical[5], Camera, removed);
             horizontal[3] = Quad(0.75f, -3.3f, 4f, -2f, 6.5f);
             vertical.RemoveAt(5);
             volumes.Update(vertical, horizontal, Camera, grid, out _);
             Assert.AreEqual(1, volumes.Recomputed);
-            var alone = new PlaneVoxelizer();
+            alone.ResetVisited();
             alone.AddColumn(horizontal[3], 0f, Camera, new List<Vector3>());
-            Assert.AreEqual(alone.Visited, volumes.Visited, "le coût est celui de la table changée seule");
-            Assert.Less(volumes.Visited, first / 10);
+            Assert.AreEqual(alone.Visited + removed.Count, volumes.Visited, "le coût est celui de la table changée seule, plus un par voxel retiré (ancienne table, cloison)");
+            Assert.Less(volumes.Visited - removed.Count, first / 10, "voxélisation : un dixième du premier passage");
             grid.Publish();
             AssertSameAsFullRecompute(grid.Snapshot, vertical, horizontal);
         }

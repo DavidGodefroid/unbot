@@ -1,0 +1,19 @@
+<Project>
+  <!-- Banc de mesure hors Unity (issue #16). Lancé à la main, pas par tools/check.sh :
+       « dotnet run -c Release -project tools/perf/Bench » (voir README.md).
+       Il lie les mêmes projets que tools/ar-pure-tests et tools/presentation-pure-tests :
+       les sources mesurées sont celles de client/ et de core/, sans copie.
+
+       UnbotRoot    : racine du dépôt (défaut : deux dossiers au-dessus).
+       UnbotPerfOut : dossier des sorties de build (défaut : .build/ ici, ignoré par Git). -->
+  <PropertyGroup>
+    <UnbotRoot Condition="'$(UnbotRoot)' == ''">$(MSBuildThisFileDirectory)../..</UnbotRoot>
+    <UnbotPerfOut Condition="'$(UnbotPerfOut)' == ''">$(MSBuildThisFileDirectory).build/</UnbotPerfOut>
+    <BaseOutputPath>$(UnbotPerfOut)bin/$(MSBuildProjectName)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(UnbotPerfOut)obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>

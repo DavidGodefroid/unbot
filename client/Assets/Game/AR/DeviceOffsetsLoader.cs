@@ -1,15 +1,21 @@
 using System;
+using System.Collections.Generic;
 using Game.AR.Coloc;
 using UnityEngine;
 
 namespace Game.AR
 {
     /// <summary>
-    /// Lit <c>DeviceOffsets.json</c> (annexe E) dans une <see cref="DeviceOffsetTable"/>. Le
-    /// fichier est un <c>TextAsset</c> : il faut que la composition (<c>Game.App</c>) le
-    /// référence ou le charge, ce qui n'est pas encore fait (README, Colocalisation).
-    /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. <c>JsonUtility</c> remplit les champs publics
-    /// d'une classe <c>[Serializable]</c> ; un champ absent garde sa valeur par défaut.</para>
+    /// Lit <c>Resources/DeviceOffsets.json</c> (annexe E) dans une <see cref="DeviceOffsetTable"/>.
+    /// Le fichier est sous un dossier <c>Resources/</c> : il est inclus dans le build et chargé
+    /// par <see cref="Load"/>, sans référence à poser dans une scène. La logique de repli
+    /// (fichier absent ou illisible, entrée invalide : valeur générique) est dans
+    /// <see cref="DeviceOffsetSource"/>, testée hors Unity.
+    /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. <c>Resources.Load&lt;TextAsset&gt;(chemin)</c> prend un
+    /// chemin sans extension, relatif à un dossier <c>Resources</c>, et rend <c>null</c> si rien
+    /// ne correspond. <c>JsonUtility</c> remplit les champs publics d'une classe
+    /// <c>[Serializable]</c> ; un champ absent garde sa valeur par défaut ; un texte qui n'est pas
+    /// du JSON lève <c>ArgumentException</c>.</para>
     /// </summary>
     public static class DeviceOffsetsLoader
     {
@@ -27,36 +33,38 @@ namespace Game.AR
             public float dpi;
         }
 
+        /// <summary>Table du fichier embarqué ; valeur générique pour tous les modèles s'il manque.</summary>
+        public static DeviceOffsetTable Load()
+        {
+            var asset = Resources.Load<TextAsset>(DeviceOffsetSource.ResourcePath);
+            // Pas de « ?. » sur un objet Unity : un asset détruit n'est pas un vrai null.
+            string text = asset ? asset.text : null;
+            return DeviceOffsetSource.Load(text, ParseEntries, Debug.LogWarning);
+        }
+
         /// <summary>Table lue depuis le texte du fichier. Une entrée invalide est ignorée et
         /// signalée dans le journal ; le modèle garde alors la valeur générique.</summary>
         public static DeviceOffsetTable Parse(string json)
         {
-            var table = new DeviceOffsetTable();
-            File file = string.IsNullOrEmpty(json) ? null : JsonUtility.FromJson<File>(json);
+            return DeviceOffsetSource.Load(json ?? string.Empty, ParseEntries, Debug.LogWarning);
+        }
+
+        static IReadOnlyList<DeviceOffsetEntry> ParseEntries(string json)
+        {
+            File file = JsonUtility.FromJson<File>(json);
             if (file?.models == null)
             {
-                return table;
+                return null;
             }
 
-            foreach (Entry entry in file.models)
+            var entries = new DeviceOffsetEntry[file.models.Length];
+            for (int i = 0; i < entries.Length; i++)
             {
-                try
-                {
-                    float[] o = entry.cameraToScreenCenter;
-                    if (o == null || o.Length != 3)
-                    {
-                        throw new ArgumentException("cameraToScreenCenter doit avoir trois valeurs.");
-                    }
-
-                    table.Add(entry.model, new DeviceOffset(new System.Numerics.Vector3(o[0], o[1], o[2]), entry.dpi));
-                }
-                catch (ArgumentException e)
-                {
-                    Debug.LogWarning("DeviceOffsets.json : entrée ignorée (" + entry.model + ") : " + e.Message);
-                }
+                Entry e = file.models[i];
+                entries[i] = e == null ? default : new DeviceOffsetEntry(e.model, e.cameraToScreenCenter, e.dpi);
             }
 
-            return table;
+            return entries;
         }
     }
 }

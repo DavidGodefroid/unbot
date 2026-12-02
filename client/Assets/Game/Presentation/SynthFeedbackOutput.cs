@@ -52,6 +52,19 @@ namespace Game.Presentation
         /// faux quand tout est prêt.</summary>
         public bool PrepareNext()
         {
+            PresentationMarkers.PrepareSound.Begin();
+            try
+            {
+                return PrepareNextCore();
+            }
+            finally
+            {
+                PresentationMarkers.PrepareSound.End();
+            }
+        }
+
+        private bool PrepareNextCore()
+        {
             int total = _catalog.Count + PlayerSounds.Cues.Count;
             if (_prepared < _catalog.Count)
             {

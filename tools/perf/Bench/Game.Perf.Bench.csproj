@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Banc maison (Stopwatch, répétitions, médiane, p95, maximum, octets alloués) : aucune
+       dépendance nouvelle. Les sources mesurées sont liées par les projets purs existants. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Game.Perf.Bench</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <!-- Une mesure en Debug ne dit rien : le programme refuse de mesurer si l'une des
+         assemblies mesurées n'est pas optimisée (lancer avec « -c Release »). -->
+    <!-- Compilation complète dès le premier appel, sans PGO dynamique : pas d'effet
+         d'échauffement selon l'ordre des suites, et plus proche d'IL2CPP (compilé d'avance). -->
+    <TieredCompilation>false</TieredCompilation>
+    <TieredPGO>false</TieredPGO>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <ProjectReference Include="../../ar-pure-tests/Lib/Game.AR.Pure.csproj" />
+    <ProjectReference Include="../../presentation-pure-tests/Lib/Game.Presentation.Pure.csproj" />
+    <ProjectReference Include="$(UnbotRoot)/core/Game.Core.csproj" />
+  </ItemGroup>
+</Project>

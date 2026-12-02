@@ -11,6 +11,7 @@ import (
 
 	"github.com/heroiclabs/nakama-common/runtime"
 
+	"github.com/davidgodefroid/unbot/server/gen/matchpb"
 	"github.com/davidgodefroid/unbot/server/internal/profile"
 	"github.com/davidgodefroid/unbot/server/internal/rpc"
 )
@@ -38,7 +39,7 @@ func (f *fakeMatches) MatchCreate(_ context.Context, module string, params map[s
 	if err := json.Unmarshal([]byte(params["state"].(string)), &state); err != nil {
 		return "", err
 	}
-	f.matches[id] = New(f.h.s.deps, id, params["creator"].(string), &state, params["cell"].(string), f.h.now)
+	f.matches[id] = New(f.h.s.deps, id, params["creator"].(string), params["name"].(string), &state, params["cell"].(string), f.h.now)
 	if module != ModuleName {
 		panic(module)
 	}
@@ -125,6 +126,49 @@ func TestCreateAndJoinSquad(t *testing.T) {
 	callRPC(t, service.HandleCreateSquad, "host", `{}`)
 	if len(service.routes) != 1 || service.matchOfToken(token) != "" {
 		t.Errorf("jetons gardés : %d", len(service.routes))
+	}
+}
+
+// fakeAccounts donne les pseudonymes ; un compte absent est illisible.
+type fakeAccounts map[string]string
+
+func (f fakeAccounts) DisplayName(_ context.Context, userID string) (string, error) {
+	if name, ok := f[userID]; ok {
+		return name, nil
+	}
+	return "illisible", errors.New("compte illisible") // le nom rendu avec une erreur ne compte pas
+}
+
+// ADR 0015 : SquadRoster porte le pseudonyme de chaque membre, lu par rpc_create_squad et
+// rpc_join_squad ; vide s'il est illisible, sans refuser l'entrée.
+func TestRosterCarriesDisplayNames(t *testing.T) {
+	h := newHarness(t)
+	matches := &fakeMatches{h: h, matches: map[string]*Squad{}}
+	service := &Service{Matches: matches, Resolution: 9, LoadState: h.loadState, Accounts: fakeAccounts{"host": "Zoé la Rouge", "p2": "Bob"}}
+	created := callRPC(t, service.HandleCreateSquad, "host", `{}`)
+	matchID, token := created["match_id"].(string), created["join_token"].(string)
+	for _, user := range []string{"p2", "p3"} {
+		if out := callRPC(t, service.HandleJoinSquad, user, `{"join_token":"`+token+`"}`); out["match_id"] != matchID {
+			t.Fatalf("%s : %v", user, out)
+		}
+		token = callRPC(t, service.HandleCreateSquad, "host", `{}`)["join_token"].(string)
+	}
+	s := matches.matches[matchID]
+	for _, user := range []string{"host", "p2", "p3"} {
+		s.Connect(user, h.now)
+	}
+	var names []string
+	for _, r := range find(h, matchpb.OpCode_OP_CODE_SQUAD_ROSTER, "p3", s.Drain(), func() *matchpb.SquadRoster { return &matchpb.SquadRoster{} }) {
+		names = names[:0]
+		for _, seat := range r.GetSeats() {
+			names = append(names, seat.GetUserId()+":"+seat.GetDisplayName())
+		}
+	}
+	if want := []string{"host:Zoé la Rouge", "p2:Bob", "p3:"}; !slices.Equal(names, want) {
+		t.Errorf("pseudonymes du dernier SquadRoster : %v, attendu %v", names, want)
+	}
+	if service.Accounts = nil; service.displayName(context.Background(), "host") != "" {
+		t.Error("sans comptes : pseudonyme vide")
 	}
 }
 

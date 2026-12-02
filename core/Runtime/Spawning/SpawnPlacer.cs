@@ -104,7 +104,8 @@ namespace Game.Core.Spawning
         /// <param name="cameraPositions">Caméras de tous les joueurs debout ; la première est celle de l'hôte.</param>
         /// <param name="geometry">Géométrie du monde réel.</param>
         /// <param name="random">Hasard de la rencontre.</param>
-        /// <param name="placed">Reçoit les robots placés.</param>
+        /// <param name="placed">Reçoit les robots placés, à la suite de ceux qu'elle contient déjà : ce sont
+        /// des robots déjà apparus, qu'aucun nouveau robot ne chevauche.</param>
         /// <param name="unplaced">Reçoit les robots sans point valide.</param>
         /// <param name="maxCandidates">Points demandés par liste à la géométrie.</param>
         /// <param name="scratch">Tampons à réutiliser ; <c>null</c> pour en allouer le temps de l'appel.</param>
@@ -162,7 +163,6 @@ namespace Game.Core.Spawning
             private readonly IReadOnlyList<Vector3> _cameras;
             private readonly IWorldGeometry _geometry;
             private readonly IList<RobotPlacement> _placed;
-            private readonly int _firstPlaced;
             private readonly int _maxCandidates;
             private readonly int _typeCount;
             private readonly SpawnPlacerScratch _scratch;
@@ -183,7 +183,6 @@ namespace Game.Core.Spawning
                 _cameras = cameras;
                 _geometry = geometry;
                 _placed = placed;
-                _firstPlaced = placed.Count;
                 _maxCandidates = maxCandidates;
                 _typeCount = config.Robots.All.Count;
                 Query(config.Spawn.SpawnMinDistanceMeters, preferOutOfSight: true, _hiddenFirst);
@@ -269,7 +268,7 @@ namespace Game.Core.Spawning
 
             private bool Overlaps(RobotConfig robot, Vector3 point)
             {
-                for (int i = _firstPlaced; i < _placed.Count; i++)
+                for (int i = 0; i < _placed.Count; i++)
                 {
                     float apart = robot.BodyRadiusMeters + _config.Robots[_placed[i].Type].BodyRadiusMeters;
                     if (HorizontalDistance(point, _placed[i].Position) < apart)

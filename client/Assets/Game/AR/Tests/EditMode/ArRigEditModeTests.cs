@@ -68,6 +68,21 @@ namespace Game.AR.Tests
         }
 
         [Test]
+        public void OriginCarriesADisabledImageManagerForTheColocalizationCode()
+        {
+            // Créé par ArRig, plus par Game.App : désactivé et sans bibliothèque, pour que
+            // QrImageTracker y pose sa bibliothèque mutable avant de l'activer.
+            var images = _rig.Origin.GetComponent<ARTrackedImageManager>();
+            Assert.IsNotNull(images);
+            Assert.AreSame(images, _rig.TrackedImages);
+            Assert.AreEqual(1, _rig.Origin.GetComponents<ARTrackedImageManager>().Length);
+            Assert.IsFalse(images.enabled, "activé sans bibliothèque, il se désactiverait au démarrage");
+            Assert.IsNull(images.referenceLibrary, "pas de bibliothèque sérialisée");
+            Assert.IsNull(images.trackedImagePrefab, "aucun objet affiché sur le code");
+            Assert.AreEqual(1, images.requestedMaxNumberOfMovingImages);
+        }
+
+        [Test]
         public void CameraAsksForEnvironmentDepthOcclusionAndAmbientLight()
         {
             // Occlusion du rendu sur téléphone : AROcclusionManager et ARCameraBackground sur la

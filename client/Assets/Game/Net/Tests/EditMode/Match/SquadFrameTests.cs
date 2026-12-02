@@ -130,6 +130,38 @@ namespace Game.Net.Tests.Match
         }
 
         [Test]
+        public void TeammateStateIsConvertedToTheLocalFrameToo()
+        {
+            SquadTransform hostToJoiner = JoinerToHost.Inverse();
+            var inSquad = new Vector3(3, 1.5f, -2);
+            var state = new PlayerStateMessage
+            {
+                Seat = 3, InCover = true, Position = inSquad, Rotation = Interpolation.FromYaw(0.9f),
+                PositionCm = Compact.ToCompact(inSquad), YawCdeg = Compact.ToCentidegrees(0.9f),
+            };
+            var squad = new TeammateView(state, inSquad, state.Rotation, false);
+            TeammateView local = SquadFrames.ToLocal(squad, hostToJoiner);
+
+            Assert.Less(Vector3.Distance(hostToJoiner.Apply(inSquad), local.State.Position), 1e-5f, "position de l'état convertie");
+            Assert.Less(Vector3.Distance(local.Position, local.State.Position), 1e-5f, "état et pose interpolée dans le même repère");
+            Assert.AreEqual(Interpolation.ToYaw(local.Rotation), Interpolation.ToYaw(local.State.Rotation), 1e-5f, "rotation de l'état convertie");
+            Assert.Less(Vector3.Distance(hostToJoiner.Apply(inSquad), Compact.ToMeters(local.State.PositionCm)), 0.011f, "pose compacte convertie");
+            Assert.AreEqual(Interpolation.ToYaw(local.Rotation), Compact.FromCentidegrees(local.State.YawCdeg), 1e-3f, "lacet compact converti");
+            Assert.AreEqual(3u, local.State.Seat);
+            Assert.IsTrue(local.State.InCover);
+            Assert.AreSame(state, squad.State, "la vue reçue n'est pas modifiée");
+            Assert.AreEqual(inSquad, state.Position);
+        }
+
+        [Test]
+        public void TeammateViewWithoutStateStaysWithoutState()
+        {
+            var squad = new TeammateView(null, new Vector3(1, 0, 1), Quaternion.Identity, false);
+            TeammateView local = SquadFrames.ToLocal(squad, JoinerToHost.Inverse());
+            Assert.IsNull(local.State);
+        }
+
+        [Test]
         public void RobotShotsAndWaveObjectsAreShownInTheLocalFrame()
         {
             SquadTransform hostToJoiner = JoinerToHost.Inverse();

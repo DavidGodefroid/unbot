@@ -74,6 +74,19 @@ namespace Game.Presentation
 
         public void ApplyCombat(CombatHud combat, StreakFeed streak)
         {
+            PresentationMarkers.CombatHud.Begin();
+            try
+            {
+                ApplyCombatCore(combat, streak);
+            }
+            finally
+            {
+                PresentationMarkers.CombatHud.End();
+            }
+        }
+
+        private void ApplyCombatCore(CombatHud combat, StreakFeed streak)
+        {
             for (int i = 0; i < _weaponButtons.Length; i++)
             {
                 WeaponSlot slot = combat.Weapons[i];

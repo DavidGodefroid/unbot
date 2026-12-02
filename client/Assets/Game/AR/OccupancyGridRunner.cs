@@ -24,10 +24,19 @@ namespace Game.AR
     /// <para>Niveau C (<see cref="UsePlanes"/>) : aucune profondeur n'est lue ; à chaque changement
     /// des plans, la grille est mise à jour plan par plan (<see cref="PlaneVolumes"/> : seuls les
     /// plans nouveaux ou changés sont voxélisés, seuls leurs blocs sont publiés) dans la même
-    /// tâche, sur des copies des listes faites sur le thread principal.</para>
+    /// tâche, sur des copies des listes faites sur le thread principal. Une tâche ne dépasse pas
+    /// <see cref="PlanesOperationBudget"/>, retrait des anciens volumes compris (plus un plan ou
+    /// le retrait, jamais coupés) : la suite part à l'image suivante, et la grille garde les
+    /// volumes remplacés tant que tout n'est pas recalculé. La 9ᵉ tâche incomplète de suite va au
+    /// bout sans budget (<see cref="PlaneVolumes.MaxIncompleteUpdates"/>). Une grille repartie de
+    /// zéro n'est publiée qu'une fois complète (<see cref="PlaneVolumes.ReadyToPublish"/>).</para>
+    /// <para>Niveaux A et B : <see cref="OccupancySettings.DepthFrameStep"/> à 2 n'intègre qu'une
+    /// image de profondeur nouvelle sur deux (repli, désactivé par défaut ; règle dans
+    /// docs/device-tests/M3.md).</para>
     /// <para>ÉCRIT SANS ÉDITEUR, NON COMPILÉ. La spec demande un job Burst ; ce lot utilise un
-    /// <see cref="Task"/>, à remplacer si le budget de 4 ms n'est pas tenu sur appareil. Le
-    /// délégué est créé une fois ; il reste l'objet <see cref="Task"/> alloué par intégration.</para>
+    /// <see cref="Task"/>. Le job Burst est reporté après la mesure sur appareil (ADR 0003
+    /// amendée) : il ne s'ouvre que si le repli ne suffit pas. Le délégué est créé une fois ; il
+    /// reste l'objet <see cref="Task"/> alloué par intégration.</para>
     /// </summary>
     public sealed class OccupancyGridRunner : IDisposable
     {
@@ -61,8 +70,15 @@ namespace Game.AR
             _source = new DepthFrameSource(occlusion, cameraManager, settings, source);
             _integrate = IntegrateFrame;
             _voxelize = VoxelizePlanes;
-            _volumes = new PlaneVolumes(new PlaneVoxelizer(settings), settings);
+            _volumes = new PlaneVolumes(new PlaneVoxelizer(settings), settings) { OperationBudget = PlanesOperationBudget };
         }
+
+        /// <summary>Budget d'une tâche du niveau C, en opérations du voxéliseur : moins de 1 ms sur
+        /// le PC du banc (tools/perf : 0,9 ms par tâche de 50 000 opérations, scène extérieure). Un
+        /// calcul plus gros est étalé sur les images suivantes (<see cref="PlaneVolumes.OperationBudget"/>) ;
+        /// un plan n'est jamais coupé, une tâche peut donc le dépasser d'un plan. À régler au
+        /// profileur sur appareil (docs/device-tests/M3.md, marqueur Unbot.AR.Planes).</summary>
+        public const long PlanesOperationBudget = 50_000;
 
         /// <summary>Niveau C : la grille vient des plans détectés et non de la profondeur. Changer
         /// de source repart d'une grille vide.</summary>
@@ -110,7 +126,22 @@ namespace Game.AR
                 }
                 else
                 {
-                    _grid.Publish();
+                    if (_volumes.ReadyToPublish)
+                    {
+                        // Niveau C : une grille repartie de zéro (changement de source, tâche en
+                        // échec) n'est publiée qu'une fois complète ; jusque-là l'instantané garde
+                        // les volumes d'avant, au lieu de les perdre tâche après tâche.
+                        ArMarkers.Publish.Begin();
+                        try
+                        {
+                            _grid.Publish();
+                        }
+                        finally
+                        {
+                            ArMarkers.Publish.End();
+                        }
+                    }
+
                     _failures.Succeeded();
                 }
 
@@ -142,13 +173,29 @@ namespace Game.AR
                     _camera = camera;
                     _integration = Task.Run(_voxelize);
                 }
+                else if (!_volumes.Complete)
+                {
+                    // Budget atteint à la tâche précédente : la suite, sur les mêmes copies.
+                    _integration = Task.Run(_voxelize);
+                }
 
                 return;
             }
 
             // _frame n'est écrit qu'ici, quand aucune intégration ne tourne, et lu par le thread
             // de travail seulement après Task.Run.
-            if (_source.TryRead(out _frame))
+            bool read;
+            ArMarkers.ReadDepth.Begin();
+            try
+            {
+                read = _source.TryRead(out _frame);
+            }
+            finally
+            {
+                ArMarkers.ReadDepth.End();
+            }
+
+            if (read)
             {
                 _integration = Task.Run(_integrate);
             }
@@ -178,10 +225,31 @@ namespace Game.AR
 
         void IntegrateFrame()
         {
-            _grid.Integrate(_frame);
+            ArMarkers.Integrate.Begin();
+            try
+            {
+                _grid.Integrate(_frame);
+            }
+            finally
+            {
+                ArMarkers.Integrate.End();
+            }
         }
 
         void VoxelizePlanes()
+        {
+            ArMarkers.Planes.Begin();
+            try
+            {
+                VoxelizePlanesCore();
+            }
+            finally
+            {
+                ArMarkers.Planes.End();
+            }
+        }
+
+        void VoxelizePlanesCore()
         {
             if (_clearGrid)
             {

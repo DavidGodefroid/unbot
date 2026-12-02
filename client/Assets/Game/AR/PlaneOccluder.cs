@@ -62,6 +62,19 @@ namespace Game.AR
         /// <param name="camera">Position de la caméra, repère de la session (sol retenu).</param>
         public void Apply(bool active, PlaneSource planes, System.Numerics.Vector3 camera)
         {
+            ArMarkers.Occluder.Begin();
+            try
+            {
+                ApplyCore(active, planes, camera);
+            }
+            finally
+            {
+                ArMarkers.Occluder.End();
+            }
+        }
+
+        void ApplyCore(bool active, PlaneSource planes, System.Numerics.Vector3 camera)
+        {
             if (_model == null || planes == null
                 || !_model.Update(active, planes.Version, planes.VerticalPlanes, planes.Planes, camera))
             {

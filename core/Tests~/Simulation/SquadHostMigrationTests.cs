@@ -86,7 +86,51 @@ namespace Game.Core.Tests.Squad
             Assert.Equal((3u, 30, RobotState.InCover, "user4"), (robot.Id, robot.Health, robot.State, robot.TargetPlayerId));
             world.Step();
             Assert.Equal(501u, world.Sim.Tick);
-            Assert.Equal(new uint[] { 1 }, Assert.Single(world.Placements).Robots.Select(r => r.RobotId));
+            Assert.Empty(world.Placements); // 1 détruit dans l'instantané, 2 tué, 3 repris : rien à placer
+        }
+
+        [Fact]
+        public void A_robot_destroyed_in_the_snapshot_stays_destroyed_without_its_kill()
+        {
+            // L'ancien hôte a vu le robot 2 détruit ; le KillConfirmed n'a pas atteint le nouvel hôte.
+            var old = new SquadHostWorld(seed: 11);
+            old.Sim.ApplyWave(Soldiers);
+            old.Step(SquadHostWorld.Steps(2f));
+            RobotSnapshotMessage snapshot = old.Snapshot();
+            RobotPoseData killed = snapshot.Robots.Single(p => p.RobotId == 2);
+            killed.State = RobotState.Destroyed;
+
+            var next = new SquadHostWorld(hostSeat: 2, seed: 99);
+            next.Sim.ApplyWave(Soldiers);
+            Assert.Equal(2, next.Sim.Resume(snapshot, next.Seats));
+            next.Step(SquadHostWorld.Steps(10f));
+
+            Assert.Null(next.Sim.Robots.Find(2));
+            Assert.DoesNotContain(next.Placements.SelectMany(p => p.Robots), r => r.RobotId == 2);
+            Assert.DoesNotContain(next.Intents, i => i.Intent.RobotId == 2);
+            Assert.Equal(new uint[] { 1, 3 }, next.Sim.Robots.Robots.Select(r => r.Id).OrderBy(id => id));
+
+            // Le groupe suivant repart de zéro : son robot 2 est placé.
+            next.Sim.ApplyWave(SquadHostWorld.Wave(2, MatchPhase.Encounter, 3, RobotType.Soldier, RobotType.Soldier, RobotType.Soldier));
+            next.Step();
+            Assert.NotNull(next.Sim.Robots.Find(2));
+        }
+
+        [Fact]
+        public void A_destroyed_pose_does_not_touch_a_robot_already_simulated_here()
+        {
+            var world = new SquadHostWorld();
+            world.Sim.ApplyWave(Soldiers);
+            world.Step();
+            Robot present = world.Sim.Robots.Find(1)!;
+            int health = present.Health;
+            var snapshot = new RobotSnapshotMessage { Tick = 1, Robots = new[] { new RobotPoseData { RobotId = 1, State = RobotState.Destroyed } } };
+
+            Assert.Equal(0, world.Sim.Resume(snapshot, world.Seats));
+            world.Step();
+
+            Assert.Same(present, world.Sim.Robots.Find(1));
+            Assert.Equal(health, present.Health);
         }
 
         [Theory]

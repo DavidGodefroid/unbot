@@ -121,6 +121,13 @@ namespace Game.AR.Occupancy
         /// test sur appareil (ADR 0004).</summary>
         public int NoisyHitRatio { get; set; } = 4;
 
+        /// <summary>Réglage technique, hors de <c>balance/</c> : une image de profondeur nouvelle
+        /// sur ce nombre est lue et intégrée, les autres sont sautées sans être lues. 1 (défaut) :
+        /// toutes ; 2 : une sur deux, repli des niveaux A et B si <c>Unbot.AR.Integrate</c>
+        /// dépasse 4 ms en médiane sur l'appareil de niveau B de référence
+        /// (docs/device-tests/M3.md, ADR 0003 amendée). De 1 à 2.</summary>
+        public int DepthFrameStep { get; set; } = 1;
+
         /// <summary>Plus petit <see cref="CarveStep"/> accepté, en côtés de voxel.</summary>
         public const float MinCarveStepInVoxels = 0.25f;
 
@@ -139,7 +146,8 @@ namespace Game.AR.Occupancy
                 && MaxDepth > MinDepth && HitInset >= 0f && HitInset < VoxelSize;
             bool surfaceOk = finite && SameSurfaceTolerance >= 0f && JumpRatio >= 1f && MinJumpInVoxels > 0f && NoisyHitRatio >= 1 && NoisyHitRatio <= 65536;
             bool ruleOk = Rule <= IntegrationRule.SurfaceAware && surfaceOk;
-            if (!blockOk || !countersOk || !lengthsOk || !ruleOk || SampleColumns < 1 || SampleRows < 1)
+            bool stepOk = DepthFrameStep >= 1 && DepthFrameStep <= 2;
+            if (!blockOk || !countersOk || !lengthsOk || !ruleOk || !stepOk || SampleColumns < 1 || SampleRows < 1)
             {
                 throw new ArgumentException("Réglages de grille d'occupation hors domaine.");
             }
