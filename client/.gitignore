@@ -1,0 +1,5 @@
+# Copies de balance/*.json faites par Assets/Game/App/Editor/BalanceSync.cs : la source est balance/.
+# Tout le dossier Generated/ est produit par l'éditeur, .meta compris (le sien et ceux de Resources/
+# et Balance/ dessous) : rien de ce qu'il contient n'entre dans Git.
+/Assets/Game/App/Generated/
+/Assets/Game/App/Generated.meta

@@ -1,0 +1,212 @@
+using System;
+using System.Collections.Generic;
+using Game.Core.Balance;
+using Game.Core.Contracts;
+using Game.Core.Simulation;
+
+namespace Game.Presentation
+{
+    /// <summary>Panneau affiché par-dessus la caméra.</summary>
+    public enum HudScreen
+    {
+        Scan = 0,
+        Combat = 1,
+        Pause = 2,
+        Recovery = 3,
+    }
+
+    /// <summary>
+    /// Tout ce que le HUD affiche (annexe C, « HUD de combat » et « Écrans »), calculé à partir de
+    /// l'état de <see cref="GameSimulation"/> et de ses événements. La vue ne fait que recopier ces
+    /// valeurs : aucune règle n'y est écrite. Les textes sont des clés de <see cref="TextKey"/>.
+    /// </summary>
+    public sealed class HudModel
+    {
+        private const float DegreesToRadians = MathF.PI / 180f;
+
+        private readonly BalanceConfig _config;
+        private readonly PresentationSettings _settings;
+        private readonly GameSimulation _simulation;
+        private readonly IWorldGeometry _geometry;
+        private readonly IPlayerPose _pose;
+        private float _breakReminderLeft;
+
+        public HudModel(
+            BalanceConfig config,
+            PresentationSettings settings,
+            GameSimulation simulation,
+            IWorldGeometry geometry,
+            IPlayerPose pose)
+        {
+            _config = config ?? throw new ArgumentNullException(nameof(config));
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _simulation = simulation ?? throw new ArgumentNullException(nameof(simulation));
+            _geometry = geometry ?? throw new ArgumentNullException(nameof(geometry));
+            _pose = pose ?? throw new ArgumentNullException(nameof(pose));
+            Refresh(false, 60f);
+        }
+
+        public HudScreen Screen { get; private set; }
+
+        public int Health { get; private set; }
+
+        public int MaxHealth { get; private set; }
+
+        /// <summary>Remplissage de la barre de vie, de 0 à 1, fraction de régénération comprise.</summary>
+        public float HealthFraction { get; private set; }
+
+        /// <summary>Icône « à couvert » : aucun robot n'a de ligne dégagée vers la caméra.</summary>
+        public bool InCover { get; private set; }
+
+        public string WeaponKey { get; private set; }
+
+        public int Magazine { get; private set; }
+
+        /// <summary>Munitions en réserve ; sans objet si <see cref="ReserveUnlimited"/>.</summary>
+        public int Reserve { get; private set; }
+
+        /// <summary>Vrai pour le pistolet (section 2 : réserve illimitée).</summary>
+        public bool ReserveUnlimited { get; private set; }
+
+        public bool IsReloading { get; private set; }
+
+        /// <summary>Rayon du réticule, en fraction de la demi-hauteur de l'écran : l'angle de
+        /// dispersion projeté par la caméra, jamais sous <see cref="PresentationSettings.ReticleMinRadius"/>.</summary>
+        public float ReticleRadius { get; private set; }
+
+        public long StreakScore { get; private set; }
+
+        public float Multiplier { get; private set; }
+
+        /// <summary>« Hors connexion : score non enregistré » (ADR 0006) : le groupe présent est
+        /// généré sur place, ou une part du score de série affiché ne sera pas enregistrée.</summary>
+        public bool ScoreUnrecorded { get; private set; }
+
+        /// <summary>Clé de la raison de la pause, <c>null</c> hors pause.</summary>
+        public string PauseReasonKey { get; private set; }
+
+        /// <summary>Faux tant que la cause d'une pause automatique dure (suivi perdu, lumière) :
+        /// la simulation ignore alors la demande de reprise.</summary>
+        public bool CanResume { get; private set; }
+
+        /// <summary>Aire de sol détectée rapportée à l'aire exigée (4 m²), de 0 à 1.</summary>
+        public float ScanAreaFraction { get; private set; }
+
+        /// <summary>Durée du scan rapportée à la durée minimale (3 s), de 0 à 1.</summary>
+        public float ScanTimeFraction { get; private set; }
+
+        /// <summary>Conseil « bougez lentement le téléphone… » après 15 s de scan (annexe A).</summary>
+        public bool ScanHint { get; private set; }
+
+        /// <summary>Secondes de récupération restantes, arrondies vers le haut ; 0 hors récupération.</summary>
+        public int RecoverySeconds { get; private set; }
+
+        /// <summary>Score de la dernière série terminée, pour l'écran de récupération.</summary>
+        public long LastStreakScore { get; private set; }
+
+        /// <summary>Vrai si une part de <see cref="LastStreakScore"/> n'a pas été enregistrée.</summary>
+        public bool LastStreakUnrecorded { get; private set; }
+
+        /// <summary>« Espace insuffisant, déplacez-vous » : aucun robot n'a trouvé où apparaître.</summary>
+        public bool NoRoom { get; private set; }
+
+        /// <summary>Rappel de pause affiché (section 7).</summary>
+        public bool BreakReminder => _breakReminderLeft > 0f;
+
+        /// <summary>Minutes de jeu annoncées par le dernier rappel de pause.</summary>
+        public int BreakReminderMinutes { get; private set; }
+
+        public static string WeaponKeyOf(WeaponId weapon)
+        {
+            return weapon == WeaponId.AssaultRifle ? TextKey.WeaponAssaultRifle
+                : weapon == WeaponId.SniperRifle ? TextKey.WeaponSniperRifle
+                : TextKey.WeaponPistol;
+        }
+
+        public static string PauseKeyOf(PauseReason reason)
+        {
+            return reason == PauseReason.Speed ? TextKey.PauseSpeed
+                : reason == PauseReason.TrackingLost ? TextKey.PauseTrackingLost
+                : reason == PauseReason.LowLight ? TextKey.PauseLowLight
+                : TextKey.PauseManual;
+        }
+
+        /// <summary>Met le modèle à jour après un appel à <c>Advance</c>.</summary>
+        /// <param name="events">Événements émis depuis la dernière mise à jour.</param>
+        /// <param name="deltaSeconds">Temps réel écoulé, pour les messages temporaires.</param>
+        /// <param name="userPaused">Pause demandée par le joueur (bouton pause).</param>
+        /// <param name="verticalFovDegrees">Champ de vision vertical de la caméra.</param>
+        public void Update(IReadOnlyList<GameEvent> events, float deltaSeconds, bool userPaused, float verticalFovDegrees)
+        {
+            _breakReminderLeft = MathF.Max(0f, _breakReminderLeft - MathF.Max(0f, deltaSeconds));
+            for (int i = 0; events != null && i < events.Count; i++)
+            {
+                if (events[i].Kind == GameEventKind.BreakReminder)
+                {
+                    _breakReminderLeft = _settings.BreakReminderSeconds;
+                    BreakReminderMinutes = events[i].Amount;
+                }
+            }
+
+            Refresh(userPaused, verticalFovDegrees);
+        }
+
+        /// <summary>« 12 / ∞ » ou « 30 / 90 ».</summary>
+        public string AmmoText(TextTable texts)
+        {
+            string reserve = ReserveUnlimited ? texts.Get(TextKey.HudUnlimited) : TextTable.Number(Reserve);
+            return texts.Format(TextKey.HudAmmo, TextTable.Number(Magazine), reserve);
+        }
+
+        /// <summary>« ×1,2 ».</summary>
+        public string MultiplierText(TextTable texts) => texts.Format(TextKey.HudMultiplier, texts.OneDecimal(Multiplier));
+
+        private static float Fraction(float value, float full)
+        {
+            return full > 0f ? Math.Clamp(value / full, 0f, 1f) : 1f;
+        }
+
+        private void Refresh(bool userPaused, float verticalFovDegrees)
+        {
+            GameSimulation sim = _simulation;
+            SpawnConfig spawn = _config.Spawn;
+            bool paused = userPaused || sim.State == GameState.Paused;
+            Screen = paused ? HudScreen.Pause
+                : sim.Phase == GameState.Scanning ? HudScreen.Scan
+                : sim.Phase == GameState.Recovering ? HudScreen.Recovery
+                : HudScreen.Combat;
+            // Une pause de sécurité prime sur la pause du joueur : c'est sa raison qu'il faut lire.
+            PauseReasonKey = paused ? PauseKeyOf(sim.PauseReason) : null;
+            CanResume = paused && _pose.IsTracking && _pose.IsLightSufficient;
+
+            Health = sim.Health;
+            MaxHealth = sim.MaxHealth;
+            HealthFraction = Fraction(sim.HealthExact, sim.MaxHealth);
+            InCover = sim.InCover;
+
+            WeaponKey = WeaponKeyOf(sim.Weapon);
+            Magazine = sim.Magazine;
+            int? reserve = sim.Reserve;
+            ReserveUnlimited = !reserve.HasValue;
+            Reserve = reserve ?? 0;
+            IsReloading = sim.IsReloading;
+            float halfFov = Math.Clamp(verticalFovDegrees, 1f, 179f) * 0.5f * DegreesToRadians;
+            float spread = Math.Clamp(sim.SpreadDegrees, 0f, 89f) * DegreesToRadians;
+            ReticleRadius = MathF.Max(_settings.ReticleMinRadius, MathF.Tan(spread) / MathF.Tan(halfFov));
+
+            StreakScore = sim.StreakScore;
+            Multiplier = sim.Multiplier;
+            bool localGroup = sim.EncounterPhase == EncounterPhase.Active && !sim.IsEncounterCredited;
+            ScoreUnrecorded = localGroup || sim.RecordedStreakScore < sim.StreakScore;
+
+            ScanAreaFraction = Fraction(_geometry.DetectedFloorArea, spawn.ScanMinFloorAreaSquareMeters);
+            ScanTimeFraction = Fraction(sim.ScanSeconds, spawn.ScanMinDurationSeconds);
+            ScanHint = sim.Phase == GameState.Scanning && sim.ScanSeconds >= spawn.ScanHintAfterSeconds;
+
+            RecoverySeconds = sim.Phase == GameState.Recovering ? (int)MathF.Ceiling(sim.RecoverySecondsRemaining) : 0;
+            LastStreakScore = sim.LastStreakScore;
+            LastStreakUnrecorded = sim.LastStreakRecordedScore < sim.LastStreakScore;
+            NoRoom = sim.EncounterPhase == EncounterPhase.Placing;
+        }
+    }
+}

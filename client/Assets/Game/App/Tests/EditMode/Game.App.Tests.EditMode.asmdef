@@ -6,6 +6,7 @@
         "UnityEditor.TestRunner",
         "Game.Core",
         "Game.App",
+        "Game.Presentation",
         "Game.AR",
         "Unity.XR.ARFoundation",
         "Unity.XR.CoreUtils"
