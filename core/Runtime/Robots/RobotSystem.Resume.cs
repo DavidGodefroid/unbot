@@ -48,16 +48,18 @@ namespace Game.Core.Robots
     {
         /// <summary>
         /// Reprend un robot dans l'état de l'instantané, sans rejouer son Arrivée et sans événement.
-        /// L'instantané ne porte ni le temps de recharge ni la rafale : la reprise prend la lecture qui
-        /// ne fait jamais tirer plus tôt que la cadence (le serveur refuserait par <c>FIRE_RATE</c>).
+        /// L'instantané ne porte ni le temps de recharge ni la rafale, que le serveur garde par robot : un
+        /// robot repris se comporte comme s'il venait de tirer (décision de l'orchestrateur, #23). Sa pause
+        /// entre deux tirs (<c>shot_cooldown_s</c>) commence pleine, quel que soit son état, et aucun tir ne
+        /// part avant sa fin (le serveur refuserait par <c>FIRE_RATE</c>).
         /// <list type="bullet">
         /// <item>Arrivée : repris en Avance (l'effet de largage est déjà joué chez les autres).</item>
-        /// <item>Avance, Mise à couvert, Repositionnement d'un robot au sol : prêt à tirer, car un robot au
-        /// sol n'y entre qu'une fois sa pause entre deux tirs écoulée. Mise à couvert : il attend son
-        /// jeton là où il est. Repositionnement : il choisit un nouveau poste.</item>
-        /// <item>Repositionnement d'un robot volant : il y passe sa pause, comptée pleine.</item>
+        /// <item>Avance, Mise à couvert, Repositionnement : il ne demande un jeton qu'après sa pause, puis
+        /// vise un temps complet. Mise à couvert : il attend son jeton là où il est. Repositionnement : il
+        /// choisit un nouveau poste.</item>
         /// <item>Visée : continue sa visée à la progression de l'instantané, jeton compris, s'il reste un
-        /// jeton contre sa cible au niveau de menace donné ; sinon, ou sans cible, repris en Avance.</item>
+        /// jeton contre sa cible au niveau de menace donné, et ne tire qu'au bout de sa pause ; sinon, ou
+        /// sans cible, repris en Avance.</item>
         /// <item>Tir : la rafale est finie et la pause entre deux tirs commence, pleine.</item>
         /// <item>Détruit : refusé.</item>
         /// </list>
@@ -77,6 +79,7 @@ namespace Game.Core.Robots
             robot.Health = Math.Min(resume.Health, config.Health);
             robot.TargetPlayerId = string.IsNullOrEmpty(resume.TargetPlayerId) ? null : resume.TargetPlayerId;
             robot.NeedsPost = config.PrefersFarthest && resume.State == RobotState.Arriving;
+            robot.Cooldown = config.ShotCooldownSeconds;
             switch (resume.State)
             {
                 case RobotState.Aiming when robot.TargetPlayerId != null && TokensHeld(robot.TargetPlayerId) < TokenLimit(threatLevel):
@@ -100,7 +103,6 @@ namespace Game.Core.Robots
                     break;
                 case RobotState.Repositioning:
                     Enter(robot, RobotState.Repositioning);
-                    robot.Cooldown = config.Flies ? config.ShotCooldownSeconds : 0f;
                     break;
                 default:
                     Enter(robot, RobotState.Advancing);
