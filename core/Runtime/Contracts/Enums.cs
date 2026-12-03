@@ -69,5 +69,8 @@ namespace Game.Core.Contracts
 
         /// <summary>Sans profondeur : plans extrudés.</summary>
         C = 2,
+
+        /// <summary>Sans ARCore : orientation seule, sans géométrie réelle (ADR 0016).</summary>
+        D = 3,
     }
 }
