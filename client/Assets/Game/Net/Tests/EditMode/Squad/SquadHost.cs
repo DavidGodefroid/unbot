@@ -96,10 +96,6 @@ namespace Game.Net.Tests.Squad
                 var intent = new RobotFireIntentMessage { RobotId = e.RobotId, TargetSeat = seat, Muzzle = _toSquad.Apply(e.Muzzle), ShotSeq = e.ShotSeq };
                 _phone.Transport.Send(intent);
                 FireIntents++;
-                if (seat == _phone.Seat)
-                {
-                    _phone.IncomingFire.Enqueue(intent); // le serveur ne renvoie pas le tir à l'hôte
-                }
             }
 
             _phone.Transport.Send(new RobotSnapshotMessage { Tick = ++Tick, Robots = Robots.Robots.Select(SquadPose).ToArray() });

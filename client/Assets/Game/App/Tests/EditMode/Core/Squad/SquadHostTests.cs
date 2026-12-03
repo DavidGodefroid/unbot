@@ -35,9 +35,42 @@ namespace Game.App.Tests
         }
 
         [Test]
-        public void The_host_answers_the_robot_shots_aimed_at_it_by_its_own_line_of_sight()
+        public void The_host_answers_its_robots_shots_at_it_only_once_the_server_relays_them()
         {
             var rig = new Rig(YawFrame.Identity, "u1");
+            RobotFireIntentMessage shot = HostShotAtItself(rig);
+            rig.Step(Standing());
+            Assert.IsEmpty(rig.Match.SentOf<DamageReportMessage>(), "pas de réponse avant que le serveur accepte le tir");
+            Assert.IsEmpty(rig.Session.IncomingShots);
+
+            rig.Arrive(new ServerFrameMessage { FireIntents = new[] { Relayed(shot) } });
+            rig.Step(Standing());
+            DamageReportMessage report = rig.Match.SentOf<DamageReportMessage>().Single();
+            Assert.AreEqual(shot.RobotId, report.RobotId);
+            Assert.AreEqual(shot.ShotSeq, report.ShotSeq);
+            Assert.IsFalse(report.Blocked, "debout à découvert : touché");
+            Assert.AreEqual(shot.RobotId, rig.Session.IncomingShots.Single().RobotId, "retour (son, flèche) du tir accepté");
+        }
+
+        [Test]
+        public void Without_a_relay_the_host_never_answers_its_robots_shot_at_it_even_after_a_refusal()
+        {
+            // Le client ne lit pas MatchError : ce qui protège l'hôte d'un tir refusé, c'est l'absence de relais.
+            var rig = new Rig(YawFrame.Identity, "u1");
+            HostShotAtItself(rig);
+            rig.Arrive(new MatchErrorMessage { Code = "FIRE_RATE", Detail = "cadence ou temps de visée du robot" });
+            for (int i = 0; i < 30; i++)
+            {
+                rig.Step(Standing());
+                Assert.IsEmpty(rig.Session.IncomingShots, "ni son ni flèche pour un tir non relayé (pas " + i + ")");
+            }
+
+            Assert.IsEmpty(rig.Match.SentOf<DamageReportMessage>(), "un tir non relayé n'attend aucune réponse (sinon UNKNOWN_SHOT)");
+        }
+
+        /// <summary>L'hôte prend la main et fait tourner ses robots jusqu'au premier tir qui le vise.</summary>
+        private static RobotFireIntentMessage HostShotAtItself(Rig rig)
+        {
             rig.Arrive(Encounter());
             rig.Match.SetHost("u1");
             rig.Step(Standing()); // HostChanged est levé par Update, à la fin du pas : pris au pas suivant
@@ -47,11 +80,16 @@ namespace Game.App.Tests
             }
 
             RobotFireIntentMessage shot = rig.Match.SentOf<RobotFireIntentMessage>().First(f => f.TargetSeat == 1);
-            DamageReportMessage report = rig.Match.SentOf<DamageReportMessage>().Single();
-            Assert.AreEqual(shot.RobotId, report.RobotId);
-            Assert.AreEqual(shot.ShotSeq, report.ShotSeq);
-            Assert.IsFalse(report.Blocked, "debout à découvert : touché");
+            Assert.IsEmpty(rig.Match.SentOf<DamageReportMessage>(), "l'hôte ne répond pas à son propre tir avant le serveur");
+            Assert.IsEmpty(rig.Session.IncomingShots);
+            return shot;
         }
+
+        /// <summary>Le tir tel que le serveur le relaie après l'avoir accepté : siège seulement (ADR 0010).</summary>
+        private static RobotFireIntentMessage Relayed(RobotFireIntentMessage shot) => new RobotFireIntentMessage
+        {
+            RobotId = shot.RobotId, Muzzle = shot.Muzzle, ShotSeq = shot.ShotSeq, TargetSeat = shot.TargetSeat,
+        };
 
         [Test]
         public void The_server_health_of_the_robots_reaches_the_host_simulation()

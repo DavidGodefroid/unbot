@@ -11,11 +11,12 @@ namespace Game.Core.Tests.Squad
     public class SquadHostMigrationTests
     {
         private const float SoldierAimSeconds = 1.0f;
+        private const float SoldierCooldownSeconds = 3.0f;
 
         private static readonly WaveStateMessage Soldiers = SquadHostWorld.Wave(1, MatchPhase.Encounter, 3, RobotType.Soldier, RobotType.Soldier, RobotType.Soldier);
 
         [Fact]
-        public void A_robot_taken_over_mid_aim_fires_when_the_old_host_would_have_and_not_sooner()
+        public void A_robot_taken_over_mid_aim_keeps_its_aim_and_fires_after_a_full_cooldown_not_sooner()
         {
             var old = new SquadHostWorld(seed: 11);
             old.Sim.ApplyWave(Soldiers);
@@ -39,8 +40,10 @@ namespace Game.Core.Tests.Squad
             int oldSteps = StepsToFire(old, id);
             int nextSteps = StepsToFire(next, id);
 
-            Assert.Equal(oldSteps, nextSteps);
-            Assert.InRange(nextSteps, 1, SquadHostWorld.Steps(SoldierAimSeconds / 2f) + 1);
+            // Décision de l'orchestrateur (#23) : le nouvel hôte ne connaît pas la cadence que le serveur garde ; le
+            // robot repris se comporte comme s'il venait de tirer et ne tire qu'au bout de sa pause pleine.
+            Assert.InRange(oldSteps, 1, SquadHostWorld.Steps(SoldierAimSeconds / 2f) + 1);
+            Assert.InRange(nextSteps, SquadHostWorld.Steps(SoldierCooldownSeconds), SquadHostWorld.Steps(SoldierCooldownSeconds) + 1);
             Assert.Empty(next.Placements);
         }
 
