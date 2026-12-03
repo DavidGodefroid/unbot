@@ -141,3 +141,18 @@ func TestSilentScanningHostSkipsPausedMember(t *testing.T) {
 		t.Fatalf("hôte muet en SCANNING, p2 en pause : %v, %v", h, got)
 	}
 }
+
+// Le passage de l'hôte muet suit l'ordre des places à partir de l'hôte, en boucle.
+func TestSilentHostIsPassedInSeatOrder(t *testing.T) {
+	h := newHarness(t)
+	h.s.Connect("host", h.now)
+	h.join("p2", "p3")
+	var got []string
+	for range 3 {
+		h.advance(20100 * time.Millisecond)
+		got = append(got, migrationsTo(h)...)
+	}
+	if h.s.Phase() != matchpb.MatchPhase_SCANNING || len(got) != 3 || got[0] != "p2" || got[1] != "p3" || got[2] != "host" {
+		t.Fatalf("passages en SCANNING : %v, %v", h, got)
+	}
+}
