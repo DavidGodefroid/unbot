@@ -191,6 +191,7 @@ namespace Game.App
             TakeHostChange(now);
             CountDown(now, seat);
             TrackCombat(now, seat);
+            TakeGrants(seat); // avant l'hôte : sa réserve compte la caisse dès ce pas
             StepHost(dt, camera);
             CollectRobots(dt, now);
             CollectTeammates(now, seat);
@@ -205,7 +206,7 @@ namespace Game.App
 
             bool playing = Playing;
             AnswerFire(eye, playing);
-            TrackPickups(now, seat, eye, playing);
+            TrackPickups(now, eye, playing);
             if (playing)
             {
                 Shoot(dt, camera, input);
