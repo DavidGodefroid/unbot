@@ -157,7 +157,8 @@ namespace Game.App.SquadBench
             $"  téléphone {p.Index} siège {p.Seat} : {p.Transport.State}, hôte {(p.Session.IsHost ? "oui" : "non")}, " +
             $"groupe {p.Session.State.Wave?.Wave} {p.Session.State.Wave?.Phase}, vie des robots [{string.Join(" ", p.Session.State.RobotHealth.Select(h => h.Key + ":" + h.Value))}], " +
             $"pressions {Pilots[p.Index].Presses}, vie {p.Session.Health}, à terre {p.Seen.Downs}, relevé {p.Seen.Revives}, " +
-            $"objets reçus {p.Seen.Grants.Count(g => g.Seat == p.Seat)}, erreurs [{string.Join(" ", p.Seen.Errors.Select(e => e.Key + ":" + e.Value))}]"));
+            $"objets reçus {p.Seen.Grants.Count(g => g.Seat == p.Seat)}, erreurs [{string.Join(" ", p.Seen.Errors.Select(e => e.Key + ":" + e.Value))}]" +
+            (p.Session.IsHost ? $", robots simulés [{string.Join(" ", p.Session.HostSimulation.Poses.Select(r => $"{r.RobotId}:{r.State}@{r.Position.X:F1},{r.Position.Z:F1}"))}]" : string.Empty)));
 
         public void Dispose()
         {
