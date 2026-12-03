@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/davidgodefroid/unbot/server/gen/matchpb"
 )
 
@@ -16,6 +18,27 @@ func fireIntentsOf(t *testing.T, p *squadPlayer, robotID uint32) []*matchpb.Robo
 	for _, intent := range received(t, p, matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, func() *matchpb.RobotFireIntent { return &matchpb.RobotFireIntent{} }) {
 		if intent.RobotId == robotID {
 			out = append(out, intent)
+		}
+	}
+	return out
+}
+
+// framedFireIntentsOf rend les tirs du robot robotID reçus par p dans ses ServerFrame
+// seulement : le client ne les lit que là (ADR 0010, point 5).
+func framedFireIntentsOf(t *testing.T, p *squadPlayer, robotID uint32) []*matchpb.RobotFireIntent {
+	var out []*matchpb.RobotFireIntent
+	for _, data := range p.rt.Received() {
+		if data.GetOpCode() != int64(matchpb.OpCode_OP_CODE_SERVER_FRAME) {
+			continue
+		}
+		frame := &matchpb.ServerFrame{}
+		if err := proto.Unmarshal(data.GetData(), frame); err != nil {
+			t.Fatal(err)
+		}
+		for _, intent := range frame.FireIntents {
+			if intent.RobotId == robotID {
+				out = append(out, intent)
+			}
 		}
 	}
 	return out
@@ -36,8 +59,11 @@ func TestSquadHostTargetedByItsRobotsEndToEnd(t *testing.T) {
 	self, other := spawns[0].RobotId, spawns[1].RobotId
 
 	host.send(t, matchID, matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, &matchpb.RobotFireIntent{RobotId: self, TargetSeat: 1, Muzzle: robotTarget, ShotSeq: 1})
-	await(t, "relais à l'hôte du tir qui le vise", func() bool { return len(fireIntentsOf(t, host, self)) == 1 })
-	if got := fireIntentsOf(t, host, self)[0]; got.TargetSeat != 1 || got.TargetUserId != "" || got.ShotSeq != 1 {
+	await(t, "relais à l'hôte, dans un ServerFrame, du tir qui le vise", func() bool { return len(framedFireIntentsOf(t, host, self)) == 1 })
+	if got := fireIntentsOf(t, host, self); len(got) != 1 {
+		t.Errorf("relais à l'hôte hors ServerFrame : %v", got)
+	}
+	if got := framedFireIntentsOf(t, host, self)[0]; got.TargetSeat != 1 || got.TargetUserId != "" || got.ShotSeq != 1 {
 		t.Errorf("relais à l'hôte : %v", got)
 	}
 	host.send(t, matchID, matchpb.OpCode_OP_CODE_DAMAGE_REPORT, &matchpb.DamageReport{RobotId: self, ShotSeq: 1})

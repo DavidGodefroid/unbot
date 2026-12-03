@@ -12,6 +12,18 @@ func fireIntents(h *harness, userID string, out []Outgoing) []*matchpb.RobotFire
 	return find(h, matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, userID, out, func() *matchpb.RobotFireIntent { return &matchpb.RobotFireIntent{} })
 }
 
+// framedFireIntents rend les tirs relayés à userID dans ses ServerFrame seulement : le
+// client ne les lit que là (ADR 0010, point 5).
+func framedFireIntents(h *harness, userID string, out []Outgoing) []*matchpb.RobotFireIntent {
+	var framed []Outgoing
+	for _, o := range out {
+		if o.Op == matchpb.OpCode_OP_CODE_SERVER_FRAME {
+			framed = append(framed, o)
+		}
+	}
+	return fireIntents(h, userID, framed)
+}
+
 // Issue #23, amendement de l'ADR 0008 : un RobotFireIntent accepté est relayé à tous les
 // joueurs connectés sauf l'hôte, et à l'hôte aussi quand il est la cible ; il y répond
 // comme un coéquipier. Un tir refusé n'est relayé à personne.
@@ -26,7 +38,7 @@ func TestHostTargetGetsItsRobotsShots(t *testing.T) {
 	h.advance(100 * time.Millisecond)
 	out := h.drain()
 	for _, user := range []string{"host", "p2", "p3"} {
-		got := fireIntents(h, user, out)
+		got := framedFireIntents(h, user, out)
 		if len(got) != 1 || got[0].RobotId != soldier || got[0].ShotSeq != 1 || got[0].TargetSeat != 1 || got[0].TargetUserId != "" {
 			t.Errorf("%s : relais du tir sur l'hôte %v, erreurs de l'hôte %v", user, got, errorsTo(h, "host", out))
 		}
