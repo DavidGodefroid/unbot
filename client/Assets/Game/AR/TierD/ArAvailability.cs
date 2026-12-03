@@ -6,19 +6,10 @@ namespace Game.AR.TierD
     /// </summary>
     public enum ArSessionStatus
     {
-        /// <summary>Disponibilité inconnue : <c>CheckAvailability</c> pas encore lancée.</summary>
         None,
-
-        /// <summary>AR non prise en charge (aussi : aucun chargeur XR actif, réponse inconnue
-        /// d'ARCore, installation en échec).</summary>
         Unsupported,
-
         CheckingAvailability,
-
-        /// <summary>Prise en charge, logiciel à installer ou à mettre à jour. Aussi l'état
-        /// rendu par <c>Install</c> quand le joueur refuse l'installation.</summary>
         NeedsInstall,
-
         Installing,
         Ready,
         SessionInitializing,
@@ -30,42 +21,25 @@ namespace Game.AR.TierD
     {
         /// <summary>Pas encore de réponse : l'appli affiche une attente, jamais un écran noir.</summary>
         Pending,
-
         /// <summary>AR Foundation disponible : parcours actuel (niveaux A, B, C). Définitif.</summary>
         ArFoundation,
-
-        /// <summary>ARCore installable : l'appli lance l'installation
-        /// (<see cref="ArAvailabilityDecider.InstallRequested"/>). Pas définitif.</summary>
+        /// <summary>ARCore installable : l'appli lance l'installation. Pas définitif.</summary>
         InstallArCore,
-
         /// <summary>Niveau D (ADR 0016). Définitif.</summary>
         TierD,
-
-        /// <summary>Pas d'AR et niveau D interdit (iOS) : l'appli explique que l'appareil
-        /// n'est pas pris en charge. Définitif.</summary>
+        /// <summary>Pas d'AR et niveau D interdit (iOS). Définitif.</summary>
         Unavailable,
     }
 
     /// <summary>Pourquoi le parcours AR a été abandonné.</summary>
-    public enum ArFallbackReason
-    {
-        None,
-        Unsupported,
-        CheckTimedOut,
-        InstallDeclined,
-        InstallFailed,
-        InstallTimedOut,
-    }
+    public enum ArFallbackReason { None, Unsupported, CheckTimedOut, InstallDeclined, InstallFailed, InstallTimedOut }
 
     /// <summary>
     /// Choisit entre le parcours AR, l'installation d'ARCore et le niveau D (ADR 0016, point 1)
     /// à partir de l'état rapporté par <c>ARSession.state</c>, avec un délai borné. Sans Unity.
-    /// <para>Lu dans <c>ARSession.cs</c> 6.3.5 : <c>CheckAvailability</c> passe par
-    /// <c>CheckingAvailability</c> puis rend <c>Ready</c>, <c>NeedsInstall</c> (si le fournisseur
-    /// sait installer) ou <c>Unsupported</c>, sans délai maximal ; <c>Install</c> passe par
-    /// <c>Installing</c> puis rend <c>Ready</c>, <c>NeedsInstall</c> si le joueur refuse
-    /// (<c>ErrorUserDeclined</c>) ou <c>Unsupported</c> sur toute autre erreur. Le délai borné est
-    /// donc ajouté ici.</para>
+    /// <para>Lu dans <c>ARSession.cs</c> 6.3.5 : ni <c>CheckAvailability</c> ni <c>Install</c>
+    /// n'ont de délai maximal ; un refus d'installation ramène à <c>NeedsInstall</c>, toute
+    /// autre erreur à <c>Unsupported</c>.</para>
     /// </summary>
     public sealed class ArAvailabilityDecider
     {
@@ -92,7 +66,6 @@ namespace Game.AR.TierD
         public double InstallTimeout { get; set; } = 300.0;
 
         public ArRoute Route { get; private set; } = ArRoute.Pending;
-
         public ArFallbackReason Reason { get; private set; }
 
         /// <summary>Vrai une fois le parcours AR ou le repli choisi : il ne change plus.</summary>
@@ -111,12 +84,8 @@ namespace Game.AR.TierD
             _installStart ??= time;
         }
 
-        /// <summary>L'installation a échoué hors de l'état rapporté (exception de
-        /// <c>Install</c>) : repli immédiat.</summary>
-        public void InstallFailed()
-        {
-            Fallback(ArFallbackReason.InstallFailed);
-        }
+        /// <summary>Exception de <c>Install</c> : repli immédiat.</summary>
+        public void InstallFailed() => Fallback(ArFallbackReason.InstallFailed);
 
         /// <summary>Une image.</summary>
         /// <param name="status">État courant de la session AR.</param>

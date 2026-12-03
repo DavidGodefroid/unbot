@@ -70,21 +70,21 @@ namespace Game.AR.Tests.TierD
             Assert.AreEqual(ArFallbackReason.InstallDeclined, decider.Reason);
         }
 
-        [Test]
-        public void AFailedInstallGoesToTierD()
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AFailedInstallGoesToTierD(bool thrown)
         {
             var decider = new ArAvailabilityDecider();
             decider.Update(ArSessionStatus.NeedsInstall, 0.0);
             decider.InstallRequested(1.0);
             decider.Update(ArSessionStatus.Installing, 1.1);
+            if (thrown)
+            {
+                decider.InstallFailed();
+            }
+
             Assert.AreEqual(ArRoute.TierD, decider.Update(ArSessionStatus.Unsupported, 5.0));
             Assert.AreEqual(ArFallbackReason.InstallFailed, decider.Reason);
-
-            var thrown = new ArAvailabilityDecider();
-            thrown.Update(ArSessionStatus.NeedsInstall, 0.0);
-            thrown.InstallRequested(1.0);
-            thrown.InstallFailed();
-            Assert.AreEqual(ArRoute.TierD, thrown.Route, "exception de Install");
         }
 
         [Test]

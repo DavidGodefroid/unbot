@@ -69,7 +69,6 @@ namespace Game.AR
             switch (state)
             {
                 case ARSessionState.None: return ArSessionStatus.None;
-                case ARSessionState.Unsupported: return ArSessionStatus.Unsupported;
                 case ARSessionState.CheckingAvailability: return ArSessionStatus.CheckingAvailability;
                 case ARSessionState.NeedsInstall: return ArSessionStatus.NeedsInstall;
                 case ARSessionState.Installing: return ArSessionStatus.Installing;
