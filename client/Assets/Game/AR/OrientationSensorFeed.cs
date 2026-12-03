@@ -49,7 +49,8 @@ namespace Game.AR
                 }
             }
 
-            if (_device != null && _device.enabled)
+            // Avant son premier événement, le capteur rend un état nul daté de 0 : ignoré.
+            if (_device != null && _device.enabled && _device.lastUpdateTime > 0.0)
             {
                 UnityEngine.Quaternion q = _device.attitude.ReadValue();
                 _pose.AddSample(_device.lastUpdateTime, new System.Numerics.Quaternion(q.x, q.y, q.z, q.w));
