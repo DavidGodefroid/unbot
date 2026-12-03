@@ -11,7 +11,7 @@ namespace Game.Core.Simulation
     /// sans transport : l'appelant lui passe les messages du serveur et envoie ce qu'elle produit.
     /// Tout est dans le repère de l'escouade, y compris la géométrie fournie. À chaque
     /// <see cref="Step"/> : rapport de scan (<c>SCANNING</c>), placement des robots du groupe pas encore
-    /// placés (<c>ENCOUNTER</c>, retenté toutes les <see cref="PlacementRetrySeconds"/>), vie recopiée du serveur, un pas de <see cref="RobotSystem"/> au niveau de
+    /// placés (<c>ENCOUNTER</c>, retenté toutes les <see cref="PlacementRetrySeconds"/>), objets (voir <see cref="ActivePickups"/>), vie recopiée du serveur, un pas de <see cref="RobotSystem"/> au niveau de
     /// menace du groupe, puis <see cref="Poses"/>, <see cref="FireIntents"/> et <see cref="Placement"/>.
     /// Seuls les joueurs connectés sont vus par les robots, et seuls ceux en vie sont visés. Après une
     /// migration, <see cref="Resume"/> reprend les robots de <c>HostMigration.last_snapshot</c>.
@@ -75,7 +75,9 @@ namespace Game.Core.Simulation
         public void ApplyWave(WaveStateMessage wave)
         {
             _ = wave ?? throw new ArgumentNullException(nameof(wave));
-            if (_wave == null || _wave.Wave != wave.Wave)
+            bool first = _wave == null;
+            bool newWave = first || _wave!.Wave != wave.Wave;
+            if (newWave)
             {
                 Robots.Clear();
                 _health.Clear();
@@ -86,6 +88,7 @@ namespace Game.Core.Simulation
 
             _wave = wave;
             ThreatLevel = wave.ThreatLevel > 0 ? (int)Math.Min(wave.ThreatLevel, int.MaxValue) : _config.Spawn.ThreatDefaultWithoutLocation;
+            ApplyPickups(wave, first, newWave);
         }
 
         /// <summary>Un pas de l'hôte.</summary>
@@ -111,6 +114,8 @@ namespace Game.Core.Simulation
             {
                 Place(_wave, dt);
             }
+
+            StepPickups(_wave, dt);
 
             SyncHealth();
             Robots.Tick(dt, _geometry, _players, ThreatLevel, _random);
