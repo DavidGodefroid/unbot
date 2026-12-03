@@ -62,6 +62,8 @@ type ExportedEncounter struct {
 	CellKillsApplied *int64
 	// Points est nil tant que la rencontre n'est pas « completed ».
 	Points *int64
+	// DeviceTier est le niveau d'appareil de la demande, vide s'il n'a pas été gardé.
+	DeviceTier string
 }
 
 // ExportedFlag est un signalement de vraisemblance du joueur dans l'export.
@@ -113,6 +115,9 @@ type exportStreak struct {
 	Score         int64    `json:"score"`
 	Groups        int      `json:"groups"`
 	LoanedWeapons []string `json:"loaned_weapons"`
+	// Unranked n'y est, à vrai, que pour une série qui contient une rencontre de niveau D
+	// et n'entre pas dans le classement de la meilleure série (ADR 0016).
+	Unranked bool `json:"unranked,omitempty"`
 }
 
 type exportEntry struct {
@@ -129,6 +134,7 @@ type exportEntry struct {
 	CompletedAt      string          `json:"completed_at,omitempty"`
 	Result           json.RawMessage `json:"result,omitempty"`
 	CellKillsApplied *int64          `json:"cell_kills_applied,omitempty"`
+	DeviceTier       string          `json:"device_tier,omitempty"`
 }
 
 type exportFlagRow struct {
@@ -191,7 +197,7 @@ func (s *Service) HandleExportData(ctx context.Context, userID string, _ []byte)
 		Profile: exportProfile{
 			Level: level, XP: state.XP, UnlockedWeapons: s.Table.UnlockedWeapons(level),
 			BestStreak: state.BestStreak, TotalKills: state.TotalKills, ExcludedFromLeaderboards: state.ExcludedFromLeaderboards,
-			Streak:    exportStreak{Kills: state.Streak.Kills, Score: state.Streak.Score, Groups: state.Streak.Groups, LoanedWeapons: loaned},
+			Streak:    exportStreak{Kills: state.Streak.Kills, Score: state.Streak.Score, Groups: state.Streak.Groups, LoanedWeapons: loaned, Unranked: state.StreakUnranked},
 			CreatedAt: rfc3339(data.StateCreatedAt), UpdatedAt: rfc3339(data.StateUpdatedAt),
 		},
 		Encounters: make([]exportEntry, 0, len(data.Encounters)),
@@ -201,7 +207,7 @@ func (s *Service) HandleExportData(ctx context.Context, userID string, _ []byte)
 		out.Encounters = append(out.Encounters, exportEntry{
 			EncounterID: e.ID, IssuedAt: e.IssuedAt.UTC().Format(time.RFC3339), Status: e.Status, Cell: e.Cell, Points: e.Points,
 			MatchID: e.MatchID, Seed: e.Seed, Wave: e.Wave, Composition: e.Composition, ExpiresAt: e.ExpiresAt.UTC().Format(time.RFC3339),
-			CompletedAt: rfc3339(e.CompletedAt), Result: e.Result, CellKillsApplied: e.CellKillsApplied,
+			CompletedAt: rfc3339(e.CompletedAt), Result: e.Result, CellKillsApplied: e.CellKillsApplied, DeviceTier: e.DeviceTier,
 		})
 	}
 	for _, flagged := range data.Flags {
@@ -275,7 +281,7 @@ func raw(value sql.NullString) json.RawMessage {
 
 func exportEncounters(ctx context.Context, tx *sql.Tx, userID string) ([]ExportedEncounter, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id::text, COALESCE(match_id, ''), issued_at, expires_at, completed_at, status,
-			COALESCE(cell, ''), seed, wave, composition::text, result::text, cell_kills_applied,
+			COALESCE(cell, ''), seed, wave, composition::text, result::text, cell_kills_applied, COALESCE(device_tier, ''),
 			CASE WHEN status = 'completed' THEN (result->'output'->>'points')::bigint END
 		FROM encounters WHERE user_id = $1::uuid ORDER BY issued_at, id`, userID)
 	if err != nil {
@@ -289,7 +295,7 @@ func exportEncounters(ctx context.Context, tx *sql.Tx, userID string) ([]Exporte
 		var composition, result sql.NullString
 		var applied, points sql.NullInt64
 		if err := rows.Scan(&e.ID, &e.MatchID, &e.IssuedAt, &e.ExpiresAt, &completed, &e.Status, &e.Cell, &e.Seed, &e.Wave,
-			&composition, &result, &applied, &points); err != nil {
+			&composition, &result, &applied, &e.DeviceTier, &points); err != nil {
 			return nil, err
 		}
 		e.Composition, e.Result = raw(composition), raw(result)

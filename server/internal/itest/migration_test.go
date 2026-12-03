@@ -59,8 +59,8 @@ func TestMigration0003ClosesOlderOpenEncountersOnAPopulatedDatabase(t *testing.T
 			(9, '00000000-0000-4000-8000-00000000000d', NULL, interval '0', 'issued'), (10, '00000000-0000-4000-8000-00000000000d', NULL, interval '0', 'issued')
 		) AS v(n, u, m, age, s)`)
 	out, err := database.ApplyMigrations()
-	if err != nil || !strings.Contains(out, "2 appliquée(s), 2 déjà en place") {
-		t.Fatalf("migrations 0003 et 0004 sur la base peuplée : %q, %v", out, err)
+	if err != nil || !strings.Contains(out, "3 appliquée(s), 2 déjà en place") {
+		t.Fatalf("migrations 0003 à 0005 sur la base peuplée : %q, %v", out, err)
 	}
 	got := run(`SELECT string_agg(right(id::text, 2) || ' ' || status, ', ' ORDER BY id) FROM encounters`)
 	want := "01 expired, 02 issued, 03 expired, 04 issued, 05 completed, 06 issued, 07 issued, 08 issued, 09 expired, 10 issued"
@@ -82,8 +82,17 @@ func TestMigration0003ClosesOlderOpenEncountersOnAPopulatedDatabase(t *testing.T
 		t.Errorf("%s composition(s) portent encore le niveau de menace", left)
 	}
 	run(`SELECT completed_at, cell_kills_applied FROM encounters LIMIT 1; SELECT attempts, next_attempt_at FROM derived_pending LIMIT 1; SELECT xp FROM player_state LIMIT 1`)
-	// Rejouées, les quatre migrations ne refont rien.
-	if out, err := database.ApplyMigrations(); err != nil || !strings.Contains(out, "0 appliquée(s), 4 déjà en place") {
+	// 0005 (ADR 0016) : les rencontres existantes ont un niveau d'appareil nul ; seul A à D
+	// est admis ensuite.
+	if tiers := run(`SELECT count(*) FILTER (WHERE device_tier IS NULL) || '/' || count(*) FROM encounters`); tiers != "11/11" {
+		t.Errorf("niveaux nuls après 0005 : %s", tiers)
+	}
+	if _, err := database.SQL(`UPDATE encounters SET device_tier = 'E' WHERE id = '00000000-0000-4000-8000-000000000001'`); err == nil {
+		t.Errorf("niveau E admis par la contrainte de 0005")
+	}
+	run(`UPDATE encounters SET device_tier = 'D' WHERE id = '00000000-0000-4000-8000-000000000001'`)
+	// Rejouées, les cinq migrations ne refont rien.
+	if out, err := database.ApplyMigrations(); err != nil || !strings.Contains(out, "0 appliquée(s), 5 déjà en place") {
 		t.Errorf("migrations rejouées : %q, %v", out, err)
 	}
 }

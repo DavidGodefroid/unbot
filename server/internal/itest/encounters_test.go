@@ -204,7 +204,7 @@ func TestRequestEncounterEndToEnd(t *testing.T) {
 	if stored := sqlExec(t, `SELECT composition::text FROM encounters WHERE id = '`+out.EncounterID+`'`); strings.Contains(stored, "34.5") {
 		t.Errorf("composition enregistrée : %s", stored)
 	}
-	for _, payload := range []string{`{}`, `{"playable_area_m2":0,"device_tier":"A"}`, `{"playable_area_m2":12,"device_tier":"D"}`,
+	for _, payload := range []string{`{}`, `{"playable_area_m2":0,"device_tier":"A"}`, `{"playable_area_m2":12,"device_tier":"E"}`,
 		`{"cell":"48.8566,2.3522","playable_area_m2":12,"device_tier":"A"}`, `{"cell":"881f1d48a3fffff","playable_area_m2":12,"device_tier":"A"}`} {
 		if code := errorCode(call(t, session, "rpc_request_encounter", payload)); code != "INVALID_ARGUMENT" {
 			t.Errorf("entrée %s : code %q", payload, code)

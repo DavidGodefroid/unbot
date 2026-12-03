@@ -46,7 +46,7 @@ type Store interface {
 	Claim(ctx context.Context, userID string) (Claim, error)
 	// Snapshot lit en une requête, sans transaction ouverte, ce qu'une projection écrit :
 	// l'état courant du joueur, la somme des points de ses rencontres terminées depuis
-	// weekStart, et si son compte existe encore.
+	// weekStart, hors niveau D (ADR 0016), et si son compte existe encore.
 	Snapshot(ctx context.Context, userID string, weekStart time.Time) (Snapshot, error)
 	// Release retire de la file les lignes d'une réclamation, et elles seules : une
 	// projection demandée depuis reste.

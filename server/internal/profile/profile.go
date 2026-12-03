@@ -26,17 +26,43 @@ type State struct {
 	Streak score.Streak
 	// LoanedWeapons liste les armes prêtées par les caisses d'arme de la série en cours :
 	// le prêt dure jusqu'à la mort du joueur (annexe A) et finit avec la série.
-	LoanedWeapons            []string
+	LoanedWeapons []string
+	// BestStreak est le record des séries classées : celui du classement de la meilleure
+	// série. Il suit la série en cours tant qu'elle est classée (KeepBest).
 	BestStreak               int64
 	TotalKills               int64
 	ExcludedFromLeaderboards bool
+	// StreakUnranked : la série en cours contient une rencontre de niveau D (ADR 0016) et
+	// n'entre pas dans le classement de la meilleure série, jusqu'à sa fin.
+	StreakUnranked bool
+	// BestStreakGain est ce que la série en cours a ajouté au record : BestStreak le rend
+	// si la série cesse d'être classée (Unrank). Nul hors série.
+	BestStreakGain int64
 }
 
 // EndStreak termine la série en cours : robots, score, groupes détruits et armes prêtées.
-// Le record (BestStreak) et l'expérience restent.
+// Le record (BestStreak) et l'expérience restent. La série suivante est classée.
 func (p *State) EndStreak() {
 	p.Streak = score.Streak{}
 	p.LoanedWeapons = nil
+	p.StreakUnranked = false
+	p.BestStreakGain = 0
+}
+
+// KeepBest porte le score de la série en cours au record, si elle est classée.
+func (p *State) KeepBest() {
+	if !p.StreakUnranked && p.Streak.Score > p.BestStreak {
+		p.BestStreakGain += p.Streak.Score - p.BestStreak
+		p.BestStreak = p.Streak.Score
+	}
+}
+
+// Unrank retire la série en cours du classement de la meilleure série : une rencontre de
+// niveau D y a été jouée (ADR 0016). Le record revient à celui des séries terminées.
+func (p *State) Unrank() {
+	p.StreakUnranked = true
+	p.BestStreak -= p.BestStreakGain
+	p.BestStreakGain = 0
 }
 
 // States donne l'état d'un joueur.
