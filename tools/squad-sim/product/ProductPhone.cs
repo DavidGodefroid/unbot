@@ -1,0 +1,220 @@
+using System;
+using System.Collections.Generic;
+using System.Net.WebSockets;
+using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
+using Game.Core.Balance;
+using Game.Core.Contracts;
+using Game.Core.Testing;
+using Game.Net.Match;
+using Game.Net.Tests.EndToEnd;
+using Game.Net.Tests.Squad;
+
+namespace Game.App.SquadBench
+{
+    /// <summary>
+    /// Un téléphone du banc sur le code du produit : la pile réseau réelle (<see cref="ProtobufMatchSocket"/>,
+    /// <see cref="MatchTransport"/>), les adaptateurs de <c>Game.App</c> (<see cref="MatchTransportSquadMatch"/>,
+    /// <see cref="RemoteEntitiesSquadRemote"/>) et la <see cref="SquadSession"/> du produit, joueur et hôte.
+    /// Seuls sont simulés la colocalisation (<see cref="FixedSquadFrame"/> posée d'avance), la géométrie
+    /// locale (<see cref="LocalGeometry"/>, la cour commune vue du repère local) et, par
+    /// <see cref="ProductPilot"/>, la caméra et les entrées. Une coupure réseau se simule par
+    /// <see cref="Cut"/> : WebSocket interrompue, reconnexions refusées jusqu'à <see cref="Restore"/>.
+    /// </summary>
+    internal sealed class ProductPhone : IDisposable
+    {
+        private readonly ProtobufMatchSocket _socket;
+        private readonly Recorder _recorder;
+        private WebSocket _current;
+        private volatile bool _offline;
+        private int _reconnections;
+
+        public ProductPhone(int index, HttpRpcTransport rpc, IClock clock, BalanceConfig config, FakeWorldGeometry yard, ulong seed)
+        {
+            Index = index;
+            Rpc = rpc;
+            Func<CancellationToken, Task<WebSocket>> connect = ProtobufMatchSocket.Connector(new Uri(rpc.BaseUrl), _ => Task.FromResult(rpc.Token));
+            _socket = new ProtobufMatchSocket(async c =>
+            {
+                if (_offline)
+                {
+                    throw new WebSocketException("coupure simulée par le banc");
+                }
+
+                WebSocket socket = new CountingWebSocket(await connect(c).ConfigureAwait(false), Bytes);
+                Volatile.Write(ref _current, socket);
+                return socket;
+            });
+            Transport = new MatchTransport(_socket, clock);
+            Transport.Reconnected += () => Interlocked.Increment(ref _reconnections);
+            Transport.SeatConnectionChanged += (seat, connected) => SeatChanges.Add((seat, connected));
+            ToSquad = SquadArena.LocalToSquad[index];
+            var frame = new FixedSquadFrame();
+            frame.Set(ToSquad);
+            Frame = new SquadFrameColocalization(frame);
+            Geometry = new LocalGeometry(yard, ToSquad);
+            _recorder = new Recorder(this);
+            Seed = seed;
+            Config = config;
+        }
+
+        public int Index { get; }
+
+        public HttpRpcTransport Rpc { get; }
+
+        public MatchTransport Transport { get; }
+
+        public CountingWebSocket.Counter Bytes { get; } = new CountingWebSocket.Counter();
+
+        public SquadTransform ToSquad { get; }
+
+        public SquadFrameColocalization Frame { get; }
+
+        public LocalGeometry Geometry { get; }
+
+        public BalanceConfig Config { get; }
+
+        public ulong Seed { get; }
+
+        /// <summary>La session du produit, créée à l'entrée dans le match.</summary>
+        public SquadSession Session { get; private set; }
+
+        public string UserId => Transport.LocalUserId;
+
+        public uint Seat => Transport.LocalSeat;
+
+        public bool IsOffline => _offline;
+
+        public int Reconnections => Volatile.Read(ref _reconnections);
+
+        /// <summary>Le transport a rendu la place (plus de 30 s sans connexion) : retour au solo.</summary>
+        public bool ReturnedToSolo => Transport.State == MatchConnectionState.Disconnected;
+
+        public double ReconnectedAt { get; set; } = double.NegativeInfinity;
+
+        public List<(uint Seat, bool Connected)> SeatChanges { get; } = new List<(uint, bool)>();
+
+        /// <summary>Ce que ce téléphone a reçu, vu au passage par l'interpolation.</summary>
+        public Recorder Seen => _recorder;
+
+        public async Task JoinAsync(string matchId, bool creator)
+        {
+            await Transport.JoinAsync(matchId, creator, CancellationToken.None).ConfigureAwait(false);
+            // Comme SquadRuntime : adaptateurs et session une fois entré ; HostChanged de l'entrée est levé
+            // par le premier Update, donc après l'abonnement de la session.
+            Session = new SquadSession(Config, new MatchTransportSquadMatch(Transport), _recorder, Frame, Geometry, 1, Seed);
+        }
+
+        public void Cut()
+        {
+            _offline = true;
+            Volatile.Read(ref _current)?.Abort();
+        }
+
+        public void Restore() => _offline = false;
+
+        public void Dispose()
+        {
+            Session?.Detach();
+            _socket.Dispose();
+        }
+
+        /// <summary>
+        /// <see cref="ISquadRemote"/> du produit (<see cref="RemoteEntitiesSquadRemote"/>) qui note au passage
+        /// ce que le banc mesure : chaque message reçu y passe avant l'état du match de la session.
+        /// </summary>
+        internal sealed class Recorder : ISquadRemote
+        {
+            private readonly ProductPhone _phone;
+            private readonly RemoteEntitiesSquadRemote _inner = new RemoteEntitiesSquadRemote();
+            private PlayerStatus _status = PlayerStatus.Alive;
+
+            public Recorder(ProductPhone phone) => _phone = phone;
+
+            public RemoteEntities Entities => _inner.Entities;
+
+            public Dictionary<string, int> Errors { get; } = new Dictionary<string, int>();
+
+            /// <summary>Kills reçus, avec le rang du groupe en cours à leur réception.</summary>
+            public List<(uint Wave, KillConfirmedMessage Kill)> Kills { get; } = new List<(uint, KillConfirmedMessage)>();
+
+            public List<PickupGrantedMessage> Grants { get; } = new List<PickupGrantedMessage>();
+
+            /// <summary>Robots composés par le serveur pour le premier groupe (le plus grand <c>WaveState</c> en combat).</summary>
+            public int Composed { get; private set; }
+
+            /// <summary>Dernier <c>WaveState</c> du premier groupe en combat : la composition après retrait des non placés.</summary>
+            public WaveStateMessage FirstEncounter { get; private set; }
+
+            public HashSet<uint> EndedWaves { get; } = new HashSet<uint>();
+
+            public int Migrations { get; private set; }
+
+            public int Downs { get; private set; }
+
+            public int Revives { get; private set; }
+
+            public void Receive(IMatchMessage message, double localSeconds)
+            {
+                Note(message);
+                _inner.Receive(message, localSeconds);
+            }
+
+            public void HostChanged(double localSeconds) => _inner.HostChanged(localSeconds);
+
+            public int SampleRobots(double localSeconds, List<SquadRobotPose> results) => _inner.SampleRobots(localSeconds, results);
+
+            public bool TrySampleTeammate(uint seat, double localSeconds, out Vector3 position) => _inner.TrySampleTeammate(seat, localSeconds, out position);
+
+            private void Note(IMatchMessage message)
+            {
+                switch (message)
+                {
+                    case MatchErrorMessage error:
+                        Errors[error.Code] = Errors.TryGetValue(error.Code, out int n) ? n + 1 : 1;
+                        break;
+                    case WaveStateMessage wave:
+                        if (wave.Wave == 1 && wave.Phase == MatchPhase.Encounter)
+                        {
+                            FirstEncounter = wave;
+                            Composed = Math.Max(Composed, wave.Spawns.Count);
+                        }
+
+                        if (wave.Phase == MatchPhase.Intermission)
+                        {
+                            EndedWaves.Add(wave.Wave);
+                        }
+
+                        break;
+                    case HostMigrationMessage _:
+                        Migrations++;
+                        break;
+                    case PickupGrantedMessage granted:
+                        Grants.Add(granted);
+                        break;
+                    case ServerFrameMessage frame:
+                        foreach (KillConfirmedMessage kill in frame.Kills)
+                        {
+                            Kills.Add((_phone.Session?.State.Wave?.Wave ?? 0, kill));
+                        }
+
+                        foreach (DownedStateMessage downed in frame.Downed)
+                        {
+                            if (downed.Seat != _phone.Seat || _phone.Seat == 0)
+                            {
+                                continue;
+                            }
+
+                            PlayerStatus after = downed.ReviveProgress >= 1 ? PlayerStatus.Alive : downed.RemainingMs > 0 ? PlayerStatus.Downed : PlayerStatus.Recovering;
+                            Downs += after == PlayerStatus.Downed && _status != PlayerStatus.Downed ? 1 : 0;
+                            Revives += after == PlayerStatus.Alive && _status == PlayerStatus.Downed ? 1 : 0;
+                            _status = after;
+                        }
+
+                        break;
+                }
+            }
+        }
+    }
+}
