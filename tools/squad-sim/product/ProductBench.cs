@@ -4,8 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using Game.Core.Balance;
 using Game.Core.Combat;
@@ -39,8 +37,7 @@ namespace Game.App.SquadBench
         private readonly List<(double Time, uint Tick, Dictionary<uint, Vector3> Robots)> _history = new List<(double, uint, Dictionary<uint, Vector3>)>();
         private int _historyHost = -1;
         private double _lastHostChange = double.NegativeInfinity;
-        private const BindingFlags AllDeclared = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        private static bool _compiled;
+        private static bool _warmedUp;
         private long _steps;
 
         private ProductBench(FakeWorldGeometry yard)
@@ -97,9 +94,35 @@ namespace Game.App.SquadBench
                 Assert.Ignore("UNBOT_E2E_URL ou UNBOT_SQUAD_PG absent : banc lancé seulement par tools/squad-sim/run.sh.");
             }
 
+            if (!_warmedUp)
+            {
+                _warmedUp = true;
+                using (ProductBench warm = Start(url, null))
+                {
+                    double until = 0;
+                    warm.RunUntil(() =>
+                    {
+                        until = until == 0 && warm.Phones.All(p => p.Session.State.Wave?.Phase == MatchPhase.Encounter) ? warm.Now + 5 : until;
+                        return until > 0 && warm.Now >= until;
+                    }, 60, "préchauffage : 5 s de combat");
+                }
+            }
+
+            return Start(url, yard);
+        }
+
+        /// <summary>
+        /// Les quatre téléphones partagent un seul fil : au premier combat d'un processus, tout ce qui sert pour la
+        /// première fois (compilation à la volée, génériques sur types valeur, initialisations) gelait les quatre
+        /// 0,3 à 0,5 s, et chaque non-hôte datait ensuite en retard les messages reçus pendant ce gel (p95 de 19 à
+        /// 96 cm sur les 5 premières secondes), ce qu'un téléphone réel ne fait pas. Une compilation d'avance des
+        /// méthodes de Game.* ne l'a pas retiré ; <see cref="Open"/> joue donc, une fois par processus, 5 s d'un
+        /// match jetable sur les mêmes chemins avant le premier scénario.
+        /// </summary>
+        private static ProductBench Start(string url, FakeWorldGeometry yard)
+        {
             string key = Environment.GetEnvironmentVariable("UNBOT_E2E_SERVER_KEY");
             var bench = new ProductBench(yard);
-            bench.WarmUp();
             string token = null;
             for (int i = 0; i < Players; i++)
             {
@@ -295,41 +318,6 @@ namespace Game.App.SquadBench
 
             double from = key(_history[after - 1]);
             return Vector3.Lerp(a, b, (float)((at - from) / (key(_history[after]) - from)));
-        }
-
-        /// <summary>
-        /// Les quatre téléphones partagent un seul fil : au début du premier combat d'un processus, la compilation
-        /// à la volée de tout ce qui sert pour la première fois (hôte, codec, robots, interpolation) gelait les
-        /// quatre 0,3 à 0,5 s, et chaque non-hôte datait ensuite en retard les messages reçus pendant ce gel
-        /// (p95 de 19 à 96 cm sur les 5 premières secondes), ce qu'un téléphone réel ne fait pas. Une fois par
-        /// processus, toutes les méthodes de Game.Core, Game.Net, Game.App et du banc sont compilées d'avance
-        /// (environ 0,3 s) ; puis un placement à blanc sur une simulation jetable.
-        /// </summary>
-        private void WarmUp()
-        {
-            if (!_compiled)
-            {
-                _compiled = true;
-                foreach (Assembly assembly in new[] { typeof(SquadHostSimulation).Assembly, typeof(MatchTransport).Assembly, typeof(SquadSession).Assembly, typeof(ProductBench).Assembly })
-                {
-                    foreach (MethodInfo method in assembly.GetTypes().Where(t => !t.ContainsGenericParameters).SelectMany(t => t.GetMethods(AllDeclared)))
-                    {
-                        if (!method.IsAbstract && !method.ContainsGenericParameters && method.GetMethodBody() != null)
-                        {
-                            RuntimeHelpers.PrepareMethod(method.MethodHandle);
-                        }
-                    }
-                }
-            }
-
-            var sim = new SquadHostSimulation(Config, Yard, 1, 1);
-            var spawns = Enumerable.Range(1, 12).Select(n => new RobotSpawnData { RobotId = (uint)n, Type = (RobotType)(n % 4) }).ToArray();
-            sim.ApplyWave(new WaveStateMessage { Wave = 1, Phase = MatchPhase.Encounter, Spawns = spawns });
-            var seats = SquadArena.Homes.Select((h, n) => new SquadSeatState((uint)n + 1, "u" + n, true, PlayerStatus.Alive, h + new Vector3(0, SquadArena.StandingEye, 0))).ToList();
-            for (int n = 0; n < 30; n++)
-            {
-                sim.Step((float)StepSeconds, seats);
-            }
         }
 
         private static string FindBalance()
