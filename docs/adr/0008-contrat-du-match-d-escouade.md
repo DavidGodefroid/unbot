@@ -83,3 +83,11 @@ Le serveur plafonne la vitesse déclarée par `PlayerState` (constante nommée, 
 - `proto/match.proto` gagne `PlayerState.in_cover` et `PlayerState.seat`, `RobotPose.target_seat`, les messages `CompactVec3`, `CompactRobotPose`, `CompactRobotSnapshot`, `ServerFrame` et les codes 17 et 18. Rien n'est retiré ni renommé : `buf breaking` doit passer.
 - Le serveur de match et le transport client (issue #21) suivent ces règles. Le client ne lit les robots et les coéquipiers que dans `ServerFrame`.
 - Le budget réseau devient un critère testé. S'il n'est pas tenu avec ces formes, une nouvelle ADR décidera de baisser une fréquence, ce qui serait un écart à la section 5.
+
+## Amendement du 2026-12-03 : élection de l'hôte hors pause et hôte muet en combat (#20, PR #559)
+
+Ce point complète le point 4 et la règle de perte d'hôte de la spec (section 5).
+
+- **Élection.** À chaque migration d'hôte (perte de l'hôte, hôte muet en `SCANNING` ou en `ENCOUNTER`), le serveur désigne le membre connecté le plus ancien dont le dernier `PlayerState` reçu, seul ou dans un `ClientFrame`, n'est pas `PAUSED`. Un joueur en pause, ou pas encore aligné sur le repère d'escouade (il envoie `PAUSED`), ne simule pas les robots. Un membre qui n'a encore envoyé aucun `PlayerState` compte comme hors pause ; une reconnexion garde le dernier état reçu. S'il n'y a aucun candidat hors pause, la règle d'avant s'applique : le membre connecté le plus ancien. Quand l'hôte est muet, la recherche part de la place qui suit l'hôte, dans l'ordre des places et en boucle.
+- **Hôte muet en combat.** En `ENCOUNTER`, si le serveur ne reçoit de l'hôte aucun robot pendant 20 s, il passe l'hôte au membre suivant selon la règle ci-dessus. Seules comptent les poses ou variations de robots d'un `RobotSnapshot`, d'un `CompactRobotSnapshot` ou du champ `robots` d'un `ClientFrame`. Le délai part de l'entrée en `ENCOUNTER` puis de chaque désignation d'hôte. Le changement est annoncé comme une perte d'hôte : `HostMigration` avec le dernier instantané des robots, puis `SquadRoster`. Un hôte seul connecté reste hôte et son délai repart de zéro.
+- Ce délai de 20 s est une tolérance réseau, constante nommée du serveur, et non une valeur d'équilibrage.
