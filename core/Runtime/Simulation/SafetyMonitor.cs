@@ -33,6 +33,8 @@ namespace Game.Core.Simulation
     /// vitesse reprend sa raison <see cref="PauseReason.Speed"/> dès que suivi et lumière reviennent
     /// tant que la vitesse dépasse encore le seuil : une coupure brève du suivi en roulant ne doit pas
     /// faire passer la pause pour une simple perte de suivi.
+    /// Niveau D (ADR 0016, point 10) : le mouvement signalé par l'appelant compte comme une vitesse au-dessus
+    /// du seuil, et met en pause dès le premier pas, avec la raison <see cref="PauseReason.Speed"/>.
     /// </remarks>
     internal sealed class SafetyMonitor
     {
@@ -57,12 +59,13 @@ namespace Game.Core.Simulation
         public float FastSeconds => _fastSeconds;
 
         /// <summary>Évalue un pas. Rend vrai si l'état de pause vient de changer (entrée ou reprise).</summary>
-        public bool Update(IPlayerPose pose, float dt, bool resumeRequested)
+        /// <param name="moving">Niveau D : mouvement détecté par l'accéléromètre ; toujours faux ailleurs.</param>
+        public bool Update(IPlayerPose pose, float dt, bool resumeRequested, bool moving = false)
         {
             PauseReason blocker = !pose.IsTracking ? PauseReason.TrackingLost
                 : !pose.IsLightSufficient ? PauseReason.LowLight
                 : PauseReason.None;
-            bool fast = pose.Velocity.Length() * MetersPerSecondToKmh > _config.SpeedPauseKmh;
+            bool fast = moving || pose.Velocity.Length() * MetersPerSecondToKmh > _config.SpeedPauseKmh;
             if (IsPaused)
             {
                 if (blocker != PauseReason.None)
@@ -88,7 +91,7 @@ namespace Game.Core.Simulation
             }
 
             _fastSeconds = fast ? _fastSeconds + dt : 0f;
-            if (blocker == PauseReason.None && _fastSeconds >= _config.SpeedPauseDurationSeconds - TimeEpsilon)
+            if (blocker == PauseReason.None && (moving || _fastSeconds >= _config.SpeedPauseDurationSeconds - TimeEpsilon))
             {
                 blocker = PauseReason.Speed;
             }

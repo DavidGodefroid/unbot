@@ -111,7 +111,7 @@ namespace Game.Core.Simulation
                     "Le niveau D demande les réglages de tier_d.json (BalanceConfig.WithTierD).", nameof(config));
             }
 
-            _safety = new SafetySession(config.Safety, settleSeconds: 0f);
+            _safety = new SafetySession(config.Safety, settleSeconds: 0f, _tierD);
             _player = new PlayerCombatState(config, inSquad: false, _options.TotalXp, _options.BestStreakScore);
             _player.Health.Changed += OnLifeChanged;
             _player.StreakEnded += OnStreakEnded;
@@ -138,6 +138,14 @@ namespace Game.Core.Simulation
         /// <summary>Surface jouable déclarée au serveur et au générateur local : celle de la géométrie, ou
         /// <c>tier_d.playable_area_m2</c> au niveau D (ADR 0016, point 5).</summary>
         public float PlayableArea => _tierD?.PlayableAreaSquareMeters ?? _geometry.PlayableArea;
+
+        /// <summary>
+        /// Niveau D (ADR 0016, point 10) : vrai tant que la détection de marche de l'appli (écart-type de
+        /// l'accélération sur <c>tier_d.motion_pause.window_s</c> au-dessus de <c>accel_std_mps2</c>) signale
+        /// du mouvement. Lu au début de chaque pas : met en pause aussitôt (raison <see cref="PauseReason.Speed"/>),
+        /// et la reprise n'est acceptée qu'après <c>motion_pause.still_s</c> sans mouvement. Ignoré aux niveaux A, B, C.
+        /// </summary>
+        public bool MotionDetected { get; set; }
 
         /// <summary>État sous la pause : scan, combat ou récupération.</summary>
         public GameState Phase => _phase;
@@ -292,7 +300,7 @@ namespace Game.Core.Simulation
         {
             _step++;
             bool wasPaused = _safety.IsPaused;
-            SafetyEvents safety = _safety.Update(_pose, Dt, input.Resume);
+            SafetyEvents safety = _safety.Update(_pose, Dt, input.Resume, MotionDetected);
             bool changed = (safety & (SafetyEvents.Paused | SafetyEvents.Resumed)) != 0;
             if (changed)
             {

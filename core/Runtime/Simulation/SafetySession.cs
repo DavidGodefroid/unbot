@@ -30,6 +30,14 @@ namespace Game.Core.Simulation
     /// <para>Pendant la pause du joueur, les causes de sécurité ne sont pas évaluées et le temps de jeu
     /// n'avance pas ; seul le temps sous le seuil de vitesse compte. Le rappel compte le temps de jeu hors
     /// pause ; une pause ne remet pas le compte à zéro.</para>
+    /// <para>Niveau D (ADR 0016, point 10), avec le constructeur qui prend <see cref="TierDConfig"/> : la
+    /// surcharge d'<see cref="Update(IPlayerPose, float, bool, bool)"/> reçoit le signal « mouvement
+    /// détecté » de l'appli (écart-type de l'accélération sur <c>motion_pause.window_s</c> au-dessus de
+    /// <c>motion_pause.accel_std_mps2</c>). Ce signal met en pause aussitôt, avec la raison
+    /// <see cref="PauseReason.Speed"/>, et la reprise exige <c>motion_pause.still_s</c> sans mouvement
+    /// (au moins l'hystérésis habituelle). Le capteur d'orientation muet passe par
+    /// <see cref="IPlayerPose.IsTracking"/> et la caméra masquée par <see cref="IPlayerPose.IsLightSufficient"/> :
+    /// raisons <see cref="PauseReason.TrackingLost"/> et <see cref="PauseReason.LowLight"/>.</para>
     /// <para>Le temps de jeu est une somme de pas en double précision : avec des pas de 1/30 s, les rappels
     /// tombent au pas près pendant plus de cent heures. Aucune allocation par appel.</para>
     /// </remarks>
@@ -46,6 +54,7 @@ namespace Game.Core.Simulation
         private readonly SafetyConfig _config;
         private readonly SafetyMonitor _monitor;
         private readonly float _settleSeconds;
+        private readonly bool _motionPause;
         private readonly double _reminderPeriod;
         private float _slowSeconds;
         private bool _tracking = true;
@@ -64,10 +73,24 @@ namespace Game.Core.Simulation
         /// solo, l'appli applique déjà l'hystérésis (avec le temps de la pause du joueur, qu'elle seule voit)
         /// avant de donner le front de reprise.</param>
         internal SafetySession(SafetyConfig config, float settleSeconds)
+            : this(config, settleSeconds, null)
+        {
+        }
+
+        /// <summary>Session de l'appli au niveau D : pause de mouvement en plus des autres (voir les remarques).</summary>
+        /// <param name="config">Réglages de <c>balance/safety.json</c>.</param>
+        /// <param name="tierD">Réglages de <c>balance/tier_d.json</c>.</param>
+        public SafetySession(SafetyConfig config, TierDConfig tierD)
+            : this(config, ResumeSettleSeconds, tierD ?? throw new ArgumentNullException(nameof(tierD)))
+        {
+        }
+
+        internal SafetySession(SafetyConfig config, float settleSeconds, TierDConfig? tierD)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _monitor = new SafetyMonitor(config);
-            _settleSeconds = settleSeconds;
+            _motionPause = tierD != null;
+            _settleSeconds = tierD == null ? settleSeconds : MathF.Max(settleSeconds, tierD.MotionPauseStillSeconds);
             _slowSeconds = settleSeconds; // au départ, rien ne dit que le joueur roule
             _reminderPeriod = config.BreakReminderMinutes * 60.0;
         }
@@ -116,11 +139,20 @@ namespace Game.Core.Simulation
         /// <param name="dt">Durée écoulée, en secondes ; négative ou NaN vaut zéro.</param>
         /// <param name="resumePressed">« Reprendre » vient d'être appuyé : lève la pause du joueur et la pause
         /// de sécurité si <see cref="CanResume"/> (évalué sur cette pose), sinon ne fait rien.</param>
-        public SafetyEvents Update(IPlayerPose pose, float dt, bool resumePressed)
+        public SafetyEvents Update(IPlayerPose pose, float dt, bool resumePressed) => Update(pose, dt, resumePressed, false);
+
+        /// <summary>Même évaluation, avec le signal de mouvement du niveau D.</summary>
+        /// <param name="pose">Pose de la caméra du joueur, lue maintenant.</param>
+        /// <param name="dt">Durée écoulée, en secondes ; négative ou NaN vaut zéro.</param>
+        /// <param name="resumePressed">Voir l'autre surcharge.</param>
+        /// <param name="motionDetected">Mouvement détecté par l'appli pendant cet intervalle. Ignoré par une
+        /// session qui n'a pas été créée avec les réglages du niveau D.</param>
+        public SafetyEvents Update(IPlayerPose pose, float dt, bool resumePressed, bool motionDetected)
         {
             _ = pose ?? throw new ArgumentNullException(nameof(pose));
             dt = dt > 0f ? dt : 0f;
-            bool fast = pose.Velocity.Length() * MetersPerSecondToKmh > _config.SpeedPauseKmh;
+            bool moving = motionDetected && _motionPause;
+            bool fast = moving || pose.Velocity.Length() * MetersPerSecondToKmh > _config.SpeedPauseKmh;
             _slowSeconds = fast ? 0f : MathF.Min(_settleSeconds, _slowSeconds + dt);
             _tracking = pose.IsTracking;
             _light = pose.IsLightSufficient;
@@ -136,7 +168,7 @@ namespace Game.Core.Simulation
             }
 
             bool wasPaused = _monitor.IsPaused;
-            if (_monitor.Update(pose, dt, resume))
+            if (_monitor.Update(pose, dt, resume, moving))
             {
                 return wasPaused ? SafetyEvents.Resumed : SafetyEvents.Paused;
             }
