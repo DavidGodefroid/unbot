@@ -86,7 +86,13 @@ namespace Game.Presentation
         /// <summary>Remplissage de la barre de vie, de 0 à 1, fraction de régénération comprise.</summary>
         public float HealthFraction { get; private set; }
 
-        /// <summary>Icône « à couvert » : aucun robot n'a de ligne dégagée vers la caméra.</summary>
+        /// <summary>Niveau d'appareil retenu, posé par l'appli. Au niveau D (ADR 0016) : pas d'icône
+        /// « À couvert », bouton « Recentrer », jauge de ramassage, pas d'escouade, raisons de pause
+        /// propres. Les autres niveaux gardent le comportement d'avant.</summary>
+        public DeviceTier Tier { get; set; }
+
+        /// <summary>Icône « à couvert » : aucun robot n'a de ligne dégagée vers la caméra. Jamais au
+        /// niveau D, où le joueur n'est jamais à couvert (ADR 0016, point 6).</summary>
         public bool InCover { get; private set; }
 
         public string WeaponKey { get; private set; }
@@ -165,6 +171,19 @@ namespace Game.Presentation
         /// <summary>Relève en cours, de 0 à 1, quand le joueur est à terre en escouade ; 0 sinon.</summary>
         public float ReviveProgress { get; private set; }
 
+        /// <summary>Bouton « Recentrer » (niveau D, en combat) : ramène le cap courant face aux robots.</summary>
+        public bool ShowRecenter => Tier == DeviceTier.D && Screen == HudScreen.Combat;
+
+        /// <summary>Ramassage au réticule (niveau D, ADR 0016 point 7), de 0 à 1, fourni par l'état du jeu.</summary>
+        public float PickupAimProgress { get; private set; }
+
+        /// <summary>Jauge de ramassage autour du réticule : niveau D, en combat, un objet visé.</summary>
+        public bool ShowPickupGauge => Tier == DeviceTier.D && Screen == HudScreen.Combat && PickupAimProgress > 0f;
+
+        /// <summary>Faux au niveau D (ADR 0016, point 9) : le bouton d'escouade laisse place à
+        /// <see cref="TextKey.SquadUnavailableTierD"/>.</summary>
+        public bool SquadAvailable => Tier != DeviceTier.D;
+
         public static string WeaponKeyOf(WeaponId weapon)
         {
             return weapon == WeaponId.AssaultRifle ? TextKey.WeaponAssaultRifle
@@ -178,6 +197,28 @@ namespace Game.Presentation
                 : reason == PauseReason.TrackingLost ? TextKey.PauseTrackingLost
                 : reason == PauseReason.LowLight ? TextKey.PauseLowLight
                 : TextKey.PauseManual;
+        }
+
+        /// <summary>Raison de pause selon le niveau. Au niveau D (ADR 0016, point 10), les pauses de
+        /// vitesse, de suivi et de lumière sont celles du mouvement, du capteur d'orientation muet et
+        /// de la caméra masquée ou trop sombre.</summary>
+        public static string PauseKeyOf(PauseReason reason, DeviceTier tier)
+        {
+            if (tier != DeviceTier.D)
+            {
+                return PauseKeyOf(reason);
+            }
+
+            return reason == PauseReason.Speed ? TextKey.PauseMotionTierD
+                : reason == PauseReason.TrackingLost ? TextKey.PauseSensorTierD
+                : reason == PauseReason.LowLight ? TextKey.PauseCameraTierD
+                : TextKey.PauseManual;
+        }
+
+        /// <summary>Progression du ramassage au réticule (0 à 1) ; hors bornes ou NaN : ramenée dans [0, 1].</summary>
+        public void SetPickupAim(float progress)
+        {
+            PickupAimProgress = float.IsNaN(progress) ? 0f : Math.Clamp(progress, 0f, 1f);
         }
 
         /// <summary>Met le modèle à jour après un appel à <c>Advance</c>.</summary>
@@ -253,7 +294,7 @@ namespace Game.Presentation
             {
                 // Escouade : tout ce qui touche la sécurité vient de SafetySession (pause du joueur comprise).
                 bool squadPaused = _safety.IsPaused;
-                PauseReasonKey = squadPaused ? PauseKeyOf(_safety.Reason) : null;
+                PauseReasonKey = squadPaused ? PauseKeyOf(_safety.Reason, Tier) : null;
                 CanResume = _safety.CanResume;
                 ResumeHintKey = _safety.StillFast ? TextKey.PauseSpeedStillFast : null;
                 Screen = squadPaused ? HudScreen.Pause : HudScreen.Combat;
@@ -273,7 +314,7 @@ namespace Game.Presentation
                 : sim.Phase == GameState.Recovering ? HudScreen.Recovery
                 : HudScreen.Combat;
             // Une pause de sécurité prime sur la pause du joueur : c'est sa raison qu'il faut lire.
-            PauseReasonKey = paused ? PauseKeyOf(sim.PauseReason) : null;
+            PauseReasonKey = paused ? PauseKeyOf(sim.PauseReason, Tier) : null;
             // Seuil franchi pendant la seconde passée : pas de reprise, quelle que soit la raison
             // (une perte de suivi en roulant ne doit pas ouvrir la porte).
             bool stillFast = paused && _slowSeconds < ResumeSettleSeconds - TimeEpsilon;
@@ -291,7 +332,7 @@ namespace Game.Presentation
             Health = sim.Health;
             MaxHealth = sim.MaxHealth;
             HealthFraction = Fraction(sim.HealthExact, sim.MaxHealth);
-            InCover = sim.InCover;
+            InCover = sim.InCover && Tier != DeviceTier.D;
 
             WeaponKey = WeaponKeyOf(sim.Weapon);
             Magazine = sim.Magazine;
@@ -327,7 +368,7 @@ namespace Game.Presentation
             Health = squad.Health;
             MaxHealth = squad.MaxHealth;
             HealthFraction = Fraction(squad.Health, squad.MaxHealth);
-            InCover = squad.InCover;
+            InCover = squad.InCover && Tier != DeviceTier.D;
             WeaponKey = WeaponKeyOf(squad.Weapon);
             Magazine = squad.Magazine;
             ReserveUnlimited = !squad.Reserve.HasValue;

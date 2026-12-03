@@ -49,6 +49,9 @@ namespace Game.Presentation
 
         public ScreenId Current { get; private set; }
 
+        /// <summary>Vrai au niveau D (ADR 0016, point 9) : l'écran Escouade ne s'ouvre pas.</summary>
+        public bool SquadUnavailable { get; set; }
+
         public event Action<ScreenId> Changed;
 
         /// <summary>Parent de l'écran : celui d'où il s'ouvre et où Retour ramène.</summary>
@@ -78,7 +81,7 @@ namespace Game.Presentation
         /// <summary>Vrai si <paramref name="screen"/> s'ouvre depuis l'écran courant.</summary>
         public bool CanOpen(ScreenId screen)
         {
-            return screen != ScreenId.None && Parents.TryGetValue(screen, out ScreenId parent) && parent == Current;
+            return screen != ScreenId.None && !(SquadUnavailable && screen == ScreenId.Squad) && Parents.TryGetValue(screen, out ScreenId parent) && parent == Current;
         }
 
         /// <summary>Ouvre l'écran ; rend faux, sans rien changer, s'il ne s'ouvre pas d'ici.</summary>
