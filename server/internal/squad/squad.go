@@ -126,8 +126,11 @@ type Squad struct {
 	// ServerFrame : rang du pas, dernier tick de l'hôte, prochain envoi complet des robots,
 	// événements du pas.
 	frame, hostTick uint32
-	nextFull        time.Time
-	events          []frameEvent
+	// hostHeard : dernier message de l'hôte portant des robots, entrée en ENCOUNTER ou
+	// désignation de l'hôte (hostRobotsTimeout).
+	hostHeard time.Time
+	nextFull  time.Time
+	events    []frameEvent
 	// rosterDirty : les sièges, leur connexion ou l'hôte ont changé ; SquadRoster part avec
 	// les prochains messages (Drain), à tous (ADR 0010, point 2).
 	rosterDirty bool
@@ -313,7 +316,7 @@ func (s *Squad) Connect(userID string, now time.Time) {
 	m.lastShotSeq, m.shot = 0, false
 	m.resetFrames()
 	s.emptySince = time.Time{}
-	s.electHost()
+	s.electHost(now)
 	if s.host == userID {
 		s.forgetHostPoses() // nouvelle connexion de l'hôte : ses variations repartent d'une pose absolue
 	}
@@ -357,7 +360,7 @@ func (s *Squad) Disconnect(userID string, now time.Time) {
 	if s.connected() == 0 {
 		s.emptySince = now
 	}
-	s.electHost()
+	s.electHost(now)
 }
 
 func (s *Squad) connected() int {
@@ -371,39 +374,50 @@ func (s *Squad) connected() int {
 }
 
 // electHost garde l'hôte s'il est connecté, sinon désigne le membre connecté le plus
-// ancien et envoie HostMigration avec le dernier RobotSnapshot.
-func (s *Squad) electHost() {
+// ancien selon candidate et envoie HostMigration avec le dernier RobotSnapshot.
+func (s *Squad) electHost(now time.Time) {
 	if m := s.members[s.host]; m != nil && m.connected {
 		return
 	}
-	previous := s.host
 	s.host = ""
-	for _, id := range s.order {
-		if s.members[id].connected {
-			if id != previous {
-				s.setHost(id)
-			}
-			return
-		}
+	if id := s.candidate(s.order); id != "" {
+		s.setHost(id, now)
 	}
 }
 
-// passHost passe l'hôte au membre connecté suivant, dans l'ordre des places, comme pour
-// une perte d'hôte (ADR 0008, point 4).
-func (s *Squad) passHost() {
+// passHost passe l'hôte au membre suivant selon candidate, dans l'ordre des places à
+// partir de l'hôte, comme pour une perte d'hôte (ADR 0008, point 4). Sans autre membre
+// connecté, l'hôte reste.
+func (s *Squad) passHost(now time.Time) {
 	i := slices.Index(s.order, s.host)
-	for k := 1; k < len(s.order); k++ {
-		if id := s.order[(i+k)%len(s.order)]; s.members[id].connected {
-			s.setHost(id)
-			return
+	if id := s.candidate(slices.Concat(s.order[i+1:], s.order[:max(i, 0)])); id != "" {
+		s.setHost(id, now)
+	}
+}
+
+// candidate rend, parmi ids pris dans l'ordre, le premier membre connecté dont le dernier
+// PlayerState n'est pas PAUSED : un joueur en pause, ou pas encore aligné sur le repère
+// d'escouade, ne peut pas simuler les robots. S'il n'y en a aucun, le premier membre
+// connecté ; "" sans membre connecté (ADR 0008, point 4, amendement de l'issue #20).
+func (s *Squad) candidate(ids []string) string {
+	first := ""
+	for _, id := range ids {
+		switch m := s.members[id]; {
+		case !m.connected:
+		case !m.life.paused:
+			return id
+		case first == "":
+			first = id
 		}
 	}
+	return first
 }
 
 // setHost désigne l'hôte ; un changement d'hôte est annoncé par HostMigration, avec les
-// dernières poses des robots, et suivi de trames complètes.
-func (s *Squad) setHost(id string) {
-	s.host = id
+// dernières poses des robots, et suivi de trames complètes. Le délai de silence de l'hôte
+// en ENCOUNTER (hostRobotsTimeout) repart de now.
+func (s *Squad) setHost(id string, now time.Time) {
+	s.host, s.hostHeard = id, now
 	s.forgetHostPoses()
 	if s.hosted {
 		s.broadcast(matchpb.OpCode_OP_CODE_HOST_MIGRATION, &matchpb.HostMigration{
