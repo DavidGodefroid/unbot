@@ -63,7 +63,10 @@ namespace Game.Core.Tests.Squad
 
             uint[] reported = reports.SelectMany(r => r.Report.Robots).Select(r => r.RobotId).ToArray();
             Assert.Equal(Enumerable.Range(1, 12).Select(n => (uint)n), reported.OrderBy(id => id));
-            Assert.True(reports.Count > 1, "un seul lot : rien n'a été retenté");
+            // Depuis #23, la seconde liste du placeur est prise loin de toutes les caméras : le premier lot place tout
+            // le groupe (avant, seulement une partie, et il fallait retenter debout). Les nouveaux essais restent
+            // couverts par A_robot_without_a_valid_point_is_retried_every_two_seconds_with_the_current_cameras.
+            Assert.Equal(12, Assert.Single(reports).Report.Robots.Count);
             Assert.Equal(12, world.Sim.Robots.Robots.Count);
             foreach (var (step, report, cameras, present) in reports)
             {
