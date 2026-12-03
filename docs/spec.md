@@ -201,7 +201,7 @@ Le serveur détient la vérité sur la vie, les kills, le score et le butin. Les
 
 - Tir d'un robot : l'hôte envoie « le robot R tire sur le joueur P depuis la position X ». Le téléphone de P teste sa ligne de vue locale et déclare touché ou bloqué. Le serveur applique les dégâts.
 - Tir d'un joueur : le client teste son rayon contre sa grille locale et les positions des robots, puis envoie une déclaration de touche. Le serveur vérifie cadence, munitions et distance.
-- Si l'hôte se déconnecte, le serveur désigne le membre le plus ancien. Il reprend depuis le dernier instantané des robots.
+- Si l'hôte se déconnecte, ou s'il n'envoie plus de robots pendant 20 s en combat, le serveur désigne le membre connecté le plus ancien qui n'est pas en pause (ADR 0008, amendement). Il reprend depuis le dernier instantané des robots.
 - Limite assumée en v1 : les robots naviguent dans la zone connue de l'hôte. L'escouade doit rester dans un rayon d'environ 15 m.
 
 ### Colocalisation par QR code
