@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
+using Game.Core.Combat;
 using Game.Core.Contracts;
 using Game.Core.Spawning;
 
@@ -32,7 +33,9 @@ namespace Game.App
         /// <summary>Objets donnés à ce joueur pendant le dernier pas (son du ramassage, du soin).</summary>
         public IReadOnlyList<PickupEvent> Collected => _collected;
 
-        private void TrackPickups(double now, uint seat, Vector3 eye, bool playing)
+        /// <summary>Objets donnés pendant ce pas : effet sur l'arsenal du joueur à qui ils sont donnés,
+        /// avant le pas de l'hôte, qui lit sa réserve (<see cref="ReserveFractionAsServer"/>).</summary>
+        private void TakeGrants(uint seat)
         {
             IReadOnlyList<PickupData> known = State.Wave?.Pickups ?? System.Array.Empty<PickupData>();
             _collected.Clear();
@@ -46,7 +49,20 @@ namespace Game.App
                     _collected.Add(ToEvent(PickupEventKind.PickedUp, item));
                 }
             }
+        }
 
+        /// <summary>Part de réserve de l'arme en main, calculée comme le serveur
+        /// (<c>arsenal.reserveFraction</c> de <c>server/internal/squad/combat.go</c>) : 1 pour une arme absente,
+        /// à réserve illimitée ou de réserve maximale nulle.</summary>
+        public static float ReserveFractionAsServer(PlayerArsenal arsenal, WeaponId weapon)
+        {
+            int? max = arsenal.Weapons[weapon].ReserveMax;
+            return arsenal.IsAvailable(weapon) && max > 0 ? (float)arsenal.Reserve(weapon).GetValueOrDefault() / max.Value : 1f;
+        }
+
+        private void TrackPickups(double now, Vector3 eye, bool playing)
+        {
+            IReadOnlyList<PickupData> known = State.Wave?.Pickups ?? System.Array.Empty<PickupData>();
             _pickups.Clear();
             bool canClaim = playing && OwnStatus == PlayerStatus.Alive;
             float radius = _config.Pickups.PickupRadiusMeters;

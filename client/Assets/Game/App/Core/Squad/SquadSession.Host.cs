@@ -69,6 +69,11 @@ namespace Game.App
             }
 
             _host.ApplyWave(State.Wave);
+            foreach (uint pickup in State.GrantedPickups)
+            {
+                _host.ApplyPickupGranted(new PickupGrantedMessage { PickupId = pickup });
+            }
+
             foreach (KeyValuePair<uint, int> health in State.RobotHealth)
             {
                 _host.ApplyRobotDamaged(new RobotDamagedMessage { RobotId = health.Key, Health = health.Value });
@@ -89,6 +94,10 @@ namespace Game.App
             if (message is WaveStateMessage wave)
             {
                 _host.ApplyWave(wave);
+            }
+            else if (message is PickupGrantedMessage granted)
+            {
+                _host.ApplyPickupGranted(granted);
             }
             else if (message is ServerFrameMessage frame)
             {
@@ -148,7 +157,8 @@ namespace Game.App
             }
         }
 
-        /// <summary>Sièges vus par les robots : la caméra de l'hôte (convertie) et la dernière reçue de chaque coéquipier.</summary>
+        /// <summary>Sièges vus par les robots et par la proposition d'objets : la caméra de l'hôte (convertie) et
+        /// la dernière reçue de chaque coéquipier, avec leur vie et la réserve de l'hôte.</summary>
         private void UpdateSeats(Pose camera)
         {
             _seats.Clear();
@@ -164,7 +174,11 @@ namespace Game.App
 
                 // L'hôte qui ne joue pas (pause, repère perdu) n'est pas visé : statut envoyé, dernière position jouée.
                 var position = mine ? (Playing ? _frame.LocalToSquad(camera.Position) : _lastPlayed) : State.Cameras[seat];
-                _seats.Add(new SquadSeatState(seat, user, mine || _match.IsSeatConnected(seat), mine ? SentStatus : State.StatusOf(seat), position));
+                // Vie : dernier ScoreUpdate du siège. Réserve : celle de l'hôte seulement, le protocole ne
+                // transmet pas celle des coéquipiers ; sans valeur connue, la simulation ne propose rien.
+                int? health = State.Health.TryGetValue(seat, out int points) ? points : (int?)null;
+                float? reserve = mine ? ReserveFractionAsServer(Arsenal, Arsenal.Equipped) : (float?)null;
+                _seats.Add(new SquadSeatState(seat, user, mine || _match.IsSeatConnected(seat), mine ? SentStatus : State.StatusOf(seat), position, health, reserve));
             }
         }
 
