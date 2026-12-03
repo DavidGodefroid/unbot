@@ -12,11 +12,16 @@
 #   3. module Go compilé dans nakama-pluginbuilder, dépendances lues dans le cache Go de la machine
 #      (GOPROXY=off), comme server/internal/itest ;
 #   4. Nakama avec les réglages de docker-compose.yml (nœud, durée des jetons, connexions) ;
-#   5. les tests de client/Assets/Game/Net/Tests/EditMode/Squad/, par le projet de
-#      tools/net-pure-tests/, autant de fois que demandé, avec UNBOT_E2E_URL, UNBOT_E2E_SERVER_KEY
-#      et UNBOT_SQUAD_PG (conteneur PostgreSQL, pour vérifier le règlement en base).
+#   5. autant de fois que demandé, les deux bancs, mêmes quatre scénarios, avec UNBOT_E2E_URL,
+#      UNBOT_E2E_SERVER_KEY et UNBOT_SQUAD_PG (conteneur PostgreSQL, pour vérifier le règlement en base) :
+#      - celui du produit, tools/squad-sim/product/ : quatre SquadSession de Game.App (joueur et hôte, avec
+#        SquadHostSimulation de Game.Core) sur les adaptateurs du produit ; seuls la colocalisation, la
+#        géométrie locale, la caméra et les entrées sont simulées ;
+#      - l'historique, client/Assets/Game/Net/Tests/EditMode/Squad/ par tools/net-pure-tests/ : sa propre
+#        simulation de l'hôte et ses propres joueurs, gardé tant que le premier n'a pas fait ses preuves.
+#      UNBOT_SQUAD_BENCH=product ou legacy n'en lance qu'un.
 # Les conteneurs, le réseau et le dossier temporaire sont supprimés à la sortie. UNBOT_ROOT : racine du
-# dépôt à tester (défaut : celle du script). Une répétition dure environ 3 min.
+# dépôt à tester (défaut : celle du script). Une répétition des deux bancs dure environ 5 min.
 #
 # Codes de sortie : 0 toutes les répétitions passent, 64 usage, 127 outil manquant, autre valeur :
 # nombre de répétitions en échec (ou échec de la mise en place).
@@ -24,8 +29,10 @@ set -euo pipefail
 
 RUNS="${1:-1}"
 ONLY="${2:-}"
+BENCH="${UNBOT_SQUAD_BENCH:-both}"
 case "$RUNS" in '' | *[!0-9]* | 0) echo "Usage : tools/squad-sim/run.sh [répétitions] [nom de test]" >&2; exit 64 ;; esac
 case "$ONLY" in *[!A-Za-z]*) echo "nom de test invalide : $ONLY" >&2; exit 64 ;; esac
+case "$BENCH" in product | legacy | both) ;; *) echo "UNBOT_SQUAD_BENCH invalide : $BENCH" >&2; exit 64 ;; esac
 for tool in docker go dotnet; do
   command -v "$tool" >/dev/null 2>&1 || { echo "outil manquant : $tool" >&2; exit 127; }
 done
@@ -102,13 +109,29 @@ URL="http://$(docker port "$PREFIX-nakama" 7350/tcp | head -n 1)"
 wait_for 60 curl -fsS "$URL/healthcheck" || { docker logs "$PREFIX-nakama" | tail -n 30; exit 1; }
 echo "    $URL"
 
+# bench <nom> <projet> <classe de tests> <propriétés MSBuild...> : une répétition d'un banc.
+bench() {
+  local name="$1" project="$2" tests="$3"
+  shift 3
+  step "banc $name, répétition $run/$RUNS"
+  UNBOT_E2E_URL="$URL" UNBOT_E2E_SERVER_KEY="$KEY" UNBOT_SQUAD_PG="$PREFIX-pg" UNBOT_ROOT="$ROOT" \
+    dotnet test "$project" --nologo "-p:UnbotRoot=$ROOT" "$@" --filter "FullyQualifiedName~$tests.$ONLY" \
+    --logger "console;verbosity=normal"
+}
+
 failed=0
 for run in $(seq 1 "$RUNS"); do
-  step "banc d'escouade, répétition $run/$RUNS"
-  if ! UNBOT_E2E_URL="$URL" UNBOT_E2E_SERVER_KEY="$KEY" UNBOT_SQUAD_PG="$PREFIX-pg" UNBOT_ROOT="$ROOT" \
-    dotnet test "$ROOT/tools/net-pure-tests/Tests/Game.Net.Pure.Tests.csproj" --nologo \
-    "-p:UnbotRoot=$ROOT" "-p:UnbotNetOut=$TMP/build/" --filter "FullyQualifiedName~Game.Net.Tests.Squad.SquadEncounterTests.$ONLY" \
-    --logger "console;verbosity=normal"; then
+  ok=1
+  if [ "$BENCH" != legacy ]; then
+    bench "du produit" "$ROOT/tools/squad-sim/product/Game.App.SquadBench.csproj" Game.App.SquadBench.ProductEncounterTests \
+      "-p:UnbotSquadBenchOut=$TMP/product/" "-p:UnbotAppOut=$TMP/app/" "-p:UnbotNetOut=$TMP/net/" \
+      "-p:UnbotArOut=$TMP/ar/" "-p:UnbotPresentationOut=$TMP/presentation/" || ok=0
+  fi
+  if [ "$BENCH" != product ]; then
+    bench historique "$ROOT/tools/net-pure-tests/Tests/Game.Net.Pure.Tests.csproj" Game.Net.Tests.Squad.SquadEncounterTests \
+      "-p:UnbotNetOut=$TMP/build/" || ok=0
+  fi
+  if [ "$ok" = 0 ]; then
     failed=$((failed + 1))
     docker logs "$PREFIX-nakama" 2>&1 | grep -iE 'error|panic' | tail -n 20 || true
   fi
