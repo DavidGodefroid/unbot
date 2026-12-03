@@ -359,6 +359,12 @@ check_app() {
     "-p:UnbotRoot=$ROOT" "-p:UnbotAppSquadOut=$TMP/app-squad/" "-p:UnbotAppOut=$TMP/app-squad-app/" \
     "-p:UnbotNetOut=$TMP/app-squad-net/" "-p:UnbotArOut=$TMP/app-squad-ar/" \
     "-p:UnbotPresentationOut=$TMP/app-squad-presentation/" || fail "app : tests des adaptateurs de l'escouade"
+  # Banc d'escouade du produit (zone squad) : compilé seulement ici, pour qu'il suive Game.App sans Docker.
+  step "app : compilation du banc d'escouade du produit (exécuté par la zone squad)"
+  clean_env dotnet build "$TOOLS_DIR/squad-sim/product/Game.App.SquadBench.csproj" --nologo \
+    "-p:UnbotRoot=$ROOT" "-p:UnbotSquadBenchOut=$TMP/squad-bench/" "-p:UnbotAppOut=$TMP/squad-bench-app/" \
+    "-p:UnbotNetOut=$TMP/squad-bench-net/" "-p:UnbotArOut=$TMP/squad-bench-ar/" \
+    "-p:UnbotPresentationOut=$TMP/squad-bench-presentation/" || fail "app : compilation du banc d'escouade du produit"
 }
 
 # Les tests de bout en bout (Tests/EditMode/EndToEnd) sont liés mais ignorés sans UNBOT_E2E_URL,
@@ -368,8 +374,10 @@ check_net() {
     "compilation par Unity, adaptateur du SDK Nakama et tests de bout en bout contre un serveur"
 }
 
-# Banc d'escouade de M5 (issue #23) : quatre clients C# hors Unity (Game.Core et Game.Net réels)
-# contre un VRAI Nakama et le module Go, en conteneurs jetables ; détail dans tools/squad-sim/run.sh.
+# Banc d'escouade de M5 (issue #23) : quatre clients C# hors Unity contre un VRAI Nakama et le module
+# Go, en conteneurs jetables. Deux bancs : celui du produit (tools/squad-sim/product, SquadSession et
+# adaptateurs de Game.App, Game.Net et Game.Core réels) et l'ancien (Game.Net, simulation du banc) ;
+# UNBOT_SQUAD_BENCH=product ou legacy n'en lance qu'un. Détail dans tools/squad-sim/run.sh.
 check_squad() {
   need_dir squad
   need docker go dotnet

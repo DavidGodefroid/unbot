@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Quatre SquadSession du produit contre le vrai serveur ; seuls la colocalisation, la géométrie
+       locale, la caméra et les entrées sont simulées. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Game.App.SquadBench</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="$(UnbotApp)/Squad/SquadAdapters.cs" />
+    <Compile Include="$(UnbotNet)/Tests/EditMode/EndToEnd/HttpRpcTransport.cs" />
+    <Compile Include="$(UnbotNet)/Tests/EditMode/EndToEnd/CountingWebSocket.cs" />
+    <Compile Include="$(UnbotNet)/Tests/EditMode/Squad/SquadWorld.cs" />
+    <ProjectReference Include="../../app-pure-tests/Lib/Game.App.Pure.csproj" />
+    <ProjectReference Include="../../net-pure-tests/Lib/Game.Net.Pure.csproj" />
+    <ProjectReference Include="../../ar-pure-tests/Lib/Game.AR.Pure.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+</Project>
