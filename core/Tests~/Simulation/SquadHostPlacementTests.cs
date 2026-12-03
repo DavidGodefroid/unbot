@@ -37,7 +37,7 @@ namespace Game.Core.Tests.Squad
         };
 
         [Fact]
-        public void Crouched_then_standing_players_get_all_twelve_robots_before_the_server_withdraws_them()
+        public void Four_players_in_the_yard_get_all_twelve_robots_in_the_first_batch_by_the_solo_rules()
         {
             SquadHostWorld world = Yard(seed: 7);
             var reports = new List<(int Step, PlacementReportMessage Report, Vector3[] Cameras, (Vector3 Position, RobotType Type)[] Present)>();

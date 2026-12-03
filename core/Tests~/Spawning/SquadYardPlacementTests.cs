@@ -66,7 +66,6 @@ namespace Game.Core.Tests.Spawning
         {
             FakeWorldGeometry yard = Yard();
             Vector3[] cameras = Cameras(exposed);
-            AreaTierConfig tier = SpawnBudget.TierFor(Config.Spawn, yard.PlayableArea);
             for (ulong seed = 0; seed < 20; seed++)
             {
                 var random = new SeededRandom(seed);
@@ -79,9 +78,10 @@ namespace Game.Core.Tests.Spawning
                 SpawnPlacer.Place(Config, robots, cameras, counting, random, placed, unplaced);
 
                 // Mesuré sur ces 20 graines : avant #23, 160 robots placés sur 240 (6 au moins par groupe) sans le
-                // joueur à découvert, 60 (3 au moins) avec lui ; après, 240 dans les deux cas.
+                // joueur à découvert, 60 (3 au moins) avec lui ; après, 240 dans les deux cas. La spec n'exige que
+                // min_robots du palier (6) ; le test tient la valeur mesurée, tout le groupe.
                 Assert.Equal(12, robots.Count);
-                Assert.True(placed.Count >= (exposed ? tier.MinRobots : 12), $"graine {seed} : {placed.Count} placés sur 12");
+                Assert.True(placed.Count == 12, $"graine {seed} : {placed.Count} placés sur 12");
                 ReferenceTests.AssertRules(yard, placed, cameras, seed);
 
                 // Coût borné comme en solo : deux listes de 256 points au plus. Mesuré : 1 039 appels à IsLineClear en
