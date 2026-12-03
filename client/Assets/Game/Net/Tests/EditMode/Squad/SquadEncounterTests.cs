@@ -147,6 +147,7 @@ namespace Game.Net.Tests.Squad
             foreach (SquadPhone phone in bench.Phones)
             {
                 Assert.AreEqual(0, phone.Transport.RejectedMessages + phone.Transport.UnresolvedDeltas, "téléphone " + phone.Index + " : tout se décode, chaque variation a sa base");
+                Assert.IsFalse(phone.Errors.ContainsKey("UNKNOWN_SHOT"), "téléphone " + phone.Index + " : aucun DamageReport pour un tir inconnu du serveur (l'hôte ne répond qu'au relais)");
             }
 
             List<KillConfirmedMessage> kills = watcher.Kills.Where(k => k.Wave == 1).Select(k => k.Kill).ToList();
