@@ -28,12 +28,17 @@ namespace Game.Core.Spawning
     /// </remarks>
     public sealed class PickupDirector
     {
+        // Tolérance numérique sur une somme de pas en virgule flottante, pas un réglage.
+        private const double AimEpsilon = 1e-6;
+
         private readonly BalanceConfig _config;
         private readonly PickupsConfig _pickups;
         private readonly float _placementRetrySeconds;
         private readonly double[] _retryIn = new double[Enum.GetValues(typeof(PickupType)).Length];
         private readonly List<PickupEvent> _active = new List<PickupEvent>();
         private readonly List<double> _ages = new List<double>();
+        private readonly List<double> _aimed = new List<double>();
+        private readonly double _aimSeconds;
         private readonly List<EncounterPickup> _pending = new List<EncounterPickup>();
         private readonly List<Vector3> _scratch = new List<Vector3>();
         private double _sinceMedkit = double.PositiveInfinity;
@@ -48,6 +53,49 @@ namespace Game.Core.Spawning
             _pickups = config.Pickups;
             _placementRetrySeconds = placementRetrySeconds;
         }
+
+        /// <summary>
+        /// Directeur du niveau D (ADR 0016, point 7) : les objets sont posés à la distance intérieure, et
+        /// un objet n'est plus ramassé à portée de pas mais quand le réticule d'un joueur à qui il sert
+        /// (<see cref="PickupPlayerState.Aim"/>) reste dessus sans interruption pendant
+        /// <paramref name="aimPickupSeconds"/>. « Dessus » : le rayon du réticule, vers l'avant, passe à
+        /// <c>pickup_radius_m</c> au plus de la position de l'objet. Le compte retombe à zéro dès que
+        /// personne ne le vise.
+        /// </summary>
+        /// <param name="config">Réglages.</param>
+        /// <param name="placementRetrySeconds">Voir l'autre constructeur.</param>
+        /// <param name="aimPickupSeconds">Temps de réticule sur un objet pour le ramasser (<c>tier_d.pickup_aim_s</c>).</param>
+        /// <exception cref="ArgumentOutOfRangeException">Durée nulle, négative ou non finie.</exception>
+        public PickupDirector(BalanceConfig config, float placementRetrySeconds, float aimPickupSeconds)
+            : this(config, placementRetrySeconds)
+        {
+            if (!(aimPickupSeconds > 0f) || float.IsPositiveInfinity(aimPickupSeconds))
+            {
+                throw new ArgumentOutOfRangeException(nameof(aimPickupSeconds), aimPickupSeconds, "Le temps de réticule doit être positif et fini.");
+            }
+
+            _aimSeconds = aimPickupSeconds;
+        }
+
+        /// <summary>
+        /// Niveau D : avancement, de 0 à 1, du ramassage au réticule le plus avancé parmi les objets
+        /// présents (0 si aucun n'est visé, et toujours 0 hors niveau D). Lu après <see cref="Tick"/>.
+        /// </summary>
+        public float AimProgress
+        {
+            get
+            {
+                double best = 0.0;
+                for (int i = 0; i < _aimed.Count && AimMode; i++)
+                {
+                    best = Math.Max(best, _aimed[i] / _aimSeconds);
+                }
+
+                return (float)Math.Min(1.0, best);
+            }
+        }
+
+        private bool AimMode => _aimSeconds > 0.0;
 
         /// <summary>Objets présents, sous la forme de leur événement d'apparition.</summary>
         public IReadOnlyList<PickupEvent> Active => _active;
@@ -82,7 +130,7 @@ namespace Game.Core.Spawning
             {
                 _ages[i] += dt;
                 PickupEvent pickup = _active[i];
-                int taker = FindTaker(pickup, players);
+                int taker = AimMode ? FindAimer(i, dt, players) : FindTaker(pickup, players);
                 if (taker < 0 && _ages[i] < _pickups.DespawnSeconds)
                 {
                     continue;
@@ -92,6 +140,7 @@ namespace Game.Core.Spawning
                 events.Add(new PickupEvent(kind, pickup.PickupId, pickup.Type, pickup.Position, taker, pickup.Weapon, pickup.LoanAmmo, pickup.EncounterPickupId));
                 _active.RemoveAt(i);
                 _ages.RemoveAt(i);
+                _aimed.RemoveAt(i);
             }
 
             int first = FirstPlayer(players, PickupType.WeaponCrate);
@@ -161,6 +210,36 @@ namespace Game.Core.Spawning
             return -1;
         }
 
+        /// <summary>Niveau D : le premier joueur debout à qui l'objet sert et qui le vise ; le temps de
+        /// visée s'ajoute, et l'objet est pris quand il atteint la durée. Rend −1 sinon.</summary>
+        private int FindAimer(int index, float dt, IReadOnlyList<PickupPlayerState> players)
+        {
+            PickupEvent pickup = _active[index];
+            for (int i = 0; i < players.Count; i++)
+            {
+                PickupPlayerState player = players[i];
+                if (player.IsAlive && IsUseful(pickup.Type, player) && IsAimedAt(player, pickup.Position))
+                {
+                    _aimed[index] += dt;
+                    return _aimed[index] >= _aimSeconds - AimEpsilon ? i : -1;
+                }
+            }
+
+            _aimed[index] = 0.0;
+            return -1;
+        }
+
+        /// <summary>Vrai si le rayon du réticule, vers l'avant, passe à <c>pickup_radius_m</c> au plus du point.</summary>
+        private bool IsAimedAt(PickupPlayerState player, Vector3 point)
+        {
+            Vector3 aim = player.Aim;
+            float length = aim.Length();
+            Vector3 toPoint = point - player.Position;
+            float along = length > 0f ? Vector3.Dot(toPoint, aim) / length : 0f;
+            float radius = _pickups.PickupRadiusMeters;
+            return along > 0f && toPoint.LengthSquared() - (along * along) <= radius * radius;
+        }
+
         private bool IsUseful(PickupType type, PickupPlayerState player)
         {
             switch (type)
@@ -211,7 +290,7 @@ namespace Game.Core.Spawning
                 return false;
             }
 
-            if (!PickupPlacement.TryFindPoint(_pickups, near.Position, geometry, random, _scratch, out Vector3 point))
+            if (!PickupPlacement.TryFindPoint(_pickups, near.Position, geometry, random, _scratch, out Vector3 point, indoorOnly: AimMode))
             {
                 _retryIn[(int)type] = _placementRetrySeconds;
                 return false;
@@ -220,6 +299,7 @@ namespace Game.Core.Spawning
             var spawned = new PickupEvent(PickupEventKind.Spawned, _nextId++, type, point, -1, weapon, loanAmmo, encounterPickupId);
             _active.Add(spawned);
             _ages.Add(0.0);
+            _aimed.Add(0.0);
             events.Add(spawned);
             return true;
         }

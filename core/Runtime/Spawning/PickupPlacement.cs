@@ -23,6 +23,10 @@ namespace Game.Core.Spawning
         /// <summary>Position de la caméra ; seules X et Z comptent pour les distances.</summary>
         public Vector3 Position { get; set; }
 
+        /// <summary>Direction du réticule (axe avant de la caméra), normalisée. Ne sert qu'au ramassage
+        /// au réticule du niveau D (ADR 0016) ; nulle, elle ne vise rien.</summary>
+        public Vector3 Aim { get; set; }
+
         public IReadOnlyList<WeaponId> UnlockedWeapons { get; set; } = Array.Empty<WeaponId>();
 
         /// <summary>Vrai si cette arme est prêtée par une caisse d'arme. Plusieurs armes peuvent
@@ -97,12 +101,27 @@ namespace Game.Core.Spawning
             out Vector3 point,
             int maxCandidates = DefaultMaxCandidates)
         {
+            return TryFindPoint(pickups, around, geometry, random, scratch, out point, indoorOnly: false, maxCandidates);
+        }
+
+        /// <summary>Même recherche ; avec <paramref name="indoorOnly"/>, toujours à la distance intérieure,
+        /// quelle que soit la surface jouable (niveau D, ADR 0016 : le joueur ne se déplace pas).</summary>
+        public static bool TryFindPoint(
+            PickupsConfig pickups,
+            Vector3 around,
+            IWorldGeometry geometry,
+            IRandom random,
+            List<Vector3> scratch,
+            out Vector3 point,
+            bool indoorOnly,
+            int maxCandidates = DefaultMaxCandidates)
+        {
             _ = pickups ?? throw new ArgumentNullException(nameof(pickups));
             _ = geometry ?? throw new ArgumentNullException(nameof(geometry));
             _ = random ?? throw new ArgumentNullException(nameof(random));
             _ = scratch ?? throw new ArgumentNullException(nameof(scratch));
 
-            FloatRange range = IsOutdoor(pickups, geometry.PlayableArea) ? pickups.OutdoorDistanceMeters : pickups.IndoorDistanceMeters;
+            FloatRange range = !indoorOnly && IsOutdoor(pickups, geometry.PlayableArea) ? pickups.OutdoorDistanceMeters : pickups.IndoorDistanceMeters;
             float max = Math.Min(range.Max, pickups.MaxDistanceMeters);
             float from = range.Min + (random.NextFloat() * (max - range.Min));
             int valid = Collect(around, from, range.Min, max, geometry, scratch, maxCandidates);
