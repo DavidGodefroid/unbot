@@ -92,6 +92,11 @@ namespace Game.AR
                 return;
             }
 
+            if (_accelerometer.lastUpdateTime <= 0.0)
+            {
+                return; // état nul avant le premier événement : il fausserait l'écart-type
+            }
+
             Vector3 g = _accelerometer.acceleration.ReadValue();
             var mps2 = new System.Numerics.Vector3(g.x, g.y, g.z) * MotionPauseDetector.StandardGravity;
             Motion.Add(_accelerometer.lastUpdateTime, mps2);
