@@ -120,7 +120,10 @@ namespace Game.Core.Robots
 
             float aimTime = robot.Config.AimTimeSeconds;
             robot.AimProgress = MathF.Min(1f, robot.StateSeconds / aimTime);
-            if (Elapsed(robot.StateSeconds, aimTime))
+
+            // La pause entre deux tirs est déjà écoulée pour toute visée commencée ici (jeton demandé à pause
+            // nulle) ; elle ne retient que la visée d'un robot repris (Resume), qui compte une pause pleine.
+            if (Elapsed(robot.StateSeconds, aimTime) && robot.Cooldown <= TimeEpsilon)
             {
                 Enter(robot, RobotState.Firing);
                 robot.BurstShotsLeft = robot.Config.ShotsPerBurst;
