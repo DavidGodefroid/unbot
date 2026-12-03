@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unbot.dev/balance/schema/tier_d.schema.json",
+  "title": "Niveau D, appareils sans ARCore",
+  "description": "Contrat : docs/adr/0016-appareils-sans-arcore.md. On peut ajouter des champs, pas en retirer ni en renommer sans ADR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eye_height_m",
+    "arena_radius_m",
+    "playable_area_m2",
+    "camera_vertical_fov_deg",
+    "pickup_aim_s",
+    "robot_damage_multiplier",
+    "motion_pause",
+    "sensor_timeout_s",
+    "min_luminance",
+    "dark_s"
+  ],
+  "properties": {
+    "eye_height_m": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "arena_radius_m": {
+      "type": "number",
+      "minimum": 4
+    },
+    "playable_area_m2": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "camera_vertical_fov_deg": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 180
+    },
+    "pickup_aim_s": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "robot_damage_multiplier": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "motion_pause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "window_s",
+        "accel_std_mps2",
+        "still_s"
+      ],
+      "properties": {
+        "window_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "accel_std_mps2": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "still_s": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "sensor_timeout_s": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "min_luminance": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "dark_s": {
+      "type": "number",
+      "minimum": 0
+    }
+  }
+}

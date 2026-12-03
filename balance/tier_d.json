@@ -1,0 +1,16 @@
+{
+  "eye_height_m": 1.4,
+  "arena_radius_m": 15.0,
+  "playable_area_m2": 60.0,
+  "camera_vertical_fov_deg": 60.0,
+  "pickup_aim_s": 1.0,
+  "robot_damage_multiplier": 1.0,
+  "motion_pause": {
+    "window_s": 1.0,
+    "accel_std_mps2": 1.5,
+    "still_s": 1.0
+  },
+  "sensor_timeout_s": 0.5,
+  "min_luminance": 0.05,
+  "dark_s": 1.0
+}
