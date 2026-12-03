@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Numerics;
+using Game.Core.Balance;
 using Game.Core.Contracts;
 using Game.Core.Robots;
 using Xunit;
@@ -64,13 +65,14 @@ namespace Game.Core.Tests.Robots
         }
 
         [Fact]
-        public void A_robot_resumed_while_advancing_is_ready_to_aim()
+        public void A_robot_resumed_while_advancing_waits_a_full_cooldown_then_a_full_aim()
         {
             RobotWorld world = World();
 
             Resume(world, RobotState.Advancing);
 
-            Assert.InRange(StepsToFirstShot(world), RobotWorld.Steps(SoldierAimSeconds), RobotWorld.Steps(SoldierAimSeconds) + 3);
+            int earliest = RobotWorld.Steps(SoldierCooldownSeconds + SoldierAimSeconds);
+            Assert.InRange(StepsToFirstShot(world), earliest, earliest + 3);
         }
 
         [Fact]
@@ -80,7 +82,7 @@ namespace Game.Core.Tests.Robots
 
             Robot robot = Resume(world, RobotState.InCover);
             Assert.Equal(RobotState.InCover, robot.State);
-            world.TickUntil(robot, RobotState.Aiming, 2f);
+            Assert.True(world.TickUntil(robot, RobotState.Aiming, 5f) >= RobotWorld.Steps(SoldierCooldownSeconds) - 1, "jeton demandé après la pause");
 
             Assert.InRange(Vector3.Distance(robot.Position, new Vector3(0f, 0f, 6f)), 0f, 0.6f + 1e-3f);
         }
@@ -89,7 +91,7 @@ namespace Game.Core.Tests.Robots
         [InlineData(0f)]
         [InlineData(0.5f)]
         [InlineData(0.9f)]
-        public void A_robot_resumed_while_aiming_continues_its_aim(float progress)
+        public void A_robot_resumed_while_aiming_continues_its_aim_and_fires_after_its_cooldown(float progress)
         {
             RobotWorld world = World();
 
@@ -99,7 +101,8 @@ namespace Game.Core.Tests.Robots
             Assert.Equal(progress, robot.AimProgress);
             int steps = StepsToFirstShot(world);
             Assert.Empty(world.Of(RobotEventKind.AimStarted));
-            Assert.InRange(steps, RobotWorld.Steps((1f - progress) * SoldierAimSeconds) - 1, RobotWorld.Steps((1f - progress) * SoldierAimSeconds) + 1);
+            float wait = MathF.Max((1f - progress) * SoldierAimSeconds, SoldierCooldownSeconds);
+            Assert.InRange(steps, RobotWorld.Steps(wait) - 1, RobotWorld.Steps(wait) + 1);
         }
 
         [Fact]
@@ -161,6 +164,47 @@ namespace Game.Core.Tests.Robots
             Resume(world, RobotState.Repositioning, type: RobotType.Scout);
 
             Assert.True(StepsToFirstShot(world) >= RobotWorld.Steps(ScoutCooldownSeconds + ScoutAimSeconds));
+        }
+
+        /// <summary>
+        /// Décision de l'orchestrateur (#23) : le serveur garde la cadence de chaque robot, pas l'instantané. Un robot
+        /// repris se comporte comme s'il venait de tirer : aucun tir avant l'intervalle complet de robots.json
+        /// (<c>shot_cooldown_s</c>), en plus de la règle de visée. Hors Visée, il lui faut encore un temps de visée
+        /// complet après cet intervalle ; en Visée, il garde sa visée et ne tire qu'au bout de l'intervalle.
+        /// </summary>
+        [Theory]
+        [InlineData(RobotType.Soldier, RobotState.Arriving)]
+        [InlineData(RobotType.Soldier, RobotState.Advancing)]
+        [InlineData(RobotType.Soldier, RobotState.InCover)]
+        [InlineData(RobotType.Soldier, RobotState.Aiming)]
+        [InlineData(RobotType.Soldier, RobotState.Firing)]
+        [InlineData(RobotType.Soldier, RobotState.Repositioning)]
+        [InlineData(RobotType.Scout, RobotState.Advancing)]
+        [InlineData(RobotType.Scout, RobotState.Aiming)]
+        [InlineData(RobotType.Brute, RobotState.Advancing)]
+        [InlineData(RobotType.Brute, RobotState.Aiming)]
+        [InlineData(RobotType.Marksman, RobotState.Advancing)]
+        [InlineData(RobotType.Marksman, RobotState.Aiming)]
+        public void A_resumed_robot_waits_a_full_cooldown_as_if_it_had_just_fired(RobotType type, RobotState state)
+        {
+            RobotWorld world = World();
+            RobotConfig config = RobotWorld.Config[type];
+            int shots = 0;
+            world.AfterTick = () => shots += world.Of(RobotEventKind.Fired).Count;
+
+            Robot robot = Resume(world, state, type: type, aim: 0.95f);
+            bool aiming = robot.State == RobotState.Aiming;
+            float earliest = config.ShotCooldownSeconds + (aiming ? 0f : config.AimTimeSeconds);
+            world.Tick(RobotWorld.Steps(earliest) - 1);
+
+            Assert.Equal(0, shots);
+            if (aiming)
+            {
+                // La visée continue jusqu'au tir, sans repartir de zéro.
+                Assert.Equal(RobotState.Aiming, robot.State);
+                Assert.Empty(world.Of(RobotEventKind.AimStarted));
+                Assert.InRange(world.TickUntil(() => shots > 0, 1f), 0, 2);
+            }
         }
 
         [Fact]

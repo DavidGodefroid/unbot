@@ -64,8 +64,9 @@ namespace Game.Core.Simulation
         /// <summary>Poses de tous les robots après le dernier pas, à envoyer. Les objets servent d'un pas à l'autre.</summary>
         public IReadOnlyList<RobotPoseData> Poses => _poses;
 
-        /// <summary>Tirs des robots du dernier pas. Le serveur ne renvoie pas à l'hôte un tir qui le vise :
-        /// l'hôte y répond lui-même par sa ligne de vue (section 5).</summary>
+        /// <summary>Tirs des robots du dernier pas, à envoyer. Un tir qui vise l'hôte n'est pas joué ici : le serveur
+        /// relaie à l'hôte les tirs acceptés qui le visent, et l'hôte n'y répond, par sa ligne de vue, qu'à leur
+        /// réception, comme un coéquipier (ADR 0008, amendement « tirs des robots sur l'hôte »).</summary>
         public IReadOnlyList<RobotFireIntentMessage> FireIntents => _fireIntents;
 
         /// <summary>Rapport de placement du dernier pas, <c>null</c> s'il n'y en a pas.</summary>

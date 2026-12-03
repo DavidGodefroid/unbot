@@ -91,3 +91,11 @@ Ce point complète le point 4 et la règle de perte d'hôte de la spec (section 
 - **Élection.** À chaque migration d'hôte (perte de l'hôte, hôte muet en `SCANNING` ou en `ENCOUNTER`), le serveur désigne le membre connecté le plus ancien dont le dernier `PlayerState` reçu, seul ou dans un `ClientFrame`, n'est pas `PAUSED`. Un joueur en pause, ou pas encore aligné sur le repère d'escouade (il envoie `PAUSED`), ne simule pas les robots. Un membre qui n'a encore envoyé aucun `PlayerState` compte comme hors pause ; une reconnexion garde le dernier état reçu. S'il n'y a aucun candidat hors pause, la règle d'avant s'applique : le membre connecté le plus ancien. Quand l'hôte est muet, la recherche part de la place qui suit l'hôte, dans l'ordre des places et en boucle.
 - **Hôte muet en combat.** En `ENCOUNTER`, si le serveur ne reçoit de l'hôte aucun robot pendant 20 s, il passe l'hôte au membre suivant selon la règle ci-dessus. Seules comptent les poses ou variations de robots d'un `RobotSnapshot`, d'un `CompactRobotSnapshot` ou du champ `robots` d'un `ClientFrame`. Le délai part de l'entrée en `ENCOUNTER` puis de chaque désignation d'hôte. Le changement est annoncé comme une perte d'hôte : `HostMigration` avec le dernier instantané des robots, puis `SquadRoster`. Un hôte seul connecté reste hôte et son délai repart de zéro.
 - Ce délai de 20 s est une tolérance réseau, constante nommée du serveur, et non une valeur d'équilibrage.
+
+## Amendement du 2026-12-03 : tirs des robots sur l'hôte (#23, PR #571)
+
+Ce point complète les points 1 et 11. Le banc d'escouade sur le code du produit (PR #568) a montré que l'hôte s'appliquait les tirs de ses propres robots avant leur acceptation : un tir refusé (`FIRE_RATE`) donnait un `DamageReport` inconnu du serveur (`UNKNOWN_SHOT`).
+
+- **Côté client.** L'hôte traite les tirs de ses robots comme un coéquipier : il ne calcule l'esquive et n'envoie de `DamageReport` que pour un `RobotFireIntent` relayé par le serveur.
+- **Côté serveur.** Un `RobotFireIntent` accepté est relayé à tous les joueurs connectés autres que l'hôte, et aussi à l'hôte quand il en est la cible. Un tir refusé n'est relayé à personne ; seul l'hôte reçoit le `MatchError`.
+- Rien ne change dans `proto/match.proto` ni dans `docs/rpc.md`.
