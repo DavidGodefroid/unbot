@@ -22,6 +22,9 @@ namespace Game.Presentation
         /// <summary>Écran Escouade ; nul tant qu'aucun backend n'existe.</summary>
         public SquadScreen Squad { get; set; }
 
+        /// <summary>Niveau d'appareil de la session : la même instance que <see cref="HudModel.TierState"/>.</summary>
+        public TierState Tier { get; set; } = new TierState();
+
         /// <summary>Cellule du joueur pour <c>rpc_create_squad</c> (vide sans localisation).</summary>
         public Func<string> Cell { get; set; } = () => string.Empty;
     }
@@ -195,10 +198,13 @@ namespace Game.Presentation
         private void BuildSquad()
         {
             SquadScreen squad = _models.Squad;
-            if (squad == null)
+            // Niveau D (ADR 0016, point 9) : l'explication seule, ni création ni jonction, que l'écran
+            // vienne du bouton de la pause ou d'un lien ; sans backend (hors connexion, mode test M2),
+            // le message hors connexion.
+            string explanation = _models.Tier.SquadExplanationKey(squad != null);
+            if (explanation != null)
             {
-                // Pas d'écran Escouade sans le backend du serveur (hors connexion, mode test M2).
-                Line(_content, _texts.Get(TextKey.SquadOffline));
+                Line(_content, _texts.Get(explanation));
                 return;
             }
 

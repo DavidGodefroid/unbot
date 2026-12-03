@@ -272,12 +272,7 @@ namespace Game.Presentation
 
             foreach (ScreenId screen in PauseMenus)
             {
-                var button = new Button(() => MenuRequested?.Invoke(screen)) { text = _texts.Get(ScreenNavigator.TitleKeyOf(screen)) };
-                _pause.Add(button);
-                if (screen == ScreenId.Squad)
-                {
-                    AddSquadUnavailable(button);
-                }
+                _pause.Add(new Button(() => MenuRequested?.Invoke(screen)) { text = _texts.Get(ScreenNavigator.TitleKeyOf(screen)) });
             }
 
             _connection = Modal(root, out _connectionText);

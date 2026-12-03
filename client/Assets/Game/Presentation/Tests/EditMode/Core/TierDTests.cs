@@ -23,60 +23,9 @@ namespace Game.Presentation.Tests
         private static SimRig InCombat(DeviceTier tier)
         {
             var rig = new SimRig(OpenRoom());
-            rig.Hud.Tier = tier;
+            rig.Hud.TierState.SetTier(tier);
             Assert.IsTrue(rig.StepUntil(() => rig.Sim.Phase == GameState.Combat, 5));
             return rig;
-        }
-
-        [Test]
-        public void The_intro_text_is_the_exact_text_of_the_adr_in_french()
-        {
-            Assert.AreEqual(
-                "Votre téléphone ne prend pas en charge ARCore. Unbot passe en mode simplifié : restez sur place et tournez-vous pour viser. "
-                + "Les obstacles réels ne vous protègent pas et ne cachent pas les robots. L'escouade n'est pas disponible, et vos scores n'entrent pas dans les classements.",
-                TierDIntro.Text(new TextTable(Language.French)));
-        }
-
-        [Test]
-        public void The_intro_text_has_a_faithful_english_translation()
-        {
-            string text = TierDIntro.Text(new TextTable(Language.English));
-            Assert.AreEqual(
-                "Your phone does not support ARCore. Unbot switches to a simplified mode: stay where you are and turn to aim. "
-                + "Real obstacles do not protect you and do not hide the robots. Squads are not available, and your scores do not count in the leaderboards.",
-                text);
-        }
-
-        [Test]
-        public void The_intro_shows_once_on_a_tier_d_phone_and_reports_that_it_was_seen()
-        {
-            var intro = new TierDIntro(DeviceTier.D, alreadySeen: false);
-            int seen = 0;
-            intro.Seen += () => seen++;
-            Assert.IsTrue(intro.Visible);
-
-            intro.Dismiss();
-            Assert.IsFalse(intro.Visible);
-            Assert.AreEqual(1, seen, "l'appli mémorise l'écran vu");
-            intro.Dismiss();
-            Assert.AreEqual(1, seen, "un second appui ne fait rien");
-
-            var next = new TierDIntro(DeviceTier.D, alreadySeen: true);
-            Assert.IsFalse(next.Visible, "lancement suivant : plus d'écran");
-        }
-
-        [Test]
-        public void The_intro_never_shows_on_tiers_a_b_c()
-        {
-            foreach (DeviceTier tier in OtherTiers)
-            {
-                var intro = new TierDIntro(tier, alreadySeen: false);
-                int seen = 0;
-                intro.Seen += () => seen++;
-                Assert.IsFalse(intro.Visible, tier.ToString());
-                intro.Dismiss();
-                Assert.AreEqual(0, seen, tier.ToString());
-            }
         }
 
         [Test]
@@ -86,14 +35,14 @@ namespace Game.Presentation.Tests
             foreach (DeviceTier tier in OtherTiers)
             {
                 var rig = new SimRig(OpenRoom());
-                rig.Hud.Tier = tier;
+                rig.Hud.TierState.SetTier(tier);
                 rig.Step();
                 Assert.IsTrue(rig.Sim.InCover);
                 Assert.IsTrue(rig.Hud.InCover, tier.ToString());
             }
 
             var d = new SimRig(OpenRoom());
-            d.Hud.Tier = DeviceTier.D;
+            d.Hud.TierState.SetTier(DeviceTier.D);
             d.Step();
             Assert.IsTrue(d.Sim.InCover);
             Assert.IsFalse(d.Hud.InCover);
@@ -146,27 +95,37 @@ namespace Game.Presentation.Tests
         }
 
         [Test]
-        public void Tier_d_replaces_the_squad_button_with_an_explanation()
+        public void At_tier_d_the_squad_screen_only_explains_that_the_squad_is_unavailable()
         {
             foreach (DeviceTier tier in OtherTiers)
             {
-                Assert.IsTrue(InCombat(tier).Hud.SquadAvailable, tier.ToString());
+                var other = new TierState();
+                other.SetTier(tier);
+                Assert.IsNull(other.SquadExplanationKey(squadPossible: true), tier + " : actions de l'écran");
+                Assert.AreEqual(TextKey.SquadOffline, other.SquadExplanationKey(squadPossible: false), tier + " : hors connexion, comme avant");
             }
 
-            Assert.IsFalse(InCombat(DeviceTier.D).Hud.SquadAvailable);
+            var d = new TierState();
+            d.SetTier(DeviceTier.D);
+            Assert.AreEqual(TextKey.SquadUnavailableTierD, d.SquadExplanationKey(squadPossible: true), "ni création ni jonction");
+            Assert.AreEqual(TextKey.SquadUnavailableTierD, d.SquadExplanationKey(squadPossible: false), "lien ouvert sans escouade : même explication");
+            Assert.IsTrue(new ScreenNavigator().Open(ScreenId.Squad), "l'écran s'ouvre, pour afficher l'explication");
             Assert.AreEqual("L'escouade n'est pas disponible sur ce téléphone.", new TextTable(Language.French).Get(TextKey.SquadUnavailableTierD));
             Assert.AreEqual("Squads are not available on this phone.", new TextTable(Language.English).Get(TextKey.SquadUnavailableTierD));
         }
 
         [Test]
-        public void The_navigator_refuses_the_squad_screen_when_the_squad_is_unavailable()
+        public void One_tier_state_sets_the_tier_for_the_hud_and_the_squad_screen()
         {
-            var nav = new ScreenNavigator { SquadUnavailable = true };
-            Assert.IsFalse(nav.Open(ScreenId.Squad));
-            Assert.AreEqual(ScreenId.None, nav.Current);
-            Assert.IsTrue(nav.Open(ScreenId.Settings), "les autres menus restent ouverts");
-
-            Assert.IsTrue(new ScreenNavigator().Open(ScreenId.Squad), "par défaut, l'escouade s'ouvre");
+            var shared = new TierState();
+            var rig = new SimRig(OpenRoom());
+            rig.Hud.TierState = shared;
+            shared.SetTier(DeviceTier.D);
+            rig.Step();
+            Assert.AreEqual(DeviceTier.D, rig.Hud.Tier);
+            Assert.IsFalse(rig.Hud.InCover);
+            Assert.AreEqual(TextKey.SquadUnavailableTierD, shared.SquadExplanationKey(true));
+            Assert.Throws<ArgumentNullException>(() => rig.Hud.TierState = null);
         }
 
         [Test]
@@ -218,8 +177,59 @@ namespace Game.Presentation.Tests
         }
 
         [Test]
-        public void The_tier_d_motion_pause_shows_its_reason()
+        public void At_tier_d_resuming_waits_for_the_still_signal_and_shows_the_hint_meanwhile()
         {
+            // Niveau D : vitesse toujours nulle ; le mouvement vient du détecteur de l'appli.
+            SimRig d = InCombat(DeviceTier.D);
+            Assert.AreEqual(Vector3.Zero, d.Pose.Velocity);
+            d.Hud.SetStill(false);
+            d.UserPaused = true;
+            d.StepUntil(() => false, HudModel.ResumeSettleSeconds + 0.5);
+            Assert.AreEqual(HudScreen.Pause, d.Hud.Screen);
+            Assert.IsFalse(d.Hud.CanResume, "mouvement signalé : pas de reprise, même à vitesse nulle");
+            Assert.AreEqual(TextKey.PauseSpeedStillFast, d.Hud.ResumeHintKey);
+
+            d.Hud.SetStill(true);
+            d.Step();
+            Assert.IsTrue(d.Hud.CanResume, "immobile depuis still_s : reprise permise");
+            Assert.IsNull(d.Hud.ResumeHintKey);
+
+            d.Hud.SetStill(false);
+            d.Step();
+            Assert.IsFalse(d.Hud.CanResume, "le joueur rebouge : de nouveau refusée");
+
+            // Capteur revenu, mais toujours en mouvement : pas de reprise.
+            d.UserPaused = false;
+            d.Pose.IsTracking = false;
+            d.Step();
+            d.Pose.IsTracking = true;
+            d.Step();
+            Assert.AreEqual(HudScreen.Pause, d.Hud.Screen);
+            Assert.IsFalse(d.Hud.CanResume);
+            Assert.AreEqual(TextKey.PauseSpeedStillFast, d.Hud.ResumeHintKey);
+            d.Hud.SetStill(true);
+            d.Step();
+            Assert.IsTrue(d.Hud.CanResume);
+        }
+
+        [Test]
+        public void The_still_signal_changes_nothing_at_other_tiers()
+        {
+            foreach (DeviceTier tier in OtherTiers)
+            {
+                SimRig rig = InCombat(tier);
+                rig.Hud.SetStill(false);
+                rig.UserPaused = true;
+                rig.Step();
+                Assert.IsTrue(rig.Hud.CanResume, tier + " : vitesse nulle, reprise permise comme avant");
+                Assert.IsNull(rig.Hud.ResumeHintKey, tier.ToString());
+            }
+        }
+
+        [Test]
+        public void The_motion_pause_of_tier_d_reads_as_motion()
+        {
+            // Correspondance décidée par l'orchestrateur : mouvement → PauseReason.Speed.
             SimRig d = InCombat(DeviceTier.D);
             d.Pose.Velocity = new Vector3(5f, 0f, 0f);
             Assert.IsTrue(d.StepUntil(() => d.Hud.Screen == HudScreen.Pause, 3.1));
@@ -231,7 +241,6 @@ namespace Game.Presentation.Tests
         {
             var rig = new SimRig(OpenRoom());
             Assert.AreNotEqual(DeviceTier.D, rig.Hud.Tier);
-            Assert.Throws<ArgumentNullException>(() => TierDIntro.Text(null));
         }
     }
 }

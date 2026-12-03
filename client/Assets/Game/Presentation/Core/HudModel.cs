@@ -86,10 +86,21 @@ namespace Game.Presentation
         /// <summary>Remplissage de la barre de vie, de 0 à 1, fraction de régénération comprise.</summary>
         public float HealthFraction { get; private set; }
 
-        /// <summary>Niveau d'appareil retenu, posé par l'appli. Au niveau D (ADR 0016) : pas d'icône
-        /// « À couvert », bouton « Recentrer », jauge de ramassage, pas d'escouade, raisons de pause
-        /// propres. Les autres niveaux gardent le comportement d'avant.</summary>
-        public DeviceTier Tier { get; set; }
+        private TierState _tierState = new TierState();
+        private bool _still;
+
+        /// <summary>Niveau d'appareil de la session, partagé avec l'écran Escouade : l'appli donne la
+        /// même instance aux deux et pose le niveau une fois (<see cref="TierState.SetTier"/>).</summary>
+        public TierState TierState
+        {
+            get => _tierState;
+            set => _tierState = value ?? throw new ArgumentNullException(nameof(value));
+        }
+
+        /// <summary>Niveau retenu. Au niveau D (ADR 0016) : pas d'icône « À couvert », bouton
+        /// « Recentrer », jauge de ramassage, raisons de pause propres, reprise après immobilité
+        /// (<see cref="SetStill"/>). Les autres niveaux gardent le comportement d'avant.</summary>
+        public DeviceTier Tier => _tierState.Tier;
 
         /// <summary>Icône « à couvert » : aucun robot n'a de ligne dégagée vers la caméra. Jamais au
         /// niveau D, où le joueur n'est jamais à couvert (ADR 0016, point 6).</summary>
@@ -180,9 +191,6 @@ namespace Game.Presentation
         /// <summary>Jauge de ramassage autour du réticule : niveau D, en combat, un objet visé.</summary>
         public bool ShowPickupGauge => Tier == DeviceTier.D && Screen == HudScreen.Combat && PickupAimProgress > 0f;
 
-        /// <summary>Faux au niveau D (ADR 0016, point 9) : le bouton d'escouade laisse place à
-        /// <see cref="TextKey.SquadUnavailableTierD"/>.</summary>
-        public bool SquadAvailable => Tier != DeviceTier.D;
 
         public static string WeaponKeyOf(WeaponId weapon)
         {
@@ -219,6 +227,15 @@ namespace Game.Presentation
         public void SetPickupAim(float progress)
         {
             PickupAimProgress = float.IsNaN(progress) ? 0f : Math.Clamp(progress, 0f, 1f);
+        }
+
+        /// <summary>Niveau D (ADR 0016, point 10) : vrai seulement après <c>tier_d.motion_pause.still_s</c>
+        /// d'immobilité, d'après le détecteur de mouvement de l'appli ; faux par défaut. Au niveau D la
+        /// vitesse vaut toujours 0 : c'est ce signal, pas la vitesse, qui permet « Reprendre » et retire la
+        /// consigne. Pris en compte à la mise à jour suivante. Sans effet aux autres niveaux.</summary>
+        public void SetStill(bool still)
+        {
+            _still = still;
         }
 
         /// <summary>Met le modèle à jour après un appel à <c>Advance</c>.</summary>
@@ -294,7 +311,7 @@ namespace Game.Presentation
             {
                 // Escouade : tout ce qui touche la sécurité vient de SafetySession (pause du joueur comprise).
                 bool squadPaused = _safety.IsPaused;
-                PauseReasonKey = squadPaused ? PauseKeyOf(_safety.Reason, Tier) : null;
+                PauseReasonKey = squadPaused ? PauseKeyOf(_safety.Reason) : null;
                 CanResume = _safety.CanResume;
                 ResumeHintKey = _safety.StillFast ? TextKey.PauseSpeedStillFast : null;
                 Screen = squadPaused ? HudScreen.Pause : HudScreen.Combat;
@@ -317,7 +334,8 @@ namespace Game.Presentation
             PauseReasonKey = paused ? PauseKeyOf(sim.PauseReason, Tier) : null;
             // Seuil franchi pendant la seconde passée : pas de reprise, quelle que soit la raison
             // (une perte de suivi en roulant ne doit pas ouvrir la porte).
-            bool stillFast = paused && _slowSeconds < ResumeSettleSeconds - TimeEpsilon;
+            // Niveau D : la vitesse vaut toujours 0 ; l'immobilité vient du détecteur de mouvement.
+            bool stillFast = paused && (Tier == DeviceTier.D ? !_still : _slowSeconds < ResumeSettleSeconds - TimeEpsilon);
             CanResume = paused && _pose.IsTracking && _pose.IsLightSufficient && !stillFast;
             ResumeHintKey = paused && stillFast ? TextKey.PauseSpeedStillFast : null;
 
@@ -368,7 +386,7 @@ namespace Game.Presentation
             Health = squad.Health;
             MaxHealth = squad.MaxHealth;
             HealthFraction = Fraction(squad.Health, squad.MaxHealth);
-            InCover = squad.InCover && Tier != DeviceTier.D;
+            InCover = squad.InCover;
             WeaponKey = WeaponKeyOf(squad.Weapon);
             Magazine = squad.Magazine;
             ReserveUnlimited = !squad.Reserve.HasValue;

@@ -5,19 +5,19 @@ using UnityEngine.UIElements;
 namespace Game.Presentation
 {
     /// <content>
-    /// Éléments du niveau D (ADR 0016, points 6, 7, 9 et 11) : écran de premier lancement, bouton
-    /// « Recentrer », jauge de ramassage au réticule, explication à la place du bouton d'escouade.
-    /// L'icône « À couvert » et les raisons de pause suivent <see cref="HudModel"/> sans code propre.
-    /// Recopie <see cref="HudModel.ShowRecenter"/>, <see cref="HudModel.ShowPickupGauge"/>,
-    /// <see cref="HudModel.SquadAvailable"/> et <see cref="TierDIntro"/> ; aucune règle ici.
+    /// Éléments du niveau D (ADR 0016, points 7 et 11) : écran de premier lancement, bouton
+    /// « Recentrer », jauge de ramassage au réticule. L'icône « À couvert » et les raisons de pause
+    /// suivent <see cref="HudModel"/> sans code propre ; le bouton d'escouade de la pause mène à
+    /// l'écran Escouade, qui n'affiche alors que l'explication (<c>MenuView</c>, <see cref="TierState"/>).
+    /// Recopie <see cref="HudModel.ShowRecenter"/>, <see cref="HudModel.ShowPickupGauge"/> et
+    /// <see cref="TierDIntro"/> ; aucune règle ici.
     /// Aux niveaux A, B et C, rien de ce fichier n'est visible.
     /// ÉCRIT SANS ÉDITEUR, NON COMPILÉ, JAMAIS EXÉCUTÉ.
     /// </content>
     public sealed partial class HudView
     {
-        private VisualElement _tierDIntro, _recenter, _pickupGauge, _pickupFill, _squadButton;
-        private Label _squadUnavailable;
-        private bool _recenterShown, _gaugeShown, _squadShown = true;
+        private VisualElement _tierDIntro, _recenter, _pickupGauge, _pickupFill;
+        private bool _recenterShown, _gaugeShown;
         private float _pickupShown = -1f;
 
         /// <summary>Bouton « Recentrer » du niveau D : ramène le cap courant face aux robots (branché par l'appli).</summary>
@@ -59,14 +59,6 @@ namespace Game.Presentation
             _tierDIntro.Add(new Button(() => TierDIntroAccepted?.Invoke()) { text = _texts.Get(TextKey.TierDIntroAccept) });
         }
 
-        /// <summary>Appelé par la construction des menus de la pause, juste après le bouton d'escouade.</summary>
-        private void AddSquadUnavailable(VisualElement squadButton)
-        {
-            _squadButton = squadButton;
-            _squadUnavailable = Plate(Text(_pause, TextKey.SquadUnavailableTierD));
-            Show(_squadUnavailable, false);
-        }
-
         /// <summary>Sans allocation : un style n'est touché que si sa valeur change.</summary>
         private void ApplyTierD(HudModel hud)
         {
@@ -86,13 +78,6 @@ namespace Game.Presentation
             {
                 _pickupShown = hud.PickupAimProgress;
                 _pickupFill.style.width = Length.Percent(_pickupShown * 100f);
-            }
-
-            if (_squadButton != null && hud.SquadAvailable != _squadShown)
-            {
-                _squadShown = hud.SquadAvailable;
-                Show(_squadButton, _squadShown);
-                Show(_squadUnavailable, !_squadShown);
             }
         }
     }

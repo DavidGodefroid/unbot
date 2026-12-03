@@ -499,12 +499,20 @@ Ce que la présentation change au niveau D (points 6, 7, 9, 10 et 11 de l'ADR 00
 
 | Fichier | Rôle | État |
 |---|---|---|
-| `Presentation/Core/TierDIntro.cs` | Écran de premier lancement : visible au niveau D seulement, tant qu'il n'a pas été vu ; `Dismiss()` émet `Seen` une fois. Texte du point 11 mot pour mot (`TextKey.TierDIntro`), traduction anglaise fidèle | Pur, testé (`TierDTests`) |
-| `Presentation/Core/HudModel.cs` | `Tier` (posé par l'appli, défaut `A`) ; au niveau D : `InCover` toujours faux, `ShowRecenter` en combat, `SetPickupAim(0..1)` et `ShowPickupGauge`, `SquadAvailable` faux, raisons de pause `PauseKeyOf(raison, niveau)` : vitesse → mouvement, suivi perdu → capteur d'orientation muet, lumière → caméra masquée ou trop sombre | Pur, testé (`TierDTests`) |
-| `Presentation/Core/ScreenNavigator.cs` | `SquadUnavailable` : l'écran Escouade ne s'ouvre plus | Pur, testé |
-| `Presentation/HudView.TierD.cs`, `HudView.cs`, `HudView.Combat.cs` | Écran du niveau D (`ShowTierDIntro`, événement `TierDIntroAccepted`), bouton « Recentrer » (événement `RecenterRequested`), jauge sous le réticule, explication à la place du bouton d'escouade dans la pause | Écrit sans éditeur, **non compilé, jamais exécuté** |
+| `Presentation/Core/TierDIntro.cs` | Écran de premier lancement : visible au niveau D seulement, tant qu'il n'a pas été vu ; `Dismiss()` émet `Seen` une fois. Texte du point 11 mot pour mot (`TextKey.TierDIntro`), traduction anglaise fidèle | Pur, testé (`TierDIntroTests`) |
+| `Presentation/Core/TierState.cs` | Seule source du niveau pour la présentation : une instance partagée par `HudModel.TierState` et `MenuModels.Tier`, posée par un seul `SetTier`. `SquadExplanationKey` : au niveau D, l'écran Escouade n'affiche que `TextKey.SquadUnavailableTierD` (ni création ni jonction), qu'il soit ouvert par le bouton de la pause ou par un lien ; sinon le message hors connexion comme avant | Pur, testé (`TierDTests`) |
+| `Presentation/Core/HudModel.cs` | Au niveau D, branche solo seulement (l'escouade y est impossible, la branche escouade est inchangée) : `InCover` toujours faux, `ShowRecenter` en combat, `SetPickupAim(0..1)` et `ShowPickupGauge`, raisons de pause `PauseKeyOf(raison, niveau)`, et reprise sur `SetStill(bool)` : la vitesse y vaut toujours 0, donc « Reprendre » et la consigne « Arrêtez-vous pour reprendre » suivent le signal d'immobilité de l'appli (vrai seulement après `tier_d.motion_pause.still_s` sans mouvement ; faux par défaut) | Pur, testé (`TierDTests`) |
+| `Presentation/HudView.TierD.cs`, `HudView.cs`, `MenuView.cs` | Écran du niveau D (`ShowTierDIntro`, événement `TierDIntroAccepted`), bouton « Recentrer » (événement `RecenterRequested`), jauge sous le réticule ; écran Escouade réduit à l'explication | Écrit sans éditeur, **non compilé, jamais exécuté** |
 
-Branchements laissés à `Game.App` (hors périmètre) : `hud.Tier = world.Tier` et `navigator.SquadUnavailable = tier == DeviceTier.D` une fois le niveau connu ; `new TierDIntro(tier, déjàVu)` lu dans le stockage sous une clé propre, `ShowTierDIntro(intro.Visible)`, `TierDIntroAccepted` → `intro.Dismiss()`, `Seen` → écriture de la clé ; `RecenterRequested` → recentrage de la pose du niveau D ; `hud.SetPickupAim(progression)` à chaque image, d'après l'état du jeu ; refus d'un lien d'escouade au niveau D avec `TextKey.SquadUnavailableTierD`.
+Raisons de pause du niveau D (correspondance décidée par l'orchestrateur) : le cœur réutilise les raisons existantes, et seul le texte change.
+
+| Cause au niveau D | `PauseReason` | Texte |
+|---|---|---|
+| Mouvement (accéléromètre, `tier_d.motion_pause`) | `Speed` | `TextKey.PauseMotionTierD` |
+| Capteur d'orientation muet (`tier_d.sensor_timeout_s`) | `TrackingLost` | `TextKey.PauseSensorTierD` |
+| Caméra masquée ou trop sombre (`tier_d.min_luminance`, `tier_d.dark_s`) | `LowLight` | `TextKey.PauseCameraTierD` |
+
+Branchements laissés à `Game.App` (hors périmètre) : une `TierState` donnée à `HudModel.TierState` et à `MenuModels.Tier`, `SetTier(world.Tier)` une fois le niveau connu ; `hud.SetStill(immobile)` à chaque image, d'après le détecteur de mouvement de la zone AR ; `new TierDIntro(tier, déjàVu)` lu dans le stockage sous une clé propre, `ShowTierDIntro(intro.Visible)`, `TierDIntroAccepted` → `intro.Dismiss()`, `Seen` → écriture de la clé ; `RecenterRequested` → recentrage de la pose du niveau D ; `hud.SetPickupAim(progression)` à chaque image, d'après l'état du jeu ; un lien d'escouade reçu au niveau D ouvre l'écran Escouade (`AppBootstrap.RouteLinks`, cas `Unavailable`), qui affiche l'explication.
 
 ### Ce que fait ProjectSetup
 
