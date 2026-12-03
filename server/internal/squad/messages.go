@@ -136,9 +136,12 @@ func positionOf(state *matchpb.PlayerState) *matchpb.Vec3 {
 }
 
 // robotFire retient le tir d'un robot de l'hôte en attendant le DamageReport de sa
-// cible, et le relaie à tous les autres joueurs (la cible comprise). La cible est désignée
-// par son siège ou par son identifiant ; le relais ne porte que le siège (ADR 0010, point 3
-// et amendement).
+// cible, et le relaie, dans les ServerFrame du pas, à tous les joueurs connectés sauf
+// l'hôte, et à l'hôte aussi quand il est la cible : il ne se l'applique pas avant
+// l'acceptation et y répond comme un coéquipier (ADR 0008, amendement de l'issue #23).
+// L'hôte non ciblé ne le reçoit pas (budget de l'ADR 0010). Un tir refusé n'est relayé à
+// personne : seul l'hôte reçoit le MatchError. La cible est désignée par son siège ou par
+// son identifiant ; le relais ne porte que le siège (ADR 0010, point 3 et amendement).
 func (s *Squad) robotFire(userID string, intent *matchpb.RobotFireIntent, now time.Time) {
 	r := s.robots[intent.GetRobotId()]
 	if intent.GetTargetSeat() != 0 {
@@ -163,7 +166,11 @@ func (s *Squad) robotFire(userID string, intent *matchpb.RobotFireIntent, now ti
 		s.shots[shotKey{userID, intent.GetRobotId(), intent.GetShotSeq()}] = robotShot{target: target.userID, muzzle: intent.GetMuzzle(), at: now, order: s.shotOrder}
 		r.firedSeat = target.seat
 		intent.TargetSeat, intent.TargetUserId = target.seat, ""
-		s.send(matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, intent, nil, userID)
+		except := userID
+		if target.userID == userID {
+			except = ""
+		}
+		s.send(matchpb.OpCode_OP_CODE_ROBOT_FIRE_INTENT, intent, nil, except)
 	}
 }
 

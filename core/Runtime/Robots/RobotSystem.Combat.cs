@@ -88,13 +88,18 @@ namespace Game.Core.Robots
             _events.Add(RobotEvent.AimStarted(robot.Id, robot.TargetPlayerId!));
         }
 
-        /// <summary>Quitte Visée ou Tir sans tirer : rend le jeton, puis Repositionnement
-        /// (Avance pour un type qui ne se repositionne pas).</summary>
+        /// <summary>Quitte Visée ou Tir sans tirer de nouveau : rend le jeton, puis Repositionnement
+        /// (Avance pour un type qui ne se repositionne pas). Une rafale coupée compte sa pause pleine.</summary>
         partial void AbortAim(Robot robot, RobotAimInterruption reason)
         {
             if (robot.State == RobotState.Aiming)
             {
                 _events.Add(RobotEvent.AimInterrupted(robot.Id, robot.TargetPlayerId ?? string.Empty, reason));
+            }
+            else if (robot.State == RobotState.Firing && robot.BurstShotsLeft > 0)
+            {
+                // Rafale coupée : le robot a tiré, sa pause commence (annexe B, état Tir ; le serveur la compte).
+                robot.Cooldown = robot.Config.ShotCooldownSeconds;
             }
 
             robot.HasAttackToken = false;
@@ -120,7 +125,10 @@ namespace Game.Core.Robots
 
             float aimTime = robot.Config.AimTimeSeconds;
             robot.AimProgress = MathF.Min(1f, robot.StateSeconds / aimTime);
-            if (Elapsed(robot.StateSeconds, aimTime))
+
+            // La pause entre deux tirs est déjà écoulée pour toute visée commencée ici (jeton demandé à pause
+            // nulle) ; elle ne retient que la visée d'un robot repris (Resume), qui compte une pause pleine.
+            if (Elapsed(robot.StateSeconds, aimTime) && robot.Cooldown <= TimeEpsilon)
             {
                 Enter(robot, RobotState.Firing);
                 robot.BurstShotsLeft = robot.Config.ShotsPerBurst;

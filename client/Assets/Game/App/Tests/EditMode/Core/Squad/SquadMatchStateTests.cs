@@ -29,8 +29,6 @@ namespace Game.App.Tests
             Assert.AreEqual(1u, state.IncomingFire.Dequeue().RobotId);
             state.Handle(Frame(fire: new[] { Fire(4, 0) }), 0);
             Assert.AreEqual(1, state.IncomingFire.Count, "siège inconnu : rien n'est gardé");
-            state.AddOwnFire(Fire(5, 2));
-            Assert.AreEqual(2, state.IncomingFire.Count);
         }
 
         [Test]

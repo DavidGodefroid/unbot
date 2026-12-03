@@ -56,7 +56,7 @@ namespace Game.Core.Tests.Spawning
         }
 
         /// <summary>Vérifie chaque règle de placement envers chaque caméra, sans passer par le placeur.</summary>
-        private static void AssertRules(FakeWorldGeometry world, List<RobotPlacement> placed, Vector3[] cameras, ulong seed)
+        internal static void AssertRules(FakeWorldGeometry world, List<RobotPlacement> placed, Vector3[] cameras, ulong seed)
         {
             foreach (RobotPlacement robot in placed)
             {
