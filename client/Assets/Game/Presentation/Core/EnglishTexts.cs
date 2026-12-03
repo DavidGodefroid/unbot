@@ -184,8 +184,7 @@ namespace Game.Presentation
             [TextKey.TierLimited] = "This phone cannot measure depth: only walls and large furniture protect you from shots and hide the robots.",
             [TextKey.PauseSpeedStillFast] = "Stop moving to resume.",
 
-            // Tier D (ADR 0016): faithful translation of the first-launch text of point 11.
-            [TextKey.TierDIntro] = "Your phone does not support ARCore. Unbot switches to a simplified mode: stay where you are and turn to aim. Real obstacles do not protect you and do not hide the robots. Squads are not available, and your scores do not count in the leaderboards.",
+            // Tier D (ADR 0016).
             [TextKey.SquadUnavailableTierD] = "Squads are not available on this phone.",
             [TextKey.PauseMotionTierD] = "You are moving: stay where you are to play.",
             [TextKey.PauseSensorTierD] = "The orientation sensor is not responding.",

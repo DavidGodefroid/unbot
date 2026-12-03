@@ -186,8 +186,7 @@ namespace Game.Presentation
             [TextKey.TierLimited] = "Ce téléphone ne mesure pas la profondeur : seuls les murs et les grands meubles vous protègent des tirs et cachent les robots.",
             [TextKey.PauseSpeedStillFast] = "Arrêtez-vous pour reprendre.",
 
-            // Niveau D (ADR 0016) : le texte de premier lancement est celui du point 11, mot pour mot.
-            [TextKey.TierDIntro] = "Votre téléphone ne prend pas en charge ARCore. Unbot passe en mode simplifié : restez sur place et tournez-vous pour viser. Les obstacles réels ne vous protègent pas et ne cachent pas les robots. L'escouade n'est pas disponible, et vos scores n'entrent pas dans les classements.",
+            // Niveau D (ADR 0016).
             [TextKey.SquadUnavailableTierD] = "L'escouade n'est pas disponible sur ce téléphone.",
             [TextKey.PauseMotionTierD] = "Vous bougez : restez sur place pour jouer.",
             [TextKey.PauseSensorTierD] = "Le capteur d'orientation ne répond plus.",
