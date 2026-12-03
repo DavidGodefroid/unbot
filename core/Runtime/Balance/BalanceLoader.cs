@@ -35,6 +35,18 @@ namespace Game.Core.Balance
             Safety = new SafetyConfig(open(BalanceLoader.SafetyFile));
         }
 
+        private BalanceConfig(BalanceConfig other, TierDConfig tierD)
+        {
+            Player = other.Player;
+            Weapons = other.Weapons;
+            Robots = other.Robots;
+            Spawn = other.Spawn;
+            Pickups = other.Pickups;
+            Progression = other.Progression;
+            Safety = other.Safety;
+            TierD = tierD;
+        }
+
         public PlayerConfig Player { get; }
 
         public WeaponsConfig Weapons { get; }
@@ -48,6 +60,16 @@ namespace Game.Core.Balance
         public ProgressionConfig Progression { get; }
 
         public SafetyConfig Safety { get; }
+
+        /// <summary>Réglages du niveau D (<c>tier_d.json</c>, ADR 0016), ou <c>null</c> s'ils n'ont pas été
+        /// joints par <see cref="WithTierD"/>. Ils ne servent qu'à une simulation de niveau D.</summary>
+        public TierDConfig? TierD { get; }
+
+        /// <summary>Copie de ces réglages, à laquelle s'ajoutent ceux du niveau D. Les sept fichiers sont partagés.</summary>
+        public BalanceConfig WithTierD(TierDConfig tierD)
+        {
+            return new BalanceConfig(this, tierD ?? throw new ArgumentNullException(nameof(tierD)));
+        }
     }
 
     /// <summary>
@@ -63,6 +85,9 @@ namespace Game.Core.Balance
         public const string PickupsFile = "pickups.json";
         public const string ProgressionFile = "progression.json";
         public const string SafetyFile = "safety.json";
+
+        /// <summary>Réglages du niveau D (ADR 0016). Hors de <see cref="FileNames"/> : chargé seulement par <see cref="LoadTierD"/>.</summary>
+        public const string TierDFile = "tier_d.json";
 
         /// <summary>Noms des fichiers demandés à <c>readFile</c>.</summary>
         public static IReadOnlyList<string> FileNames { get; } = Array.AsReadOnly(new[]
@@ -94,6 +119,32 @@ namespace Game.Core.Balance
             }
 
             return Load(file => File.ReadAllText(Path.Combine(directory, file)));
+        }
+
+        /// <summary>
+        /// Charge <c>tier_d.json</c>, avec les mêmes règles que les sept autres fichiers.
+        /// <paramref name="readFile"/> ne reçoit que <see cref="TierDFile"/>.
+        /// </summary>
+        /// <exception cref="BalanceConfigException">JSON mal formé, clé manquante ou de mauvais type.</exception>
+        public static TierDConfig LoadTierD(Func<string, string> readFile)
+        {
+            if (readFile == null)
+            {
+                throw new ArgumentNullException(nameof(readFile));
+            }
+
+            return new TierDConfig(BalanceNode.Parse(TierDFile, readFile(TierDFile)));
+        }
+
+        /// <summary>Surcharge pratique pour .NET (tests, outils) : lit <c>tier_d.json</c> dans un dossier.</summary>
+        public static TierDConfig LoadTierDFromDirectory(string directory)
+        {
+            if (directory == null)
+            {
+                throw new ArgumentNullException(nameof(directory));
+            }
+
+            return LoadTierD(file => File.ReadAllText(Path.Combine(directory, file)));
         }
     }
 }
