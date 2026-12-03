@@ -86,7 +86,24 @@ namespace Game.Presentation
         /// <summary>Remplissage de la barre de vie, de 0 à 1, fraction de régénération comprise.</summary>
         public float HealthFraction { get; private set; }
 
-        /// <summary>Icône « à couvert » : aucun robot n'a de ligne dégagée vers la caméra.</summary>
+        private TierState _tierState = new TierState();
+        private bool _still;
+
+        /// <summary>Niveau d'appareil de la session, partagé avec l'écran Escouade : l'appli donne la
+        /// même instance aux deux et pose le niveau une fois (<see cref="TierState.SetTier"/>).</summary>
+        public TierState TierState
+        {
+            get => _tierState;
+            set => _tierState = value ?? throw new ArgumentNullException(nameof(value));
+        }
+
+        /// <summary>Niveau retenu. Au niveau D (ADR 0016) : pas d'icône « À couvert », bouton
+        /// « Recentrer », jauge de ramassage, raisons de pause propres, reprise après immobilité
+        /// (<see cref="SetStill"/>). Les autres niveaux gardent le comportement d'avant.</summary>
+        public DeviceTier Tier => _tierState.Tier;
+
+        /// <summary>Icône « à couvert » : aucun robot n'a de ligne dégagée vers la caméra. Jamais au
+        /// niveau D, où le joueur n'est jamais à couvert (ADR 0016, point 6).</summary>
         public bool InCover { get; private set; }
 
         public string WeaponKey { get; private set; }
@@ -165,6 +182,16 @@ namespace Game.Presentation
         /// <summary>Relève en cours, de 0 à 1, quand le joueur est à terre en escouade ; 0 sinon.</summary>
         public float ReviveProgress { get; private set; }
 
+        /// <summary>Bouton « Recentrer » (niveau D, en combat) : ramène le cap courant face aux robots.</summary>
+        public bool ShowRecenter => Tier == DeviceTier.D && Screen == HudScreen.Combat;
+
+        /// <summary>Ramassage au réticule (niveau D, ADR 0016 point 7), de 0 à 1, fourni par l'état du jeu.</summary>
+        public float PickupAimProgress { get; private set; }
+
+        /// <summary>Jauge de ramassage autour du réticule : niveau D, en combat, un objet visé.</summary>
+        public bool ShowPickupGauge => Tier == DeviceTier.D && Screen == HudScreen.Combat && PickupAimProgress > 0f;
+
+
         public static string WeaponKeyOf(WeaponId weapon)
         {
             return weapon == WeaponId.AssaultRifle ? TextKey.WeaponAssaultRifle
@@ -178,6 +205,37 @@ namespace Game.Presentation
                 : reason == PauseReason.TrackingLost ? TextKey.PauseTrackingLost
                 : reason == PauseReason.LowLight ? TextKey.PauseLowLight
                 : TextKey.PauseManual;
+        }
+
+        /// <summary>Raison de pause selon le niveau. Au niveau D (ADR 0016, point 10), les pauses de
+        /// vitesse, de suivi et de lumière sont celles du mouvement, du capteur d'orientation muet et
+        /// de la caméra masquée ou trop sombre.</summary>
+        public static string PauseKeyOf(PauseReason reason, DeviceTier tier)
+        {
+            if (tier != DeviceTier.D)
+            {
+                return PauseKeyOf(reason);
+            }
+
+            return reason == PauseReason.Speed ? TextKey.PauseMotionTierD
+                : reason == PauseReason.TrackingLost ? TextKey.PauseSensorTierD
+                : reason == PauseReason.LowLight ? TextKey.PauseCameraTierD
+                : TextKey.PauseManual;
+        }
+
+        /// <summary>Progression du ramassage au réticule (0 à 1) ; hors bornes ou NaN : ramenée dans [0, 1].</summary>
+        public void SetPickupAim(float progress)
+        {
+            PickupAimProgress = float.IsNaN(progress) ? 0f : Math.Clamp(progress, 0f, 1f);
+        }
+
+        /// <summary>Niveau D (ADR 0016, point 10) : vrai seulement après <c>tier_d.motion_pause.still_s</c>
+        /// d'immobilité, d'après le détecteur de mouvement de l'appli ; faux par défaut. Au niveau D la
+        /// vitesse vaut toujours 0 : c'est ce signal, pas la vitesse, qui permet « Reprendre » et retire la
+        /// consigne. Pris en compte à la mise à jour suivante. Sans effet aux autres niveaux.</summary>
+        public void SetStill(bool still)
+        {
+            _still = still;
         }
 
         /// <summary>Met le modèle à jour après un appel à <c>Advance</c>.</summary>
@@ -273,10 +331,11 @@ namespace Game.Presentation
                 : sim.Phase == GameState.Recovering ? HudScreen.Recovery
                 : HudScreen.Combat;
             // Une pause de sécurité prime sur la pause du joueur : c'est sa raison qu'il faut lire.
-            PauseReasonKey = paused ? PauseKeyOf(sim.PauseReason) : null;
+            PauseReasonKey = paused ? PauseKeyOf(sim.PauseReason, Tier) : null;
             // Seuil franchi pendant la seconde passée : pas de reprise, quelle que soit la raison
             // (une perte de suivi en roulant ne doit pas ouvrir la porte).
-            bool stillFast = paused && _slowSeconds < ResumeSettleSeconds - TimeEpsilon;
+            // Niveau D : la vitesse vaut toujours 0 ; l'immobilité vient du détecteur de mouvement.
+            bool stillFast = paused && (Tier == DeviceTier.D ? !_still : _slowSeconds < ResumeSettleSeconds - TimeEpsilon);
             CanResume = paused && _pose.IsTracking && _pose.IsLightSufficient && !stillFast;
             ResumeHintKey = paused && stillFast ? TextKey.PauseSpeedStillFast : null;
 
@@ -291,7 +350,7 @@ namespace Game.Presentation
             Health = sim.Health;
             MaxHealth = sim.MaxHealth;
             HealthFraction = Fraction(sim.HealthExact, sim.MaxHealth);
-            InCover = sim.InCover;
+            InCover = sim.InCover && Tier != DeviceTier.D;
 
             WeaponKey = WeaponKeyOf(sim.Weapon);
             Magazine = sim.Magazine;
