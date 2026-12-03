@@ -179,6 +179,8 @@ namespace Game.Presentation
         public const string TierLimited = "tier.c.notice";
         public const string PauseSpeedStillFast = "pause.reason.speed.still";
         public const string TierDIntro = "tier.d.intro";
+        public const string TierDIntroAccept = "tier.d.intro.accept";
+        public const string HudRecenter = "hud.recenter";
         public const string SquadUnavailableTierD = "squad.unavailable.tier_d";
         public const string PauseMotionTierD = "pause.reason.motion";
         public const string PauseSensorTierD = "pause.reason.sensor";

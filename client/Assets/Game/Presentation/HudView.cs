@@ -182,6 +182,7 @@ namespace Game.Presentation
             }
 
             ApplyArrows(threats.Arrows);
+            ApplyTierD(hud);
         }
 
         private void ApplyArrows(IReadOnlyList<ThreatArrow> arrows)
@@ -303,6 +304,7 @@ namespace Game.Presentation
             }
 
             BuildCombat(root, _score);
+            BuildTierD(root);
             ShowStage(false, false, false);
         }
 

@@ -493,6 +493,19 @@ Manques signalés aux autres zones (non corrigés ici, hors périmètre) :
 4. Étapes 4 à 7 : alignement sur le code de resynchronisation, robots au même endroit à 10 cm près, resynchronisation sans jeton.
 5. Étapes 8 à 15 : tirs bloqués par la couverture réelle de chacun, kills, à terre et relève (HUD d'escouade), pause de sécurité pendant l'escouade, coupures, migration (codes affichés par le nouvel hôte) et reprise sans saut.
 
+### Niveau D : présentation (ADR 0016, issue #580)
+
+Ce que la présentation change au niveau D (points 6, 7, 9, 10 et 11 de l'ADR 0016). Aux niveaux A, B et C, rien ne change, message du niveau C compris (`TextKey.TierLimited`, `App/Core/TierNotice.cs`).
+
+| Fichier | Rôle | État |
+|---|---|---|
+| `Presentation/Core/TierDIntro.cs` | Écran de premier lancement : visible au niveau D seulement, tant qu'il n'a pas été vu ; `Dismiss()` émet `Seen` une fois. Texte du point 11 mot pour mot (`TextKey.TierDIntro`), traduction anglaise fidèle | Pur, testé (`TierDTests`) |
+| `Presentation/Core/HudModel.cs` | `Tier` (posé par l'appli, défaut `A`) ; au niveau D : `InCover` toujours faux, `ShowRecenter` en combat, `SetPickupAim(0..1)` et `ShowPickupGauge`, `SquadAvailable` faux, raisons de pause `PauseKeyOf(raison, niveau)` : vitesse → mouvement, suivi perdu → capteur d'orientation muet, lumière → caméra masquée ou trop sombre | Pur, testé (`TierDTests`) |
+| `Presentation/Core/ScreenNavigator.cs` | `SquadUnavailable` : l'écran Escouade ne s'ouvre plus | Pur, testé |
+| `Presentation/HudView.TierD.cs`, `HudView.cs`, `HudView.Combat.cs` | Écran du niveau D (`ShowTierDIntro`, événement `TierDIntroAccepted`), bouton « Recentrer » (événement `RecenterRequested`), jauge sous le réticule, explication à la place du bouton d'escouade dans la pause | Écrit sans éditeur, **non compilé, jamais exécuté** |
+
+Branchements laissés à `Game.App` (hors périmètre) : `hud.Tier = world.Tier` et `navigator.SquadUnavailable = tier == DeviceTier.D` une fois le niveau connu ; `new TierDIntro(tier, déjàVu)` lu dans le stockage sous une clé propre, `ShowTierDIntro(intro.Visible)`, `TierDIntroAccepted` → `intro.Dismiss()`, `Seen` → écriture de la clé ; `RecenterRequested` → recentrage de la pose du niveau D ; `hud.SetPickupAim(progression)` à chaque image, d'après l'état du jeu ; refus d'un lien d'escouade au niveau D avec `TextKey.SquadUnavailableTierD`.
+
 ### Ce que fait ProjectSetup
 
 `Game.App.Editor.ProjectSetup.Apply` est idempotent et applique ce qui ne s'écrit pas raisonnablement à la main :
