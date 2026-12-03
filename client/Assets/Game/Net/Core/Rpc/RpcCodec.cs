@@ -18,7 +18,7 @@ namespace Game.Net
         private static readonly string[] Weapons = { "PISTOL", "ASSAULT_RIFLE", "SNIPER_RIFLE" };
         private static readonly string[] Robots = { "SCOUT", "SOLDIER", "BRUTE", "MARKSMAN" };
         private static readonly string[] Pickups = { "MEDKIT", "AMMO_CRATE", "WEAPON_CRATE" };
-        private static readonly string[] Tiers = { "A", "B", "C" };
+        private static readonly string[] Tiers = { "A", "B", "C", "D" };
         private static readonly string[] Boards = { "WEEKLY", "BEST_STREAK" };
 
         /// <summary>Plus grand décalage horaire lu : 14 heures, la borne de <see cref="DateTimeOffset"/>

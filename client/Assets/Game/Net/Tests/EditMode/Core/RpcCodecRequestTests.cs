@@ -75,6 +75,22 @@ namespace Game.Net.Tests
             Assert.AreEqual(string.Empty, RpcCodec.DecodeEncounterRequest(JsonValue.Parse(json)).Cell);
         }
 
+        /// <summary>Parcourt toute l'énumération : une valeur ajoutée plus tard sans entrée dans
+        /// <c>Tiers</c> fait échouer ce test au lieu d'être oubliée (ADR 0016).</summary>
+        [Test]
+        public void EveryDeviceTierRoundTripsThroughTheRpcCodec()
+        {
+            foreach (DeviceTier tier in (DeviceTier[])Enum.GetValues(typeof(DeviceTier)))
+            {
+                var request = new EncounterRequest { Cell = "891f1d48a37ffff", PlayableAreaM2 = 12f, DeviceTier = tier };
+
+                string json = RpcCodec.Encode(request);
+
+                StringAssert.Contains("\"device_tier\":\"" + tier + "\"", json, "nom du niveau " + tier);
+                Assert.AreEqual(tier, RpcCodec.DecodeEncounterRequest(JsonValue.Parse(json)).DeviceTier, "aller-retour de " + tier);
+            }
+        }
+
         [Test]
         public void EncounterRequestRoundTrips()
         {
@@ -156,7 +172,7 @@ namespace Game.Net.Tests
             Assert.AreEqual("PISTOL,ASSAULT_RIFLE,SNIPER_RIFLE", string.Join(",", RpcCodec.Name(WeaponId.Pistol), RpcCodec.Name(WeaponId.AssaultRifle), RpcCodec.Name(WeaponId.SniperRifle)));
             Assert.AreEqual("SCOUT,SOLDIER,BRUTE,MARKSMAN", string.Join(",", RpcCodec.Name(RobotType.Scout), RpcCodec.Name(RobotType.Soldier), RpcCodec.Name(RobotType.Brute), RpcCodec.Name(RobotType.Marksman)));
             Assert.AreEqual("MEDKIT,AMMO_CRATE,WEAPON_CRATE", string.Join(",", RpcCodec.Name(PickupType.Medkit), RpcCodec.Name(PickupType.AmmoCrate), RpcCodec.Name(PickupType.WeaponCrate)));
-            Assert.AreEqual("A,B,C", string.Join(",", RpcCodec.Name(DeviceTier.A), RpcCodec.Name(DeviceTier.B), RpcCodec.Name(DeviceTier.C)));
+            Assert.AreEqual("A,B,C,D", string.Join(",", RpcCodec.Name(DeviceTier.A), RpcCodec.Name(DeviceTier.B), RpcCodec.Name(DeviceTier.C), RpcCodec.Name(DeviceTier.D)));
         }
     }
 }
