@@ -26,6 +26,10 @@ namespace Game.Core.Simulation
     /// <item>objets (<see cref="PickupDirector.Tick"/>) et leurs effets : trousse (part de vie
     /// <c>medkit.heal_fraction</c>), munitions, arme prêtée.</item>
     /// </list>
+    /// Niveau D (ADR 0016, points 6 à 8) : la vie se régénère sans condition de couverture (même délai,
+    /// même rythme, même plafond) ; les dégâts de chaque tir de robot sont multipliés par
+    /// <c>tier_d.robot_damage_multiplier</c>, avec le même arrondi que les dégâts aux robots ; les objets
+    /// sont posés à la distance intérieure et ramassés au réticule (<see cref="PickupAimProgress"/>).
     /// </content>
     public sealed partial class GameSimulation
     {
@@ -64,6 +68,10 @@ namespace Game.Core.Simulation
 
         public int PickupsCollected { get; private set; }
 
+        /// <summary>Niveau D : avancement, de 0 à 1, du ramassage au réticule de l'objet visé (le plus
+        /// avancé s'il y en a plusieurs), 0 si aucun objet n'est visé. Toujours 0 aux niveaux A, B et C.</summary>
+        public float PickupAimProgress => _pickups.AimProgress;
+
         /// <summary>Vrai si l'arme est débloquée ou prêtée.</summary>
         public bool HasWeapon(WeaponId weapon) => _arsenal.IsAvailable(weapon);
 
@@ -83,7 +91,9 @@ namespace Game.Core.Simulation
         partial void InitCombat()
         {
             _arsenal = new PlayerArsenal(_config.Weapons, Level);
-            _pickups = new PickupDirector(_config, _config.Pickups.PlacementRetrySeconds);
+            _pickups = _tierD == null
+                ? new PickupDirector(_config, _config.Pickups.PlacementRetrySeconds)
+                : new PickupDirector(_config, _config.Pickups.PlacementRetrySeconds, _tierD.PickupAimSeconds);
             _pickupPlayers.Add(new PickupPlayerState { UnlockedWeapons = UnlockedWeapons });
             _player.LentWeaponsLost += _arsenal.OnPlayerDeath;
         }
@@ -129,10 +139,10 @@ namespace Game.Core.Simulation
             {
                 // Point d'entrée de l'escouade, avec la vie de relève de balance/ (ADR 0002). En solo il
                 // n'y a pas de coéquipier : distance infinie, la relève n'a jamais lieu.
-                _player.Health.Tick(Dt, InCover, float.PositiveInfinity, _config.Player.ReviveHealth);
+                _player.Health.Tick(Dt, InCover || _tierD != null, float.PositiveInfinity, _config.Player.ReviveHealth);
             }
 
-            StepPickups(camera.Position);
+            StepPickups(camera);
         }
 
         /// <summary>« À couvert » : aucun robot non détruit n'a de ligne dégagée de son canon à la caméra.
@@ -207,18 +217,19 @@ namespace Game.Core.Simulation
             RobotShotOutcome outcome = !shot.LineClear ? RobotShotOutcome.Blocked
                 : shot.InRange ? RobotShotOutcome.Hit : RobotShotOutcome.OutOfRange;
             bool applied = shot.Hits && _player.Health.CanPlay;
+            int amount = _tierD == null ? shot.Amount : RoundDamage(shot.Amount * _tierD.RobotDamageMultiplier);
             Vector3 toCamera = camera - shot.Muzzle;
             float length = toCamera.Length();
             toCamera = length > 0f ? toCamera / length : Vector3.Zero;
-            Emit(new GameEvent(GameEventKind.RobotShot, _step, shot.RobotId, shot.Amount, (int)outcome, applied, position: shot.Muzzle, direction: toCamera));
+            Emit(new GameEvent(GameEventKind.RobotShot, _step, shot.RobotId, amount, (int)outcome, applied, position: shot.Muzzle, direction: toCamera));
             if (!applied)
             {
                 return;
             }
 
-            _player.Health.ApplyDamage(shot.Amount);
-            _damageTaken += active ? shot.Amount : 0;
-            Emit(new GameEvent(GameEventKind.PlayerDamaged, _step, shot.RobotId, shot.Amount, Health, position: shot.Muzzle, direction: -toCamera));
+            _player.Health.ApplyDamage(amount);
+            _damageTaken += active ? amount : 0;
+            Emit(new GameEvent(GameEventKind.PlayerDamaged, _step, shot.RobotId, amount, Health, position: shot.Muzzle, direction: -toCamera));
         }
 
         private void ApplyRobotDestroyed(uint id)
@@ -231,12 +242,13 @@ namespace Game.Core.Simulation
             FlushLevelEvents();
         }
 
-        private void StepPickups(Vector3 camera)
+        private void StepPickups(in Pose camera)
         {
             PickupPlayerState state = _pickupPlayers[0];
             state.IsAlive = _player.Health.CanPlay;
             state.Health = Health;
-            state.Position = camera;
+            state.Position = camera.Position;
+            state.Aim = camera.Forward;
             IReadOnlyList<WeaponConfig> weapons = _config.Weapons.All;
             for (int i = 0; i < weapons.Count; i++)
             {

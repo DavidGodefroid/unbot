@@ -451,7 +451,7 @@ namespace Game.Core.Simulation
             var request = new EncounterRequest
             {
                 Cell = _options.Cell,
-                PlayableAreaM2 = _geometry.PlayableArea,
+                PlayableAreaM2 = PlayableArea,
                 DeviceTier = _options.DeviceTier,
                 StreakEnded = _streakEndUndeclared,
             };
@@ -472,7 +472,7 @@ namespace Game.Core.Simulation
             Encounter encounter = EncounterGenerator.Generate(
                 _config,
                 seed,
-                _geometry.PlayableArea,
+                PlayableArea,
                 _config.Spawn.ThreatDefaultWithoutLocation,
                 Level,
                 GroupsDestroyedInStreak,

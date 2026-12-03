@@ -56,6 +56,7 @@ namespace Game.Core.Simulation
         private readonly IBackend _backend;
         private readonly GameSimulationOptions _options;
         private readonly SafetySession _safety;
+        private readonly TierDConfig? _tierD;
         private readonly GameEventLog _events = new GameEventLog();
         private readonly PlayerCombatState _player;
         private GameState _phase = GameState.Scanning;
@@ -104,6 +105,12 @@ namespace Game.Core.Simulation
                 throw new ArgumentOutOfRangeException(nameof(options), "Le délai entre deux placements doit être positif et fini.");
             }
 
+            if (_options.DeviceTier == DeviceTier.D)
+            {
+                _tierD = config.TierD ?? throw new ArgumentException(
+                    "Le niveau D demande les réglages de tier_d.json (BalanceConfig.WithTierD).", nameof(config));
+            }
+
             _safety = new SafetySession(config.Safety, settleSeconds: 0f);
             _player = new PlayerCombatState(config, inSquad: false, _options.TotalXp, _options.BestStreakScore);
             _player.Health.Changed += OnLifeChanged;
@@ -127,6 +134,10 @@ namespace Game.Core.Simulation
 
         /// <summary>État du jeu ; <see cref="GameState.Paused"/> masque l'état en cours, lisible dans <see cref="Phase"/>.</summary>
         public GameState State => _safety.IsPaused ? GameState.Paused : _phase;
+
+        /// <summary>Surface jouable déclarée au serveur et au générateur local : celle de la géométrie, ou
+        /// <c>tier_d.playable_area_m2</c> au niveau D (ADR 0016, point 5).</summary>
+        public float PlayableArea => _tierD?.PlayableAreaSquareMeters ?? _geometry.PlayableArea;
 
         /// <summary>État sous la pause : scan, combat ou récupération.</summary>
         public GameState Phase => _phase;

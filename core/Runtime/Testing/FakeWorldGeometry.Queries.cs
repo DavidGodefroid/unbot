@@ -40,6 +40,15 @@ namespace Game.Core.Testing
             return street;
         }
 
+        /// <summary>Terrain plat de 32 × 32 m sans mur ni obstacle (1 024 m², règle d'extérieur) : le monde
+        /// du niveau D (ADR 0016), où aucune ligne n'est jamais coupée. Joueur au centre, à 1,4 m du sol.</summary>
+        public static FakeWorldGeometry OpenField()
+        {
+            var field = new FakeWorldGeometry(-16f, -16f, 16f, 16f);
+            field.PlayerPosition = new Vector3(0f, 1.4f, 0f);
+            return field;
+        }
+
         /// <summary>Couloir de 1,2 × 8 m entre quatre murs, sans meuble. Joueur à un bout.</summary>
         public static FakeWorldGeometry Corridor()
         {
