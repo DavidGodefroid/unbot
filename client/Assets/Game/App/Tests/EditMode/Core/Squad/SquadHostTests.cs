@@ -53,20 +53,19 @@ namespace Game.App.Tests
         }
 
         [Test]
-        public void A_shot_of_the_host_robots_refused_by_the_server_does_nothing_to_the_host()
+        public void Without_a_relay_the_host_never_answers_its_robots_shot_at_it_even_after_a_refusal()
         {
+            // Le client ne lit pas MatchError : ce qui protège l'hôte d'un tir refusé, c'est l'absence de relais.
             var rig = new Rig(YawFrame.Identity, "u1");
             HostShotAtItself(rig);
-            int health = rig.Session.Health;
             rig.Arrive(new MatchErrorMessage { Code = "FIRE_RATE", Detail = "cadence ou temps de visée du robot" });
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 30; i++)
             {
                 rig.Step(Standing());
+                Assert.IsEmpty(rig.Session.IncomingShots, "ni son ni flèche pour un tir non relayé (pas " + i + ")");
             }
 
-            Assert.IsEmpty(rig.Match.SentOf<DamageReportMessage>(), "un tir refusé n'attend aucune réponse (sinon UNKNOWN_SHOT)");
-            Assert.IsEmpty(rig.Session.IncomingShots, "ni son ni flèche pour un tir sans effet");
-            Assert.AreEqual(health, rig.Session.Health, "vie inchangée");
+            Assert.IsEmpty(rig.Match.SentOf<DamageReportMessage>(), "un tir non relayé n'attend aucune réponse (sinon UNKNOWN_SHOT)");
         }
 
         /// <summary>L'hôte prend la main et fait tourner ses robots jusqu'au premier tir qui le vise.</summary>
