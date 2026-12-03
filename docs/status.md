@@ -1,6 +1,6 @@
 # État du projet
 
-Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-03 (suite).
+Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-03 (banc d'escouade sur le produit).
 
 ## Jalons
 
@@ -11,7 +11,7 @@ Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-03 (suite).
 | M2 AR solo, prototype | Écrit, en attente | **Non vérifiable ici** : le critère demande des tests PlayMode en XR Simulation, qui exigent l'éditeur ou une licence Unity en CI. Logique vérifiée hors Unity : géométrie AR conforme à la référence, boucle de jeu identique à la simulation, tir bloqué derrière la bibliothèque | En attente : check-list `docs/device-tests/M2.md` en préparation |
 | M3 Solo complet | Écrit, en attente | Chaque règle de la section 2 a un test (core). **Budget de performance dans le profileur : non vérifiable ici** (banc hors Unity seulement) | En attente (15 minutes de jeu par niveau d'appareil) |
 | M4 Monde permanent | Serveur fait, en attente | Côté serveur tenu : tests d'intégration contre Nakama, résumés falsifiés rejetés (cinq relectures). Client `Game.Net` testé contre le vrai serveur hors Unity | En attente (« la progression survit à une réinstallation avec compte lié » : comptes Apple et Google) |
-| M5 Escouade | Écrit, en attente | Tenu côté serveur et transport : quatre clients simulés terminent une rencontre, y compris avec perte de l'hôte (banc `check.sh squad`) | En attente (2 à 4 téléphones) |
+| M5 Escouade | Écrit, en attente | Tenu hors Unity : quatre `SquadSession` du produit (joueur et hôte) terminent une rencontre contre un vrai serveur, avec une et deux pertes d'hôte, reprise, objets ; robots affichés à moins de 20 cm au p95 de l'hôte, colocalisation parfaite (banc `check.sh squad`). `SquadRuntime`, QR et colocalisation réelle non couverts | En attente (2 à 4 téléphones) |
 | M6 Bêta | Écrit, en attente | Gitleaks propre ; 1 000 joueurs tenus sur la machine locale, **pas sur l'hébergeur** (à choisir) ; check-list de la section 7 dans `docs/release-checklist.md` | En attente (TestFlight et piste interne : comptes, secrets, relecteur humain) |
 
 ## Lots
@@ -52,6 +52,7 @@ Les numéros renvoient aux issues GitHub. Les 26 lots de l'annexe G sont les iss
 | M5 | Match autoritaire, cycle de vie, relève, migration d'hôte | #20 | Fait (PR #258 à #264, #349 à #357) : relu, trois défauts bloquants corrigés (mort évitée en coupant le socket, groupe sans fin, rafale qui coupe les coéquipiers), ADR 0008. Intégration contre Nakama : 93,7 %. Budget réseau : ADR 0010 fait côté serveur (PR #405 à #421) : 17,0 et 18,0 kbit/s reçus par un non-hôte (profils léger et soutenu) contre un vrai Nakama |
 | M5 | Transport de match, interpolation, conversion de repère | #21 | Fait (PR #294 à #434) : deux relectures, socket Protobuf écrit par nous (ADR 0010), horloge du match (ADR 0012) ; suite bout en bout 12/12 contre Nakama. `wss` et IL2CPP non observés |
 | M5 | Quatre clients simulés, perte de l'hôte | #23 | Fait (PR #471 à #478, #502) : banc contre le vrai serveur (`tools/check.sh squad`), quatre scénarios, critère automatique de M5 tenu par le transport et le serveur |
+| M5 | Banc d'escouade sur le code du produit | #23 | Fait (PR #564 à #568, #576, #567) : relu, cinq scénarios, 3/3 répétitions. Il a trouvé cinq défauts, corrigés et relus : placement en escouade 8/12 → 12/12 (#569), cadence après migration (#570) et après rafale coupée (#573), tirs des robots sur l'hôte appliqués avant acceptation (#571, #574, amendement de l'ADR 0008 #572), double réponse dans l'ancien banc (#575). Non reproduit : un robot resté vivant 300 s après deux pertes d'hôte (1 fois sur 7, avant les correctifs) |
 | M5 | Colocalisation par QR, écran Escouade, escouade dans l'appli | #22 | Fait (PR #308 à #392 pour l'AR ; #487 à #491, #488, #519 à #533 pour le cœur, le transport et les suites ; #505 à #544 pour l'appli) : trois relectures, ADR 0011, 0012, 0014, 0015. Suites en cours : HUD d'escouade complet, sécurité publique dans `core/`, pseudonyme dans le codec. Biais de lacet de 1° du suivi d'image : à mesurer sur deux téléphones. Vues **non compilées** |
 | M6 | Test de charge, tableaux de bord, sauvegardes | #24 | Fait (PR #320 à #368) : 1 000 joueurs tenus sur la machine locale, restauration observée, relu. Le critère de M6 attend un hébergeur |
 | M6 | Confidentialité côté serveur (export complet, cellule effacée, API Nakama, pseudonyme, données Apple/Google) | #273, #275 à #277, #423 | Fait (PR #437 à #486) : relu, ADR 0013 (rétention d'une heure, menace salée, export sans secret de connexion, stockage fermé) |
@@ -84,6 +85,8 @@ La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR s
 - Hypothèses des adaptateurs AR à confirmer : formats de profondeur et de confiance par plateforme, orientation en portrait, intrinsèques sur ARCore, horodatage des images de profondeur. Liste dans `client/README.md`.
 - Petits intérieurs peu peuplés : le salon de test (21,5 m²) ne reçoit que 2 robots sur un groupe prévu de 4 à 6, faute de points d'apparition valides (3 m du joueur, 0,5 m des obstacles, hors de vue ou à plus de 4 m).
 - Objets en extérieur : la spec les place à 15–50 m, la grille d'occupation couvre 15 m. À traiter par le lot #11.
+- Seuil « extérieur » de 100 m² pour les objets : une cour de 14 × 10 m (137,6 m² connus) est classée extérieure, donc une trousse doit être à 15 m au moins, ce qui ne tient pas dans la cour : aucun objet proposé. Valeur gardée, à juger en jeu.
+- Robot repris par un nouvel hôte pendant sa visée : il attend sa pause de tir complète (3 s, 5 s pour le Tireur d'élite) et garde son laser pendant ce temps.
 
 ## En attente d'une action humaine
 
