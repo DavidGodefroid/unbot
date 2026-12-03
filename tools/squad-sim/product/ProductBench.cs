@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Game.Core.Balance;
 using Game.Core.Combat;
@@ -37,13 +39,19 @@ namespace Game.App.SquadBench
         private readonly List<(double Time, uint Tick, Dictionary<uint, Vector3> Robots)> _history = new List<(double, uint, Dictionary<uint, Vector3>)>();
         private int _historyHost = -1;
         private double _lastHostChange = double.NegativeInfinity;
+        private const BindingFlags AllDeclared = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        private static bool _compiled;
         private long _steps;
 
         private ProductBench(FakeWorldGeometry yard)
         {
             Config = BalanceLoader.LoadFromDirectory(FindBalance());
             Yard = yard ?? SquadArena.Build();
+            InYard = yard == null;
         }
+
+        /// <summary>Vrai dans la cour commune des quatre scénarios (<see cref="SquadArena"/>), faux dans une autre géométrie.</summary>
+        public bool InYard { get; }
 
         public BalanceConfig Config { get; }
 
@@ -67,6 +75,9 @@ namespace Game.App.SquadBench
         public List<PickupData> Proposed { get; } = new List<PickupData>();
 
         public int Resumed { get; private set; }
+
+        /// <summary>Robots repris du dernier instantané par chaque téléphone devenu hôte.</summary>
+        public Dictionary<int, int> ResumedBy { get; } = new Dictionary<int, int>();
 
         /// <summary>Retards de la boucle sur son horaire de 30 pas par seconde : (heure du banc, retard en s), au-delà de 50 ms.</summary>
         public List<(double At, double Late)> Stalls { get; } = new List<(double, double)>();
@@ -196,6 +207,7 @@ namespace Game.App.SquadBench
                 bool wasHost = phone.Session.IsHost;
                 (Pose camera, WeaponInput input) = Pilots[i].Decide((float)StepSeconds);
                 phone.Session.Step((float)StepSeconds, now, camera, input);
+                phone.Seen.TrackOwn(phone.Session.OwnStatus);
                 Record(i, wasHost, now);
             }
 
@@ -209,6 +221,7 @@ namespace Game.App.SquadBench
             {
                 HostHistory.Add(i);
                 Resumed += session.Resumed;
+                ResumedBy[i] = (ResumedBy.TryGetValue(i, out int before) ? before : 0) + session.Resumed;
                 _lastHostChange = now;
             }
 
@@ -285,13 +298,30 @@ namespace Game.App.SquadBench
         }
 
         /// <summary>
-        /// Les quatre téléphones partagent un seul fil : le premier placement de l'hôte (compilation à la volée
-        /// comprise) gelait les quatre 0,3 à 0,4 s au début du combat, et chaque non-hôte datait ensuite en retard
-        /// les messages reçus pendant ce gel, ce qu'un téléphone réel, qui ne calcule pas pour l'hôte, ne fait pas.
-        /// Un placement à blanc, avant le match, sur une simulation jetable, retire ce gel.
+        /// Les quatre téléphones partagent un seul fil : au début du premier combat d'un processus, la compilation
+        /// à la volée de tout ce qui sert pour la première fois (hôte, codec, robots, interpolation) gelait les
+        /// quatre 0,3 à 0,5 s, et chaque non-hôte datait ensuite en retard les messages reçus pendant ce gel
+        /// (p95 de 19 à 96 cm sur les 5 premières secondes), ce qu'un téléphone réel ne fait pas. Une fois par
+        /// processus, toutes les méthodes de Game.Core, Game.Net, Game.App et du banc sont compilées d'avance
+        /// (environ 0,3 s) ; puis un placement à blanc sur une simulation jetable.
         /// </summary>
         private void WarmUp()
         {
+            if (!_compiled)
+            {
+                _compiled = true;
+                foreach (Assembly assembly in new[] { typeof(SquadHostSimulation).Assembly, typeof(MatchTransport).Assembly, typeof(SquadSession).Assembly, typeof(ProductBench).Assembly })
+                {
+                    foreach (MethodInfo method in assembly.GetTypes().Where(t => !t.ContainsGenericParameters).SelectMany(t => t.GetMethods(AllDeclared)))
+                    {
+                        if (!method.IsAbstract && !method.ContainsGenericParameters && method.GetMethodBody() != null)
+                        {
+                            RuntimeHelpers.PrepareMethod(method.MethodHandle);
+                        }
+                    }
+                }
+            }
+
             var sim = new SquadHostSimulation(Config, Yard, 1, 1);
             var spawns = Enumerable.Range(1, 12).Select(n => new RobotSpawnData { RobotId = (uint)n, Type = (RobotType)(n % 4) }).ToArray();
             sim.ApplyWave(new WaveStateMessage { Wave = 1, Phase = MatchPhase.Encounter, Spawns = spawns });

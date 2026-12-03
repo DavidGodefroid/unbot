@@ -22,12 +22,26 @@ namespace Game.App.SquadBench
         private const double EncounterTimeoutSeconds = 300;
 
         /// <summary>
-        /// Refus qui naissent de la latence et non d'une erreur du client : un tir déclaré sur un robot qu'un
-        /// coéquipier vient de détruire (<c>ROBOT_DESTROYED</c>), ou par un joueur que le serveur vient de mettre
-        /// à terre (<c>NOT_ALIVE</c>), avant que le <c>ServerFrame</c> qui le dit n'arrive. Comptés et rapportés ;
-        /// tout autre code (cadence, munitions, distance, tir inconnu, placement...) fait échouer le scénario.
+        /// Refus qui naissent de la latence et non d'une erreur du client : un message parti avant que le
+        /// <c>ServerFrame</c> qui annonce un kill, une mise à terre ou un départ ne soit arrivé. Cinq chemins du
+        /// serveur (<c>server/internal/squad</c>) :
+        /// <c>ROBOT_DESTROYED</c> « robot déjà détruit » (<c>ShotClaim</c>, <c>shots.go</c>) et « robot détruit »
+        /// (<c>RobotFireIntent</c> de l'hôte, <c>messages.go</c>) ; <c>NOT_ALIVE</c> « le tireur n'est pas en jeu »
+        /// (<c>ShotClaim</c>, <c>shots.go</c>), « le joueur n'est pas en jeu » (<c>PickupClaim</c>, <c>shots.go</c>) et
+        /// « cible absente ou hors jeu » (<c>RobotFireIntent</c> vers un joueur à terre ou parti, <c>messages.go</c>).
+        /// Plafonnées par téléphone (<see cref="CheckRaces"/>) ; tout autre code (cadence, munitions, distance, tir
+        /// inconnu, placement...) fait échouer le scénario.
         /// </summary>
         private static readonly string[] Races = { "ROBOT_DESTROYED", "NOT_ALIVE" };
+
+        /// <summary>
+        /// Écart maximal (p95, cm) entre un robot affiché par un non-hôte et le même chez l'hôte 150 ms plus tôt.
+        /// Réseau seul, colocalisation parfaite ; la spec vise 10 cm de bout en bout (section 5), mesurés sur appareil.
+        /// </summary>
+        private const double MaxDisplayGapCm = 20;
+
+        /// <summary>Budget réseau par client, reçu comme envoyé (spec, section 5 ; ADR 0010), charge utile seule.</summary>
+        private const double MaxKbitPerSecond = 20;
 
         [Test]
         public void FourClientsFinishAnEncounter()
@@ -82,6 +96,7 @@ namespace Game.App.SquadBench
                 Assert.GreaterOrEqual(lost, 0, "siège coupé annoncé non connecté : " + string.Join(" ", seen));
                 Assert.Greater(seen.IndexOf((back, true), lost), lost, "puis connecté à la reprise");
                 Assert.Contains((gone, false), seen);
+                Assert.IsFalse(bench.Phones[0].Transport.IsSeatConnected(gone), "place perdue : siège non connecté pour les autres");
             }
         }
 
@@ -111,7 +126,7 @@ namespace Game.App.SquadBench
                     }
                 }, () => bench.Phones[1].IsOffline);
                 Assert.AreEqual(2, bench.HostHistory.LastOrDefault(), "deuxième migration : le troisième membre est l'hôte");
-                Assert.Greater(bench.Resumed, 0, "robots repris du dernier instantané");
+                Assert.Greater(bench.ResumedBy.TryGetValue(2, out int resumed) ? resumed : 0, 0, "robots repris du dernier instantané par le deuxième hôte relais");
                 Assert.GreaterOrEqual(bench.Phones[3].Seen.Migrations, 2);
                 Assert.IsTrue(bench.Phones[0].Reconnections > 0 && !bench.Phones[0].Session.IsHost, "le premier hôte revenu est un simple membre");
             }
@@ -163,15 +178,41 @@ namespace Game.App.SquadBench
             TestContext.Progress.WriteLine(Report(bench, watcher, startedAt, start, kills.Count));
             Assert.Less(Percentile(bench.ReconstructionCm, 0.95), 5, "robots reconstruits au centimètre près au pas rendu (p95, cm)");
             Assert.IsTrue(cut, "la coupure a eu lieu au milieu du groupe");
-            Assert.Less(Percentile(bench.ErrorsCm, 0.95), 50, "robots affichés au même endroit que chez l'hôte 150 ms plus tôt (p95, cm)");
+            Assert.Less(Percentile(bench.ErrorsCm, 0.95), MaxDisplayGapCm, "robots affichés au même endroit que chez l'hôte 150 ms plus tôt (p95, cm)");
+            if (bench.InYard)
+            {
+                Assert.AreEqual(watcher.Seen.Composed, bench.Placed.Select(p => p.Robot).Distinct().Count(), "cour : chaque robot composé est placé");
+            }
+
+            double seconds = bench.Now - startedAt;
             foreach (ProductPhone phone in bench.Phones)
             {
                 Assert.AreEqual(0, phone.Transport.RejectedMessages + phone.Transport.UnresolvedDeltas, "téléphone " + phone.Index + " : tout se décode, chaque variation a sa base");
                 CollectionAssert.IsEmpty(phone.Seen.Errors.Keys.Except(Races), "téléphone " + phone.Index + " : MatchError hors des courses admises");
+                CheckRaces(phone);
+                (long In, long Out) end = phone.Bytes.Snapshot();
+                Assert.Less((end.In - start[phone.Index].In) * 8 / seconds / 1000, MaxKbitPerSecond, "téléphone " + phone.Index + " : reçu (kbit/s)");
+                Assert.Less((end.Out - start[phone.Index].Out) * 8 / seconds / 1000, MaxKbitPerSecond, "téléphone " + phone.Index + " : envoyé (kbit/s)");
             }
 
             CollectionAssert.AreEquivalent(watcher.Seen.FirstEncounter.Spawns.Select(s => s.RobotId), kills.Select(k => k.RobotId), "chaque robot placé est détruit, une fois");
             Settlement.Check(bench, watcher, users, kills);
+        }
+
+        /// <summary>
+        /// Courses plafonnées : au plus un <c>ROBOT_DESTROYED</c> par kill reçu ; au plus un <c>NOT_ALIVE</c> du
+        /// tireur ou du ramasseur par mise à terre du joueur ; au plus un <c>NOT_ALIVE</c> en tout par mise à terre
+        /// ou départ d'un siège annoncé au téléphone (les siennes comprises).
+        /// </summary>
+        private static void CheckRaces(ProductPhone phone)
+        {
+            int Count(string key) => phone.Seen.ErrorPaths.Where(e => e.Key.StartsWith(key, StringComparison.Ordinal)).Sum(e => e.Value);
+            string paths = "téléphone " + phone.Index + " : " + string.Join(", ", phone.Seen.ErrorPaths.Select(e => e.Key + " ×" + e.Value));
+            Assert.LessOrEqual(Count("ROBOT_DESTROYED"), phone.Seen.Kills.Count, paths + " ; kills reçus " + phone.Seen.Kills.Count);
+            int downs = phone.Seen.Downs;
+            Assert.LessOrEqual(Count("NOT_ALIVE : le tireur") + Count("NOT_ALIVE : le joueur"), downs, paths + " ; mises à terre du joueur " + downs);
+            int departures = phone.SeatChanges.Count(c => !c.Connected);
+            Assert.LessOrEqual(Count("NOT_ALIVE"), phone.Seen.SeatDowns + departures, paths + $" ; mises à terre vues {phone.Seen.SeatDowns}, départs {departures}");
         }
 
         /// <summary>Robots du groupe pas encore touchés (vie inconnue du téléphone).</summary>
@@ -261,6 +302,8 @@ namespace Game.App.SquadBench
 
                 TestContext.Progress.WriteLine("  règlement en base (joueur|xp|kills|rencontres réglées du match|points réglés) :\n" + got);
                 Assert.AreEqual(expected, got, "règlement en base");
+                System.Threading.Thread.Sleep(1000); // rien ne doit s'y ajouter après coup (règlement en double, groupe suivant)
+                Assert.AreEqual(expected, Psql(sql), "règlement en base, relu 1 s plus tard");
             }
 
             private static string Psql(string sql)

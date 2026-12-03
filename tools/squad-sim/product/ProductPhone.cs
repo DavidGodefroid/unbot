@@ -151,9 +151,25 @@ namespace Game.App.SquadBench
 
             public int Migrations { get; private set; }
 
+            /// <summary>Mises à terre du joueur : passages de <c>SquadSession.OwnStatus</c> du produit à <c>DOWNED</c>.</summary>
             public int Downs { get; private set; }
 
+            /// <summary>Relèves du joueur : passages de <c>OwnStatus</c> de <c>DOWNED</c> à <c>ALIVE</c>.</summary>
             public int Revives { get; private set; }
+
+            /// <summary>Mises à terre de tous les sièges, vues dans les <c>DownedState</c> reçus.</summary>
+            public int SeatDowns { get; private set; }
+
+            /// <summary><c>MatchError</c> reçus, par « code : détail » (le détail désigne le chemin du serveur).</summary>
+            public Dictionary<string, int> ErrorPaths { get; } = new Dictionary<string, int>();
+
+            /// <summary>Suit le statut du joueur tel que le produit le tient, après chaque pas de la session.</summary>
+            public void TrackOwn(PlayerStatus status)
+            {
+                Downs += status == PlayerStatus.Downed && _status != PlayerStatus.Downed ? 1 : 0;
+                Revives += status == PlayerStatus.Alive && _status == PlayerStatus.Downed ? 1 : 0;
+                _status = status;
+            }
 
             /// <summary>
             /// Sièges membres du match à la fin de chaque groupe, vus avant son <c>WaveState</c> d'entracte :
@@ -193,6 +209,8 @@ namespace Game.App.SquadBench
                 {
                     case MatchErrorMessage error:
                         Errors[error.Code] = Errors.TryGetValue(error.Code, out int n) ? n + 1 : 1;
+                        string path = error.Code + " : " + error.Detail;
+                        ErrorPaths[path] = ErrorPaths.TryGetValue(path, out int p) ? p + 1 : 1;
                         break;
                     case WaveStateMessage wave:
                         if (wave.Wave == 1 && wave.Phase == MatchPhase.Encounter)
@@ -245,21 +263,14 @@ namespace Game.App.SquadBench
                         foreach (DownedStateMessage downed in frame.Downed)
                         {
                             bool resolved = downed.ReviveProgress >= 1 || downed.RemainingMs == 0;
+                            bool wasDowned = _downed.TryGetValue(downed.Seat, out bool d) && d;
                             _downed[downed.Seat] = !resolved;
                             if (downed.ReviveProgress < 1 && downed.RemainingMs == 0)
                             {
                                 Deaths.Add((SettledWave, downed.Seat)); // le serveur annonce la mort par un DownedState vide
                             }
 
-                            if (downed.Seat != _phone.Seat || _phone.Seat == 0)
-                            {
-                                continue;
-                            }
-
-                            PlayerStatus after = downed.ReviveProgress >= 1 ? PlayerStatus.Alive : downed.RemainingMs > 0 ? PlayerStatus.Downed : PlayerStatus.Recovering;
-                            Downs += after == PlayerStatus.Downed && _status != PlayerStatus.Downed ? 1 : 0;
-                            Revives += after == PlayerStatus.Alive && _status == PlayerStatus.Downed ? 1 : 0;
-                            _status = after;
+                            SeatDowns += !resolved && !wasDowned ? 1 : 0;
                         }
 
                         break;
