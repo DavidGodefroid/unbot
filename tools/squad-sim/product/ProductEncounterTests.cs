@@ -171,7 +171,7 @@ namespace Game.App.SquadBench
             }
 
             CollectionAssert.AreEquivalent(watcher.Seen.FirstEncounter.Spawns.Select(s => s.RobotId), kills.Select(k => k.RobotId), "chaque robot placé est détruit, une fois");
-            Settlement.Check(bench, users, kills);
+            Settlement.Check(bench, watcher, users, kills);
         }
 
         /// <summary>Robots du groupe pas encore touchés (vie inconnue du téléphone).</summary>
@@ -216,23 +216,38 @@ namespace Game.App.SquadBench
         /// <summary>Règlement en base, lu dans le conteneur PostgreSQL du banc (même contrôle que l'ancien banc).</summary>
         private static class Settlement
         {
-            public static void Check(ProductBench bench, IReadOnlyDictionary<uint, string> users, IReadOnlyList<KillConfirmedMessage> kills)
+            /// <summary>
+            /// Règle du serveur (<c>Squad.settle</c>, <c>server/internal/squad/waves.go</c>) : à la fin d'un groupe,
+            /// une rencontre <c>completed</c> rattachée au match est écrite pour chaque membre encore dans ses places
+            /// et pour chaque joueur qui y a un événement (kill, assistance, mort sans relève, prêt d'arme), même à
+            /// 0 point : la mort y enregistre le score de la série (spec, section 2 ; ADR 0008, point 7).
+            /// Les entrées sont ce que le téléphone <paramref name="watcher"/> a reçu pendant le premier groupe.
+            /// </summary>
+            public static void Check(ProductBench bench, ProductPhone watcher, IReadOnlyDictionary<uint, string> users, IReadOnlyList<KillConfirmedMessage> kills)
             {
                 var assist = new StreakScore(bench.Config.Player, bench.Config.Robots);
                 var points = users.Values.ToDictionary(u => u, _ => 0L);
                 var killCount = users.Values.ToDictionary(u => u, _ => 0L);
+                var settled = new HashSet<uint>(watcher.Seen.MembersAtEnd[1]);
                 foreach (KillConfirmedMessage kill in kills)
                 {
                     points[users[kill.BySeat]] += kill.Points;
                     killCount[users[kill.BySeat]]++;
+                    settled.Add(kill.BySeat);
                     foreach (uint seat in kill.AssistSeats)
                     {
                         points[users[seat]] += assist.AssistPoints(kill.Points);
+                        settled.Add(seat);
                     }
                 }
 
-                string expected = string.Join("\n", users.Values.OrderBy(u => u, StringComparer.Ordinal).Select(u =>
-                    $"{u}|{points[u]}|{killCount[u]}|{(points[u] > 0 ? 1 : 0)}|{points[u]}"));
+                settled.UnionWith(watcher.Seen.Deaths.Where(d => d.Wave == 1).Select(d => d.Seat));
+                HashSet<uint> crates = bench.Proposed.Where(p => p.Type == PickupType.WeaponCrate).Select(p => p.PickupId).ToHashSet();
+                settled.UnionWith(watcher.Seen.GrantsByWave.Where(g => g.Wave == 1 && crates.Contains(g.PickupId)).Select(g => g.Seat));
+                TestContext.Progress.WriteLine($"  réglés attendus : membres à la fin [{string.Join(" ", watcher.Seen.MembersAtEnd[1].OrderBy(s => s))}], " +
+                    $"morts [{string.Join(" ", watcher.Seen.Deaths.Select(d => d.Seat + "@" + d.Wave))}]");
+                string expected = string.Join("\n", users.OrderBy(u => u.Value, StringComparer.Ordinal).Select(u =>
+                    $"{u.Value}|{points[u.Value]}|{killCount[u.Value]}|{(settled.Contains(u.Key) ? 1 : 0)}|{points[u.Value]}"));
                 string sql = "SELECT p.user_id, p.xp, p.total_kills, " +
                     $"(SELECT count(*) FROM encounters e WHERE e.user_id = p.user_id AND e.match_id = '{bench.MatchId}' AND e.status = 'completed'), " +
                     "(SELECT COALESCE(sum((e.result->'output'->>'points')::bigint), 0) FROM encounters e WHERE e.user_id = p.user_id AND e.status = 'completed') " +

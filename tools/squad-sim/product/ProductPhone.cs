@@ -155,6 +155,26 @@ namespace Game.App.SquadBench
 
             public int Revives { get; private set; }
 
+            /// <summary>
+            /// Sièges membres du match à la fin de chaque groupe, vus avant son <c>WaveState</c> d'entracte :
+            /// ceux du dernier <c>SquadRoster</c>, plus ceux qui en sont sortis à terre (place libérée, mise à
+            /// terre en cours : ADR 0008, point 7), que le serveur garde dans ses places jusqu'à leur issue.
+            /// </summary>
+            public Dictionary<uint, HashSet<uint>> MembersAtEnd { get; } = new Dictionary<uint, HashSet<uint>>();
+
+            /// <summary>Morts sans relève (<c>DownedState</c> à 0 ms, non relevé), par groupe réglé et siège.</summary>
+            public HashSet<(uint Wave, uint Seat)> Deaths { get; } = new HashSet<(uint, uint)>();
+
+            /// <summary>Objets accordés, par groupe réglé, siège et objet (prêt d'arme si c'est une caisse d'armes).</summary>
+            public List<(uint Wave, uint Seat, uint PickupId)> GrantsByWave { get; } = new List<(uint, uint, uint)>();
+
+            private readonly HashSet<uint> _roster = new HashSet<uint>();
+            private readonly Dictionary<uint, bool> _downed = new Dictionary<uint, bool>();
+            private uint _wave;
+
+            /// <summary>Groupe auquel le serveur rattache un événement reçu maintenant : celui en cours, ou le suivant pendant l'entracte.</summary>
+            private uint SettledWave => EndedWaves.Contains(_wave) ? _wave + 1 : _wave;
+
             public void Receive(IMatchMessage message, double localSeconds)
             {
                 Note(message);
@@ -181,9 +201,31 @@ namespace Game.App.SquadBench
                             Composed = Math.Max(Composed, wave.Spawns.Count);
                         }
 
-                        if (wave.Phase == MatchPhase.Intermission)
+                        if (wave.Phase == MatchPhase.Encounter)
                         {
-                            EndedWaves.Add(wave.Wave);
+                            _wave = wave.Wave;
+                        }
+
+                        if (wave.Phase == MatchPhase.Intermission && EndedWaves.Add(wave.Wave))
+                        {
+                            var members = new HashSet<uint>(_roster);
+                            foreach (KeyValuePair<uint, bool> seat in _downed)
+                            {
+                                if (seat.Value)
+                                {
+                                    members.Add(seat.Key);
+                                }
+                            }
+
+                            MembersAtEnd[wave.Wave] = members;
+                        }
+
+                        break;
+                    case SquadRosterMessage roster:
+                        _roster.Clear();
+                        foreach (SeatAssignmentData seat in roster.Seats)
+                        {
+                            _roster.Add(seat.Seat);
                         }
 
                         break;
@@ -192,6 +234,7 @@ namespace Game.App.SquadBench
                         break;
                     case PickupGrantedMessage granted:
                         Grants.Add(granted);
+                        GrantsByWave.Add((SettledWave, granted.Seat, granted.PickupId));
                         break;
                     case ServerFrameMessage frame:
                         foreach (KillConfirmedMessage kill in frame.Kills)
@@ -201,6 +244,13 @@ namespace Game.App.SquadBench
 
                         foreach (DownedStateMessage downed in frame.Downed)
                         {
+                            bool resolved = downed.ReviveProgress >= 1 || downed.RemainingMs == 0;
+                            _downed[downed.Seat] = !resolved;
+                            if (downed.ReviveProgress < 1 && downed.RemainingMs == 0)
+                            {
+                                Deaths.Add((SettledWave, downed.Seat)); // le serveur annonce la mort par un DownedState vide
+                            }
+
                             if (downed.Seat != _phone.Seat || _phone.Seat == 0)
                             {
                                 continue;
