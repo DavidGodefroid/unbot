@@ -6,8 +6,8 @@ namespace Game.App
 {
     /// <content>
     /// L'hôte de géométrie (section 5) : il simule les robots sur sa grille, dans le repère de
-    /// l'escouade, et envoie poses, placements et tirs. Le serveur ne lui renvoie pas un tir qui le
-    /// vise : il y répond lui-même. Quand le serveur désigne un autre hôte, la simulation s'arrête ; quand
+    /// l'escouade, et envoie poses, placements et tirs. Il répond aux tirs de ses robots qui le visent
+    /// comme un coéquipier : seulement ceux que le serveur a acceptés et lui relaie. Quand le serveur désigne un autre hôte, la simulation s'arrête ; quand
     /// il désigne ce téléphone après une migration, elle reprend depuis <c>HostMigration.last_snapshot</c>
     /// (<c>SquadHostSimulation.Resume</c>, ADR 0014), avec la vie des robots connue du serveur.
     /// </content>
@@ -145,15 +145,12 @@ namespace Game.App
             }
 
             _match.Send(new RobotSnapshotMessage { Tick = _host.Tick, Robots = robots });
-            uint seat = _match.LocalSeat;
+            // Un tir qui vise l'hôte lui-même n'est pas répondu ici : le serveur peut le refuser (cadence,
+            // cible hors jeu...) et n'attend alors aucun DamageReport. L'hôte y répond comme un coéquipier,
+            // quand le serveur le lui relaie dans un ServerFrame après l'avoir accepté.
             for (int i = 0; i < _host.FireIntents.Count; i++)
             {
-                RobotFireIntentMessage intent = _host.FireIntents[i];
-                _match.Send(intent);
-                if (seat != 0 && intent.TargetSeat == seat)
-                {
-                    State.AddOwnFire(intent); // le serveur ne renvoie pas à l'hôte un tir qui le vise
-                }
+                _match.Send(_host.FireIntents[i]);
             }
         }
 

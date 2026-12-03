@@ -27,7 +27,8 @@ namespace Game.App
         /// <summary>Dernière caméra reçue de chaque coéquipier, repère de l'escouade.</summary>
         public Dictionary<uint, Vector3> Cameras { get; } = new Dictionary<uint, Vector3>();
 
-        /// <summary>Tirs de robots qui visent le joueur local, en attente de son <c>DamageReport</c>.</summary>
+        /// <summary>Tirs de robots qui visent le joueur local, acceptés et relayés par le serveur, en attente de
+        /// son <c>DamageReport</c> ; hôte compris, pour les tirs de ses propres robots.</summary>
         public Queue<RobotFireIntentMessage> IncomingFire { get; } = new Queue<RobotFireIntentMessage>();
 
         /// <summary>Compte à rebours et relève du dernier <c>DownedState</c> de chaque siège.</summary>
@@ -94,10 +95,6 @@ namespace Game.App
                     break;
             }
         }
-
-        /// <summary>Tir d'un robot qui vise le joueur local, venu de sa propre simulation d'hôte :
-        /// le serveur ne le lui renvoie pas (section 5).</summary>
-        public void AddOwnFire(RobotFireIntentMessage intent) => IncomingFire.Enqueue(intent ?? throw new ArgumentNullException(nameof(intent)));
 
         private void Handle(ServerFrameMessage frame, uint localSeat)
         {
