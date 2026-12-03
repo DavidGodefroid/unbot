@@ -42,11 +42,13 @@ var exportedTables = map[string]exportedTable{
 		"streak_groups": "profile.streak.groups", "loaned_weapons": "profile.streak.loaned_weapons", "best_streak": "profile.best_streak",
 		"total_kills": "profile.total_kills", "excluded_from_leaderboards": "profile.excluded_from_leaderboards",
 		"created_at": "profile.created_at", "updated_at": "profile.updated_at",
+		"streak_unranked":  "- rendue par profile.streak.unranked quand elle est vraie (ADR 0016)",
+		"best_streak_gain": "- part de best_streak due à la série en cours, déduite des streak_score des rencontres exportées",
 	}},
 	"encounters": {"user_id", "issued_at, id", "encounters", map[string]string{
 		"id": "encounter_id", "user_id": "=", "match_id": "match_id", "cell": "cell", "seed": "seed", "wave": "wave",
 		"composition": "composition", "issued_at": "issued_at", "expires_at": "expires_at", "status": "status", "result": "result",
-		"completed_at": "completed_at", "cell_kills_applied": "cell_kills_applied",
+		"completed_at": "completed_at", "cell_kills_applied": "cell_kills_applied", "device_tier": "device_tier",
 	}},
 	"plausibility_flags": {"user_id", "created_at, id", "plausibility_flags", map[string]string{
 		"id": "- numéro de ligne interne, sans donnée", "user_id": "=", "rule": "rule", "detail": "detail", "created_at": "created_at",
