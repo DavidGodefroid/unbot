@@ -136,7 +136,9 @@ namespace Game.App.SquadBench
         /// Objets : dans la cour des quatre autres scénarios (137,6 m² jouables, au-delà des 100 m² de
         /// <c>outdoor_min_playable_area_m2</c>), un objet se pose à 15 m au moins du joueur et aucun n'y tient.
         /// Ici une salle de 12 × 8 m (intérieur : 3 à 8 m) : l'hôte propose une trousse au joueur blessé, que
-        /// le serveur accepte (aucun <c>PLACEMENT_REFUSED</c>), et un joueur qui la rejoint la reçoit.
+        /// le serveur accepte (aucun <c>PLACEMENT_REFUSED</c>), et un joueur qui la rejoint la reçoit. Mis à terre
+        /// avant de l'atteindre, il est relevé puis la ramasse, au besoin après la fin du groupe (l'objet reste
+        /// <c>despawn_s</c>) : la partie continue jusqu'à l'objet accordé.
         /// </summary>
         [Test]
         public void HostProposesPickupsIndoors()
@@ -148,7 +150,8 @@ namespace Game.App.SquadBench
             {
                 bench.Pilots[3].Expose(SquadArena.Open); // blessé à découvert : la trousse est pour lui
                 bench.Pilots.Take(3).ToList().ForEach(p => p.HoldFire = true);
-                Play(bench, 3, null, () => bench.Pilots.ForEach(p => p.HoldFire &= bench.Phones[3].Seen.Downs == 0 && bench.Phones[3].Seen.Grants.Count == 0));
+                Play(bench, 3, null, () => bench.Pilots.ForEach(p => p.HoldFire &= bench.Phones[3].Seen.Downs == 0 && bench.Phones[3].Seen.Grants.Count == 0),
+                    () => bench.Phones[3].Seen.Grants.Count > 0);
                 Assert.Less(bench.Yard.PlayableArea, bench.Config.Pickups.OutdoorMinPlayableAreaSquareMeters, "salle d'intérieur");
                 Assert.IsTrue(bench.Proposed.Any(p => p.Type == PickupType.Medkit), "trousse proposée au joueur blessé\n" + bench.Describe());
                 Assert.IsNotEmpty(bench.Phones[3].Seen.Grants, "objet donné à un joueur qui l'a rejoint\n" + bench.Describe());
