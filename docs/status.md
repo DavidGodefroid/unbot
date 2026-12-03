@@ -1,6 +1,6 @@
 # État du projet
 
-Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-03 (banc d'escouade sur le produit).
+Tenu par l'orchestrateur. Dernière mise à jour : 2026-12-03 (niveau D, appareils sans ARCore).
 
 ## Jalons
 
@@ -88,10 +88,17 @@ La CI tourne sur `main` et sur les PR depuis la fusion de #61. Les piles de PR s
 - Seuil « extérieur » de 100 m² pour les objets : une cour de 14 × 10 m (137,6 m² connus) est classée extérieure, donc une trousse doit être à 15 m au moins, ce qui ne tient pas dans la cour : aucun objet proposé. Valeur gardée, à juger en jeu.
 - Robot repris par un nouvel hôte pendant sa visée : il attend sa pause de tir complète (3 s, 5 s pour le Tireur d'élite) et garde son laser pendant ce temps.
 
+## Niveau D : appareils sans ARCore (ADR 0016, #580)
+
+Décision humaine du 2026-12-03 : le jeu doit être jouable sur le seul téléphone de test, un Fairphone 6 sans ARCore (Play Store : « Votre appareil n'est pas compatible »). L'ADR 0016 compare trois options et recommande l'option a : orientation seule par le capteur fusionné, fond caméra, sol virtuel, joueur immobile, sans couverture réelle, sans occlusion, sans escouade, scores hors classements. Elle est implémentée à titre provisoire, sans rien changer aux niveaux A, B, C ni aux piliers de la spec.
+
+**Le critère humain de M2 (tir bloqué derrière un canapé) reste non testable sur ce téléphone. Aucun rapport de niveau D ne ferme M2, M3 ni M5** : un appareil de niveau A, B ou C reste nécessaire.
+
 ## En attente d'une action humaine
 
 | Besoin | Bloque | Valeur appliquée en attendant |
 |---|---|---|
+| **Valider ou refuser l'ADR 0016** (niveau D sans ARCore : écart avec les piliers « Le téléphone est l'arme » et « La couverture est réelle », ARCore optionnel au lieu de requis) | Spec à jour ; maintien du niveau D | Option a implémentée à titre provisoire |
 | Accès de la session cloud aux hôtes de documentation Unity (`docs.unity3d.com`, `packages.unity.com`, `unity.com`) et changeset de l'éditeur 6000.3.29f1 | Lecture de la doc AR Foundation figée par les agents | Doc lue au tag 6.3.5 sur des miroirs GitHub, voir `docs/versions.md` |
 | Activer « Private vulnerability reporting » et fournir une adresse de contact (`SECURITY.md`, `CODE_OF_CONDUCT.md`) | Rien | Aucun canal de signalement privé opérationnel |
 | Première ouverture de `client/` dans Unity 6000.3.29f1 et rapport (compilation, `ProjectSetup.Apply`, `packages-lock.json`) : 15 étapes dans `client/README.md` | Tout le code client, écrit sans compilation | Relecture contre les sources des paquets |

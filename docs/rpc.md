@@ -84,7 +84,7 @@ sortie  { "api_version": "1.0", "encounter_id": "uuid", "seed": 1234567890,
 ```
 
 - `cell` peut être absente ou vide quand la localisation est refusée : la menace vaut alors 2 et aucune cellule n'est enregistrée.
-- `playable_area_m2` est strictement positif. `device_tier` vaut `A`, `B` ou `C`.
+- `playable_area_m2` est strictement positif. `device_tier` vaut `A`, `B`, `C` ou `D`. Le serveur garde le niveau avec la rencontre. Une rencontre de niveau `D` (appareil sans ARCore, ADR 0016) crédite l'expérience et la progression mais n'écrit dans aucun classement ; une série qui contient une rencontre de niveau `D` n'entre pas dans le classement de la meilleure série.
 - `streak_ended` (booléen, facultatif, faux par défaut) : le client l'envoie à vrai quand le joueur est mort depuis sa dernière rencontre réglée sans que le serveur l'ait appris, c'est-à-dire dans un groupe joué hors connexion. Le serveur termine alors la série, dans la même transaction, avant de rendre la rencontre : une rencontre nouvelle repart en `wave` 1 ; une rencontre en cours redélivrée garde ses champs, mais sera créditée dans la nouvelle série. Le champ vaut `true` ou `false` ; toute autre valeur, `null` compris, donne `INVALID_ARGUMENT` (ADR 0006, ADR 0007).
 - `seed` tient dans un entier signé de 63 bits, pour rester exact en JSON et dans la colonne `BIGINT`.
 - `wave` est le rang du groupe dans la série en cours, à partir de 1.
