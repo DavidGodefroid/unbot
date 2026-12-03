@@ -49,36 +49,42 @@ namespace Game.Core.Tests.Robots
 
         /// <summary>
         /// Annexe B, état Tir : « rend son jeton, attend sa pause entre deux tirs, puis Repositionnement ». Une rafale
-        /// coupée par la perte de sa cible a tiré : la pause (<c>shot_cooldown_s</c>) puis une visée complète précèdent
-        /// le tir suivant, comme le serveur l'exige (sinon <c>FIRE_RATE</c>, #23). Sans cela, mesuré : 3,70 à 4,20 s
-        /// entre les deux tirs selon la place du Soldat, pour 4 s exigées.
+        /// coupée par la perte de sa cible a tiré : la pause (<c>shot_cooldown_s</c>) puis une visée complète suivent sa
+        /// DERNIÈRE balle avant le tir suivant, comme le serveur l'exige (<c>robotMayFire</c>, sinon <c>FIRE_RATE</c>,
+        /// #23), quelle que soit la balle après laquelle elle est coupée. Sans cela, mesuré : 3,70 à 4,20 s après une
+        /// coupure à la première balle, pour 4 s exigées.
         /// </summary>
         [Theory]
-        [InlineData(0f, 6f, 1UL)]
-        [InlineData(3f, 5f, 2UL)]
-        [InlineData(-4f, 8f, 3UL)]
-        [InlineData(1f, 10f, 4UL)]
-        [InlineData(0f, 4.5f, 5UL)]
-        public void A_burst_cut_by_a_lost_target_still_waits_its_cooldown_then_a_full_aim(float x, float z, ulong seed)
+        [InlineData(1, 0f, 6f, 1UL)]
+        [InlineData(1, 3f, 5f, 2UL)]
+        [InlineData(1, -4f, 8f, 3UL)]
+        [InlineData(1, 1f, 10f, 4UL)]
+        [InlineData(1, 0f, 4.5f, 5UL)]
+        [InlineData(2, 0f, 6f, 1UL)]
+        [InlineData(2, 3f, 5f, 2UL)]
+        [InlineData(2, -4f, 8f, 3UL)]
+        [InlineData(2, 1f, 10f, 4UL)]
+        [InlineData(2, 0f, 4.5f, 5UL)]
+        public void A_burst_cut_by_a_lost_target_still_waits_its_cooldown_then_a_full_aim(int cutAfter, float x, float z, ulong seed)
         {
-            // balance/robots.json : Soldat, shot_cooldown_s 3,0 et aim_time_s 1,0.
+            // balance/robots.json : Soldat, rafales de 3 balles, shot_cooldown_s 3,0 et aim_time_s 1,0.
             const float CooldownSeconds = 3.0f;
             const float AimSeconds = 1.0f;
             RobotWorld world = new RobotWorld(seed: seed).Player("p1", 0f, 0f);
             Robot soldier = world.Arrived(RobotType.Soldier, x, z);
-            world.TickUntil(() => world.Of(RobotEventKind.Fired).Count > 0, 20f);
-            int firstShot = world.Ticks;
+            world.TickUntil(() => world.Of(RobotEventKind.Fired).Count >= cutAfter, 20f);
+            int lastShot = world.Ticks;
 
             world.Player("p1", 0f, 0f, standing: false);
             world.Tick();
-            Assert.Single(world.Of(RobotEventKind.Fired));
+            Assert.Equal(cutAfter, world.Of(RobotEventKind.Fired).Count);
             Assert.False(soldier.HasAttackToken);
             world.Player("p1", 0f, 0f);
-            world.TickUntil(() => world.Of(RobotEventKind.Fired).Count > 1, 20f);
+            world.TickUntil(() => world.Of(RobotEventKind.Fired).Count > cutAfter, 20f);
 
             Assert.True(
-                world.Ticks - firstShot >= RobotWorld.Steps(CooldownSeconds + AimSeconds),
-                $"tir suivant {(world.Ticks - firstShot) * RobotWorld.Dt:F2} s après le premier");
+                world.Ticks - lastShot >= RobotWorld.Steps(CooldownSeconds + AimSeconds),
+                $"coupée après la balle {cutAfter} : tir suivant {(world.Ticks - lastShot) * RobotWorld.Dt:F2} s après la dernière");
         }
     }
 }
