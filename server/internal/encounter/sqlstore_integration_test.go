@@ -45,12 +45,12 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer pg.Stop()
-	if out, err := pg.ApplyMigrations(); err != nil || !strings.Contains(out, "4 appliquée(s)") {
+	if out, err := pg.ApplyMigrations(); err != nil || !strings.Contains(out, "5 appliquée(s)") {
 		fmt.Fprintf(os.Stderr, "migrations : %q, %v\n", out, err)
 		return 1
 	}
 	// Une seconde application ne refait rien : les migrations sont idempotentes.
-	if out, err := pg.ApplyMigrations(); err != nil || !strings.Contains(out, "0 appliquée(s), 4 déjà en place") {
+	if out, err := pg.ApplyMigrations(); err != nil || !strings.Contains(out, "0 appliquée(s), 5 déjà en place") {
 		fmt.Fprintf(os.Stderr, "migrations rejouées : %q, %v\n", out, err)
 		return 1
 	}

@@ -25,8 +25,8 @@ type Completed struct {
 // Le groupe compte pour la série s'il est entièrement détruit sans que le joueur meure.
 // Un résumé partiel ou vide est accepté et crédité (limite assumée de la v1, voir la
 // documentation du paquet), mais « groupes détruits » n'avance pas : le budget du groupe
-// suivant ne monte pas. À la mort, le score de la série est gardé dans best_streak puis
-// la série retombe à zéro.
+// suivant ne monte pas. Le score de la série est gardé dans best_streak si elle est classée
+// (pas de rencontre de niveau D, ADR 0016) ; à la mort, la série retombe à zéro.
 //
 // Sortie après une mort (docs/rpc.md ne le précise pas) : streak_score est le score que la
 // série a atteint avant la remise à zéro, celui que le client affiche à l'écran de mort et
@@ -49,7 +49,7 @@ func (s *Service) credit(p *profile.State, composition Composition, summary Summ
 		p.XP = score.AddXP(p.XP, s.Rules.XP(points))
 	}
 	p.TotalKills += int64(len(summary.Kills))
-	p.BestStreak = max(p.BestStreak, p.Streak.Score)
+	p.KeepBest()
 	out.StreakScore = p.Streak.Score
 	switch {
 	case summary.Died:

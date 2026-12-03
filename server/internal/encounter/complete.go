@@ -172,6 +172,11 @@ func (s *Service) HandleCompleteEncounter(ctx context.Context, userID string, pa
 			}
 			refusal = rpc.Errorf(rpc.Implausible, "résumé de combat invraisemblable (%s)", violation.Rule)
 		default:
+			if record.DeviceTier == TierUnranked {
+				// Niveau D (ADR 0016) : expérience et série créditées, mais la série sort du
+				// classement de la meilleure série ; la semaine ignore ses points (Snapshot).
+				state.Unrank()
+			}
 			out = s.credit(state, record.Composition, summary)
 			result, _ := json.Marshal(outcome{
 				Output: out, Kills: len(summary.Kills), DurationMs: summary.DurationMs, ShotsFired: summary.ShotsFired,

@@ -393,7 +393,7 @@ func (m *memoryStore) Snapshot(ctx context.Context, userID string, weekStart tim
 	}
 	snapshot := Snapshot{AccountExists: !m.gone[userID]}
 	for id, record := range m.records {
-		if record.UserID == userID && record.Status == StatusCompleted && !m.completedAt[id].Before(weekStart) {
+		if record.UserID == userID && record.Status == StatusCompleted && !m.completedAt[id].Before(weekStart) && record.DeviceTier != TierUnranked {
 			snapshot.WeeklyPoints += decodeOutcome(record.Result).Output.Points
 		}
 	}
@@ -475,7 +475,7 @@ func (m *memoryStore) Export(ctx context.Context, userID string) (Export, error)
 		}
 		exported := ExportedEncounter{
 			ID: id, MatchID: record.MatchID, IssuedAt: record.IssuedAt, ExpiresAt: record.ExpiresAt, Status: record.Status, Cell: record.Cell,
-			Seed: int64(record.Seed), Wave: record.Wave, Result: record.Result, //nolint:gosec // graine inférieure à 2^63
+			Seed: int64(record.Seed), Wave: record.Wave, Result: record.Result, DeviceTier: record.DeviceTier, //nolint:gosec // graine inférieure à 2^63
 		}
 		if record.Composition.Robots != nil || record.Composition.Pickups != nil {
 			exported.Composition, _ = json.Marshal(record.Composition)

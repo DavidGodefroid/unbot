@@ -73,4 +73,12 @@ type Record struct {
 	ExpiresAt   time.Time
 	Status      string
 	Result      []byte // colonne result : nil tant que la rencontre n'est pas « completed »
+	// DeviceTier est le niveau d'appareil déclaré à la demande (« A » à « D ») ; vide pour
+	// une rencontre d'escouade ou d'avant la migration 0005. Une rencontre « D » n'entre
+	// dans aucun classement (ADR 0016).
+	DeviceTier string
 }
+
+// TierUnranked est le niveau d'appareil dont les rencontres n'entrent dans aucun
+// classement : sans ARCore, sans couverture réelle (ADR 0016).
+const TierUnranked = "D"

@@ -231,6 +231,32 @@ func TestEndStreakKeepsRecordsAndExperience(t *testing.T) {
 	}
 }
 
+// ADR 0016 : une série qui contient une rencontre de niveau D rend au record ce qu'elle y
+// avait ajouté et n'y ajoute plus rien jusqu'à sa fin ; la série suivante est classée.
+func TestUnrankedStreakLeavesTheRecord(t *testing.T) {
+	state := State{BestStreak: 50, Streak: score.Streak{Score: 40}}
+	state.KeepBest() // sous le record : rien
+	state.Streak.Score = 70
+	state.KeepBest()
+	state.Streak.Score = 80
+	state.KeepBest()
+	if state.BestStreak != 80 || state.BestStreakGain != 30 {
+		t.Fatalf("série classée : %+v", state)
+	}
+	state.Unrank()
+	state.Streak.Score = 120
+	state.KeepBest()
+	if state.BestStreak != 50 || state.BestStreakGain != 0 || !state.StreakUnranked {
+		t.Errorf("série hors classement : %+v", state)
+	}
+	state.EndStreak()
+	state.Streak.Score = 60
+	state.KeepBest()
+	if state.BestStreak != 60 || state.BestStreakGain != 10 || state.StreakUnranked {
+		t.Errorf("série suivante : %+v", state)
+	}
+}
+
 func TestInternalFailures(t *testing.T) {
 	boom := errors.New("panne")
 	gets := map[string]func(*Service, *fakeStates){

@@ -149,7 +149,7 @@ func (s *Service) creditSquad(p *profile.State, events []SquadEvent, destroyed b
 				p.LoanedWeapons = append(p.LoanedWeapons, event.Weapon)
 			}
 		case SquadDied:
-			p.BestStreak = max(p.BestStreak, p.Streak.Score)
+			p.KeepBest()
 			out.StreakScore = p.Streak.Score
 			p.EndStreak()
 			died = true
@@ -158,7 +158,7 @@ func (s *Service) creditSquad(p *profile.State, events []SquadEvent, destroyed b
 		p.XP = score.AddXP(p.XP, s.Rules.XP(points))
 	}
 	p.TotalKills += int64(kills)
-	p.BestStreak = max(p.BestStreak, p.Streak.Score)
+	p.KeepBest()
 	if !died || p.Streak.Score > 0 {
 		out.StreakScore = p.Streak.Score
 	}

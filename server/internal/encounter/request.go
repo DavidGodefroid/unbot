@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -172,8 +173,8 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 	if !(area > 0) || math.IsInf(float64(area), 0) {
 		return nil, rpc.Errorf(rpc.InvalidArgument, "playable_area_m2 doit être un nombre fini strictement positif")
 	}
-	if input.DeviceTier != "A" && input.DeviceTier != "B" && input.DeviceTier != "C" {
-		return nil, rpc.Errorf(rpc.InvalidArgument, "device_tier doit valoir A, B ou C")
+	if !slices.Contains([]string{"A", "B", "C", TierUnranked}, input.DeviceTier) {
+		return nil, rpc.Errorf(rpc.InvalidArgument, "device_tier doit valoir A, B, C ou D")
 	}
 	streakEnded := false
 	switch string(input.StreakEnded) {
@@ -282,7 +283,7 @@ func (s *Service) HandleRequestEncounter(ctx context.Context, userID string, pay
 			ID: id, UserID: userID, Cell: input.Cell, Seed: seed, Wave: state.Streak.Groups + 1,
 			Composition: Composition{Robots: group.Robots, Pickups: group.Pickups},
 			IssuedAt:    now, ExpiresAt: now.Add(time.Duration(limits.EncounterTTLMinutes) * time.Minute),
-			Status: StatusIssued,
+			Status: StatusIssued, DeviceTier: input.DeviceTier,
 		}
 		if err := tx.Insert(record); errors.Is(err, ErrOpenEncounter) {
 			// Une rencontre « issued » du joueur est apparue hors de l'ordre des verrous

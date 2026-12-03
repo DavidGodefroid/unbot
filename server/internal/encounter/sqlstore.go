@@ -81,10 +81,10 @@ func (s SQLStore) AccountExists(ctx context.Context, userID string) (bool, error
 }
 
 const recordColumns = `id::text, COALESCE(user_id::text, ''), COALESCE(cell, ''), seed, wave, composition::text,
-	issued_at, expires_at, status, result::text`
+	issued_at, expires_at, status, result::text, COALESCE(device_tier, '')`
 
 const stateColumns = `xp, streak_kills, streak_score, streak_groups, loaned_weapons::text, best_streak, total_kills,
-	excluded_from_leaderboards`
+	excluded_from_leaderboards, streak_unranked, best_streak_gain`
 
 // scanRecord lit une ligne de recordColumns ; found est faux s'il n'y en a pas.
 func scanRecord(row *sql.Row) (Record, bool, error) {
@@ -93,7 +93,7 @@ func scanRecord(row *sql.Row) (Record, bool, error) {
 	var composition string
 	var result sql.NullString
 	err := row.Scan(&record.ID, &record.UserID, &record.Cell, &seed, &record.Wave, &composition,
-		&record.IssuedAt, &record.ExpiresAt, &record.Status, &result)
+		&record.IssuedAt, &record.ExpiresAt, &record.Status, &result, &record.DeviceTier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, false, nil
 	}
@@ -155,7 +155,7 @@ func scanState(row *sql.Row, userID string) (*profile.State, error) {
 	state := &profile.State{UserID: userID}
 	var loaned string
 	err := row.Scan(&state.XP, &state.Streak.Kills, &state.Streak.Score, &state.Streak.Groups, &loaned,
-		&state.BestStreak, &state.TotalKills, &state.ExcludedFromLeaderboards)
+		&state.BestStreak, &state.TotalKills, &state.ExcludedFromLeaderboards, &state.StreakUnranked, &state.BestStreakGain)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -180,10 +180,11 @@ func (t sqlTx) SavePlayer(state *profile.State) error {
 		}
 	}
 	return t.one(`UPDATE player_state SET xp = $2, streak_kills = $3, streak_score = $4, streak_groups = $5,
-		loaned_weapons = $6::jsonb, best_streak = $7, total_kills = $8, excluded_from_leaderboards = $9, updated_at = now()
+		loaned_weapons = $6::jsonb, best_streak = $7, total_kills = $8, excluded_from_leaderboards = $9,
+		streak_unranked = $10, best_streak_gain = $11, updated_at = now()
 		WHERE user_id = $1::uuid`,
 		state.UserID, state.XP, state.Streak.Kills, state.Streak.Score, state.Streak.Groups, string(loaned),
-		state.BestStreak, state.TotalKills, state.ExcludedFromLeaderboards)
+		state.BestStreak, state.TotalKills, state.ExcludedFromLeaderboards, state.StreakUnranked, state.BestStreakGain)
 }
 
 // one exécute une mise à jour qui doit toucher exactement une ligne.
@@ -222,11 +223,12 @@ func (t sqlTx) Insert(record Record) error {
 	if record.Cell != "" {
 		cellValue = sql.NullString{String: record.Cell, Valid: true}
 	}
+	tier := sql.NullString{String: record.DeviceTier, Valid: record.DeviceTier != ""}
 	_, err = t.tx.ExecContext(t.ctx,
-		`INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at, status)
-		 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7, $8, $9)`,
+		`INSERT INTO encounters (id, user_id, cell, seed, wave, composition, issued_at, expires_at, status, device_tier)
+		 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)`,
 		record.ID, record.UserID, cellValue, int64(record.Seed), record.Wave, string(composition), //nolint:gosec // graine inférieure à 2^63
-		record.IssuedAt.UTC(), record.ExpiresAt.UTC(), record.Status)
+		record.IssuedAt.UTC(), record.ExpiresAt.UTC(), record.Status, tier)
 	var failure interface{ SQLState() string }
 	if errors.As(err, &failure) && failure.SQLState() == uniqueViolation && strings.Contains(err.Error(), oneIssuedIndex) {
 		return fmt.Errorf("%w : %w", ErrOpenEncounter, err)
@@ -444,7 +446,8 @@ func (s SQLStore) Release(ctx context.Context, claim Claim) error {
 }
 
 // Snapshot implémente Store. Une seule requête : l'état et la somme viennent du même
-// instantané (index partiel encounters_user_completed).
+// instantané (index partiel encounters_user_completed). Les rencontres de niveau D
+// n'entrent pas dans la somme de la semaine (ADR 0016).
 func (s SQLStore) Snapshot(ctx context.Context, userID string, weekStart time.Time) (Snapshot, error) {
 	account := "true"
 	if present, err := s.usersTable(ctx); err != nil {
@@ -459,12 +462,13 @@ func (s SQLStore) Snapshot(ctx context.Context, userID string, weekStart time.Ti
 	err := s.DB.QueryRowContext(ctx, `SELECT `+account+`, p.user_id IS NOT NULL,
 			COALESCE(p.xp, 0), COALESCE(p.streak_kills, 0), COALESCE(p.streak_score, 0), COALESCE(p.streak_groups, 0),
 			COALESCE(p.loaned_weapons::text, '[]'), COALESCE(p.best_streak, 0), COALESCE(p.total_kills, 0),
-			COALESCE(p.excluded_from_leaderboards, false),
+			COALESCE(p.excluded_from_leaderboards, false), COALESCE(p.streak_unranked, false), COALESCE(p.best_streak_gain, 0),
 			(SELECT COALESCE(sum((result->'output'->>'points')::bigint), 0) FROM encounters
-			 WHERE user_id = u.id AND status = 'completed' AND completed_at >= $2)
+			 WHERE user_id = u.id AND status = 'completed' AND completed_at >= $2 AND device_tier IS DISTINCT FROM 'D')
 		FROM (SELECT $1::uuid AS id) AS u LEFT JOIN player_state AS p ON p.user_id = u.id`, userID, weekStart.UTC()).
 		Scan(&snapshot.AccountExists, &hasState, &state.XP, &state.Streak.Kills, &state.Streak.Score, &state.Streak.Groups, &loaned,
-			&state.BestStreak, &state.TotalKills, &state.ExcludedFromLeaderboards, &snapshot.WeeklyPoints)
+			&state.BestStreak, &state.TotalKills, &state.ExcludedFromLeaderboards, &state.StreakUnranked, &state.BestStreakGain,
+			&snapshot.WeeklyPoints)
 	if err != nil || !hasState {
 		return snapshot, err
 	}

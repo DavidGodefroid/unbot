@@ -18,7 +18,7 @@ func TestRequestEncounterInvalidArgument(t *testing.T) {
 		`{"playable_area_m2":1e999,"device_tier":"A"}`,                                  // hors des nombres JSON représentables
 		`{"playable_area_m2":"34.5","device_tier":"A"}`,                                 // mauvais type
 		`{"playable_area_m2":34.5}`,                                                     // niveau d'appareil absent
-		`{"playable_area_m2":34.5,"device_tier":"D"}`,                                   //
+		`{"playable_area_m2":34.5,"device_tier":"E"}`,                                   //
 		`{"playable_area_m2":34.5,"device_tier":"a"}`,                                   // casse
 		`{"playable_area_m2":34.5,"DEVICE_TIER":"A"}`,                                   // nom de champ sensible à la casse
 		`{"cell":"881f1d48a3fffff","playable_area_m2":34.5,"device_tier":"A"}`,          // résolution 8
