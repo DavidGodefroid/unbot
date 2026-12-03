@@ -86,6 +86,20 @@ namespace Game.Core.Tests.Spawning
         }
 
         [Fact]
+        public void In_a_squad_the_second_list_is_a_ring_far_from_every_camera()
+        {
+            // Hôte en (0, 0), coéquipier en (6, 8) : barycentre (3, 4), à 5 m de chacun. Anneau de 4 + 5 à 12 + 5 m.
+            var mate = new Vector3(6f, 1.4f, 8f);
+
+            SpawnPlacer.Place(Config, Group(RobotType.Soldier), new[] { Camera, mate }, _geometry, new TestRandom(1), _placed, _unplaced);
+
+            Assert.Equal(2, _geometry.Queries.Count);
+            Assert.Equal(Camera, _geometry.Queries[0].Around);
+            SpawnQuery farEnough = _geometry.Queries[1];
+            Assert.Equal((new Vector3(3f, 1.4f, 4f), 9f, 17f, 0.5f, false, 256), (farEnough.Around, farEnough.MinDistance, farEnough.MaxDistance, farEnough.ObstacleClearance, farEnough.PreferOutOfSight, farEnough.MaxResults));
+        }
+
+        [Fact]
         public void Robots_already_in_the_list_are_never_overlapped_and_stay_first()
         {
             // Un Soldat est déjà en x = 5 (placement progressif en escouade) : x = 5,1 le chevauche.

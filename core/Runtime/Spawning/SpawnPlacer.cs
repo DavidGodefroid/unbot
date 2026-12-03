@@ -86,7 +86,9 @@ namespace Game.Core.Spawning
     /// bornées. La première demande les points hors de vue d'abord ; chaque robot, dans l'ordre du
     /// groupe, y prend le premier point caché valide. La seconde, demandée seulement si un robot n'a
     /// rien trouvé, part de la distance minimale d'un point visible : sans elle, en terrain dégagé,
-    /// une liste bornée ne contiendrait que des points visibles de trop près.
+    /// une liste bornée ne contiendrait que des points visibles de trop près. Elle est centrée sur le
+    /// barycentre des caméras et élargie de leur écart à ce barycentre, pour que ses points soient loin
+    /// de chaque joueur et pas seulement de l'hôte ; en solo, c'est l'anneau de la caméra seule.
     /// </remarks>
     public static class SpawnPlacer
     {
@@ -205,7 +207,7 @@ namespace Game.Core.Spawning
 
                 if (_farEnoughVerdicts == null)
                 {
-                    Query(_config.Spawn.SpawnMinDistanceIfVisibleMeters, preferOutOfSight: false, _farEnough);
+                    QueryAwayFromEveryone();
                     _farEnoughVerdicts = _scratch.ClearedVerdicts(farEnough: true, _farEnough.Count * _typeCount);
                 }
 
@@ -222,6 +224,38 @@ namespace Game.Core.Spawning
                     preferOutOfSight,
                     _maxCandidates);
                 _geometry.FindSpawnPoints(in query, results);
+            }
+
+            /// <summary>
+            /// Seconde liste : un anneau centré sur le barycentre des caméras, de rayon intérieur la distance
+            /// minimale d'un point visible plus l'écart du barycentre à la caméra la plus éloignée. Chacun de ses
+            /// points est donc à cette distance minimale au moins de CHAQUE caméra (inégalité triangulaire) : en
+            /// escouade, une liste bornée autour de la seule caméra de l'hôte ne contenait que des points trop
+            /// proches d'un coéquipier. Même largeur d'anneau qu'en solo, où l'anneau est celui de l'hôte.
+            /// </summary>
+            private void QueryAwayFromEveryone()
+            {
+                Vector3 center = Vector3.Zero;
+                for (int i = 0; i < _cameras.Count; i++)
+                {
+                    center += _cameras[i];
+                }
+
+                center /= _cameras.Count;
+                float spread = 0f;
+                for (int i = 0; i < _cameras.Count; i++)
+                {
+                    spread = MathF.Max(spread, HorizontalDistance(center, _cameras[i]));
+                }
+
+                var query = new SpawnQuery(
+                    center,
+                    _config.Spawn.SpawnMinDistanceIfVisibleMeters + spread,
+                    _config.Robots.MaxEngageDistanceMeters + spread,
+                    _config.Spawn.SpawnObstacleClearanceMeters,
+                    preferOutOfSight: false,
+                    _maxCandidates);
+                _geometry.FindSpawnPoints(in query, _farEnough);
             }
 
             /// <summary>Rend le premier point dont le verdict atteint <paramref name="wanted"/> ; à défaut,
